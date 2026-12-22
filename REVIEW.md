@@ -5,6 +5,10 @@ match e1cd175; once the code has moved, read a location as "near here". Each fin
 become a PR, or a decision recorded somewhere, and then be struck from this file. When every
 finding is gone, delete the file.
 
+> **Read [REVIEW-2.md](REVIEW-2.md) first.** A second review ran the app and found that it does lose
+> captures through ordinary use. It also corrects several entries here, two of them in "Examined and found
+> sound".
+
 **62 findings: none high, 25 medium, 37 low.** No finding is reachable through ordinary use of the
 shipped app in a way that crashes it, loses a capture or gives a wrong panorama. Where the medium
 findings cluster:
