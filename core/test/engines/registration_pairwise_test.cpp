@@ -139,6 +139,23 @@ TEST_F(Matching, ASensorTwelveDegreesOutLosesToThePixels) {
   EXPECT_TRUE(pair.value.accepted);
 }
 
+// Fifteen degrees from the sensor is as far as the pixels may turn a pair, with nothing at all against
+// them: under half a cell, where a lookalike is, and over what an ordinary sensor is out.
+TEST_F(Matching, ThePixelsMayTurnAPairFifteenDegreesFromTheSensor) {
+  for (const Vec3& axis : {Vec3{1, 0, 0}, Vec3{0, 1, 0}, Vec3{0, 0, 1}}) {
+    a_.clear();
+    b_.clear();
+    Agree(kStep, 40, kPhone);
+    const Result<PairwiseResult> within =
+        Estimate(Normalize(Multiply(kStep, Turn(axis, 14))), kPhone);
+    ASSERT_TRUE(within.ok()) << within.status.detail;
+    EXPECT_TRUE(within.value.accepted);
+    EXPECT_LT(DegreesApart(within.value.relativeRotation, kStep), 0.1);
+    const Result<PairwiseResult> past = Estimate(Normalize(Multiply(kStep, Turn(axis, 16))), kPhone);
+    EXPECT_EQ(past.status.code, StatusCode::RegistrationFailed);
+  }
+}
+
 // A pair the pixels put just past the bound is refused. Two noisy matches can put it just inside, a
 // degree and more from where all of them do.
 TEST_F(Matching, APairJustPastTheBoundIsRefusedAndNotBentToIt) {
