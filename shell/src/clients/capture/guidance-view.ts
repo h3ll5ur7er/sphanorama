@@ -1,0 +1,124 @@
+/**
+ * What the capture draws over the picture: the line beside the circle, the ring, the horizon and
+ * the markers. It shows what the core said and decides nothing about it.
+ */
+import type {
+  CaptureGuidance, CapturePlan, CoverageState, NodeId, Quat,
+} from '../../../../contracts/ts/contracts';
+import {
+  describeGuidance, reticleRadius, RETICLE_LOCKED_RADIUS, RETICLE_MAX_RADIUS, unwrapDegrees,
+} from './guidance';
+import { planOverlay } from './overlay';
+import { createOverlayPainter } from './painter';
+
+export interface GuidanceElements {
+  line: Element;
+  aimOff: Element;
+  reticle: Element;
+  horizon: Element;
+  cells: HTMLElement;
+  arrow: HTMLElement;
+  picture: Pick<HTMLVideoElement, 'videoWidth' | 'videoHeight'>;
+}
+
+/** What the markers are drawn from. */
+export interface Sighted {
+  plan: CapturePlan;
+  coverage: CoverageState;
+  attitude: Quat;
+  targetNode: NodeId;
+  /** How much of the dwell the core says has been served (ADR 0043). */
+  holding: number;
+}
+
+export interface GuidanceView {
+  /** A new session draws its horizon from level and owes nobody a held line. */
+  begin(): void;
+  /** Shows a line and keeps the aiming line, rewritten on every tick, from replacing it at once. */
+  say(line: string): void;
+  /** Replaces whatever the line says, now. */
+  write(line: string): void;
+  guide(guidance: CaptureGuidance, coneDeg: number, done: { cells: number; of: number }): void;
+  markers(sighted: Sighted): void;
+  /** Takes down everything drawn relative to a pose, for when there is none. */
+  clear(): void;
+}
+
+/** Long enough to read a short line, and short enough not to hide the aim from someone aiming. */
+const HOLD_MS = 1200;
+
+/** What guidance says on tick after tick. Everything else is news, and true for one tick only. */
+const STEADY: ReadonlySet<CaptureGuidance['action']> =
+  new Set(['Seek', 'HoldStill', 'AlreadyCaptured', 'Firing']);
+
+export function createGuidanceView(ui: GuidanceElements, now: () => number): GuidanceView {
+  const overlay = createOverlayPainter(ui.cells, ui.arrow);
+  let heldUntilMs = 0;
+  // Accumulated, so that rolling past the ±180 seam turns the horizon by what the hand moved.
+  let horizonDeg = 0;
+
+  const tilt = (deg: string) => ui.horizon.setAttribute('transform', `rotate(${deg} 50 50)`);
+  const ring = (radius: number, locked: boolean) => {
+    ui.reticle.setAttribute('r', radius.toFixed(1));
+    ui.reticle.classList.toggle('locked', locked);
+  };
+  // A line that has not changed is not written again: it is a live region, and a screen reader may
+  // read out any write to it. The angle changes on every tick, so it has an element of its own.
+  const write = (line: string, aimOff = '') => {
+    if (ui.line.textContent !== line) ui.line.textContent = line;
+    ui.aimOff.textContent = aimOff;
+  };
+  const say = (line: string) => {
+    write(line);
+    heldUntilMs = now() + HOLD_MS;
+  };
+
+  return {
+    begin() {
+      heldUntilMs = 0;
+      horizonDeg = 0;
+    },
+    say,
+    write: (line) => write(line),
+
+    guide(guidance, coneDeg, done) {
+      // Without an aim the angles are measured from a pose nobody estimated: the ring would close on
+      // whichever cell is straight ahead of it.
+      const radius = guidance.aimKnown
+        ? reticleRadius(guidance.angularErrorDeg, coneDeg) : RETICLE_MAX_RADIUS;
+      ring(radius, guidance.aimKnown && radius === RETICLE_LOCKED_RADIUS);
+      // The roll the core reported, which fades out near straight up and down (ADR 0072).
+      horizonDeg = unwrapDegrees(horizonDeg, guidance.aimKnown ? -guidance.rollErrorDeg : 0);
+      tilt(horizonDeg.toFixed(1));
+
+      const line = describeGuidance({ ...guidance, aimKnown: false }, {
+        nodesTotal: done.of, nodesSatisfied: done.cells, coveredSolidAngleFraction: 0, holes: [],
+        underOverlapped: [],
+      });
+      if (!STEADY.has(guidance.action)) say(line);
+      else if (now() >= heldUntilMs) {
+        write(line, guidance.action === 'Seek' && guidance.aimKnown
+          ? `${guidance.angularErrorDeg.toFixed(0)}° off` : '');
+      }
+    },
+
+    markers({ holding, ...sighted }) {
+      overlay.show(planOverlay({
+        ...sighted, holding,
+        // Measured on every paint: the video has no size until its first frame, and the box changes
+        // shape when the phone is turned.
+        fit: {
+          frameWidth: ui.picture.videoWidth, frameHeight: ui.picture.videoHeight,
+          boxWidth: ui.cells.clientWidth, boxHeight: ui.cells.clientHeight,
+        },
+      }));
+    },
+
+    clear() {
+      overlay.show({ rings: [], arrow: null });
+      // Wide open rather than hidden: an open ring says that nothing is being aimed at.
+      ring(RETICLE_MAX_RADIUS, false);
+      tilt('0');
+    },
+  };
+}
