@@ -44,7 +44,7 @@ export interface LoopPorts<Sample extends { orientation: Quat }> {
 
 export interface CaptureLoop {
   /**
-   * Starts ticking over a session's plan. Without one there is no session, and the loop only keeps
+   * Starts ticking over a session's plan, in place of whatever was ticking. Without one there is no session, and the loop only keeps
    * the sensor's readout alive under the reason why.
    */
   start(plan: CapturePlan | null, motionRunning: boolean): void;
@@ -92,6 +92,9 @@ export function createCaptureLoop<Sample extends { orientation: Quat }>(
 ): CaptureLoop {
   const { core, armer, view, clock } = ports;
   let current: Run | null = null;
+  // A tick holds the ticket it was started with, and does nothing more once another has been taken:
+  // two loops would drain one sensor between them.
+  let ticket = 0;
 
   const cells = (run: Run) => run.plan?.nodes.length ?? 0;
 
@@ -111,7 +114,7 @@ export function createCaptureLoop<Sample extends { orientation: Quat }>(
   };
 
   /** Asks the core for guidance and shows it, or says why there is none. */
-  const guide = async (run: Run): Promise<void> => {
+  const guide = async (run: Run, mine: number): Promise<void> => {
     let unreached = false;
     // A failure in the worker arrives as a rejection: the worker is gone, or it had no memory for
     // the call's arguments.
@@ -125,6 +128,7 @@ export function createCaptureLoop<Sample extends { orientation: Quat }>(
         },
       };
     });
+    if (mine !== ticket) return;
     if (guided.ok) {
       const guidance = guided.value;
       run.aimed = true;
@@ -160,7 +164,8 @@ export function createCaptureLoop<Sample extends { orientation: Quat }>(
     void run.coverage.refresh();
   };
 
-  const step = async (run: Run): Promise<void> => {
+  const step = async (run: Run, mine: number): Promise<void> => {
+    if (mine !== ticket) return;
     // Not for a run without a plan, which can have had no camera from the start.
     if (run.plan !== null && ports.cameraTakenAway()) {
       // The `<video>` keeps its last picture after its track ends, so a burst armed now would file
@@ -170,6 +175,7 @@ export function createCaptureLoop<Sample extends { orientation: Quat }>(
       return;
     }
     const drained = await ports.drain();
+    if (mine !== ticket) return;
     const samples = drained.ok ? drained.value : [];
     if (samples.length > 0) {
       ports.pushMotion(samples);
@@ -196,10 +202,10 @@ export function createCaptureLoop<Sample extends { orientation: Quat }>(
     if (run.plan !== null && (samples.length > 0 || bursting || run.askedAtMs === null
                               || now - run.askedAtMs > QUIET_MS)) {
       run.askedAtMs = now;
-      await guide(run);
+      await guide(run, mine);
       if (run.stopped) return;
     }
-    clock.frame(() => { void step(run); });
+    clock.frame(() => { void step(run, mine); });
   };
 
   return {
@@ -232,7 +238,9 @@ export function createCaptureLoop<Sample extends { orientation: Quat }>(
       view.begin();
       // Before anything is captured too: that is when the map tells you where to point.
       void run.coverage.refresh();
-      clock.frame(() => { void step(run); });
+      ticket += 1;
+      const mine = ticket;
+      clock.frame(() => { void step(run, mine); });
     },
 
     stopped: () => current?.stopped ?? true,

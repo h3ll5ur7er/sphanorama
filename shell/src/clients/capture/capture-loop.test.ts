@@ -10,6 +10,7 @@ import {
 
 const PLAN = planOf(1, 2);
 const SAMPLE = { orientation: LEVEL };
+type Drained = Result<{ orientation: Quat }[]>;
 
 function rig() {
   const clock = handClock();
@@ -26,7 +27,7 @@ function rig() {
   const world = {
     samples: [] as { orientation: Quat }[],
     lost: false,
-    drained: null as Result<{ orientation: Quat }[]> | null,
+    drained: null as Drained | Promise<Drained> | null,
     /** Answers `onMotion`, and is counted. */
     onMotion: async (): Promise<Result<CaptureGuidance>> => ok(guidance()),
     coverage: async (): Promise<Result<CoverageState>> => ok(covering(PLAN)),
@@ -154,6 +155,48 @@ describe('what a tick does', () => {
     loop.start(PLAN, true);
     await clock.paint();
     expect(seen.sensor).toBe('no orientation events on this device');
+  });
+});
+
+describe('starting again', () => {
+  it('leaves one loop, however often it is started', async () => {
+    // Two would drain one sensor between them, and each would see half of the turn.
+    const { loop, seen, clock, sample } = rig();
+    loop.start(PLAN, true);
+    loop.start(PLAN, true);
+    await sample();
+    expect(clock.waiting()).toBe(1);
+    expect(seen.did).toEqual(['motion', 'ask']);
+    const grown = planOf(1, 2, 3);
+    loop.start(grown, true);
+    await sample();
+    await sample();
+    expect(clock.waiting()).toBe(1);
+    expect(seen.progress?.of).toBe(3);
+  });
+
+  it('drops what the old loop was still waiting for', async () => {
+    const { loop, world, seen, state, clock, sample } = rig();
+    const samples = held<Drained>();
+    world.drained = samples.answer;
+    loop.start(PLAN, true);
+    await clock.paint();
+    const answer = held<Result<CaptureGuidance>>();
+    world.onMotion = () => answer.answer;
+    world.drained = null;
+    loop.start(PLAN, true);
+    samples.give(ok([SAMPLE]));
+    await settle();
+    expect(seen.did).toEqual([]);
+    await sample();
+    world.onMotion = async () => ok(guidance({ action: 'HoldStill' }));
+    loop.start(PLAN, true);
+    await sample();
+    answer.give(ok(guidance({ action: 'Firing', targetNode: 2 as NodeId })));
+    await settle();
+    expect(seen.line).toBe('HoldStill');
+    expect(seen.markers?.targetNode).toBe(1);
+    expect(state.firing).toBe(false);
   });
 });
 
