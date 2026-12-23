@@ -320,15 +320,8 @@ TEST_F(FramePreviewEngine, AHandleWhoseStrideIsLessThanARowIsRefused) {
 }
 
 TEST_F(FramePreviewEngine, AHandleClaimingImpossibleDimensionsIsRefusedWithoutOverflowing) {
-  // The span check used to multiply before it compared. `width` and `height` are `int32_t`, so a
-  // handle claiming the largest of each derives a stride of 8.6e9 bytes and multiplies it by a
-  // height of 2.1e9 — about 1.8e19, against an `int64_t` that stops at 9.2e18. Signed overflow is
-  // undefined, and it happened *before* the bounds check that exists to catch exactly this kind
-  // of handle.
-  //
-  // Division cannot overflow, so the comparison is made that way round instead of guarded. The
-  // sanitizer build is what would fail on the old arithmetic; this asserts the answer as well, so
-  // it means something in the ordinary build too.
+  // The largest width and height at four bytes a pixel multiply to 1.8e19, past where an `int64_t`
+  // stops. The sanitizer build fails on the product; this asserts the answer as well.
   const FrameRef real = Flat(8, 8, Rgb{1, 2, 3});
 
   FrameRef enormous = real;

@@ -30,14 +30,7 @@ class FrameQuality : public ::testing::Test {
   MemoryFrameStoreAccess store{1 << 22};
   SharpnessFrameQualityEngine engine{store};
 
-  /**
-   * An I420 frame: flat luma, and chroma full of edges.
-   *
-   * The layout is what makes the planar guard matter — a full-resolution luma plane followed by two
-   * quarter-resolution chroma planes — so a handle claiming more rows than the picture has reads
-   * chroma and calls it detail. Flat luma and busy chroma is the arrangement that makes the
-   * difference visible in the score rather than merely present.
-   */
+  /** An I420 frame with flat luma and chroma full of edges, so that reading chroma shows. */
   FrameRef PlanarFrame(int32_t width, int32_t height) {
     const Result<FrameRef> allocated = store.Allocate(width, height, PixelFormat::I420);
     EXPECT_TRUE(allocated.ok()) << allocated.status.detail;
@@ -51,13 +44,7 @@ class FrameQuality : public ::testing::Test {
     return allocated.value;
   }
 
-  /**
-   * A planar frame whose *luma* carries the detail, and whose chroma is flat.
-   *
-   * The mirror image of `PlanarFrame` above, which is flat where this is busy. That one exists to
-   * make a relabelled handle read chroma as picture; this one exists to score a planar frame that
-   * is telling the truth — which, until a reviewer sabotaged it, nothing did.
-   */
+  /** A planar frame whose luma carries the detail, and whose chroma is flat. */
   template <typename Paint>
   FrameRef PlanarFrameWithDetail(PixelFormat format, Paint paint, int32_t width = kWidth,
                                  int32_t height = kHeight) {
@@ -118,64 +105,13 @@ class FrameQuality : public ::testing::Test {
     });
   }
 
-  /** The same pattern with every edge smeared over `radius` pixels — a blurred photograph. */
+  /** The same pattern at the same period with no edges in it: a blurred photograph. */
   FrameRef SoftCheckerboard(int32_t square = 4) {
     return Frame([square](int32_t x, int32_t y) -> uint8_t {
-      // A smooth cosine at the checkerboard's period carries the same structure with no edges.
       const double u = std::cos(std::numbers::pi * x / square);
       const double v = std::cos(std::numbers::pi * y / square);
-      // **The amplitude is 126 rather than 127 to keep this fixture off the truncation boundary.**
-      // At integer pixels the cosines take only 0, +-sqrt2/2 and +-1, so `u * v` takes only
-      // 0, +-1/2, +-sqrt2/2 and +-1. At an amplitude of 127 exactly **one** of those — `|u * v|`
-      // of a half — puts `127.5 + 127 * u * v` on an exact integer, at 191 and 64. The others are
-      // clear: 0 and +-1 give the half-integers 127.5, 254.5 and 0.5, and +-sqrt2/2 gives
-      // 217.3026 and 37.6974, a comfortable 0.30 away. (An earlier version of this comment said
-      // "the first three of those", and contradicted itself in the rounding sentence below by
-      // calling 254.5 a half-integer. Counting the moved pixels by class settles it: 293 of the
-      // 1024 pixels at `|u * v| = 1/2` moved, and **0** of the other 3072.)
-      //
-      // A truncating cast decides those 1024 on the last bit of `std::cos`, which made the
-      // fixture's bytes a property of libm rather than of the test: swapping a 14-digit pi for
-      // `std::numbers::pi` — 7 ULP — moved 293 of them by one level. Measured, not reasoned. At
-      // 126 the closest any value comes to an integer is 0.40, so no spelling of pi and no libm
-      // can move a pixel; at 127 with *rounding* instead it is worse, not better, because 0 and
-      // +-1 land on the half-integers rounding splits (464 of 4096 move).
-      //
-      // **That 0.40 is a fact about `square == 4` and not about this function.** Both call sites
-      // take the default, which is why 4 is what was measured; at other periods the cosines take
-      // other values and no amplitude is safe at all of them. Swept over `square` 2 to 16: 126 is
-      // clean at 2, 4, 7, 8, 11, 13, 14 and 16, and moves *more* pixels than 127 does at 5, 6, 10,
-      // 12 and 15 — because every rational amplitude puts some product on an integer for some
-      // period. So a caller passing a different `square` is back
-      // in the same position and has to re-measure. Stated rather than left implied: the first
-      // version of this comment claimed the property for the function, which is how the next
-      // person would have inherited a guarantee that does not hold.
-      //
-      // **What it costs the two consumers: nothing, and in the helpful direction.** Driving the
-      // real `SharpnessFrameQualityEngine` at both amplitudes rather than arguing from a square
-      // law — which is what an earlier version of this comment did, and got wrong in both sign
-      // and magnitude:
-      //
-      //     amplitude   hard         soft         hard/soft
-      //     127         93376.1707   5367.0801    17.3979
-      //     126         93376.1707   5267.8637    17.7256
-      //
-      // Both consumers assert that the hard checkerboard scores *above* this one, so a softer
-      // soft fixture moves them **away** from failing. By how much depends on which quantity, and
-      // the ratio in that last column is not it — nothing asserts on a ratio:
-      //
-      //     EXPECT_GT's gap, hard - soft   88009.0905 -> 88108.3070   +0.1127%
-      //     Rank's normalised separation    0.942522 ->  0.943584     +0.1127%
-      //     hard / soft                      17.3979 ->   17.7256     +1.8834%
-      //
-      // The first two are what the two consumers actually compare; the third is sixteen times
-      // larger and belongs to no assertion. An earlier version of this sentence quoted the 1.88%
-      // as "their margin", which is the third time this one clause has been wrong — first a
-      // derived figure, then the right figure with the sign inverted, then the right sign on the
-      // wrong quantity. The soft score itself falls 1.85%, not the 1.57% the amplitude-squared
-      // law predicts, because the uint8 truncation breaks exactly the proportionality that
-      // argument invokes. That is the whole reason this block reports a measurement instead of a
-      // derivation — and the reason it now names the quantity as well as the number.
+      // 126 rather than 127, so that no value comes within 0.4 of a whole number and the bytes do not
+      // depend on the last bit of the platform's `std::cos`. That holds for squares of 4 only.
       return static_cast<uint8_t>(127.5 + 126.0 * u * v);
     });
   }
@@ -252,18 +188,8 @@ TEST_F(FrameQuality, ASharpEdgeScoresAboveTheSameStructureSmearedOut) {
 
 TEST_F(FrameQuality, SharpnessDoesNotDependOnWhereTheDetailSits) {
   // Selection compares frames of the same scene taken moments apart, so a measure that moved with
-  // the content would rank hand-shake.
-  //
-  // **This test used to assert nothing of the kind.** It painted a full-frame checkerboard and the
-  // same checkerboard "shifted by one square" — but a shift of one square is a shift of half a
-  // period, and half a period of a two-colour checkerboard is its exact photographic negative:
-  // `(x + 4) / 4 == x / 4 + 1`, so the parity flipped on all 4,096 pixels and none stayed the same.
-  // A Laplacian is linear, so negating the image negates every response and leaves the variance
-  // bit-identical. A reviewer confirmed it by restricting the variance to the frame's left half —
-  // as position-dependent as a measure can get — and the whole suite stayed green.
-  //
-  // Detail in one *place*, moved to another place, is what the name claims and what this now does.
-  // Both patches sit clear of the border so neither is clipped by the Laplacian's edge handling.
+  // the content would rank hand shake. One patch of detail in two places, both clear of the border:
+  // shifting a whole checkerboard only inverts it, which any measure here would answer alike.
   const auto patchAt = [](int32_t originX, int32_t originY) {
     return [originX, originY](int32_t x, int32_t y) -> uint8_t {
       const bool inside = x >= originX && x < originX + 16 && y >= originY && y < originY + 16;
@@ -278,21 +204,8 @@ TEST_F(FrameQuality, SharpnessDoesNotDependOnWhereTheDetailSits) {
 }
 
 TEST_F(FrameQuality, EveryPlanarFormatIsScoredFromItsOwnLumaPlane) {
-  // **Nothing here ever scored a planar frame that was telling the truth.** `PlanarFrame` is used
-  // by two tests and both hand in a *relabelled* handle expecting a refusal, so `LumaAt`'s planar
-  // arm was never reached on a success path for NV12 or I420. A reviewer deleted those two formats
-  // from it — leaving them to `default: return 0.0` — and all 711 tests stayed green. The drifted
-  // answer is `sharpness 0.0`, which is exactly what a genuinely flat frame scores, on the number
-  // that decides which frame of a burst survives.
-  //
-  // I had declined this the round before, on a sabotage that removed `Gray8` alone and was caught.
-  // Gray8 is the one planar format a success-path test does use, so the check generalised from the
-  // single case that could not fail — three formats, one of them covered, and I read that as three.
-  //
-  // The assertion is equality with RGBA8 rather than "greater than zero", which would pass on any
-  // number at all. Rec. 601 over `r == g == b == v` is exactly `v`, so a grey RGBA8 frame and a
-  // planar frame carrying the same luma must score *identically* — same plane, same stride, same
-  // downscale. That also pins the planar arm to the right bytes rather than merely to some bytes.
+  // Equal to RGBA8 rather than above zero, which any number would be: Rec. 601 over equal channels is
+  // the channel itself, so a grey RGBA8 frame and a planar one of the same luma score identically.
   const auto detail = [](int32_t x, int32_t y) -> uint8_t {
     return ((x / 4) + (y / 4)) % 2 == 0 ? 0 : 255;
   };
@@ -308,18 +221,9 @@ TEST_F(FrameQuality, EveryPlanarFormatIsScoredFromItsOwnLumaPlane) {
 }
 
 TEST_F(FrameQuality, TheSameSceneScoresTheSameWhateverResolutionItArrivesAt) {
-  // **The downscale had nothing holding it down.** A reviewer set `kMeasureEdge` from 256 to 4096 —
-  // turning the reduction off entirely — and all 714 tests stayed green, because every scoring
-  // fixture in this file is 64 or 32 square, so `block` is 1 and the averaging loop is a copy. The
-  // stage its own comment calls load-bearing (a Laplacian on a full-resolution frame answers to
-  // sensor noise as readily as to edges, and a dark frame is mostly noise) was constrained by
-  // nothing at all.
-  //
-  // This is the property the reduction exists to give: the measure is about the scene, not about
-  // what the camera happened to hand over. The same checkerboard at 512 with eight-pixel squares
-  // and at 1024 with sixteen-pixel squares is the same picture sampled twice; both reduce to 256
-  // with four-pixel squares, so they must score alike. Without the reduction they do not — the
-  // finer one carries twice the edge density per pixel and its variance is a different number.
+  // The measure is about the scene and not about what the camera handed over. The checkerboard at 512
+  // with eight-pixel squares and at 1024 with sixteen is one picture sampled twice, and both reduce to
+  // 256 with four. The other fixtures here are too small to be reduced at all.
   MemoryFrameStoreAccess big{1 << 25};
   SharpnessFrameQualityEngine wide{big};
 
@@ -351,8 +255,6 @@ TEST_F(FrameQuality, TheSameSceneScoresTheSameWhateverResolutionItArrivesAt) {
 }
 
 TEST_F(FrameQuality, ScoringIsDeterministic) {
-  // The build graph is keyed on the selection, so an unstable score would invalidate cached
-  // stages for no reason.
   const FrameRef frame = Checkerboard();
   EXPECT_DOUBLE_EQ(Sharpness(frame), Sharpness(frame));
 }
@@ -370,15 +272,8 @@ TEST_F(FrameQuality, AFrameTheStoreCannotProduceIsAFailureRatherThanAZero) {
 }
 
 TEST_F(FrameQuality, AHandleWhoseOwnArithmeticWouldOverflowIsRefused) {
-  // The geometry guard above computes `(height - 1) * stride + rowBytes` and never asks whether
-  // that product fits. With `stride <= 0` the fallback step is `width * 4`, bounded by 2^33 rather
-  // than by `int32_t`, so `INT32_MAX` rows of it reaches ~1.8e19 and wraps **negative** — and a
-  // negative `needed` is smaller than any size, so the guard passes the handle it exists to refuse.
-  //
-  // Here that is not a near miss. There is no allocator between the bypass and the pointer
-  // arithmetic, so `LumaAt` indexes a 16 KB span with a stride of 8,589,934,588 and the process
-  // dies. Found by a reviewer of the registration engine, which copied this function's guard —
-  // which is why a one-line fix in a file this branch does not otherwise touch is in this commit.
+  // At its largest, `(height - 1) * stride + rowBytes` wraps negative, and a negative is smaller than
+  // any allocation. With no stride given the step is `width * 4`, which is the way in.
   const FrameRef honest = Frame([](int32_t, int32_t) -> uint8_t { return 128; });
   FrameRef absurd = honest;
   absurd.width = std::numeric_limits<int32_t>::max();
@@ -391,17 +286,7 @@ TEST_F(FrameQuality, AHandleWhoseOwnArithmeticWouldOverflowIsRefused) {
 }
 
 TEST_F(FrameQuality, APlanarHandleClaimingChromaIsPictureIsRefused) {
-  // It is a wrong number rather than a crash, which is worse for this engine in particular, because
-  // this number is what picks which frame of a burst survives. Measured on the frame below, whose
-  // luma is flat and whose chroma is full of edges: **0.0 honestly, 8,532.0 through a handle
-  // claiming half again as many rows.** Not a drift — a frame with no detail in it reported as the
-  // sharpest thing in the burst.
-  //
-  // An earlier version of this comment carried 102,297 against 38,337, which are numbers from a
-  // reviewer's probe on a different frame, quoted here above a test that allocated its frame and
-  // never painted it — so the real answer under both handles was 0.000 and the comment described
-  // nothing. The commit that wrote it had, in the same diff, rewritten another comment to warn
-  // against exactly that.
+  // In bounds, so nothing crashes: a frame with no detail scores 8,532 on its chroma instead of 0.
   const FrameRef honest = PlanarFrame(kWidth, kHeight);
   FrameRef overclaimed = honest;
   overclaimed.height = kHeight + kHeight / 2;
@@ -412,20 +297,8 @@ TEST_F(FrameQuality, APlanarHandleClaimingChromaIsPictureIsRefused) {
 }
 
 TEST_F(FrameQuality, AFrameWithNoPixelsInItIsRefused) {
-  // **This holds the behaviour, not the guard, and the difference is worth stating.** Removing
-  // `width <= 0 || height <= 0` from this engine leaves this test passing, because the grid-size
-  // rule further down refuses a frame with no pixels anyway and refuses it with the same code. So
-  // this is a contract test — a frame with no pixels is an `InvalidArgument`, by whatever route —
-  // and it cannot tell you which line did it.
-  //
-  // The guard is kept regardless, for the same reason as the single-row branch above it: the two
-  // engines' guards are kept in step, and its redundancy here rests on an unrelated rule about grid
-  // sizes that is not this guard's to depend on. In `FeatureRegistrationEngine` the same line is
-  // load-bearing — removing it there turns a refusal a caller can branch on into OpenCV's assertion
-  // text arriving as `Internal` — and that is where the sabotage bites.
-  //
-  // I found this out by sabotaging both engines at once and watching only one test fail, which is
-  // the trap this file exists to avoid and which I walked into while closing it.
+  // The rule about grid sizes would refuse these too, with the same code. The detail is asked for
+  // because "too small to measure" is not what is wrong with a frame of no width.
   const FrameRef source = Frame([](int32_t, int32_t) -> uint8_t { return 128; });
   for (const auto& [width, height] : std::vector<std::pair<int32_t, int32_t>>{
            {0, kHeight}, {kWidth, 0}, {-1, kHeight}, {kWidth, -1}}) {
@@ -436,10 +309,6 @@ TEST_F(FrameQuality, AFrameWithNoPixelsInItIsRefused) {
     ASSERT_FALSE(scored.ok()) << width << "x" << height;
     EXPECT_EQ(scored.status.code, StatusCode::InvalidArgument)
         << width << "x" << height << ": " << scored.status.detail;
-    // The *detail*, not only the code, which is what makes this bite after all: both guards refuse
-    // with `InvalidArgument`, so the code alone cannot say which answered, and the comment above
-    // said this test could not tell them apart. One string does. The precedent is already in this
-    // repository — `frame_store_spill_test.cpp` distinguishes two refusals the same way.
     EXPECT_NE(scored.status.detail.find("no pixels"), std::string::npos)
         << "refused, but by the grid-size rule rather than the guard this test is for: "
         << scored.status.detail;
@@ -447,14 +316,8 @@ TEST_F(FrameQuality, AFrameWithNoPixelsInItIsRefused) {
 }
 
 TEST_F(FrameQuality, AFrameTooSmallToHoldALaplacianIsRefused) {
-  // The rule the guard above is redundant with, and which `grep` finds no test for anywhere. It is
-  // not spare: with it disabled a real 2x2 checkerboard is *accepted* and scored 0.0 — the value of
-  // the empty sum its own comment says it exists to avoid, and a zero that a selection policy would
-  // read as "no detail" rather than "not a photograph".
-  // Three shapes, because the rule is `cols < 3 || rows < 3` and a square frame exercises the two
-  // clauses as one: with only a 2x2 here, deleting either half alone left the whole suite green. A
-  // long thin frame is also the realistic one — 4096x20 is accepted and scored 0.0 with the row
-  // clause gone.
+  // Its Laplacian is an empty sum, and the zero that gives reads as "no detail" rather than as "not a
+  // photograph". Long and thin both ways, because a square asks about both edges at once.
   for (const auto& [width, height] : std::vector<std::pair<int32_t, int32_t>>{
            {2, 2}, {2, 64}, {64, 2}}) {
     const FrameRef tiny = Frame([](int32_t x, int32_t y) -> uint8_t {
@@ -470,19 +333,8 @@ TEST_F(FrameQuality, AFrameTooSmallToHoldALaplacianIsRefused) {
 }
 
 TEST_F(FrameQuality, APlanarHandleWithAWideStrideIsRefused) {
-  // The packed-rows half of the planar guard, which had no test here while the identical block in
-  // `FeatureRegistrationEngine` had two. Deleting it leaves every test in the repository green, and
-  // it is load-bearing: measured on the frame below, **0.0 honestly and 26,940.9 through the
-  // smuggled handle**.
-  //
-  // The frame is 640x480 rather than the fixture's 64x64 because at 64x64 this claim is refused by
-  // the size bound before the packing check is reached — which would have made this a test of the
-  // wrong guard.
-  //
-  // The two engines' guards are kept in step, which is exactly what hid this — "the fix went into
-  // one engine and not the other" became "the test went into one and not the other". Not
-  // *identical*: they differ in the `Result` type each returns and in one local's name, so a `diff`
-  // between them is not a check anybody can run.
+  // A narrower width buys room for more rows inside the same bytes, and those are chroma: 26,940.9
+  // instead of 0. Not the fixture's 64x64, where the size alone refuses the claim.
   const FrameRef honest = PlanarFrame(640, 480);
   FrameRef smuggled = honest;
   smuggled.width = 400;
@@ -562,8 +414,8 @@ TEST_F(FrameQuality, ASiblingWhoseBrightnessNobodyMeasuredIsNotCompared) {
 }
 
 TEST_F(FrameQuality, ABgraFrameIsReadInItsOwnChannelOrder) {
-  // The same picture in the two byte orders is as bright. Reading BGRA as if it were RGBA swaps the red and blue coefficients — 0.299 against
-  // 0.114 — so a blue frame read the wrong way looks two and a half times brighter than it is.
+  // The same picture in the two byte orders is as bright. Read as if it were RGBA, a blue BGRA frame
+  // is weighed at 0.299 instead of 0.114, and looks two and a half times brighter than it is.
   const int32_t width = 32;
   const int32_t height = 32;
   const auto paint = [&](PixelFormat format, uint8_t r, uint8_t g, uint8_t b) {
@@ -695,19 +547,8 @@ TEST_F(FrameQuality, SharpnessIsWeighedAgainstExposureRatherThanDrowningIt) {
 }
 
 TEST_F(FrameQuality, AFrameRefThatLiesAboutItsSizeIsRefusedRatherThanRead) {
-  // A `FrameRef` is a plain value the caller passes in, and `Find` keys on `id` alone — so the
-  // geometry on the handle is the *caller's* claim, and nothing upstream makes it describe the
-  // allocation. `Pin` hands back the entry's real span; every read below used to index it with the
-  // claim.
-  //
-  // Reproduced by a reviewer under AddressSanitizer: allocate 640x480 RGBA8 honestly, then score
-  // the same id claiming `{4096, 4096, stride 16384}` — `heap-buffer-overflow READ 0 bytes after a
-  // 1228800-byte region`. `wire::GetInteger` bounds the *cast* of those numbers at the boundary
-  // and says nothing about what they describe, which is a different question and the one that
-  // matters here.
-  //
-  // A resumed session's handles are the ones its document names, so a damaged document can make
-  // such a claim.
+  // A handle is the caller's claim, and after a reload it is what a document says. Only the store
+  // knows how much there is to read.
   const FrameRef real = Flat(128);
 
   for (const auto& [label, lying] : {
@@ -725,9 +566,8 @@ TEST_F(FrameQuality, AFrameRefThatLiesAboutItsSizeIsRefusedRatherThanRead) {
 }
 
 TEST_F(FrameQuality, AStrideNarrowerThanARowIsRefused) {
-  // Rows that overlap are not a frame anybody allocated, and a stride below the row's own width is
-  // the only way to ask for one. It reads inside the allocation, so a bounds check alone would let
-  // it past — and what it scores is a shear of the picture rather than the picture.
+  // It reads inside the allocation, so a bounds check alone lets it past, and what it scores is a
+  // shear of the picture.
   auto scored = engine.Score(Claiming(Flat(128), kWidth, kHeight, kWidth * 4 - 4),
                              PoseSample{}, NodeContext{});
   EXPECT_FALSE(scored.ok());

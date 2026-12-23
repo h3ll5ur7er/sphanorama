@@ -30,15 +30,7 @@ constexpr double kDarkestShare = 0.5;
 // report one. What ADR 0066 takes for hand shake, 3 to 10 degrees a second, is below this.
 constexpr double kSmearingTurnRadPerS = 0.27;
 
-/**
- * How a format carries its luma, and the one place that is decided.
- *
- * `LumaAt` and `HasReadableLuma` below used to list the same five formats independently, and the
- * drift that allows is not theoretical: a reviewer deleted NV12 and I420 from `LumaAt`'s planar arm,
- * leaving them to answer `0.0`, and all 711 tests stayed green. `FeatureRegistrationEngine` collapsed
- * the same duplication a commit earlier; leaving it standing here is how "the fix went into one
- * engine and not the other" happens, which is a sentence this file's own comments already carry.
- */
+/** How a format carries its luma. The one list of formats, so that no two readers can disagree. */
 enum class LumaKind { None, Planar, FourChannel };
 
 LumaKind LumaKindOf(PixelFormat format) {
@@ -56,15 +48,9 @@ LumaKind LumaKindOf(PixelFormat format) {
 }
 
 /**
- * Bytes one pixel occupies in the row this engine reads.
- *
- * Derived from `LumaKindOf` rather than from `BytesPerPixel`, so the width the bounds below are
- * computed from and the width the read actually steps come from **one** authority. They agreed
- * before — 4 for the two four-channel formats, and 1 for the three planar ones, where
- * `BytesPerPixel` answers 0 and a `std::max(..., 1)` floor rescued it — but nothing made them, and
- * a reviewer named the shape that breaks it: a packed 4:2:2 format handled here as a new kind
- * stepping two bytes, while `BytesPerPixel` goes on answering 0 and the floor makes it 1. Every
- * guard would then pass on a span half the size the read needs.
+ * Bytes one pixel occupies in the row this engine reads. From `LumaKindOf` rather than from
+ * `BytesPerPixel`, which answers 0 for a planar format, so that the bounds are worked out from the
+ * step the read takes.
  */
 int64_t LumaRowBytesPerPixel(PixelFormat format) {
   switch (LumaKindOf(format)) {
@@ -176,94 +162,36 @@ Result<SharpnessFrameQualityEngine::Measured> SharpnessFrameQualityEngine::Measu
     ~Unpin() { (void)frames.Release(frame); }
   } unpin{frames_, frame};
 
-  // In int64 and narrowed once, because the obvious form is int32 * int32: a width near the top
-  // of the range times four bytes a pixel overflows, and signed overflow is undefined behaviour
-  // rather than a wrong number something downstream could sanity-check. The frame store had this
-  // exact bug in its own stride arithmetic and it is worth being consistent about.
-  //
-  // One byte per pixel for the planar formats, which is what `LumaAt` reads of them: the luma
-  // plane comes first and is all this engine touches. This used to say "`BytesPerPixel` answers 0
-  // for those, hence the floor" and there is no floor any more — `LumaRowBytesPerPixel` answers
-  // from the same `LumaKindOf` the read switches on, so the bound and the read cannot disagree
-  // rather than merely happening not to. The registration engine's twin paragraph was updated when
-  // that landed and this one was not, which is the shape this file's own comments warn about.
+  // In int64: a width near the top of an int32 times four bytes a pixel overflows one.
   const int64_t bytesPerPixel = LumaRowBytesPerPixel(frame.format);
   const int64_t rowBytes = static_cast<int64_t>(frame.width) * bytesPerPixel;
   const int64_t stride = frame.stride > 0 ? frame.stride : rowBytes;
 
-  // **What the handle claims, against what the store actually handed over.** A `FrameRef` is a
-  // plain value the caller passes in and `Find` keys on `id` alone, so nothing upstream makes its
-  // geometry describe the allocation — the width, height and stride read above are the *caller's*
-  // account of a frame, and `Pin` returns the entry's real span regardless.
-  //
-  // Without this, every read below indexed that span with that account. Reproduced under
-  // AddressSanitizer by a reviewer: allocate 640x480 RGBA8 honestly, then score the same id
-  // claiming `{4096, 4096, stride 16384}` — `heap-buffer-overflow READ 0 bytes after a
-  // 1228800-byte region`. `wire::GetInteger` bounds the *cast* of those numbers where they cross
-  // the boundary, which is a different question from whether they describe anything.
-  //
-  // A stride below the row's own width is refused separately, and not because it reads out of
-  // bounds — it does not. Rows that overlap are not a frame anybody allocated, and what this would
-  // score is a shear of the picture rather than the picture.
-  //
-  // A resumed session's handles are the ones its document names, which nothing upstream holds to
-  // what the store allocated.
+  // A `FrameRef` is the caller's account of a frame, and one from a resumed session is only what its
+  // document says, so it is held to the bytes the store has. Rows that overlap read inside those, and
+  // are refused because what they would score is a shear of the picture.
   if (stride < rowBytes) {
     return Err<Measured>(StatusCode::InvalidArgument, kComponent,
                          "this frame's stride is narrower than one row of it");
   }
-  // **Asked by division, because the multiply is the thing that overflows.** This guard widened
-  // `width * bytesPerPixel` into int64 and then multiplied again without asking the same question
-  // of the second product. With `stride <= 0` the fallback step is `rowBytes`, bounded by 2^33
-  // rather than by `int32_t`, so `INT32_MAX` rows of it reaches ~1.8e19 and wraps **negative** — and
-  // a negative `needed` is smaller than any size, so the guard passed the handle it exists to
-  // refuse, and `LumaAt` then indexed a 16 KB span with a stride of 8,589,934,588.
-  //
-  // Found by a reviewer of `FeatureRegistrationEngine`, which was written from this function and
-  // inherited the bug along with the guard. Widening one product and not its neighbour is the shape
-  // to watch for; dividing never overflows.
+  // `rows * stride + rowBytes <= held`, asked by division: the product wraps negative for the largest
+  // claims, and a negative is smaller than any size.
   const int64_t held = static_cast<int64_t>(pinned.value.size());
   const int64_t claimedRows = static_cast<int64_t>(frame.height) - 1;
   if (claimedRows > 0) {
-    // Exact, and the only check for a frame of more than one row: `stride <= (held - rowBytes) /
-    // rows` is `rows * stride + rowBytes <= held` for positive `rows`, without forming the product.
-    // A claim wider than the whole allocation makes the numerator negative, and every stride is
-    // greater than a negative, so the same line refuses it.
     if (stride > (held - rowBytes) / claimedRows) {
       return Err<Measured>(StatusCode::InvalidArgument, kComponent,
                            "this frame claims more pixels than the store is holding for it");
     }
   } else if (rowBytes > held) {
-    // One row, so there is no product to bound and the division above is skipped.
-    //
-    // **Unreachable here today, and kept anyway** — which is a position this codebase is otherwise
-    // sceptical of, so the reason matters. `cols < 3 || rows < 3` below refuses every one-row frame
-    // before any byte is read, so deleting this line changes nothing: over 347,875 adversarial
-    // handles a reviewer measured the accepted set bit-identical with and without it. What it is
-    // kept for is that the *same* line in `FeatureRegistrationEngine` is the sole bounds check for
-    // that case — deleting it there is a `heap-buffer-overflow READ of size 400000` — and keeping
-    // the two guards in step is the only thing that has stopped a fix landing in one and not the
-    // other, three rounds running. Its deadness depends on an unrelated rule about grid sizes, and
-    // the day that rule changes is the day this is load-bearing.
-    //
-    // "In step" rather than "identical", because they are not identical and cannot be: this one
-    // says `claimedRows` where the other says `rows`, which is already taken further down. An
-    // earlier draft claimed character-for-character sameness, which would make any `diff` between
-    // the two read as a difference that mattered — and a check firing on a renamed local is a check
-    // nobody keeps running.
+    // Unreachable while a frame of fewer than three rows is refused below. Kept so that no read
+    // depends on a rule about grid sizes.
     return Err<Measured>(StatusCode::InvalidArgument, kComponent,
                          "this frame claims more pixels than the store is holding for it");
   }
 
-  // **The planar check this engine did not have, and needed more than the one it was ported from.**
-  // For NV12 and I420 the buffer holds chroma after the luma plane, so the rows above bound the
-  // bytes and not the picture: a handle claiming half again as many rows is in bounds, ASan stays
-  // silent, and what comes back is a *wrong number* rather than a crash — on the value that decides
-  // which frame of a burst survives.
-  //
-  // `FrameByteSize` counts packed bytes while the rows above are strided, so the stride has to be
-  // pinned down too or a narrower claimed width buys budget for extra rows. Measured: this refuses
-  // a handle that would otherwise score 26,940.9 on a frame whose picture scores 0.0.
+  // A planar buffer holds chroma after the luma, so a claim of more rows is in bounds and scores
+  // chroma as picture. The rows have to be packed as well, or a narrower width buys room for more.
   if (BytesPerPixel(frame.format) <= 0) {
     if (stride != rowBytes) {
       return Err<Measured>(StatusCode::InvalidArgument, kComponent,
