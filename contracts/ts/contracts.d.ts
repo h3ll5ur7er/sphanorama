@@ -1362,7 +1362,10 @@ export interface ProjectStoreAccess {
    */
   issueProjectId(): Promise<Result<ProjectId>>;
   readDocument(project: ProjectId, key: string): Promise<Result<string>>;
-  /** A document is UTF-8 text; the browser's store refuses anything else with `InvalidArgument`. */
+  /**
+   * A document is UTF-8 text, and anything else is `InvalidArgument`: the browser keeps it as a
+   * JavaScript string, which cannot hold other bytes (ADR 0091).
+   */
   writeDocument(project: ProjectId, key: string, value: string): Promise<Result<void>>;
   deleteProject(project: ProjectId): Promise<Result<void>>;
 }

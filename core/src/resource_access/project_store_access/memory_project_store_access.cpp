@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "utilities/utf8.h"
+
 namespace sphanorama {
 namespace {
 constexpr const char* kComponent = "MemoryProjectStoreAccess";
@@ -43,6 +45,7 @@ Status MemoryProjectStoreAccess::WriteDocument(ProjectId project, std::string_vi
                                                std::string_view value) {
   if (!project.valid()) return Fail(StatusCode::InvalidArgument, kComponent, "project id is unset");
   if (key.empty()) return Fail(StatusCode::InvalidArgument, kComponent, "document key is empty");
+  if (!IsUtf8(value)) return Fail(StatusCode::InvalidArgument, kComponent, "document is not UTF-8");
   projects_[project.value][std::string(key)] = std::string(value);
   highest_ = std::max(highest_, project.value);
   return Status::Ok();
