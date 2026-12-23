@@ -24,13 +24,12 @@ const LONGEST = 'longest poll';
  * a twentieth more. No more than that, because a slowdown made of instructions that wait for each other
  * adds only a third as much to the count as to the time.
  *
- * The longest poll has a limit too, since the guide on the page stands still for that long. The solve is a
- * single poll and goes round until it settles, which moves with every match, so it has the same one.
+ * The longest poll has a limit too, since the guide on the page stands still for that long.
  */
 export const LIMITS = {
   Features: 40200,
   PairwiseMatching: 7660,
-  GlobalSolve: 1160,
+  GlobalSolve: 465,
   CoverageCheck: 145,
   Projecting: 12600,
   [LONGEST]: 1160,
