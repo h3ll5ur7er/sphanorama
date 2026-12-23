@@ -13,82 +13,20 @@ FetchContent_MakeAvailable(googletest)
 
 include(GoogleTest)
 
-# The OpenCV cross-check only exists when OpenCV does. Named through a variable rather than an
-# if() around add_executable, so there is one source list rather than two that drift.
-set(SPHANORAMA_OPENCV_TESTS "")
-if(SPHANORAMA_WITH_OPENCV)
-  set(SPHANORAMA_OPENCV_TESTS
-      "utilities/camera_model_opencv_test.cpp"
-      # Registration exists only where OpenCV does (ADR 0052), so its tests do too. The WASM builds
-      # measure it with `registration_accuracy_wasm.cpp` instead (ADR 0069), outside this suite.
-      "engines/registration_engine_test.cpp"
-      # The accuracy measurement, which needs a registration, a dataset reader and a scorer at
-      # once. It renders its own dataset and skips without `uv`, per ADR 0055.
-      "engines/registration_accuracy_test.cpp"
-      # The preview's round trip renders its dataset the same way and reads it with the same loader.
-      "engines/composition_accuracy_test.cpp"
-      # The build manager over the real engines, which renders its ring the same way.
-      "managers/panorama_build_accuracy_test.cpp"
-      # The renderer both harnesses shell out to finds the generator through the data directory, which
-      # is defined only here.
-      "support/rendered_dataset_test.cpp"
-      # `Refine` needs no pixels, but it is implemented only by the engine that has pairs to hand it.
-      "engines/registration_refine_test.cpp"
-      # The synthetic-dataset loader reads `truth.json` with `cv::FileStorage`, and everything that
-      # consumes it is on the registration path, so it lives behind the same flag rather than
-      # dragging a second JSON reader into a build that has one.
-      "support/synthetic_dataset.cpp"
-      "support/synthetic_dataset_test.cpp")
+# Found by pattern: a new test file is picked up by the next build, with no list to remember.
+file(GLOB_RECURSE SPHANORAMA_TEST_SOURCES CONFIGURE_DEPENDS
+  "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp" "${CMAKE_SOURCE_DIR}/bridge/test/*.cpp")
+# Programs of their own: the first is built below, the second is the WASM builds' (wasm_accuracy.cmake).
+list(FILTER SPHANORAMA_TEST_SOURCES EXCLUDE REGEX
+     "/(synthetic_dataset_alloc_test|registration_accuracy_wasm)\\.cpp$")
+if(NOT SPHANORAMA_WITH_OPENCV)
+  # What needs the registration engine (ADR 0052), or a rendered dataset, whose `truth.json` is read
+  # with `cv::FileStorage`.
+  list(FILTER SPHANORAMA_TEST_SOURCES EXCLUDE REGEX
+       "/(camera_model_opencv_test|registration_[a-z_]+_test|[a-z_]+_accuracy_test|rendered_dataset_test|synthetic_dataset(_test)?)\\.cpp$")
 endif()
 
-add_executable(sphanorama_tests
-  engines/coverage_planner_engine_test.cpp
-  engines/frame_preview_engine_test.cpp
-  engines/composition_engine_test.cpp
-  engines/frame_quality_engine_test.cpp
-  engines/pose_engine_test.cpp
-  codec_test.cpp
-  wire_test.cpp
-  managers/capture_session_manager_test.cpp
-  managers/project_manager_test.cpp
-  managers/panorama_build_manager_test.cpp
-  ${CMAKE_SOURCE_DIR}/bridge/test/capabilities_test.cpp
-  ${CMAKE_SOURCE_DIR}/bridge/test/heap_budget_test.cpp
-  ${CMAKE_SOURCE_DIR}/bridge/test/facade_test.cpp
-  ${CMAKE_SOURCE_DIR}/bridge/test/motion_sample_layout_test.cpp
-  resource_access/camera_access_contract_test.cpp
-  resource_access/codec_and_export_test.cpp
-  resource_access/stb_image_codec_access_test.cpp
-  resource_access/frame_store_access_contract_test.cpp
-  resource_access/frame_store_spill_test.cpp
-  resource_access/motion_sensor_access_contract_test.cpp
-  resource_access/project_store_access_contract_test.cpp
-  support/fake_camera_access.cpp
-  support/rotation_scoring.cpp
-  support/rotation_scoring_test.cpp
-  support/wrong_priors_test.cpp
-  support/fake_spill_sink.cpp
-  support/fake_export_access.cpp
-  support/fake_image_codec_access.cpp
-  support/fake_motion_sensor_access.cpp
-  support/fake_project_store_access.cpp
-  utilities/arena_test.cpp
-  utilities/camera_model_test.cpp
-  ${SPHANORAMA_OPENCV_TESTS}
-  utilities/clock_test.cpp
-  utilities/config_store_test.cpp
-  utilities/diagnostics_test.cpp
-  utilities/equirect_test.cpp
-  utilities/gpano_xmp_test.cpp
-  utilities/event_bus_test.cpp
-  utilities/logger_test.cpp
-  utilities/pixel_format_test.cpp
-  utilities/quaternion_test.cpp
-  utilities/quaternion_average_test.cpp
-  utilities/kept_lens_test.cpp
-  utilities/rotation_averaging_test.cpp
-  utilities/result_test.cpp
-)
+add_executable(sphanorama_tests ${SPHANORAMA_TEST_SOURCES})
 target_include_directories(sphanorama_tests PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_SOURCE_DIR}/bridge")
 if(SPHANORAMA_WITH_OPENCV)

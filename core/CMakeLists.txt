@@ -1,46 +1,13 @@
-add_library(sphanorama_core
-  src/resource_access/camera_access/null_camera_access.cpp
-  src/resource_access/export_access/null_export_access.cpp
-  src/resource_access/frame_store_access/memory_frame_store_access.cpp
-  src/resource_access/image_codec_access/stb_image_codec_access.cpp
-  src/resource_access/motion_sensor_access/null_motion_sensor_access.cpp
-  src/resource_access/project_store_access/memory_project_store_access.cpp
-  src/managers/panorama_build_manager/panorama_build_manager.cpp
-  src/managers/project_manager/project_manager.cpp
-  src/managers/capture_session_manager/capture_session_manager.cpp
-  src/engines/composition_engine/nearest_centre_composition_engine.cpp
-  src/engines/composition_engine/null_composition_engine.cpp
-  src/engines/coverage_planner_engine/guidance_roll.cpp
-  src/engines/coverage_planner_engine/null_coverage_planner_engine.cpp
-  src/engines/coverage_planner_engine/rings_coverage_planner_engine.cpp
-  src/engines/frame_preview_engine/box_frame_preview_engine.cpp
-  src/engines/frame_quality_engine/null_frame_quality_engine.cpp
-  src/engines/frame_quality_engine/sharpness_frame_quality_engine.cpp
-  src/engines/pose_engine/null_pose_engine.cpp
-  src/engines/pose_engine/orientation_pose_engine.cpp
-  src/engines/registration_engine/null_registration_engine.cpp
-  src/utilities/arena.cpp
-  src/utilities/camera_model.cpp
-  src/utilities/clock.cpp
-  src/utilities/config_store.cpp
-  src/utilities/diagnostics.cpp
-  src/utilities/equirect.cpp
-  src/utilities/gpano_xmp.cpp
-  src/utilities/event_bus.cpp
-  src/utilities/logger.cpp
-  src/utilities/pixel_format.cpp
-  src/utilities/quaternion.cpp
-  src/utilities/quaternion_average.cpp
-  src/utilities/kept_lens.cpp
-  src/utilities/rotation_averaging.cpp
-  src/utilities/session_document.cpp
-)
+# Found by pattern, so that adding or deleting a source is one change rather than two.
+# CONFIGURE_DEPENDS re-checks the pattern on every build.
+file(GLOB_RECURSE SPHANORAMA_CORE_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")
+# A library of its own below, because it alone links OpenCV.
+list(FILTER SPHANORAMA_CORE_SOURCES EXCLUDE REGEX "/feature_registration_engine\\.cpp$")
+add_library(sphanorama_core ${SPHANORAMA_CORE_SOURCES})
 
-# The registration engine is the first shipped core code that depends on OpenCV (ADR 0052). It
-# compiles wherever OpenCV does, which is every preset but `native-contracting` since ADR 0069, and a
-# build without it gets `NullRegistrationEngine` — which is already in the sources above,
-# unconditionally, because the null object is what the composition root falls back to rather than a
-# stand-in for a missing file.
+# The registration engine is the one source here that depends on OpenCV (ADR 0052). It compiles
+# wherever OpenCV does, which is every preset but `native-contracting` (ADR 0069); a build without it
+# has `NullRegistrationEngine`.
 if(SPHANORAMA_WITH_OPENCV)
   target_compile_definitions(sphanorama_core PUBLIC SPHANORAMA_WITH_OPENCV=1)
 endif()
@@ -66,8 +33,8 @@ if(SPHANORAMA_WITH_OPENCV)
   # A library of its own so that what linking OpenCV costs travels with it. OpenCV throws, and under
   # WebAssembly a throw with no exception-handling runtime linked aborts the module rather than
   # reaching the engine's `catch` — and nothing warns at link time. So the link flag is this
-  # library's interface: whatever links the engine links the runtime, and the module, which does
-  # not link it yet, does not pay the 29 KB for it (ADR 0069).
+  # library's interface: whatever links the engine links the runtime (ADR 0069), the module
+  # included (ADR 0071).
   #
   # ADR 0047 named the exception question and left it to the ADR introducing the first
   # OpenCV-backed engine; ADR 0052 answered it: this translation unit may throw and must catch, and
