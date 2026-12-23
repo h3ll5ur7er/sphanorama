@@ -1130,25 +1130,71 @@ double FocalScaleShift(const FocalTrial& best, const FocalTrial& misread, const 
   return std::abs(pull) / signal;
 }
 
+// Which frames the pairs seen so far join.
+class Joined {
+ public:
+  explicit Joined(size_t frames) : parent_(frames) {
+    for (size_t i = 0; i < frames; ++i) parent_[i] = static_cast<int32_t>(i);
+  }
+
+  // The frame that stands for all of those joined to this one.
+  int32_t Root(int32_t i) const {
+    while (parent_[static_cast<size_t>(i)] != i) i = parent_[static_cast<size_t>(i)];
+    return i;
+  }
+
+  // Whether the pair joins two frames that nothing had joined.
+  bool Join(const RelativeRotation& edge) {
+    const int32_t from = Root(edge.from);
+    const int32_t to = Root(edge.to);
+    parent_[static_cast<size_t>(from)] = to;
+    return from != to;
+  }
+
+ private:
+  std::vector<int32_t> parent_;
+};
+
 // Whether the pairs close a loop, counting two between the same frames once. On an open chain the
 // priors' pull alone gives the cost a least, and it sits where their errors put it.
 bool ClosesALoop(const std::vector<RelativeRotation>& edges, size_t frames) {
-  std::vector<int32_t> parent(frames);
-  for (size_t i = 0; i < frames; ++i) parent[i] = static_cast<int32_t>(i);
-  const auto root = [&](int32_t i) {
-    while (parent[static_cast<size_t>(i)] != i) i = parent[static_cast<size_t>(i)];
-    return i;
-  };
+  Joined joined(frames);
   std::set<std::pair<int32_t, int32_t>> seen;
   for (const RelativeRotation& edge : edges) {
-    const auto key = std::minmax(edge.from, edge.to);
-    if (!seen.insert(key).second) continue;
-    const int32_t a = root(edge.from);
-    const int32_t b = root(edge.to);
-    if (a == b) return true;
-    parent[static_cast<size_t>(a)] = b;
+    if (!seen.insert(std::minmax(edge.from, edge.to)).second) continue;
+    if (!joined.Join(edge)) return true;
   }
   return false;
+}
+
+// The pairs as a network of springs, each as stiff as its pair weighs: entry `(i, j)` is how far frame
+// `i` moves when frame `j` is pulled. Empty where the springs have no such answer.
+//
+// One frame of each piece is held, or the whole piece would move. Which one makes no difference between
+// two frames of the same piece, and nothing here joins one piece to another.
+cv::Mat_<double> Give(const std::vector<RelativeRotation>& edges, size_t frames) {
+  cv::Mat_<double> stiffness(static_cast<int>(frames), static_cast<int>(frames), 0.0);
+  Joined joined(frames);
+  for (const RelativeRotation& edge : edges) {
+    stiffness(edge.from, edge.from) += edge.weight;
+    stiffness(edge.to, edge.to) += edge.weight;
+    stiffness(edge.from, edge.to) -= edge.weight;
+    stiffness(edge.to, edge.from) -= edge.weight;
+    joined.Join(edge);
+  }
+  for (int i = 0; i < stiffness.rows; ++i) {
+    if (joined.Root(i) == i) stiffness(i, i) += 1.0;
+  }
+  cv::Mat_<double> give;
+  if (cv::invert(stiffness, give, cv::DECOMP_CHOLESKY) == 0.0) return {};
+  return give;
+}
+
+// How far the frames of `one` part when those of `other` are pulled apart.
+double Parted(const cv::Mat_<double>& give, const RelativeRotation& one,
+              const RelativeRotation& other) {
+  return give(one.from, other.from) - give(one.from, other.to) - give(one.to, other.from) +
+         give(one.to, other.to);
 }
 
 // A pair this many degrees from what the others say of its two frames, and this many times further
@@ -1176,27 +1222,16 @@ double DegreesFromSolved(const RelativeRotation& edge, const AveragedRotations& 
  *
  * Not the pair the solve leaves worst: a solve shares a wrong pair's error out, and a heavy one hands
  * most of it to its lighter neighbours. A pair is judged by how far it would be from a solve made
- * without it, which near a solution is what it is left over the share of the say the others have,
- * read off the pairs as a network of springs. The one to leave out is the one whose loss takes most
- * out of the error of the whole solve.
+ * without it, which near a solution is what it is left over the share of the say the others have.
+ * They have none where it is all that joins two pieces. The one to leave out is the one whose loss
+ * takes most out of the error of the whole solve.
  */
 std::optional<size_t> WrongPair(const std::vector<RelativeRotation>& edges,
                                 const AveragedRotations& averaged) {
-  const int frames = static_cast<int>(averaged.rotations.size());
-  cv::Mat_<double> stiffness(frames, frames, 0.0);
-  double heaviest = 0.0;
-  for (const RelativeRotation& edge : edges) {
-    stiffness(edge.from, edge.from) += edge.weight;
-    stiffness(edge.to, edge.to) += edge.weight;
-    stiffness(edge.from, edge.to) -= edge.weight;
-    stiffness(edge.to, edge.from) -= edge.weight;
-    heaviest = std::max(heaviest, edge.weight);
-  }
-  // Every frame held to the ground a millionth as hard, so the matrix has an inverse, and a pair that
-  // is all that joins two pieces has next to no say but its own and is never left out.
-  for (int i = 0; i < frames; ++i) stiffness(i, i) += 1e-6 * heaviest;
-  cv::Mat_<double> give;
-  if (edges.empty() || cv::invert(stiffness, give, cv::DECOMP_CHOLESKY) == 0.0) return std::nullopt;
+  const cv::Mat_<double> give = Give(edges, averaged.rotations.size());
+  if (give.empty()) return std::nullopt;
+  std::vector<bool> unplaced(averaged.rotations.size(), false);
+  for (const int32_t i : averaged.unplaced) unplaced[static_cast<size_t>(i)] = true;
 
   std::vector<double> disagreements;
   std::optional<size_t> worst;
@@ -1205,9 +1240,9 @@ std::optional<size_t> WrongPair(const std::vector<RelativeRotation>& edges,
   double runnerUp = 0.0;
   for (size_t e = 0; e < edges.size(); ++e) {
     const RelativeRotation& edge = edges[e];
-    const double between =
-        give(edge.from, edge.from) + give(edge.to, edge.to) - 2.0 * give(edge.from, edge.to);
-    const double othersShare = 1.0 - edge.weight * between;
+    // One end answers for both, since the pair joins them.
+    if (unplaced[static_cast<size_t>(edge.from)]) continue;
+    const double othersShare = 1.0 - edge.weight * Parted(give, edge, edge);
     if (othersShare < kChecked) continue;
     const double leftDeg = DegreesFromSolved(edge, averaged);
     const double apartDeg = leftDeg / othersShare;

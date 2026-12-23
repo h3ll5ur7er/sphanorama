@@ -237,22 +237,27 @@ TEST_F(Refine, TheClosingPairTakesOutACommonDrift) {
   EXPECT_GT(drifted.maxDeg, 0.5);
 }
 
-// The turn between two frames that one pair says are 30 degrees apart and another 38, each with
-// `count` matches laid out in rows over a share of the frame.
+// How many matches back a pair, laid out in rows over a share of the frame.
 struct Claim {
   int count;
   double share;
 };
+PairwiseResult Backed(PairwiseResult pair, const Claim& claim) {
+  pair.inliers = claim.count;
+  pair.correspondences = 2000;
+  const int across = static_cast<int>(std::ceil(std::sqrt(claim.count)));
+  for (int i = 0; i < claim.count; ++i) {
+    const float x = static_cast<float>(640 * claim.share * (i % across + 0.5) / across);
+    const float y = static_cast<float>(480 * claim.share * (i / across + 0.5) / across);
+    pair.inlierMatches.push_back(PixelMatch{x, y, x, y});
+  }
+  return pair;
+}
+
+// The turn between two frames that one pair says are 30 degrees apart and another 38.
 double TurnBetween(FeatureRegistrationEngine& engine, const Claim& says30, const Claim& says38) {
   const auto pair = [](double degrees, const Claim& claim) {
-    PairwiseResult made = Pair(0, 1, {AboutY(0), AboutY(degrees)}, claim.count, 2000);
-    const int across = static_cast<int>(std::ceil(std::sqrt(claim.count)));
-    for (int i = 0; i < claim.count; ++i) {
-      const float x = static_cast<float>(640 * claim.share * (i % across + 0.5) / across);
-      const float y = static_cast<float>(480 * claim.share * (i / across + 0.5) / across);
-      made.inlierMatches.push_back(PixelMatch{x, y, x, y});
-    }
-    return made;
+    return Backed(Pair(0, 1, {AboutY(0), AboutY(degrees)}), claim);
   };
   // Frame 1 has no prior, so it is placed through the pairs alone.
   const std::vector<FramePrior> priors{Prior(0, AboutY(0)), NoPrior(1)};
@@ -311,12 +316,27 @@ TEST_F(Refine, APairWhoseMatchesAreAllInOnePlaceHardlyCounts) {
   }
 }
 
-// A ring whose frames are each paired with the next and the one after, so every pair is crossed by
-// others and what one of them says can be checked against the rest.
+// Rings of `kFrames`, as many as `truth` holds, whose frames are each paired with the next and the one
+// after. So every pair is crossed by others, and what one of them says can be checked against the rest.
 std::vector<PairwiseResult> CrossedRingPairs(const std::vector<Quat>& truth) {
-  std::vector<PairwiseResult> pairs = RingPairs(truth);
-  for (int i = 0; i < kFrames; ++i) pairs.push_back(Pair(i, (i + 2) % kFrames, truth));
+  std::vector<PairwiseResult> pairs;
+  const int frames = static_cast<int>(truth.size());
+  for (const int step : {1, 2}) {
+    for (int i = 0; i < frames; ++i) {
+      const int ring = i / kFrames * kFrames;
+      pairs.push_back(Pair(i, ring + (i + step) % kFrames, truth));
+    }
+  }
   return pairs;
+}
+
+// A second ring, looking `degrees` up from the first.
+std::vector<Quat> TwoRings(double degrees) {
+  std::vector<Quat> truth = Ring();
+  for (int i = 0; i < kFrames; ++i) {
+    truth.push_back(Normalize(Multiply(truth[static_cast<size_t>(i)], AboutX(degrees))));
+  }
+  return truth;
 }
 
 PairwiseResult Turned(PairwiseResult pair, double degrees) {
@@ -363,6 +383,45 @@ TEST_F(Refine, AWrongPairNothingChecksIsKept) {
   EXPECT_EQ(solved.value.pairsLeftOut, 0);
   EXPECT_EQ(solved.value.edgesUsed, static_cast<int32_t>(pairs.size()));
   EXPECT_EQ(solved.value.pieces, 1);
+}
+
+/**
+ * A pair that is all that joins two pieces stays, however little it counts for. The two headings are five
+ * degrees apart, as a drifting compass leaves them, so only the sensor contradicts it.
+ */
+TEST_F(Refine, ALightPairThatIsAllThatJoinsTwoPiecesIsKept) {
+  const std::vector<Quat> truth = TwoRings(40);
+  std::vector<FramePrior> priors = PriorsOut(truth);
+  for (size_t i = kFrames; i < truth.size(); ++i) {
+    Quat& prior = priors[i].pose.orientation;
+    prior = Normalize(Multiply(AboutY(5), prior));
+  }
+  for (const Claim& claim : {Claim{8, 0.02}, Claim{20, 0.01}, Claim{60, 0.001}}) {
+    std::vector<PairwiseResult> pairs = CrossedRingPairs(truth);
+    pairs.push_back(Backed(Pair(0, kFrames, truth), claim));
+    const Result<GlobalSolution> solved = engine_.Refine(pairs, priors, Lens());
+    ASSERT_TRUE(solved.ok()) << solved.status.detail;
+    EXPECT_EQ(solved.value.pairsLeftOut, 0) << claim.count;
+    EXPECT_EQ(solved.value.pieces, 1) << claim.count;
+  }
+}
+
+/**
+ * Frames the solve cannot place hide no wrong pair. It has no rotation for them, so against what it has
+ * their pairs look as wrong as can be.
+ */
+TEST_F(Refine, AnIslandTheSolveCannotPlaceHidesNoWrongPair) {
+  const std::vector<Quat> truth = TwoRings(40);
+  std::vector<PairwiseResult> pairs = CrossedRingPairs(truth);
+  pairs[3] = Turned(pairs[3], 12);
+  std::vector<FramePrior> priors = PriorsOut(truth);
+  for (int i = kFrames; i < 2 * kFrames; ++i) priors[static_cast<size_t>(i)] = NoPrior(i);
+
+  const Result<GlobalSolution> solved = engine_.Refine(pairs, priors, Lens());
+  ASSERT_TRUE(solved.ok()) << solved.status.detail;
+  EXPECT_EQ(solved.value.droppedFrames.size(), static_cast<size_t>(kFrames));
+  EXPECT_EQ(solved.value.pairsLeftOut, 1);
+  EXPECT_LT(test::ScoreRotations(solved.value.rotations, Ring()).maxDeg, 0.01);
 }
 
 /**
