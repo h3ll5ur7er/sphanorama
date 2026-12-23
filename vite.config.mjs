@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite';
 import { execFileSync } from 'node:child_process';
+import { licences } from './tools/notices.mjs';
 
 /**
  * Which commit this bundle came from, baked in at build time.
@@ -39,5 +40,16 @@ export default defineConfig({
     outDir: '../dist',
     emptyOutDir: true,
     target: 'es2022',
+    // The page preloads no modules, and the polyfill is Vite's own code: left in, it would need a
+    // notice of its own.
+    modulePreload: { polyfill: false },
   },
+  plugins: [{
+    name: 'licences',
+    async generateBundle() {
+      this.emitFile({
+        type: 'asset', fileName: 'licences.txt', source: await licences(import.meta.dirname),
+      });
+    },
+  }],
 });
