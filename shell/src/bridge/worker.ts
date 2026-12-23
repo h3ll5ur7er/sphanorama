@@ -14,6 +14,7 @@ import { createCaptureHost } from '../access/capture-host';
 import type { DocumentHost } from '../access/document-host';
 import type { ResidentAccess, SpillHost } from '../access/spill-host';
 import { loadCoreRuntime, type CoreRuntime } from './core';
+import { CoreStopped } from './facade';
 import type { FromWorker, ToWorker } from './protocol';
 import { openStores } from './stores';
 
@@ -36,6 +37,18 @@ let spill: SpillHost | null = null;
 
 function fail(seq: number, cause: unknown): void {
   scope.postMessage({ kind: 'failed', seq, detail: String(cause) });
+}
+
+/**
+ * Ends this worker, since nothing may enter the module again. An uncaught error is how the page
+ * learns that: it fails every call waiting on the worker, this one with them, and terminates it.
+ *
+ * What the core last wrote is saved first, because termination would take it. Not waited for
+ * long: until the page hears, the call that stopped the core has no answer.
+ */
+async function stop(cause: CoreStopped): Promise<void> {
+  await Promise.race([documents?.flush(), new Promise((done) => setTimeout(done, 1000))]);
+  reportError(cause);
 }
 
 async function boot(seq: number, coreUrl: string, access: ResidentAccess): Promise<void> {
@@ -151,6 +164,10 @@ scope.onmessage = (event: MessageEvent<ToWorker>) => {
           return;
       }
     } catch (cause) {
+      if (cause instanceof CoreStopped) {
+        await stop(cause);
+        return;
+      }
       // Only requests have somewhere to report to. A push that threw would be a bug here rather
       // than something the page asked for, and swallowing it silently is worse than logging it.
       if ('seq' in message) fail(message.seq, cause);

@@ -30,9 +30,8 @@ namespace {
 // That is a real cost and this reads it anyway for one number that never leaves the tab — but it
 // does mean every iPhone takes the fallback, which is the situation the fallback is sized for.
 //
-// `navigator` itself is guarded rather than assumed. An EM_JS body that throws aborts the module,
-// so a missing global here would not be a missing ceiling — it would be a core that never boots,
-// which is a spectacular failure for an optional hint.
+// `navigator` itself is guarded rather than assumed: whatever an EM_JS body throws ends the core
+// (`CoreStopped` in the shell), and an optional hint is not worth a core that never boots.
 EM_JS(double, host_device_memory_gib, (), {
   if (typeof navigator === 'undefined') return 0;
   const reported = navigator.deviceMemory;

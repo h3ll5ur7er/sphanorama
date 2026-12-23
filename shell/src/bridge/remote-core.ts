@@ -28,9 +28,9 @@ export interface WorkerLike {
   addEventListener(type: 'message', listener: (event: MessageEvent<FromWorker>) => void): void;
   /**
    * The two ways a worker stops answering without saying so: `error` for a script that would not
-   * load or threw at the top level, `messageerror` for a message that arrived and could not be
-   * deserialised. Neither carries a sequence number, so neither can be paired with the call that
-   * is waiting — every pending call has to be failed at once.
+   * load or a core that stopped (`CoreStopped`), `messageerror` for a message that arrived and
+   * could not be deserialised. Neither carries a sequence number, so neither can be paired with
+   * the call that is waiting — every pending call has to be failed at once.
    */
   addEventListener(type: 'error' | 'messageerror', listener: (event: unknown) => void): void;
   terminate?(): void;
@@ -135,7 +135,7 @@ export async function connectCore(worker: WorkerLike, coreUrl: string,
 
   worker.addEventListener('error', (event: unknown) => {
     const message = (event as { message?: string } | null)?.message;
-    die(`the core worker failed to start: ${message ?? 'no detail'}`);
+    die(`the core worker failed: ${message ?? 'no detail'}`);
   });
   worker.addEventListener('messageerror', () => {
     die('the core worker sent a message this page could not deserialise');

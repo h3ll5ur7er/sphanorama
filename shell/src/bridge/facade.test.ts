@@ -3,7 +3,7 @@
 // suite natively.
 import { describe, expect, it, vi } from 'vitest';
 
-import { createFacadeCall, decodeStatus, type FacadeModule } from './facade';
+import { CoreStopped, createFacadeCall, decodeStatus, type FacadeModule } from './facade';
 import { Reader, Writer } from './wire';
 
 /** A module that echoes a scripted response and records what it was handed. */
@@ -103,15 +103,6 @@ describe('createFacadeCall', () => {
     expect(module.freed.length).toBe(1);
   });
 
-  it('frees the argument buffer even when the call fails', async () => {
-    const module = fakeModule({
-      respond: () => { throw new Error('core trapped'); },
-    });
-    const call = createFacadeCall(module);
-    await expect(call('ProjectManager.create', new Uint8Array([1]))).rejects.toThrow();
-    expect(module.freed.length).toBe(1);
-  });
-
   it('copies the result out of the heap rather than viewing into it', async () => {
     // The core reuses one result buffer, and Emscripten replaces HEAPU8 wholesale when memory
     // grows. A view into either would read someone else's bytes on the next call.
@@ -148,14 +139,41 @@ describe('an allocation the core cannot satisfy', () => {
     expect(module.calls).toHaveLength(0);
     expect(module.freed).toHaveLength(0);
   });
+});
 
-  it('still frees the buffer when the call itself fails', async () => {
-    const module = fakeModule();
-    module._sph_facade_call = () => { throw new Error('trapped'); };
-
+describe('something thrown out of the core', () => {
+  it('is the end of the module: nothing enters it again', async () => {
+    // The core's C++ does not unwind, so each throw leaves its frames on the stack and whatever it
+    // was changing half changed. Entered again, the core answers for a while and then overwrites
+    // its own statics.
+    let throws = true;
+    const module = fakeModule({
+      respond: () => { if (throws) throw new TypeError('the host threw'); return okStatus(); },
+    });
     const call = createFacadeCall(module);
-    await expect(call('ProjectManager.list', new Uint8Array())).rejects.toThrow('trapped');
-    expect(module.freed).toHaveLength(1);
+
+    const first = call('ProjectManager.list', new Uint8Array([1]));
+    await expect(first).rejects.toBeInstanceOf(CoreStopped);
+    await expect(first).rejects.toThrow(/stopped.*the host threw/);
+
+    throws = false;
+    const allocate = vi.spyOn(module, '_malloc');
+    await expect(call('ProjectManager.list', new Uint8Array())).rejects.toThrow(/the host threw/);
+    expect(module.calls).toHaveLength(1);
+    expect(allocate).not.toHaveBeenCalled();
+    // The arguments are left where they are: the allocator is inside the module too.
+    expect(module.freed).toEqual([]);
+  });
+
+  it('is not what an allocation the core refused is', async () => {
+    // Nothing had entered the core, so the next call may find the room this one did not.
+    const module = fakeModule({ respond: () => okStatus() });
+    const allocate = module._malloc;
+    const call = createFacadeCall(module);
+    module._malloc = () => 0;
+    await expect(call('ProjectManager.list', new Uint8Array())).rejects.not.toBeInstanceOf(CoreStopped);
+    module._malloc = allocate;
+    await expect(call('ProjectManager.list', new Uint8Array())).resolves.toEqual(okStatus());
   });
 });
 

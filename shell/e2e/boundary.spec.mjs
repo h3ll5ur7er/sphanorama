@@ -235,3 +235,82 @@ test('a manager failure crosses the boundary as a status, not a crash', async ({
     await server.close();
   }
 });
+
+// Serves the core behind a factory that hands it a document host which throws when a document's
+// text is `poison`: an exception out of a port, which the shipped hosts are written never to raise.
+async function serveAHostThatThrows(page, poison, alsoInTheWorker = '') {
+  await page.route('**/core/sphanorama-core.js', (route) => route.fulfill({
+    contentType: 'text/javascript',
+    body: `import create from './sphanorama-core.js?shipped';
+      ${alsoInTheWorker}
+      export default (options) => {
+        const { write } = options.sphHost;
+        options.sphHost.write = (project, key, text) => {
+          if (text === ${JSON.stringify(poison)}) throw new TypeError('the host threw');
+          write(project, key, text);
+        };
+        return create(options);
+      };`,
+  }));
+}
+
+test('an exception out of a port ends the core, and keeps what it had written', async ({ page }) => {
+  // The core does not unwind, so a module that went on answering after one would be running on a
+  // stack and a state nothing restored. What must not end with it is the documents: the last one
+  // written is still only in the worker the page is about to terminate.
+  const server = await serve();
+  try {
+    await serveAHostThatThrows(page, 'poison');
+    await page.goto(server.appUrl);
+    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+
+    const said = await page.evaluate(async () => {
+      const { project } = window.sphanoramaCore;
+      const outcome = (call) => call.then((answer) => (answer.ok ? 'answered' : answer.status.code),
+                                          (cause) => cause.message);
+      return [
+        await outcome(project.create('written just before')),
+        await outcome(project.create('poison')),
+        await outcome(project.list()),
+      ];
+    });
+    expect(said[0]).toBe('answered');
+    expect(said[1]).toMatch(/core stopped.*the host threw/);
+    expect(said[2], 'the module was entered again').toBe(said[1]);
+    await expect(page.locator('#core-caps')).toContainText('not saving');
+
+    await page.unroute('**/core/sphanorama-core.js');
+    await page.reload();
+    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    const titles = await page.evaluate(async () =>
+      (await window.sphanoramaCore.project.list()).value.map((project) => project.title));
+    expect(titles).toEqual(['written just before']);
+  } finally {
+    await server.close();
+  }
+});
+
+test('a core that stops is said to have, even where its documents will not save', async ({ page }) => {
+  // The call that stopped it has no answer until then, and a capture waits on that answer without
+  // a word on the screen.
+  const server = await serve();
+  try {
+    // A write whose transaction never ends, so neither does the save.
+    await serveAHostThatThrows(page, 'poison', `IDBObjectStore.prototype.put = function hold() {
+      this.get('').onsuccess = () => hold.call(this);
+    };`);
+    await page.goto(server.appUrl);
+    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    const said = await page.evaluate(async () => {
+      const { project } = window.sphanoramaCore;
+      await project.create('never saved');
+      return Promise.race([
+        project.create('poison').catch((cause) => cause.message),
+        new Promise((done) => setTimeout(() => done('nothing'), 5000)),
+      ]);
+    });
+    expect(said).toMatch(/core stopped.*the host threw/);
+  } finally {
+    await server.close();
+  }
+});
