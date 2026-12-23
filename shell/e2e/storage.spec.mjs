@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { existsSync } from 'node:fs';
 
 import {
-  aimAtACell, commitNewerDatabase, countCandidates, dist, openPage, photosReadBack, reload, serve,
+  aimAtACell, beforeTheWorker, commitNewerDatabase, countCandidates, dist, openPage, photosReadBack, reload, serve,
   shoot, shootACell, startCapturing, storedFiles, untilSaved, viewfinderIsLive,
 } from './support.mjs';
 
@@ -468,18 +468,9 @@ test('a photo that was damaged on the disk is not shown as if it were whole', as
 });
 
 test.describe('a browser that does not hand out its files', () => {
-  // The service worker would answer for the worker's script before the test can.
-  test.use({ serviceWorkers: 'block' });
-
   /** Loads the app with a worker whose file system answers like this. */
   async function openWith(page, server, getDirectory) {
-    await page.unrouteAll();
-    await page.route('**/assets/worker-*.js', async (route) => {
-      const script = await route.fetch();
-      await route.fulfill({
-        response: script, body: `navigator.storage.getDirectory = ${getDirectory};\n${await script.text()}`,
-      });
-    });
+    await beforeTheWorker(page, `navigator.storage.getDirectory = ${getDirectory}`);
     await openPage(page, server);
   }
   const SILENT = '() => new Promise(() => {})';
@@ -521,7 +512,7 @@ test.describe('a browser that does not hand out its files', () => {
       await expect(rows(page)).toHaveCount(1);
 
       expect((await storedFiles(page)).filter(({ size }) => size > 0)).toEqual(kept);
-      await page.unrouteAll();
+      await beforeTheWorker(page, '');
       await reload(page);
       await page.locator('#resume').click();
       await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });

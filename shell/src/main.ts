@@ -4,7 +4,7 @@
  */
 import type { RuntimeCapabilities, SphanoramaCore } from './bridge/core';
 import { connectCore, type RemoteCore } from './bridge/remote-core';
-import workerUrl from './bridge/worker.ts?worker&url';
+import CoreWorker from './bridge/worker.ts?worker&inline';
 import type { BuildId, CapturePlan, ProjectId } from '../../contracts/ts/contracts';
 import { createCameraAccess } from './access/camera';
 import { issuedAt } from './access/document-host';
@@ -91,16 +91,14 @@ function showSaving(now: boolean) {
 }
 
 /**
- * Starts the worker the core runs in (ADR 0019). From a blob, because such a worker takes over this
- * page's policy, which lets nothing be sent to another origin. One started from its own address has only
- * the policy that came with that file, and GitHub Pages sends none (ADR 0100).
+ * Starts the worker the core runs in (ADR 0019). The build puts its script into this one, to start it from a
+ * blob: such a worker takes over this page's policy, which lets nothing be sent to another origin. One
+ * started from its own address has only the policy that came with that file, and GitHub Pages sends none
+ * (ADR 0100).
  */
 function startCore() {
-  const script = `import ${JSON.stringify(new URL(workerUrl, location.href).href)};`;
-  const worker = new Worker(
-    URL.createObjectURL(new Blob([script], { type: 'text/javascript' })), { type: 'module' });
   // The build names the core's files by their content and writes the name into the page.
-  return connectCore(worker, el<HTMLLinkElement>('core-module').href);
+  return connectCore(new CoreWorker(), el<HTMLLinkElement>('core-module').href);
 }
 
 /**

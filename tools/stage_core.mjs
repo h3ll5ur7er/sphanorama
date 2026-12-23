@@ -38,7 +38,8 @@ if (!emitted.includes('sphanorama-core.js') || !emitted.includes('sphanorama-cor
 const [byChance] = (await readFile(resolve(from, 'sphanorama-core.wasm'), 'latin1'))
   .match(/^ *(Timestamp: +\S+|Host: +\S+ \d\S*)/m) ?? [];
 if (byChance) {
-  console.error(`the core says "${byChance.trim()}", so that no two builds of it are the same`);
+  console.error(`the core says "${byChance.trim()}", so that no two builds of it are the same.\n`
+    + 'Build it again, or fetch one: node tools/fetch_core.mjs');
   process.exit(1);
 }
 

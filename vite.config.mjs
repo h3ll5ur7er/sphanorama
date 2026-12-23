@@ -21,29 +21,24 @@ function buildId() {
 }
 
 /**
- * Names the core in the page, and the worker it runs in, so that a browser fetches both while it is still
- * reading the page and not only once the scripts that ask for them have run. `main.ts` takes the core's
- * address from here, so a new core changes the page and no script.
+ * Names the core in the page, so that a browser fetches it while it is still reading the page and not only
+ * once the scripts that ask for it have run. `main.ts` takes the core's address from here, so a new core
+ * changes the page and no script.
  */
-function preloads() {
+function nameTheCore() {
   let base;
   return {
-    name: 'preloads',
+    name: 'name-the-core',
     configResolved(config) { base = config.base; },
     transformIndexHtml: {
       order: 'post',
-      handler(_html, { bundle }) {
+      handler() {
         const staged = new URL('shell/public/core/', import.meta.url);
         const core = existsSync(staged)
           && readdirSync(staged).find((name) => /^[0-9a-f]{16}$/.test(name));
         if (!core) throw new Error('there is no core to load: npm run build:core');
-        // `vite dev` has no bundle, and no worker in one file.
-        const worker = Object.keys(bundle ?? {}).filter((name) => /^assets\/worker-/.test(name));
-        return [{ id: 'core-module', href: `core/${core}/sphanorama-core.js` },
-                ...worker.map((name) => ({ href: name }))]
-          .map(({ href, ...rest }) => ({
-            tag: 'link', attrs: { rel: 'modulepreload', ...rest, href: base + href }, injectTo: 'head',
-          }));
+        const href = `${base}core/${core}/sphanorama-core.js`;
+        return [{ tag: 'link', attrs: { rel: 'modulepreload', id: 'core-module', href }, injectTo: 'head' }];
       },
     },
   };
@@ -63,7 +58,9 @@ export default defineConfig({
     // left in, it would need a notice of its own.
     modulePreload: { polyfill: false },
   },
-  plugins: [preloads(), {
+  // The kind that `vite dev` starts.
+  worker: { format: 'es' },
+  plugins: [nameTheCore(), {
     name: 'licences',
     async generateBundle() {
       this.emitFile({

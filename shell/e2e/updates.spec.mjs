@@ -89,8 +89,8 @@ const ONCE = { glue: 1, module: 1 };
 test('the core is downloaded once, and again only when it has changed', async ({ page, site }) => {
   await openPage(page, site);
   await untilUpdated(page);
-  // The glue and the worker are preloaded, and a preload that nothing used would show as a second one.
-  await expect(page.locator('link[rel="modulepreload"]')).toHaveCount(2);
+  // The glue is preloaded, and a preload that nothing used would show as a second download.
+  await expect(page.locator('link[rel="modulepreload"]')).toHaveCount(1);
   const scripts = site.sent.filter((path) => path.startsWith('assets/'));
   expect(scripts, 'a script or a style came twice').toEqual([...new Set(scripts)]);
   expect(coreDownloads(site), 'on the first visit').toEqual(ONCE);
@@ -169,10 +169,9 @@ test('a deploy that did not arrive whole leaves the last one working', async ({ 
   await expect(page.locator('html')).toHaveAttribute('data-deploy', '1');
 });
 
-test('a page that misses its worker says so', async ({ page, site }) => {
+test('a page that misses its core says so', async ({ page, site }) => {
   // What a page meets that was still starting when a deploy took its files away.
-  const scripts = await readdir(join(site.root, 'assets'));
-  await rm(join(site.root, 'assets', scripts.find((name) => name.startsWith('worker-'))));
+  await rm(join(site.root, 'core'), { recursive: true });
   await page.goto(site.appUrl);
   await expect(page.locator('#stage')).toHaveText('The core failed to load.', { timeout: 15000 });
 });

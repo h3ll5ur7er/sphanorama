@@ -55,9 +55,12 @@ test('the service worker names every file that a start without a network needs',
     const listed = (name) => JSON.parse(source.match(new RegExp(`const ${name} = (\\[[^\\]]*\\]);`))[1]);
     const names = listed('NAMED_BY_CONTENT').join('\n');
     for (const part of [/\/core\/\w+\/sphanorama-core\.js$/m, /\/core\/\w+\/sphanorama-core\.wasm$/m,
-      /\/assets\/worker-/, /\/assets\/index-.*\.css$/m]) {
+      /\/assets\/index-.*\.css$/m]) {
       expect(names).toMatch(part);
     }
+    // Firefox asks the site, and not the service worker, for a script that the core's worker starts from.
+    // So the page's own script has to bring that one along.
+    expect(names.match(/\/assets\/.*\.js$/gm)).toEqual([expect.stringMatching(/\/index-[^/]*\.js$/)]);
     expect(listed('SAME_NAME')).toContain(new URL('index.html', server.appUrl).pathname);
   } finally {
     await server.close();
