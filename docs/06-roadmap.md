@@ -24,7 +24,9 @@ tried in a desktop browser only, and sharing it only against a stand-in for a ph
 
 ## What is next
 
-1. **The repairs in [FIX-PLAN.md](../FIX-PLAN.md):** the last sweep.
+1. **A real capture as a test.** The page can save one as a file ([05 §5.6](05-toolchain-and-testing.md)), and
+   nobody has yet. *Done when* a native test builds a capture from a phone, and the limits that were set in
+   drawn rooms hold in it.
 2. **A full-size panorama** (phase 2): even exposure, seams, blending, larger photos. *Done when* a real capture
    exports a file that Google Photos and a VR viewer open as a sphere, and the time a build takes is
    recorded for each kind of phone.
@@ -70,6 +72,11 @@ is what is left of the first phase.
 
 Only written down here:
 
+- **`main` is not protected.** The ruleset `mainProtect` names no branch and no check, so a red pull request can
+  be merged, though it is not deployed. It is a setting of the repository: add the default branch, and
+  require `rules`, `native`, `asan` and `web`.
+- **What nobody has tried on a phone:** whether the screen stays on through a capture, going on after a phone
+  call, a phone that is nearly full, and sharing the picture.
 - **The field of view is a guess.** Browsers do not report it, so the page assumes 66 degrees across the
   long edge, and `CameraCapabilities` cannot say that it was assumed. A lens much narrower than that
   leaves gaps in the plan.
