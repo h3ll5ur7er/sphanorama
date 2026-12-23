@@ -21,7 +21,7 @@ function rig() {
     map: null as { plan: CapturePlan; coverage: CoverageState } | null,
     markers: null as { coverage: CoverageState; targetNode: NodeId; holding: number } | null,
     progress: null as { nodesSatisfied: number; nodesTotal: number } | null, failed: '',
-    armedAt: [] as NodeId[],
+    armedAt: [] as NodeId[], screenOn: false,
   };
   const state: BurstState = { arming: false, armed: false, firing: false };
   const world = {
@@ -66,6 +66,7 @@ function rig() {
     showSensor: (lost) => { seen.sensor = lost; },
     showCoverage: (plan, coverage) => { seen.map = { plan, coverage }; },
     showPhotosKept: (kept) => { seen.kept = kept; },
+    keepScreenOn: (on) => { seen.screenOn = on; },
     failed: (reason) => { seen.failed = reason; },
     ended: (why) => { seen.ended.push(why); },
     clock,
@@ -255,6 +256,21 @@ describe('stopping and going on', () => {
     expect(world.asked).toBe(2);
     expect(clock.waiting()).toBe(0);
     expect(seen.ended).toEqual([]);
+  });
+
+  it('keeps the screen on while it captures, and at no other time', async () => {
+    // Nobody touches the phone meanwhile, so it would lock itself in the middle of a sphere.
+    const { loop, world, seen, sample } = rig();
+    loop.start(PLAN);
+    expect(seen.screenOn).toBe(true);
+    loop.stop();
+    expect(seen.screenOn).toBe(false);
+    loop.goOn();
+    expect(seen.screenOn).toBe(true);
+    world.lost = true;
+    await sample();
+    expect(seen.ended).toEqual(['camera']);
+    expect(seen.screenOn).toBe(false);
   });
 
   it('knows on the first tick what it had captured', async () => {

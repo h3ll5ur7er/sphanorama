@@ -93,8 +93,19 @@ test('a camera that sends no picture is not captured from, and the capture goes 
 
 test('the camera is off while the page is out of sight, and the capture goes on after',
   async ({ page, server }) => {
+  // The screen is kept on for as long as the camera is: a phone nobody touches would lock itself.
+  await page.addInitScript(() => {
+    window.__screenLocks = 0;
+    WakeLock.prototype.request = async () => {
+      window.__screenLocks += 1;
+      return { release: async () => { window.__screenLocks -= 1; } };
+    };
+  });
+  const screenLocks = () => page.evaluate(() => window.__screenLocks);
   await openPage(page, server);
+  expect(await screenLocks()).toBe(0);
   await startCapturing(page);
+  await expect.poll(screenLocks).toBe(1);
   await shootACell(page);
   // A test's page never goes out of sight, so it is told that it did.
   const show = (state) => page.evaluate((now) => {
@@ -105,7 +116,9 @@ test('the camera is off while the page is out of sight, and the capture goes on 
   }, state);
   expect(await show('hidden')).toEqual(['ended']);
   await expect(page.locator('#camera-state')).toHaveText('off');
+  await expect.poll(screenLocks).toBe(0);
   await show('visible');
+  await expect.poll(screenLocks).toBe(1);
   await shootACell(page);
   expect(await countCandidates(page)).toBe(10);
 });

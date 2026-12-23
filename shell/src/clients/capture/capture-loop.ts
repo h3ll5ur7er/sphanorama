@@ -41,6 +41,8 @@ export interface LoopPorts<Sample extends { orientation: Quat }> {
   showCoverage(plan: CapturePlan, coverage: CoverageState): void;
   /** Says whether the photos taken so far are reaching the disk. */
   showPhotosKept(kept: boolean): void;
+  /** Keeps the phone from locking itself, or lets it again. */
+  keepScreenOn(on: boolean): void;
   /** Notes for Diagnostics what the core answered to a tick that failed. */
   failed(reason: string): void;
   /** The loop has stopped by itself. */
@@ -122,6 +124,7 @@ export function createCaptureLoop<Sample extends { orientation: Quat }>(
     running = true;
     ticket += 1;
     const mine = ticket;
+    ports.keepScreenOn(true);
     view.begin();
     // Before anything is captured too: that is when the map tells you where to point.
     void run.coverage.refresh();
@@ -156,6 +159,7 @@ export function createCaptureLoop<Sample extends { orientation: Quat }>(
     if (!running) return;
     running = false;
     ticket += 1;
+    ports.keepScreenOn(false);
     // No tick is coming that would finish a burst.
     armer.over();
     view.clear();

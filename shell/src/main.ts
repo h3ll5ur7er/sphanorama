@@ -8,6 +8,7 @@ import { type LockManagerLike, tierAccess, type TierAccess } from './bridge/tier
 import type { CapturePlan, ProjectId, ProjectSummary, Result } from '../../contracts/ts/contracts';
 import { createCameraAccess } from './access/camera';
 import { createMotionSensorAccess } from './access/motion';
+import { createScreenWake } from './access/screen-wake';
 import { coreReadsThisPagesMotion, flattenImuSamples } from './access/capture-host';
 import { canvasDrawTarget, createFrameGrabber, GRAB_MAX_EDGE } from './access/preview-frame';
 import { toImuSample } from './access/orientation';
@@ -83,6 +84,7 @@ function startCore(tier: TierAccess) {
 function wireCapture(core: SphanoramaCore, remote: RemoteCore) {
   const device = createCameraAccess(navigator.mediaDevices);
   const motion = createMotionSensorAccess(window);
+  const screen = createScreenWake((navigator as { wakeLock?: WakeLock }).wakeLock);
   // Drawing the viewfinder and reading it back is the only way from a <video> to bytes that works
   // in every browser (ADR 0021).
   const grabFrame = createFrameGrabber(canvasDrawTarget(document.createElement('canvas')));
@@ -164,6 +166,7 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore) {
       openPanel(panel.dataset.open === 'true');
       session.photosKeptChanged();
     },
+    keepScreenOn: (on) => screen.keepOn(on),
     failed: callFailed,
     ended: (why) => session.ended(why),
     clock: {

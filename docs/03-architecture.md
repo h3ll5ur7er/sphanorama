@@ -446,4 +446,6 @@ the stored capture.
 
 A session outlives its camera. When the camera is taken away, the page goes out of sight or the sphere
 is complete, the page stops the loop, the sensor and the camera. "Go on", coming back, or a fill that
-adds cells starts them again on the same session, without a call to `Resume`.
+adds cells starts them again on the same session, without a call to `Resume`. While the loop runs the page
+asks the browser to keep the screen on, since nobody touches a phone that is held still, and one that locks
+itself hides the page. A browser that refuses is left to it.
