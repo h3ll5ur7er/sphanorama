@@ -222,17 +222,13 @@ bool CompleteInTheWorstCase(const std::vector<CoverageNode>& nodes, const Captur
 Result<CapturePlan> RingsCoveragePlannerEngine::Plan(const CapturePlanSpec& spec,
                                                      const Intrinsics&) {
   if (spec.strategy != TessellationStrategy::Rings) {
-    // Refused rather than substituted. The plan carries the spec back to the caller, so quietly
-    // laying rings for a geodesic request would have the plan claim a layout it does not have,
-    // and anything reasoning about cell spacing from the strategy it asked for would be reasoning
-    // about a different sphere.
+    // Refused rather than substituted, or the plan would claim a layout it does not have.
     return Err<CapturePlan>(StatusCode::Unsupported, kComponent,
                             "this engine tessellates in rings; no other strategy is implemented");
   }
 
-  // Finiteness first. The spec crosses the facade as doubles, where NaN and Infinity are ordinary
-  // values a client can send, and both slip past a ">= 0" test — then reach the conversions
-  // below, where a float outside int's range is undefined behaviour rather than a large number.
+  // Finiteness first: a client can send NaN and infinity, both slip past the comparisons below, and
+  // one of them made an int is undefined behaviour.
   if (!std::isfinite(spec.horizontalFovDeg) || !std::isfinite(spec.verticalFovDeg) ||
       !std::isfinite(spec.overlapTarget) || !std::isfinite(spec.acceptanceConeDeg)) {
     return Err<CapturePlan>(StatusCode::InvalidArgument, kComponent,
@@ -270,13 +266,9 @@ Result<CapturePlan> RingsCoveragePlannerEngine::Plan(const CapturePlanSpec& spec
   double verticalStep = spec.verticalFovDeg * advance;
   double horizontalStep = spec.horizontalFovDeg * advance;
 
-  // Checked rather than trusted. Spaced by the overlap alone the plan left holes three ways: the
-  // cone ate the overlap on narrow lenses, the caps beside the poles opened for a pole frame turned
-  // to its short edge, and the page's own lens was complete by rounding. Each was found by a lens a
-  // fraction of a degree from the ones that passed (ADR 0075, ADR 0076). So the plan is laid,
-  // asked whether any frame its cones accept could leave a hole, and laid tighter until none
-  // could. Rules for each of the three ways were tried first, and the check alone lays about as
-  // many cells, fewer in fact. The page's lens is complete as first laid.
+  // Laid, asked whether any frame its cones accept could leave a hole, and laid tighter until none
+  // could. Spacing by the overlap alone leaves holes three ways, each found a fraction of a degree
+  // from a lens that passes, and a rule for each lays no fewer cells (ADR 0075, ADR 0076).
   CapturePlan plan;
   plan.spec = spec;
   for (;;) {
@@ -305,30 +297,16 @@ Result<CaptureGuidance> RingsCoveragePlannerEngine::Locate(const PoseSample& cur
     return Err<CaptureGuidance>(StatusCode::FailedPrecondition, kComponent, "plan has no cells");
   }
 
-  // Compared as directions, not as attitudes. AngleBetween on two orientations folds rotation
-  // about the optical axis into the answer, so a phone aimed exactly at a cell but held at an
-  // angle would read as far off target and the reticle would never close. How the phone is held
-  // is a separate correction, and CaptureGuidance has a separate field for it.
+  // Compared as directions, not as attitudes, or a phone aimed at a cell but held at an angle would
+  // read as off it. How it is held has a field of its own.
   const Vec3 looking = Direction(current.orientation);
 
-  // Whether there is an aim to prefer at all. Zero confidence is the contract's word for "no
-  // reading has ever anchored this orientation", which leaves the pose at the identity it was
-  // born with — a direction nobody chose. Naming the cell that happens to sit there would put the
-  // reticle on it every tick until a reading arrives, and on a stream carrying rates with no
-  // attitude in it, forever: the pose would drift off identity without ever being *about*
-  // anything, and a dwell keyed on `HoldStill` would mature into a burst at a cell nobody
-  // pointed at.
-  //
-  // This branch used to describe a device — a phone with no motion sensor, which ADR 0042 made a
-  // supported configuration and coverage guided alone. That device is refused at `Begin` now
-  // (ADR 0044), so what is left here is a session's opening ticks and a stream that anchors
-  // nothing: not a way to capture, a wait. Guidance seeks until there is something to be inside
-  // of.
+  // Whether there is an aim to prefer. Without one the pose sits at an identity nobody chose, and
+  // naming the cell that is there would hold the reticle on it until the dwell fired (ADR 0044).
   const bool aimed = current.confidence > 0.0;
 
-  // Coverage has an opinion only once something has been evaluated. An empty state is no
-  // information rather than nothing missing: at the start of a session nothing is captured and
-  // nothing is a hole, and reading that as a finished sphere would end a capture before it began.
+  // An empty state is no information rather than nothing missing. Read as a finished sphere it would
+  // end a capture before it began.
   const bool informed = coverage.nodesTotal > 0;
   const auto missing = [&](NodeId id) {
     return std::any_of(coverage.holes.begin(), coverage.holes.end(),
@@ -349,41 +327,19 @@ Result<CaptureGuidance> RingsCoveragePlannerEngine::Locate(const PoseSample& cur
     return found;
   };
 
-  // The cell the camera is *inside*, whatever coverage thinks of it. Aim beats coverage here, and
-  // that reverses an earlier rule worth stating rather than quietly dropping.
-  //
-  // Skipping a captured cell and naming the nearest missing one reads well until the phone stops
-  // moving: capture the cell in front of you and the target jumps to a neighbour under a camera
-  // that has not turned, so the next press captures a cell nobody is aimed at — and since a burst
-  // records whatever the camera sees, it fills that neighbour with this cell's pixels. Three
-  // presses at one spot filled three cells, two of them wrong. What the old rule was protecting —
-  // never telling someone to re-shoot what they already have — belongs to the *action* below, not
-  // to which cell is named.
+  // The cell the camera is *inside*, whatever coverage thinks of it. Skipping a captured one would
+  // move the target to a neighbour under a phone that has not turned, and the next burst would fill
+  // that neighbour with this cell's pixels (ADR 0041). Not asking for it again is the action's job.
   const CoverageNode* inside = nullptr;
   double insideAngle = 0.0;
   for (const auto& node : aimed ? std::span<const CoverageNode>(plan.nodes)
                                 : std::span<const CoverageNode>()) {
     const double angle = AngleBetweenDirections(looking, Direction(node.targetOrientation));
-    // A cone that is not a usable measurement puts no cell inside it. `ArmBurst` used to give the
-    // same answer and they had to agree or the reticle closed on a cell that would not arm (see
-    // `ICoveragePlannerEngine`'s header); the capture session now refuses such a cell before it
-    // keeps a plan (ADR 0077), and this is for a plan handed in. It is spelled to fail closed:
-    // `!isfinite` refuses `inf`, where the comparison further down is false and every direction is
-    // therefore "inside". Refusing a non-finite cone *here* is also what earns that comparison the
-    // right to be a plain `>` rather than a NaN-safe spelling — see its own comment.
+    // The capture session keeps no plan with such a cone or target (ADR 0077); this is for a plan
+    // handed in. Every direction is inside an infinite cone, and `AngleBetweenDirections` answers
+    // zero, dead on, for a target that is no rotation.
     if (!std::isfinite(node.acceptanceConeDeg) || node.acceptanceConeDeg <= 0.0) continue;
-    // And the cell has to point somewhere. `AngleBetweenDirections` answers a degenerate direction
-    // with `0.0` — "dead on" — which is the same number a camera aimed exactly at the cell
-    // produces, so a node whose target is not a rotation is inside any cone from any direction and
-    // nothing downstream can tell the two apart. The cone guard above does not cover it: the cone
-    // is a perfectly good measurement in that case and the *target* is not.
     if (!IsUsableRotation(node.targetOrientation)) continue;
-    // A plain `>`, as `ArmBurst` reads this same number. `!(x <= y)` is the NaN-safe spelling and
-    // it is not doing any work here: the two guards above have already refused a non-finite cone
-    // and a target that is not a rotation, and `AngleBetweenDirections` cannot answer NaN for
-    // usable inputs — so a reviewer swapped it in both files and every test stayed green, which is
-    // what a guard that cannot decide anything looks like. Written as the thing it means, so the
-    // next reader does not have to work out which NaN it is defending against.
     if (angle * kRadToDeg > node.acceptanceConeDeg) continue;
     if (inside == nullptr || angle < insideAngle) {
       insideAngle = angle;
@@ -391,34 +347,20 @@ Result<CaptureGuidance> RingsCoveragePlannerEngine::Locate(const PoseSample& cur
     }
   }
 
-  // Only what is still needed, when that is known. Falling back to the whole plan is not merely
-  // defensive: a holes list naming cells this plan does not contain would otherwise leave nothing
-  // to aim at, and an odd target beats refusing to guide at all.
+  // Only what is still needed, when that is known. The whole plan is the last resort, for a holes list
+  // that names no cell of this plan.
   const CoverageNode* stillMissing = informed ? nearestOf(true) : nullptr;
   const bool nothingMissing = informed && stillMissing == nullptr;
   const CoverageNode* nearest = inside != nullptr ? inside : stillMissing;
   if (nearest == nullptr) nearest = nearestOf(false);
 
   CaptureGuidance guidance;
-  // Said out loud, because a client reads it and cannot derive it: the page parks the reticle at
-  // its widest and stops correcting for roll while it is false, and neither is a number it can
-  // work out from an orientation it never sees.
   guidance.aimKnown = aimed;
   guidance.targetNode = nearest->id;
-  // Measured against the cell that was named, rather than carried out of whichever search found
-  // it. Two searches ran and only one of them decided.
   guidance.angularErrorDeg =
       AngleBetweenDirections(looking, Direction(nearest->targetOrientation)) * kRadToDeg;
   guidance.rollErrorDeg = GuidanceRollDeg(current.orientation);
-  // A finished sphere still names a cell and an error, because the fields are read either way —
-  // but it says so, which nothing in this engine ever did before, so a completed capture went on
-  // asking for whichever cell the phone happened to be nearest.
-  //
-  // Inside a cone, the action is the whole difference between a cell worth shooting and one
-  // already shot: `HoldStill` asks for a capture, `AlreadyCaptured` says nothing is owed here. A
-  // client is free to offer a re-capture on the second — that is what makes one possible at all —
-  // but nothing tells the user to make one. An uninformed coverage state means nothing has been
-  // evaluated yet, which is not the same as nothing being needed.
+  // A client may offer to capture an `AlreadyCaptured` cell again, and nothing tells the user to.
   guidance.action =
       nothingMissing ? GuidanceAction::SphereDone
       : inside == nullptr ? GuidanceAction::Seek

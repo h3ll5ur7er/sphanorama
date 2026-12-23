@@ -33,34 +33,27 @@ struct CapturePlan {
   CapturePlanSpec spec;
 };
 
-// A frame where a solve placed it, which is what coverage is judged from once a capture is built:
-// the sensor's pose and the page's lens are the two things a gap comes from, and registration is
-// what sees past both (ADR 0084).
+// A frame where a solve placed it, which is what coverage is judged from after a build (ADR 0084).
 struct PlacedFrame {
   Quat rotation;     // camera to world, as `GlobalSolution::rotations`
   Intrinsics lens;   // as the frame was held, `LensForFrame` of the solve's lens
 };
 
-// Part of the sphere no placed frame covers with a margin to spare, and where to aim to fill it:
-// a seam where two frames overlap by less than about 2.5 degrees is a gap too, though imaged
-// (ADR 0084). A gap wider than one frame is answered as several, each one a frame aimed anywhere
-// in the plan's cone around `target` covers.
+// Part of the sphere no placed frame covers with a margin of about 2.5 degrees to spare, and where to
+// aim to fill it. A gap wider than one frame is answered as several, each of which a frame aimed
+// anywhere in the plan's cone around `target` covers (ADR 0084).
 struct CoverageGap {
   // Looking at the gap, level: nothing about a gap says which way up to hold the phone.
   Quat target;
-  // Of the whole sphere. Zero for a gap of directions on a line, which is no share of it: a band of
-  // only its horizon ring answers for the horizon alone, and the horizon is a line. A gap's
-  // existence is the target, not its share.
+  // Of the whole sphere. Zero for a gap that is a line, such as the horizon of a band of one ring, so
+  // the existence of a gap is not to be read from it.
   double solidAngleFraction = 0;
 };
 
-// Which state of a capture something was judged against, as its session document said: the
-// project, the session within it — sessions are counted per core, so another tab's can share one
-// — and how far its candidate counter had gone. Every frame a capture takes steps the counter, so
-// two equal ones have taken no frame since; a replace-retake lets frames go without stepping it,
-// and a cell it empties is unshot. A fill may step it past a pick, and its cells are unshot until
-// a frame does. A build's gaps are fillable only while the capture is still the one it read
-// (ADR 0086).
+// Which state of a capture something was judged against, as its session document said. Every frame
+// taken steps the counter, so two equal ones have taken none since. A build's gaps can be filled only
+// while the capture is still the one it read (ADR 0086). The project is here because sessions are
+// counted per core, and another tab's can share a number.
 struct CaptureRevision {
   ProjectId project;
   SessionId session;
