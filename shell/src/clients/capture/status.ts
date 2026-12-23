@@ -80,6 +80,15 @@ export function describeCameraRefusal(status: Status): string {
   }
 }
 
+export const OPEN_IN_ANOTHER_TAB =
+  'It is open in another tab of this app. Close that tab, then try again.';
+
+/** Why a capture is still there after somebody asked to delete it. */
+export function describeDeleteRefusal(status: Status): string {
+  return `That capture was not deleted. ${
+    status.code === 'Busy' ? OPEN_IN_ANOTHER_TAB : describeFailure(status)}`;
+}
+
 /** Why the sensor did not start, on a device that has the interfaces for one. */
 export function describeMotionRefusal(status: Status): string {
   switch (status.code) {

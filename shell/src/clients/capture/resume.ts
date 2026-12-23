@@ -12,7 +12,7 @@
  */
 import type { ProjectId, ProjectSummary, Result, Status } from '../../../../contracts/ts/contracts';
 import type { Question } from '../question';
-import { describeFailure } from './status';
+import { describeFailure, OPEN_IN_ANOTHER_TAB } from './status';
 
 /**
  * The capture worth offering back, or null when there is none.
@@ -82,7 +82,7 @@ export function describeResumeRefusal(status: Status): ResumeRefusal {
       return refusal('Its photos cannot be reached from this page. Close any other tab of this app, '
         + 'then try again.', true);
     case 'Busy':
-      return refusal('It is open in another tab of this app. Close that tab, then try again.', true);
+      return refusal(OPEN_IN_ANOTHER_TAB, true);
     case 'SensorUnavailable':
       return refusal(`${describeFailure(status)} The capture is kept.`, false, false);
     default:

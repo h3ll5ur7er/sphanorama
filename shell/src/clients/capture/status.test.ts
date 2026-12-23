@@ -5,8 +5,8 @@ import { describe, expect, it } from 'vitest';
 
 import type { Result, Status, StatusCode } from '../../../../contracts/ts/contracts';
 import {
-  CORE_FROM_ANOTHER_UPDATE, describeCameraRefusal, describeFailure, describeGuidanceFailure,
-  describeLocks, describeMotionRefusal, describeStatus, formatCapabilities, NO_MOTION_SENSOR,
+  CORE_FROM_ANOTHER_UPDATE, describeCameraRefusal, describeDeleteRefusal, describeFailure,
+  describeGuidanceFailure, describeLocks, describeMotionRefusal, describeStatus, formatCapabilities, NO_MOTION_SENSOR,
   panelToggleLabel,
 } from './status';
 
@@ -48,6 +48,14 @@ describe('describeCameraRefusal', () => {
     expect(describeCameraRefusal(refusal('Busy'))).toMatch(/is using the camera.*try again/i);
     expect(describeCameraRefusal(refusal('Unsupported'))).toMatch(/https/i);
     expect(describeCameraRefusal(refusal('Internal'))).toBe(describeFailure(refusal('Internal')));
+  });
+});
+
+describe('describeDeleteRefusal', () => {
+  it('says that the capture is still there, and which tab to close where that is why', () => {
+    expect(describeDeleteRefusal(refusal('Busy'))).toMatch(/not deleted.*another tab.*try again/i);
+    expect(describeDeleteRefusal(refusal('Internal')))
+      .toBe(`That capture was not deleted. ${describeFailure(refusal('Internal'))}`);
   });
 });
 

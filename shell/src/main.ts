@@ -23,7 +23,7 @@ import { photoStorage, startOffer } from './clients/capture/resume';
 import { askForRoom, roomFor } from './clients/capture/room';
 import { createSession, type Session } from './clients/capture/session';
 import {
-  CORE_FROM_ANOTHER_UPDATE, describeFailure, formatCapabilities, panelToggleLabel,
+  CORE_FROM_ANOTHER_UPDATE, describeDeleteRefusal, formatCapabilities, panelToggleLabel,
 } from './clients/capture/status';
 import { createLibrary } from './clients/library/library';
 import {
@@ -352,9 +352,7 @@ function wireLibrary(core: SphanoramaCore, remote: RemoteCore, session: Session)
           await read(removed.ok);
           // What was asked before a start may have been about this one, or the room it took.
           if (removed.ok) question.drop();
-          else {
-            stage.textContent = `That capture was not deleted. ${describeFailure(removed.status)}`;
-          }
+          else stage.textContent = describeDeleteRefusal(removed.status);
         } catch (cause) {
           stage.textContent = `That capture was not deleted: ${String(cause)}`;
         }

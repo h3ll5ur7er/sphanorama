@@ -111,6 +111,9 @@ const LEAVE_UNSAVED: Question = {
   stay: 'Stay with it',
 };
 
+/** Said beside whatever came of leaving a session that could not write everything down. */
+const LOST_SOME = 'Some photos of the last capture could not be saved.';
+
 const TRY_AGAIN = 'Try again';
 const GO_ON = 'Go on';
 const KEPT = 'What you captured is kept.';
@@ -365,18 +368,19 @@ export function createSession(ports: SessionPorts): Session {
 
   /**
    * Ends the session, once its last photos are on the disk or the disk has refused them. Whatever the
-   * core answers, the session is over.
+   * core answers, the session is over. Answers whether all of it is kept.
    */
-  const leave = async () => {
+  const leave = async (): Promise<boolean> => {
     rest('hidden');
     while (loop.saving()) await ports.pause();
     await ports.leaving();
-    await core.end();
+    const ended = await core.end();
     project = null;
     plan = null;
     resting = null;
     atRest = () => {};
     ports.left();
+    return ended.ok;
   };
 
   /** One start at a time, however many buttons are up. */
@@ -415,8 +419,9 @@ export function createSession(ports: SessionPorts): Session {
     ports.question.drop();
     attempt(pressed, async () => {
       // Without a wait where there is nothing to leave: `begin` asks for the sensor inside the press.
-      if (project !== null) await leave();
+      const kept = project === null || await leave();
       await begin(pressed, resume, anyway);
+      if (!kept) stage(`${ui.stage.textContent?.replace(/\.$/, '')}. ${LOST_SOME}`);
     });
     ports.keepStorage();
   };
@@ -467,7 +472,7 @@ export function createSession(ports: SessionPorts): Session {
     async release(stored) {
       while (starting) await underWay;
       if (project === stored) {
-        attempt(null, leave);
+        attempt(null, async () => { await leave(); });
         await underWay;
         if (project === null) offerAgain();
       }

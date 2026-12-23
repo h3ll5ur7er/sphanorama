@@ -608,6 +608,20 @@ describe('changing to another capture', () => {
     expect(r.on()).toEqual(ALL_ON);
   });
 
+  it('says so when the open one could not be saved to the end', async () => {
+    r.world.end = async () => refused('StorageQuotaExceeded');
+    await capturing();
+    r.session.open(OTHER);
+    await settle();
+    expect(r.stage()).toBe(
+      'resumed — 3 cells planned. Some photos of the last capture could not be saved.');
+    expect(r.on()).toEqual(ALL_ON);
+    r.world.resume = async () => refused('NotFound');
+    r.session.open(STORED);
+    await settle();
+    expect(r.stage()).toMatch(/not on this phone any more\. Some photos/);
+  });
+
   it('starts a new one after a sphere is complete', async () => {
     await capturing();
     r.session.ended('done');
