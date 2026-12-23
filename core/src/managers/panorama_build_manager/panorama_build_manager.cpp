@@ -7,6 +7,7 @@
 
 #include "utilities/camera_model.h"
 #include "utilities/quaternion.h"
+#include "utilities/saved_capture.h"
 #include "utilities/session_document.h"
 
 namespace sphanorama {
@@ -44,41 +45,17 @@ Result<BuildId> PanoramaBuildManager::Start(ProjectId project, const BuildSpec& 
                         "a build is already running; cancel it first");
   }
 
-  // Only an absent title is an absent project; any other failure is the store's, and says so.
-  if (auto title = projects_.ReadDocument(project, "title"); !title.ok()) {
-    if (title.status.code != StatusCode::NotFound) return title.status;
-    return Err<BuildId>(StatusCode::NotFound, kComponent,
-                        Named("project", project.value) + " does not exist");
+  if (Status exists =
+          ProjectExists(project, projects_.ReadDocument(project, kTitleKey), kComponent);
+      !exists.ok()) {
+    return exists;
   }
-  auto text = projects_.ReadDocument(project, kSessionDocumentKey);
-  if (!text.ok()) {
-    if (text.status.code == StatusCode::NotFound) {
-      return Err<BuildId>(StatusCode::NotFound, kComponent,
-                          Named("project", project.value) + " holds no capture");
-    }
-    return text.status;
-  }
-  SessionDocument document;
-  if (!DecodeSessionDocument(text.value, document)) {
-    return Err<BuildId>(StatusCode::Unsupported, kComponent,
-                        "this project's capture was written by a build that cannot be read here");
-  }
-
-  // The tier first, because it decides whether the identities below name this capture's pixels at
-  // all (ADR 0035).
-  SPH_TRY(const uint64_t generation, frames_.TierGeneration());
-  // Zero is a store with no spill tier, whose frames cannot outlive the tab — so a document it
-  // wrote names identities that restart with every tab, and a stale one matches a live capture's
-  // frames by id alone. There is nothing here that can tell the two apart; `Resume` is refused on
-  // such a store by `Adopt`, and a build is refused here, rather than made from another capture's
-  // pixels.
-  if (generation == 0) {
+  SPH_TRY(const SessionDocument document,
+          ReadCapture(project, projects_.ReadDocument(project, kSessionDocumentKey), kComponent));
+  SPH_TRY(const uint64_t tier, frames_.TierGeneration());
+  if (!TierHolds(tier, document)) {
     return Err<BuildId>(StatusCode::FailedPrecondition, kComponent,
-                        "a device with no spill tier cannot say whose frames a capture names");
-  }
-  if (generation != document.generation) {
-    return Err<BuildId>(StatusCode::FailedPrecondition, kComponent,
-                        "the frames this capture names belong to another capture's tier");
+                        "this page does not hold the photos of this capture");
   }
 
   // Cells in node order, each cell's candidates in the order the document lists them — the order

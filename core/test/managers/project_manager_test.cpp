@@ -328,6 +328,41 @@ TEST_F(Projects, ATierThatCannotSayFailsAListingThatNeedsIt) {
   }
 }
 
+// A checkpoint creates what it writes to, so one that lands after its project was deleted leaves a capture
+// under an id with no title. No pick is taken in it and no build is made of it, so it is not offered.
+TEST_F(Projects, ACaptureLeftUnderADeletedProjectIsNotListed) {
+  auto created = Captured("kitchen", 100, 1, true);
+  ASSERT_TRUE(created.ok());
+  const std::string checkpoint = store.ReadDocument(created.value, kSessionDocumentKey).value;
+  ASSERT_TRUE(manager->Delete(created.value).ok());
+  ASSERT_TRUE(store.WriteDocument(created.value, kSessionDocumentKey, checkpoint).ok());
+  ASSERT_TRUE(manager->Create("garden").ok());
+
+  auto listed = manager->List();
+  ASSERT_TRUE(listed.ok()) << listed.status.detail;
+  ASSERT_EQ(listed.value.size(), 1u);
+  EXPECT_EQ(listed.value.front().title, "garden");
+  EXPECT_EQ(manager->SetSelection(created.value, NodeId{1}, CandidateId{1}).code,
+            StatusCode::NotFound);
+}
+
+// A title that could not be read has not said that there is no project (ADR 0078).
+TEST_F(Projects, ATitleThatCannotBeReadIsNotAMissingProject) {
+  auto created = Captured("kitchen");
+  UnreadableProjectStoreAccess broken{store, "title", StatusCode::StorageQuotaExceeded};
+  ProjectManager asking{broken, frames, codec, exporter};
+  EXPECT_EQ(asking.SetSelection(created.value, NodeId{1}, CandidateId{1}).code,
+            StatusCode::StorageQuotaExceeded);
+  EXPECT_EQ(asking.GetSelection(created.value, NodeId{1}).status.code,
+            StatusCode::StorageQuotaExceeded);
+  // Listed without its name, which costs a blank row; left out, its capture would not be offered back.
+  auto listed = asking.List();
+  ASSERT_TRUE(listed.ok()) << listed.status.detail;
+  ASSERT_EQ(listed.value.size(), 1u);
+  EXPECT_EQ(listed.value.front().title, "");
+  EXPECT_TRUE(listed.value.front().hasSession);
+}
+
 TEST_F(Projects, DeletingRemovesItFromTheListing) {
   auto created = manager->Create("kitchen");
   ASSERT_TRUE(manager->Delete(created.value).ok());

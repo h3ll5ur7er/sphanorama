@@ -6,13 +6,13 @@
 #include <string>
 #include <string_view>
 
+#include "utilities/saved_capture.h"
 #include "utilities/session_document.h"
 #include "utilities/utf8.h"
 
 namespace sphanorama {
 namespace {
 constexpr const char* kComponent = "ProjectManager";
-constexpr const char* kTitleKey = "title";
 
 std::string_view MimeTypeOf(EncodeFormat format) {
   switch (format) {
@@ -56,8 +56,8 @@ ProjectManager::ProjectManager(IProjectStoreAccess& store, IFrameStoreAccess& fr
                                IImageCodecAccess& codec, IExportAccess& exporter)
     : store_(store), frames_(frames), codec_(codec), exporter_(exporter) {}
 
-bool ProjectManager::Exists(ProjectId project) {
-  return store_.ReadDocument(project, kTitleKey).ok();
+Status ProjectManager::Exists(ProjectId project) {
+  return ProjectExists(project, store_.ReadDocument(project, kTitleKey), kComponent);
 }
 
 Result<std::vector<ProjectSummary>> ProjectManager::List() {
@@ -65,45 +65,29 @@ Result<std::vector<ProjectSummary>> ProjectManager::List() {
 
   std::vector<ProjectSummary> summaries;
   summaries.reserve(ids.size());
-  // Asked once a session needs placing, so a listing with none does not depend on the tier.
+  // Asked once a capture needs placing, so a listing with none does not depend on the tier.
   std::optional<uint64_t> tier;
+  // Read on every listing rather than remembered: a capture is saved while this manager is alive, by
+  // the very tab that would then be told there is nothing to resume.
   for (const ProjectId id : ids) {
+    const auto title = store_.ReadDocument(id, kTitleKey);
+    if (ProjectExists(id, title, kComponent).code == StatusCode::NotFound) continue;
     ProjectSummary summary;
     summary.id = id;
-    if (auto title = store_.ReadDocument(id, kTitleKey); title.ok()) summary.title = title.value;
-    // Asked of the store on every listing rather than remembered. A session document appears
-    // while this manager is alive — the capture manager checkpoints one on the way out of every
-    // burst — so anything cached here would report the tab's own capture as unresumable, and
-    // that tab is the one holding the phone. Only whether it exists: a listing answering "is there
-    // something to come back to" needs nothing more (ADR 0036), and `SetSelection` reads the one
-    // field it needs itself.
-    //
-    // `NotFound` and nothing else is "no session", because a summary saying there is none is what
-    // keeps a capture from being offered back, and the page's next press is a new capture that
-    // empties the tier its frames are in. A read that failed has not said there is none; the
-    // listing fails with it instead (ADR 0078).
-    auto session = store_.ReadDocument(id, kSessionDocumentKey);
-    if (!session.ok() && session.status.code != StatusCode::NotFound) {
-      return Err<std::vector<ProjectSummary>>(
-          session.status.code, kComponent,
-          "cannot tell whether a project has a session to resume: " + session.status.detail);
-    }
-    summary.hasSession = session.ok();
-    SessionDocument stored;
-    summary.sessionUnreadable = session.ok() && !DecodeSessionDocument(session.value, stored);
-    if (session.ok() && !summary.sessionUnreadable) {
-      if (!tier.has_value()) {
-        auto generation = frames_.TierGeneration();
-        if (!generation.ok()) {
-          return Err<std::vector<ProjectSummary>>(
-              generation.status.code, kComponent,
-              "cannot tell which captures this tier holds: " + generation.status.detail);
-        }
-        tier = generation.value;
+    if (title.ok()) summary.title = title.value;
+
+    const auto document = store_.ReadDocument(id, kSessionDocumentKey);
+    const auto capture = ReadCapture(id, document, kComponent);
+    // Said to have none, a capture is not offered back, and the page's next press empties the tier its
+    // photos are in. A read that failed has not said that, so the listing fails with it (ADR 0078).
+    if (!document.ok() && document.status.code != StatusCode::NotFound) return document.status;
+    summary.hasSession = document.ok();
+    summary.sessionUnreadable = document.ok() && !capture.ok();
+    if (capture.ok()) {
+      if (!tier) {
+        SPH_TRY(tier, frames_.TierGeneration());
       }
-      // Zero matches zero, and still gives no frame back: a store with no tier adopts none.
-      summary.sessionInAnotherTier =
-          stored.generation != *tier || (*tier == 0 && !stored.candidates.empty());
+      summary.sessionInAnotherTier = !TierHolds(*tier, capture.value);
     }
     summaries.push_back(std::move(summary));
   }
@@ -143,25 +127,20 @@ Status ProjectManager::SetSelection(ProjectId project, NodeId node, CandidateId 
     return Fail(StatusCode::InvalidArgument, kComponent,
                 "a selection needs a real cell and a real candidate");
   }
-  if (!Exists(project)) return Fail(StatusCode::NotFound, kComponent, "no such project");
+  if (Status exists = Exists(project); !exists.ok()) return exists;
   // Only one below the counter its session document recorded. `Begin` and `Resume` step the tab's
   // counter past every pick, so one past every counter would move it where no capture has been, and
   // every identity it went on to issue would be one this door refuses (ADR 0070). The counter is the
   // tab's, so this is where a counter has been rather than what this project holds. A pick of a
   // frame whose checkpoint has not been written is refused too, as the build would refuse it.
-  auto document = store_.ReadDocument(project, kSessionDocumentKey);
-  if (!document.ok()) {
-    if (document.status.code == StatusCode::NotFound) {
-      return Fail(StatusCode::FailedPrecondition, kComponent, "no capture was begun here to pick from");
-    }
-    return document.status;
+  const auto capture =
+      ReadCapture(project, store_.ReadDocument(project, kSessionDocumentKey), kComponent);
+  // Not `NotFound`, which here means the project.
+  if (capture.status.code == StatusCode::NotFound) {
+    return Fail(StatusCode::FailedPrecondition, kComponent, capture.status.detail);
   }
-  SessionDocument captured;
-  if (!DecodeSessionDocument(document.value, captured)) {
-    return Fail(StatusCode::Unsupported, kComponent,
-                "this project's capture was written by a build that cannot be read here");
-  }
-  if (candidate.value >= captured.nextCandidate) {
+  if (!capture.ok()) return capture.status;
+  if (candidate.value >= capture.value.nextCandidate) {
     return Fail(StatusCode::InvalidArgument, kComponent,
                 "that candidate is newer than this project's capture document");
   }
@@ -178,9 +157,7 @@ Result<CandidateId> ProjectManager::GetSelection(ProjectId project, NodeId node)
   if (!node.valid()) {
     return Err<CandidateId>(StatusCode::InvalidArgument, kComponent, "that is not a cell");
   }
-  if (!Exists(project)) {
-    return Err<CandidateId>(StatusCode::NotFound, kComponent, "no such project");
-  }
+  if (Status exists = Exists(project); !exists.ok()) return exists;
   // An absent document is the ordinary case — most cells are never overridden — so it answers
   // zero rather than failing. The contract says why that is not `NotFound`.
   //
@@ -206,7 +183,7 @@ Result<CandidateId> ProjectManager::GetSelection(ProjectId project, NodeId node)
 
 Status ProjectManager::Export(ProjectId project, const PanoramaRef& panorama,
                              const ExportSpec& spec) {
-  if (!Exists(project)) return Fail(StatusCode::NotFound, kComponent, "no such project");
+  if (Status exists = Exists(project); !exists.ok()) return exists;
   if (!NameSays(spec.filename, spec.encode.format)) {
     return Fail(StatusCode::InvalidArgument, kComponent,
                 "an export's filename names no directory and ends in its format's extension");

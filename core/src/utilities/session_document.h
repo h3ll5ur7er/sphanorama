@@ -16,10 +16,8 @@ namespace sphanorama {
 // debugger, which is worth something for the one artefact whose job is to outlive the process
 // that wrote it.
 //
-// `CaptureSessionManager` writes it and reads it back on `Resume`; `PanoramaBuildManager` reads it
-// to build from. A utility rather than either manager's private code because managers do not call
-// managers, and a format read in two copies is two formats the day one of them changes (ADR 0070).
-// It has one writer still.
+// `CaptureSessionManager` writes it, and all three managers read the whole of it: that one to resume,
+// `PanoramaBuildManager` to build from, and `ProjectManager` to say which captures can be resumed.
 //
 // Versioned by its first line. A document from a build that wrote a different shape is refused
 // rather than guessed at — half a restored session is a coverage map that lies about which cells

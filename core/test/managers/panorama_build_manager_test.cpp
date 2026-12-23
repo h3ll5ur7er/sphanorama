@@ -535,6 +535,23 @@ TEST_F(PanoramaBuildManagerTest, StartRefusesACaptureFromAnotherTier) {
   EXPECT_EQ(manager_.Start(kProject, BuildSpec{}).status.code, StatusCode::FailedPrecondition);
 }
 
+// Nor one it cannot place: the tier's own answer, whole, and no build behind it.
+TEST_F(PanoramaBuildManagerTest, StartRefusesWhereTheTierCannotSayWhoseFramesItHolds) {
+  CaptureRing(3);
+  // Two codes, so an answer of the manager's own choosing cannot pass for the tier's.
+  for (const StatusCode code : {StatusCode::Unsupported, StatusCode::Internal}) {
+    sink_.FailGenerations(true, code);
+    const auto tier = store_.TierGeneration();
+    const auto started = manager_.Start(kProject, BuildSpec{});
+    EXPECT_EQ(started.status.code, code);
+    EXPECT_EQ(started.status.component, tier.status.component);
+    EXPECT_EQ(started.status.detail, tier.status.detail);
+    EXPECT_EQ(manager_.Poll(BuildId{1}).status.code, StatusCode::NotFound);
+  }
+  sink_.FailGenerations(false);
+  EXPECT_TRUE(manager_.Start(kProject, BuildSpec{}).ok());
+}
+
 TEST_F(PanoramaBuildManagerTest, StartRefusesFramesOfMoreThanOneSizeEitherWayRound) {
   // Each dimension alone, so neither half of the comparison is carried by the other; and a frame
   // the first's size turned is no defect, it is the phone turned (ADR 0082).

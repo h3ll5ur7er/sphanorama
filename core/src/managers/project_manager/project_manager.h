@@ -31,7 +31,8 @@ class ProjectManager final : public IProjectManager {
   Status Export(ProjectId project, const PanoramaRef& panorama, const ExportSpec& spec) override;
 
  private:
-  bool Exists(ProjectId project);
+  // Ok, or why not: `NotFound`, or the store's own status where it could not say.
+  Status Exists(ProjectId project);
 
   IProjectStoreAccess& store_;
   IFrameStoreAccess& frames_;

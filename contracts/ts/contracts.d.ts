@@ -1197,24 +1197,21 @@ export interface PanoramaBuildManager {
 /** V3 — project lifecycle and export. The only manager that touches IExportAccess. */
 export interface ProjectManager {
   /**
-   * No Resume here, deliberately. Picking a capture back up means handing a live session to
-   * whatever owns session state, and that is `ICaptureSessionManager` — this manager could only
-   * ever have returned a SessionId it had no way to make (ADR 0029).
-   * `hasSession` is not that method coming back. It reports that a session document exists, which
-   * is metadata about a project and nothing a caller could mistake for a session: there is no
-   * SessionId in a summary, and nothing here hands back what is in the document — `SetSelection`
-   * reads its candidate counter and nothing else (ADR 0070). It is what lets a page offer a resume
-   * rather than discover one by attempting it (ADR 0036).
-   * Only a document that is not there is "no session". A read that failed any other way fails the
-   * listing with the store's status, because a summary saying there is none is what keeps a
-   * capture from being offered back, and the page's other press empties the tier holding its
-   * frames (ADR 0078). So does a tier that cannot say which capture it holds, when a session needs
-   * placing against it: a listing that answered "not elsewhere" for it would offer a capture
-   * `Resume` refuses (ADR 0083).
+   * Every project that has a title, which is what makes it one (ADR 0094), and whether it holds a
+   * capture to come back to. Coming back is `ICaptureSessionManager::Resume`, since only that manager
+   * can hand out a live session (ADR 0029); this lets a page offer it without trying it (ADR 0036).
+   * It reads each capture's whole document, to say whether this build can read it and whether its
+   * photos are in this tier. Where the store cannot read one, or cannot say which tier it holds, the
+   * listing fails with the store's status: a capture listed as absent is one the page's next press
+   * erases (ADR 0078, ADR 0083).
    */
   list(): Promise<Result<ProjectSummary[]>>;
   /** `InvalidArgument` for a title that is empty, is not UTF-8, or holds an ASCII control character. */
   create(title: string): Promise<Result<ProjectId>>;
+  /**
+   * Removes the project's documents. End a live capture of it first: its next checkpoint writes them
+   * again, under an id that no longer has a title.
+   */
   delete(project: ProjectId): Promise<Result<void>>;
   /**
    * A manual override of automatic burst selection, read by the next build's `Start` — a partial
