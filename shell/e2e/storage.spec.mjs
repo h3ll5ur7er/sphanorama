@@ -2,7 +2,10 @@ import { test, expect } from './phone.mjs';
 import { resolve } from 'node:path';
 import { existsSync } from 'node:fs';
 
-import { commitNewerDatabase, dist, serve } from './support.mjs';
+import {
+  commitNewerDatabase, countCandidates, dist, openPage, reload, serve, shootACell, startCapturing,
+  untilSaved,
+} from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
 
@@ -191,6 +194,41 @@ test('a page whose storage is switched off still loads', async ({ page }) => {
     await page.goto(server.appUrl);
     await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
     await expect(page.locator('#enable')).toBeEnabled();
+  } finally {
+    await server.close();
+  }
+});
+
+test('a cell whose photos found no room is open again after a reload', async ({ page }) => {
+  const server = await serve();
+  try {
+    await openPage(page, server);
+    await startCapturing(page);
+    await shootACell(page);
+    await untilSaved(page);
+
+    // Room for what is written about a capture, and for no photo.
+    const origin = new URL(server.appUrl).origin;
+    const cdp = await page.context().newCDPSession(page);
+    const used = await page.evaluate(async () => (await navigator.storage.estimate()).usage);
+    await cdp.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: used + 1_000_000 });
+    await shootACell(page);
+    await expect(page.locator('#panel-toggle')).toContainText('not saving', { timeout: 15000 });
+    const cellsDone = () => page.evaluate(async () => (
+      (await window.sphanoramaCore.captureSession.coverage()).value.nodesSatisfied));
+    expect(await cellsDone()).toBe(2);
+    expect(await page.evaluate(() => window.sphanoramaHost.flush())).toBeNull();
+
+    await cdp.send('Storage.overrideQuotaForOrigin', { origin });
+    await reload(page);
+    await page.locator('#resume').click();
+    await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+    expect(await cellsDone()).toBe(1);
+    expect(await countCandidates(page)).toBe(5);
+    // And the capture goes on from there.
+    await shootACell(page);
+    await untilSaved(page);
+    expect(await cellsDone()).toBe(2);
   } finally {
     await server.close();
   }
