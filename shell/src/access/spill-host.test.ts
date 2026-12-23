@@ -124,6 +124,16 @@ describe('the photos of a project, on the disk', () => {
     const after = reloaded(disk);
     expect(frames.every((frame) => get(after, frame) === frame % 251)).toBe(true);
   });
+
+  it('can write down as many photos as it once held, on a disk that filled up since', () => {
+    const disk = fakeDisk();
+    const host = hostOn(disk);
+    const frames = Array.from({ length: 900 }, (_, at) => 2 ** 51 + at);
+    for (const frame of frames) put(host, frame, photo(1));
+    for (const frame of frames) host.drop(frame);
+    disk.setRoom(disk.names().reduce((sum, name) => sum + disk.bytes(name).length, 0));
+    expect(frames.every((frame) => put(host, frame + 900, photo(1)))).toBe(true);
+  });
 });
 
 describe('a tab that dies while it writes', () => {
@@ -226,6 +236,14 @@ describe('a tab that dies while it writes', () => {
     expect(after.empty()).toBe(false);
     expect(put(after, 3, photo(0xc3))).toBe(true);
     expect(get(after, 3)).toBe(0xc3);
+  });
+
+  it('makes a damaged copy good again, however large it is', () => {
+    const disk = fakeDisk();
+    for (const name of COPIES) disk.put(name, new Uint8Array(9 * 2 ** 20));
+    const host = hostOn(disk);
+    put(host, 1, photo(0xa1));
+    expect(get(reloaded(disk), 1)).toBe(0xa1);
   });
 
   it('does not allocate whatever size a damaged copy claims', () => {
