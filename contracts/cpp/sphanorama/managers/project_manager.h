@@ -27,6 +27,7 @@ class IProjectManager {
   // placing against it: a listing that answered "not elsewhere" for it would offer a capture
   // `Resume` refuses (ADR 0083).
   virtual Result<std::vector<ProjectSummary>> List() = 0;
+  // `InvalidArgument` for a title that is empty, is not UTF-8, or holds an ASCII control character.
   virtual Result<ProjectId> Create(std::string_view title) = 0;
   virtual Status Delete(ProjectId project) = 0;
 

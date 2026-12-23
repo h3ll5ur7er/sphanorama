@@ -1225,6 +1225,7 @@ export interface ProjectManager {
    * `Resume` refuses (ADR 0083).
    */
   list(): Promise<Result<ProjectSummary[]>>;
+  /** `InvalidArgument` for a title that is empty, is not UTF-8, or holds an ASCII control character. */
   create(title: string): Promise<Result<ProjectId>>;
   delete(project: ProjectId): Promise<Result<void>>;
   /**
@@ -1361,6 +1362,7 @@ export interface ProjectStoreAccess {
    */
   issueProjectId(): Promise<Result<ProjectId>>;
   readDocument(project: ProjectId, key: string): Promise<Result<string>>;
+  /** A document is UTF-8 text; the browser's store refuses anything else with `InvalidArgument`. */
   writeDocument(project: ProjectId, key: string, value: string): Promise<Result<void>>;
   deleteProject(project: ProjectId): Promise<Result<void>>;
 }

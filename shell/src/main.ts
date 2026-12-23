@@ -1569,7 +1569,7 @@ function pump(core: SphanoramaCore, plan: CapturePlan | null, motionRunning: boo
         // dead session, and the test beside it now asserts the thing it really decides.
         if (unreached) {
           // Held, but not for ever. A worker that is gone stays gone — `remote-core`'s `dead` is
-          // never cleared, and an Emscripten `abort()` makes every later call throw — so a rule
+          // never cleared, and a core that stopped takes its worker with it — so a rule
           // that only ever holds the flags keeps the loop grabbing and transferring the preview
           // frame at 4.9 MB a frame for the life of the page, on the very phone whose allocation
           // failure caused this. Before the flags were held at all, the first rejection stopped

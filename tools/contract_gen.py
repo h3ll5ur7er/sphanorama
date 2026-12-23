@@ -1331,10 +1331,7 @@ def emit_ts_facade(module: Module) -> str:
         out.append("  return {")
         for method in group:
             params = ", ".join(f"{p.name}: {_ts_param_type(p.ts)}" for p in method.params)
-            ret = method.returns
-            out.append(f"    async {lower_camel(method.method)}({params}): "
-                       f"Promise<C.{ret[7:-1]}> {{" if False else
-                       f"    async {lower_camel(method.method)}({params}) {{")
+            out.append(f"    async {lower_camel(method.method)}({params}) {{")
             out.append("      const args = new Writer();")
             for param in method.params:
                 kind = wire_kind_from_ts(param.ts)
