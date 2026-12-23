@@ -10,4 +10,12 @@ describe('the page as it is served', () => {
     expect(tags).toHaveLength(1);
     expect(tags[0]).toMatch(/\sdisabled[\s>=]/);
   });
+
+  it('allows no destination but its own origin, before anything is loaded', () => {
+    const policy = markup.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)">/);
+    expect(policy?.[1]).toMatch(/^default-src 'self';/);
+    // No directive may widen what the first one allows to another host.
+    expect(policy?.[1]).not.toMatch(/https?:|\*|connect-src|'unsafe-inline'|'unsafe-eval'/);
+    expect(markup.indexOf(policy?.[0] ?? '?')).toBeLessThan(markup.indexOf('<link'));
+  });
 });

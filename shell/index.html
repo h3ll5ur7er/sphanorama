@@ -2,6 +2,10 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <!-- Photos stay on the phone: the page may load from its own origin and send to nowhere else. The
+       core's worker takes its policy from its own response, which this tag does not reach.
+       `wasm-unsafe-eval` lets the core compile where a browser does apply this policy to it. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0d1514">
   <title>Sphanorama</title>
