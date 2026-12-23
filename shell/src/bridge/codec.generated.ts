@@ -16,7 +16,6 @@ export const ProjectionValues: C.Projection[] = ['Equirectangular', 'Cubemap'];
 export const QualityTierValues: C.QualityTier[] = ['Preview', 'Standard', 'Maximum'];
 export const BuildStageValues: C.BuildStage[] = ['Queued', 'Features', 'PairwiseMatching', 'GlobalSolve', 'CoverageCheck', 'ExposureCompensation', 'GhostDetection', 'SeamFinding', 'Blending', 'Projecting', 'Complete', 'Failed'];
 export const EncodeFormatValues: C.EncodeFormat[] = ['Jpeg', 'Avif', 'Png'];
-export const FrameVerdictValues: C.FrameVerdict[] = ['Accepted', 'RejectedQuality', 'RejectedPose', 'BurstComplete'];
 
 export function encodeStatus(out: Writer, value: C.Status): void {
   out.i32(StatusCodeValues.indexOf(value.code));

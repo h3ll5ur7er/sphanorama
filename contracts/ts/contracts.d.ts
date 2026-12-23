@@ -287,8 +287,7 @@ export interface CoverageGap {
  * two equal ones have taken no frame since; a replace-retake lets frames go without stepping it,
  * and a cell it empties is unshot. A fill may step it past a pick, and its cells are unshot until
  * a frame does. A build's gaps are fillable only while the capture is still the one it read
- * (ADR 0086). An offered frame steps it too but is never written down, which is why a fill does
- * not count a cell it alone covers as shot.
+ * (ADR 0086).
  */
 export interface CaptureRevision {
   project: ProjectId;
@@ -977,8 +976,6 @@ export interface FrameStoreBudget {
   spilledBytes: number;
 }
 
-export type FrameVerdict = 'Accepted' | 'RejectedQuality' | 'RejectedPose' | 'BurstComplete';
-
 export interface ProjectSummary {
   id: ProjectId;
   title: string;
@@ -1072,7 +1069,7 @@ export interface CaptureSessionManager {
    * sphere is being captured, never what the device it comes back on can sense. So this is
    * refused with `SensorUnavailable` on exactly the terms `Begin` is, and on the same phone that
    * began the capture if the user declined the permission this time (ADR 0044).
-   * A restored candidate whose pose `OfferFrame` would refuse keeps its frame and comes back
+   * A restored candidate whose pose `Refine` would refuse keeps its frame and comes back
    * unanchored, confidence zero: refusing the document for one field would cost every frame of the
    * sphere, and a pose nobody can vouch for is what an unanchored one already means (ADR 0065).
    * Like `Begin`, it issues no identity a recorded pick names, and a pick the store cannot read
@@ -1155,15 +1152,6 @@ export interface CaptureSessionManager {
    * carries it.
    */
   armBurst(node: NodeId, burst: BurstSpec): Promise<Result<void>>;
-  /**
-   * For externally sourced frames: file import, replayed datasets, manual shutter.
-   * `InvalidArgument` for a pose `Refine` would refuse as a prior — a confidence outside [0, 1], or
-   * an orientation that is not a rotation where the confidence claims one — before anything is
-   * scored or kept, so a broken pose is refused where it came in, rather than by a solve built from
-   * this session's candidates, which would blame its caller (ADR 0065). An unanchored pose, confidence zero, is accepted: the frame is placed through its
-   * pairs.
-   */
-  offerFrame(node: NodeId, frame: FrameRef, pose: PoseSample): Promise<Result<FrameVerdict>>;
   /**
    * What the camera this session is using reports it can do, as the manager last read it — which
    * is at `Begin`/`Resume` and again at every `ArmBurst` (ADR 0045). Where that read said nothing,
@@ -1260,10 +1248,7 @@ export interface CaptureSessionManager {
    * `FailedPrecondition` with no session in progress; while a burst is armed or firing, whose cell
    * is fixed for its length; while any cell of the plan is still to shoot, its fill cells
    * included, since a build of such a capture finds those cells open and the guide already leads
-   * there — and shot as a build sees it, so a cell only an offered frame covers, which is never
-   * written down, is still to shoot. Guidance counts that cell done and leads nowhere near it, so
-   * it is shot by a burst armed by hand, which is the client that offered the frame's to arm; and
-   * for gaps judged against a capture other than this one as
+   * there; and for gaps judged against a capture other than this one as
    * it stands — another project's or session's, or this one before a frame it now has. A cell shot
    * since the build read the document, during the build or under a checkpoint the store refused,
    * is open in its gaps and would be filled beside itself. That refusal writes the capture down

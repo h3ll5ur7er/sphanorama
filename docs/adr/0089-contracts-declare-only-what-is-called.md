@@ -27,6 +27,7 @@ The rule already cost these their place:
 - exposure compensation, ghost detection, seams and tile blending on `ICompositionEngine`;
 - `IPoseEngine::Correct`, `ICoveragePlannerEngine::SuggestRetakes`, `IImageCodecAccess::Decode` and
   `IClock::WallMs`;
+- `ICaptureSessionManager::OfferFrame`;
 - the null composition, pose and quality engines.
 
 A manager's method the page will call soon may stay: retakes, export and deleting a project have
@@ -34,6 +35,8 @@ their work planned.
 
 ## Consequences
 
+- A cell holds only frames the session captured, so nothing asks who owns one. Importing a photo,
+  when it is built, copies it into the store first.
 - Blending, a logger or a decoder starts with a contract change, made by somebody who knows what the
   call needs.
 - Two things only tests use are still declared: `Budget` and `ContentHash` on the frame store, and

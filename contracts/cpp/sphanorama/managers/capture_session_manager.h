@@ -58,7 +58,7 @@ class ICaptureSessionManager {
   // refused with `SensorUnavailable` on exactly the terms `Begin` is, and on the same phone that
   // began the capture if the user declined the permission this time (ADR 0044).
   //
-  // A restored candidate whose pose `OfferFrame` would refuse keeps its frame and comes back
+  // A restored candidate whose pose `Refine` would refuse keeps its frame and comes back
   // unanchored, confidence zero: refusing the document for one field would cost every frame of the
   // sphere, and a pose nobody can vouch for is what an unanchored one already means (ADR 0065).
   //
@@ -151,16 +151,6 @@ class ICaptureSessionManager {
   // that can owes its user a way to say so. Nothing in this build watches for it; the roadmap
   // carries it.
   virtual Status ArmBurst(NodeId node, const BurstSpec& burst) = 0;
-
-  // For externally sourced frames: file import, replayed datasets, manual shutter.
-  //
-  // `InvalidArgument` for a pose `Refine` would refuse as a prior — a confidence outside [0, 1], or
-  // an orientation that is not a rotation where the confidence claims one — before anything is
-  // scored or kept, so a broken pose is refused where it came in, rather than by a solve built from
-  // this session's candidates, which would blame its caller (ADR 0065). An unanchored pose, confidence zero, is accepted: the frame is placed through its
-  // pairs.
-  virtual Result<FrameVerdict> OfferFrame(NodeId node, const FrameRef& frame,
-                                          const PoseSample& pose) = 0;
 
   // What the camera this session is using reports it can do, as the manager last read it — which
   // is at `Begin`/`Resume` and again at every `ArmBurst` (ADR 0045). Where that read said nothing,
@@ -266,10 +256,7 @@ class ICaptureSessionManager {
   // `FailedPrecondition` with no session in progress; while a burst is armed or firing, whose cell
   // is fixed for its length; while any cell of the plan is still to shoot, its fill cells
   // included, since a build of such a capture finds those cells open and the guide already leads
-  // there — and shot as a build sees it, so a cell only an offered frame covers, which is never
-  // written down, is still to shoot. Guidance counts that cell done and leads nowhere near it, so
-  // it is shot by a burst armed by hand, which is the client that offered the frame's to arm; and
-  // for gaps judged against a capture other than this one as
+  // there; and for gaps judged against a capture other than this one as
   // it stands — another project's or session's, or this one before a frame it now has. A cell shot
   // since the build read the document, during the build or under a checkpoint the store refused,
   // is open in its gaps and would be filled beside itself. That refusal writes the capture down

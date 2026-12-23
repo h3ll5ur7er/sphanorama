@@ -8,8 +8,6 @@
 
 namespace sphanorama {
 
-enum class FrameVerdict : uint8_t { Accepted, RejectedQuality, RejectedPose, BurstComplete };
-
 struct ProjectSummary {
   ProjectId id;
   std::string title;

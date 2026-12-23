@@ -603,9 +603,7 @@ TEST_F(CaptureSession, GuidanceStopsAskingForACellOnceItIsCaptured) {
   // pose — so the answer before capturing is to hold still, not to go looking.
   EXPECT_EQ(manager->OnMotion({}).value.action, GuidanceAction::HoldStill);
 
-  auto frame = store->Allocate(4, 4, PixelFormat::RGBA8);
-  ASSERT_TRUE(frame.ok());
-  ASSERT_TRUE(manager->OfferFrame(node, frame.value, PoseSample{}).ok());
+  ASSERT_TRUE(FireBurst(node, BurstSpec{}).ok());
 
   auto guidance = manager->OnMotion({});
   ASSERT_TRUE(guidance.ok());

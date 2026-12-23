@@ -208,25 +208,6 @@ TEST_F(CaptureSession, GapsFromADocumentBehindByARetakeAreRefused) {
   EXPECT_EQ(manager->GetPlan().value.nodes.size(), cells);
 }
 
-// A cell an offered frame alone covers is shot to the session and open to a build, since an
-// offered frame is never written down: its gap would be filled on top of it. So a fill counts as
-// shot only what a build can see, and waits for a burst there.
-TEST_F(CaptureSession, ACellOnlyAnOfferedFrameCoversIsStillToShootForAFill) {
-  Begin();
-  auto frame = store->Allocate(4, 4, PixelFormat::RGBA8);
-  ASSERT_TRUE(frame.ok());
-  ASSERT_TRUE(manager->OfferFrame(FirstNode(), frame.value, PoseSample{}).ok());
-  auto coverage = manager->Coverage();
-  ASSERT_TRUE(coverage.ok());
-  ASSERT_EQ(coverage.value.nodesSatisfied, coverage.value.nodesTotal)
-      << "the premise: the session holds the cell as shot";
-  const size_t cells = manager->GetPlan().value.nodes.size();
-  auto refused = manager->FillGaps(Found({GapAt(0.0, 0.0)}));
-  EXPECT_EQ(refused.status.code, StatusCode::FailedPrecondition);
-  EXPECT_EQ(refused.status.detail, "1 cell of the plan is still to shoot; fill once it is");
-  EXPECT_EQ(manager->GetPlan().value.nodes.size(), cells);
-}
-
 // Session identities are counted per core, so two tabs on two projects both begin session 1; the
 // project is what tells one capture's gaps from another's.
 TEST_F(CaptureSession, GapsFromAnotherProjectsCaptureAreRefused) {

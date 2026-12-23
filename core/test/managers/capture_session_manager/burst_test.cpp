@@ -200,6 +200,28 @@ TEST_F(CaptureSession, ABurstThatCannotBeRankedIsRolledBackToo) {
   EXPECT_EQ(store->Budget().value.heapUsedBytes, before);
 }
 
+TEST_F(CaptureSession, ARetakeThatRollsBackLeavesTheFramesTheCellAlreadyHad) {
+  ReversedQualityEngine ranking;
+  CaptureSessionManager manager(planner, pose, ranking, preview, *camera, *sensor, *store,
+                                *projects, clock);
+  ASSERT_TRUE(manager.Begin(kProject, Spec()).ok());
+  const NodeId node = AimedNode(manager);
+  BurstSpec burst;
+  burst.frameCount = 2;
+  ASSERT_TRUE(FireBurstOn(manager, clock, node, burst).ok());
+  const std::vector<Candidate> before = manager.Candidates(node).value;
+  ASSERT_EQ(before.size(), 2u);
+
+  ranking.FailRanking(true);
+  EXPECT_FALSE(FireBurstOn(manager, clock, node, burst).ok());
+  const std::vector<Candidate> after = manager.Candidates(node).value;
+  ASSERT_EQ(after.size(), before.size());
+  for (size_t i = 0; i < after.size(); ++i) {
+    EXPECT_EQ(after[i].id.value, before[i].id.value);
+    EXPECT_TRUE(store->ResidencyOf(after[i].frame).ok());
+  }
+}
+
 TEST_F(CaptureSession, AFailedScoreDoesNotBecomeACandidateWithAZeroScore) {
   // A zero QualityScore is what a genuinely terrible frame gets. Using it for "the scorer broke"
   // makes the two indistinguishable — and the cell then counts toward coverage, so the sphere

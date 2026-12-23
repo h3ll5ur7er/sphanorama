@@ -373,48 +373,6 @@ TEST_F(ResumedSession, ComesBackFromASessionThatWasNeverEnded) {
   EXPECT_EQ(second.Candidates(node).value.size(), captured);
 }
 
-TEST_F(ResumedSession, DoesNotBringBackAFrameTheSessionNeverOwned) {
-  // An offered frame is the caller's handle — a file import, a manual shutter — and this session
-  // never spilled it, because cooling deliberately touches only its own (ADR 0023). So there is
-  // nothing in the sink under that name, and writing it into the document would restore a
-  // candidate whose first Pin fails: a cell claiming evidence it cannot produce. The handle went
-  // away with the tab that owned it, and the honest restore is the one that says so by not
-  // holding it.
-  auto first_store = NewStore();
-  FakeCameraAccess first_camera(first_store);
-  CaptureSessionManager first(planner, pose, quality, preview, first_camera, *sensor, *first_store,
-                              *projects, clock);
-  ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
-  const NodeId node = first.GetPlan().value.nodes.front().id;
-  ASSERT_TRUE(FireBurstOn(first, clock, node, BurstSpec{}).ok());
-  const size_t captured = first.Candidates(node).value.size();
-
-  auto imported = first_store->Allocate(8, 8, PixelFormat::RGBA8);
-  ASSERT_TRUE(imported.ok());
-  ASSERT_TRUE(first.OfferFrame(node, imported.value, PoseSample{}).ok());
-  ASSERT_EQ(first.Candidates(node).value.size(), captured + 1);
-  ASSERT_TRUE(first.End().ok());
-
-  auto second_store = NewStore();
-  FakeCameraAccess second_camera(second_store);
-  CaptureSessionManager second(planner, pose, quality, preview, second_camera, *sensor,
-                               *second_store, *projects, clock);
-  ASSERT_TRUE(second.Resume(kProject).ok());
-
-  auto restored = second.Candidates(node);
-  ASSERT_TRUE(restored.ok()) << restored.status.detail;
-  EXPECT_EQ(restored.value.size(), captured);
-  // The property underneath the count: every candidate a resumed cell holds can produce its
-  // pixels. A restored cell that cannot is the failure this whole feature exists to avoid.
-  for (const Candidate& candidate : restored.value) {
-    auto pinned = second_store->Pin(candidate.frame);
-    EXPECT_TRUE(pinned.ok()) << "candidate " << candidate.id.value << ": " << pinned.status.detail;
-    if (pinned.ok()) {
-      EXPECT_TRUE(second_store->Release(candidate.frame).ok());
-    }
-  }
-}
-
 TEST_F(ResumedSession, ComesBackToTheSamePlanTheSessionWasCapturedAgainst) {
   // Node ids are indices into a tessellation, so a resumed session that replanned from whatever
   // the camera reports today would hand every restored candidate to a different cell if the

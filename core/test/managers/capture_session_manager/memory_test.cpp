@@ -216,25 +216,23 @@ TEST_F(CaptureSessionUnderPressure, ReadingAPreviewPutsAFrameBackInTheTierItCame
 }
 
 TEST_F(CaptureSessionUnderPressure, ReadingAPreviewLeavesAResidentFrameResident) {
-  // The other direction, and it is not symmetry for its own sake. `OfferFrame`'s frames belong to
-  // the caller (ADR 0023), so a preview that *spilled* one would send a handle somebody else is
-  // holding to a sink they do not know exists. What this restores is the residency it found, not
-  // a residency it prefers.
+  // What a preview restores is the residency it found, not the one it prefers. A frame the sink
+  // refused is resident, and looking at it is not a reason to try the sink again.
   BoxFramePreviewEngine reducer{*store};
   CaptureSessionManager viewer(rings, aiming, quality, reducer, *camera, *sensor, *store, *projects,
                                clock);
   ASSERT_TRUE(viewer.Begin(kProject, Spec()).ok());
   const NodeId node = AimedNode(viewer);
+  BurstSpec burst;
+  burst.frameCount = 1;
+  sink.FailWrites(true);
+  ASSERT_TRUE(FireBurstOn(viewer, clock, node, burst).ok());
+  sink.FailWrites(false);
+  const Candidate resident = viewer.Candidates(node).value.front();
+  ASSERT_EQ(store->ResidencyOf(resident.frame).value, Residency::HeapEncoded);
 
-  auto borrowed = store->Allocate(8, 8, PixelFormat::RGBA8);
-  ASSERT_TRUE(borrowed.ok());
-  ASSERT_TRUE(viewer.OfferFrame(node, borrowed.value, PoseSample{}).ok());
-  const CandidateId offered = viewer.Candidates(node).value.front().id;
-  ASSERT_NE(store->ResidencyOf(borrowed.value).value, Residency::Spilled);
-
-  ASSERT_TRUE(viewer.CandidatePreview(node, offered, 128).ok());
-  EXPECT_NE(store->ResidencyOf(borrowed.value).value, Residency::Spilled)
-      << "a frame the caller still owns was sent to the sink to tidy up after a preview";
+  ASSERT_TRUE(viewer.CandidatePreview(node, resident.id, 128).ok());
+  EXPECT_EQ(store->ResidencyOf(resident.frame).value, Residency::HeapEncoded);
 }
 
 TEST_F(CaptureSessionUnderPressure, ARetakeThatIsAbandonedStillCoolsWhatItFaultedIn) {
