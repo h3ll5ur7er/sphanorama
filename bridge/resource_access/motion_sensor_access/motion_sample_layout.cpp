@@ -9,20 +9,15 @@ namespace sphanorama::bridge {
 
 size_t DecodeImuSamples(std::span<const double> flat, std::span<ImuSample> out) {
   const size_t taken = std::min(flat.size() / kDoublesPerSample, out.size());
-  // Two indices: the host's read is destructive, so a sample skipped here is gone rather than left
-  // for the next drain, and an early return would throw away every good sample after a bad one.
+  // Two indices, so that a sample dropped here takes no good one with it: the host has already let
+  // go of them.
   size_t written = 0;
   for (size_t i = 0; i < taken; ++i) {
     const double* f = flat.data() + i * kDoublesPerSample;
     ImuSample& sample = out[written];
-    // Checked before the cast, not after — by the time a non-finite or out-of-range double has
-    // been converted to `int64_t` the behaviour is already undefined, which is the same sentence
-    // `runtime.cpp` and `browser_project_store_access.cpp` carry over the same kind of line.
-    //
-    // Dropped rather than clamped or zeroed: a timestamp is what `OrientationPoseEngine::Integrate`
-    // measures its window with, so a made-up one is a made-up rotation. `Drain` reports how many
-    // samples it wrote, so returning fewer is an answer the contract already has a shape for,
-    // where an invented sample is not.
+    // Checked before the cast, which is undefined for what an int64_t cannot hold. Dropped and not
+    // mended: the pose engine integrates over the time between samples, so a made-up timestamp is a
+    // made-up turn.
     if (!wire::IsRepresentableInt64(f[0])) continue;
     sample.timestampNs = static_cast<int64_t>(f[0]);
     sample.hasAngularVelocity = f[1] != 0.0;
@@ -35,11 +30,8 @@ size_t DecodeImuSamples(std::span<const double> flat, std::span<ImuSample> out) 
     sample.screenAngleDeg = f[17];
     ++written;
   }
-  // The attitude and the rate are *not* checked here, and that is deliberate rather than an
-  // omission left over from the timestamp. `OrientationPoseEngine::Integrate` asks whether each is
-  // a measurement before it believes the flag beside it, which is the layer that decides what
-  // "measured" means and covers every port rather than this one. The timestamp has no such reader:
-  // it is compared and subtracted directly, and converting it is undefined before anyone sees it.
+  // Whether the attitude and the rate are measurements is `OrientationPoseEngine::Integrate`'s to
+  // ask, for every port alike.
   return written;
 }
 

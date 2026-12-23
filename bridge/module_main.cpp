@@ -1,6 +1,5 @@
-// Entry point for the WASM module. The ABI itself lives in module.cpp, which builds natively so
-// the native suite can exercise it; this file exists only to give the Emscripten link target a
-// translation unit of its own.
+// Entry point for the WASM module. The ABI is in module.cpp, which the native tests build too, and
+// the Emscripten target needs a source of its own.
 #include "module.h"
 
 // Referencing the exports keeps them from being stripped before EMSCRIPTEN_KEEPALIVE applies.

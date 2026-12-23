@@ -7,18 +7,12 @@ namespace {
 
 constexpr const char* kComponent = "OpfsSpillSink";
 
-// The host side of the port. Each call is synchronous on the worker's sync access handle, which
-// is the entire reason the core is in a worker (ADR 0019).
+// The host side of the port, each call synchronous on the worker's file handle (ADR 0019).
 //
-// Frame ids cross as doubles because that is what a JavaScript number is. They come from the
-// store's own counter, and `Adopt` refuses to step it past 2^52 (`IdentityWithHeadroom`), so every
-// one of them is exact. So is a project's, which the page issued as one, and a hash, by `ISpillSink`.
-// Nothing here asks whether there is a host: the store is given this sink only where there is.
-//
-// The byte spans cross as a pointer and a length, viewed through HEAPU8 rather than copied. The
-// view is taken and used inside one synchronous call with no allocation in between, so memory
-// growth cannot detach it underneath: growth happens on the C++ side of a call, never inside
-// one of these.
+// Identities and hashes cross as doubles, and every one is exact: the page issued the project's,
+// the store counts frames no higher than 2^52 (`IdentityWithHeadroom`), and `ISpillSink` bounds the
+// hash. Bytes cross as a view of the heap, which is used up before anything can grow it. Nothing
+// here asks whether there is a host: the store is given this sink only where there is.
 
 EM_JS(int32_t, host_spill_available, (), {
   return Module.sphSpill ? 1 : 0;
@@ -92,9 +86,8 @@ Status OpfsSpillSink::Write(uint64_t frame, std::span<const uint8_t> bytes, uint
   }
   if (wrote < 0) return Fail(StatusCode::FailedPrecondition, kComponent, "no project is open");
   if (wrote == 0) {
-    // The host does not say why, and the honest reason on a phone is almost always the same one:
-    // there is no more room. A caller that could tell the two apart would do nothing different —
-    // the store keeps the frame in the heap either way.
+    // The host does not say why. On a phone it is almost always room, and the store does the same
+    // either way.
     return Fail(StatusCode::StorageQuotaExceeded, kComponent,
                 "the spill file would not take this frame");
   }

@@ -12,17 +12,8 @@ namespace {
 
 constexpr const char* kComponent = "BrowserCameraAccess";
 
-// A metric that has to become a pixel count, checked rather than cast.
-//
-// Everything crossing this seam is a JavaScript number, so `maxWidth` is a double until this
-// line — and `static_cast<int32_t>` of a value outside `int32_t`'s range is undefined, not merely
-// wrong. `getSettings()` reports sane numbers, which is an argument about one browser rather than
-// about the language: the same reasoning is already written down at `wire::GetInteger`, which is
-// where this predicate lives, and at the two other doors in this directory that check.
-//
-// Zero for anything unrepresentable, which is what an absent `getSettings()` field already
-// produces — so an impossible answer and a missing one arrive as the same thing rather than as
-// undefined behaviour.
+// A metric that has to become a pixel count, or zero where it cannot: a cast of a double outside
+// int32_t is undefined, and zero is how a browser that says nothing arrives too.
 int32_t Pixels(double raw) {
   return wire::IsRepresentableInteger<int32_t>(raw) ? static_cast<int32_t>(raw) : 0;
 }
@@ -31,15 +22,8 @@ EM_JS(int32_t, host_camera_open, (), {
   return Module.sphHost && Module.sphHost.cameraOpen() ? 1 : 0;
 });
 
-// Capabilities are read as scalars rather than a struct: the wire codec exists for the facade,
-// and reaching for it here would put a second marshalling path inside a port.
-//
-// The cost of that choice is that the two ends agree by an integer nobody checks, and a field can
-// go missing from one side without failing a build. `maxBurstFps` had no case here at all, so
-// ADR 0018's camera-rate floor read the C++ default — zero, which the manager is right to treat
-// as "the platform will not say", so a floor that was never wired looked exactly like a browser
-// declining to answer. `case 6` is the same seam seen from the other side: the page reports a
-// white-balance lock and the core's struct has nowhere to put it.
+// One number a call, rather than a second way to marshal a struct. Nothing checks that the two ends
+// agree on an index: a field with no case here reads as zero, which is "the platform will not say".
 EM_JS(double, host_camera_metric, (int32_t which), {
   const caps = Module.sphHost.cameraCapabilities();
   switch (which) {
@@ -67,10 +51,8 @@ EM_JS(int32_t, host_camera_lock, (int32_t which), {
   }
 });
 
-// Asks the page to put the locks back. Posted and not awaited, the same trade every write-only
-// port call takes (ADR 0019) — and safe here in a way that *taking* a lock is not: a burst that
-// starts before its lock is applied compares candidates on brightness, while a lock released a
-// few milliseconds after the burst ended affects nothing.
+// Asks the page to put the locks back, and does not wait for it: a lock let go a little after its
+// burst harms nothing (ADR 0022).
 EM_JS(void, host_camera_release_locks, (), {
   const host = Module.sphHost;
   if (host && host.releaseCameraLocks) host.releaseCameraLocks();
@@ -81,23 +63,19 @@ EM_JS(void, host_camera_close, (), {
   if (host && host.closeCamera) host.closeCamera();
 });
 
-// The shape of the picture sent for this tick, or zeroes where there is none. The first of these reads
-// its pixels out of the browser's frame (ADR 0099). Before the allocation, which is sized from it.
+// The shape of the picture sent for this tick, or zeroes where there is none. The first of these
+// reads its pixels out of the browser's frame (ADR 0099).
 EM_JS(int32_t, host_preview_metric, (int32_t which), {
   const frame = Module.sphHost.previewFrame();
   if (!frame) return 0;
   return which === 0 ? frame.width : frame.height;
 });
 
-// Copies the resident frame into the store's buffer.
+// Copies the page's picture into the store's buffer, since the next picture replaces it while the
+// manager still holds this one.
 //
-// The one place in this port where pixels move, and it is a copy rather than a view on purpose:
-// the store owns its allocation and the host owns its buffer, and the next picture replaces the
-// latter while the manager is still holding candidates that point at this one.
-//
-// `expected` is passed so the copy is bounded by what the *caller* allocated rather than by what
-// the page happens to be holding: the two are read at different moments, and a frame swapped in
-// between would otherwise write past the end of the span.
+// Bounded by what the caller allocated: a picture swapped in since its shape was read would
+// otherwise be written past the end.
 EM_JS(int32_t, host_preview_copy, (uint8_t* into, int32_t expected), {
   const frame = Module.sphHost.previewFrame();
   if (!frame || frame.bytes.length !== expected) return 0;
@@ -109,23 +87,13 @@ EM_JS(int32_t, host_preview_copy, (uint8_t* into, int32_t expected), {
 
 namespace {
 
-// One read of the host's metrics, so `Open` and `Capabilities` cannot answer differently — which
-// is the whole point of having the second call at all (ADR 0045).
+// One read for `Open` and `Capabilities`, so that they cannot answer differently (ADR 0045).
 CameraCapabilities ReadCapabilities() {
   CameraCapabilities capabilities;
   capabilities.maxWidth = Pixels(host_camera_metric(0));
   capabilities.maxHeight = Pixels(host_camera_metric(1));
-  // The angle pair, guarded as one pair. `EM_JS`'s `double` carries a missing property across as
-  // NaN rather than refusing it, and these two were the only measured fields here with no door:
-  // `maxWidth`/`maxHeight` go through `Pixels` and `maxBurstFps` through the check below, so a
-  // NaN angle was the one value that could leave this function — past `CaptureSessionManager`'s
-  // ADR 0045 keep, whose comment asserts this function maps a non-finite metric to `0.0` and
-  // whose geometry test (`maxWidth <= 0`) does not fire on it — and reach a client as a raw f64.
-  //
-  // Both or neither, because the pair is a derivation from one geometry rather than two
-  // measurements (see `CameraCapabilities`): half an answer would pair a real angle with a
-  // zeroed one, which describes no lens, and the keep that moves all four together would have
-  // nothing to detect.
+  // Both angles or neither, since they describe one lens. A property the page leaves out arrives as
+  // NaN.
   const double horizontalFovDeg = host_camera_metric(2);
   const double verticalFovDeg = host_camera_metric(3);
   const bool angles = std::isfinite(horizontalFovDeg) && horizontalFovDeg > 0.0 &&
@@ -133,16 +101,12 @@ CameraCapabilities ReadCapabilities() {
   capabilities.horizontalFovDeg = angles ? horizontalFovDeg : 0.0;
   capabilities.verticalFovDeg = angles ? verticalFovDeg : 0.0;
   capabilities.supportsTorch = host_camera_metric(4) != 0.0;
-  // What the *track* says it can do, not what this port hopes. A camera with no manual exposure
-  // mode — most desktop webcams — reports false here, the client asks for no exposure lock, and
-  // the burst still fires: honest and degraded beats a burst that believes it is locked.
+  // What the track says it can do. Most webcams have no manual exposure: the client then asks for
+  // no lock, and the burst still fires.
   capabilities.supportsExposureLock = host_camera_metric(5) != 0.0;
-  // No case 6 here on purpose: `CameraCapabilities` has no white-balance field, though the page
-  // reports one and `SetLocks` takes one. That asymmetry is older than this change and is a
-  // contract question rather than a port's to settle; `docs/06-roadmap.md` carries it.
+  // Number 6 is a white-balance lock, which `CameraCapabilities` has no field for
+  // (`docs/06-roadmap.md`).
   capabilities.supportsFocusLock = host_camera_metric(7) != 0.0;
-  // Zero means the platform will not say, which the manager reads as "no floor here" — so an
-  // unusable answer becomes silence rather than a guess.
   const double fps = host_camera_metric(8);
   capabilities.maxBurstFps = std::isfinite(fps) && fps > 0.0 ? fps : 0.0;
   return capabilities;
@@ -153,8 +117,7 @@ CameraCapabilities ReadCapabilities() {
 bool BrowserCameraAccess::IsOpen() const { return opened_ && host_camera_open() != 0; }
 
 Result<CameraCapabilities> BrowserCameraAccess::Open(const CameraOpenSpec&) {
-  // The page opens the camera; this reports what it got. Asking the core to open one would mean
-  // blocking a synchronous call on a permission prompt.
+  // The page opens the camera, since a permission prompt cannot be waited for here.
   if (host_camera_open() == 0) {
     return Err<CameraCapabilities>(StatusCode::CameraUnavailable, kComponent,
                                    "the page has not opened a camera yet");
@@ -163,8 +126,6 @@ Result<CameraCapabilities> BrowserCameraAccess::Open(const CameraOpenSpec&) {
   return Ok(ReadCapabilities());
 }
 
-// The same read, without the acquisition semantics. `ArmBurst` calls it after applying the locks,
-// because a lock write is what most often changes the answer (ADR 0045).
 Result<CameraCapabilities> BrowserCameraAccess::Capabilities() {
   if (!IsOpen()) {
     return Err<CameraCapabilities>(StatusCode::FailedPrecondition, kComponent,
@@ -194,13 +155,13 @@ Result<FrameRef> BrowserCameraAccess::PeekPreviewFrame() {
   const int32_t width = host_preview_metric(0);
   const int32_t height = host_preview_metric(1);
   if (width <= 0 || height <= 0) {
-    // The stream is open and shows nothing: before its first frame, or while a phone call has the
-    // camera. Unavailable rather than a precondition failure: nothing was called out of order.
+    // Before the stream's first frame, or while a phone call has the camera. Nothing was called out
+    // of order.
     return Err<FrameRef>(StatusCode::CameraUnavailable, kComponent,
                          "the page sent no picture for this tick");
   }
 
-  // RGBA8 because that is what a canvas gives back, and no conversion happens on the way (ADR 0021).
+  // What a canvas gives back, so nothing is converted on the way (ADR 0021).
   auto allocated = frames_.Allocate(width, height, PixelFormat::RGBA8);
   if (!allocated.ok()) return allocated;
 
@@ -215,9 +176,8 @@ Result<FrameRef> BrowserCameraAccess::PeekPreviewFrame() {
   const Status released = frames_.Release(allocated.value);
 
   if (!copied) {
-    // The page replaced the frame between the two reads above, or dropped it. Handing back an
-    // allocation full of zeroes would be a black frame scored as a candidate, which every
-    // count-based check would accept as a capture.
+    // The page changed the picture between the two reads. The zeroes allocated for it would be a
+    // black frame that counts as a photo.
     (void)frames_.Forget(allocated.value);
     return Err<FrameRef>(StatusCode::CameraUnavailable, kComponent,
                          "the frame changed shape while it was being read");
@@ -234,29 +194,21 @@ Status BrowserCameraAccess::SetLocks(bool exposure, bool whiteBalance, bool focu
     return Fail(StatusCode::FailedPrecondition, kComponent, "camera is not open");
   }
 
-  // Releasing is a write, and a write is posted (ADR 0019). Nothing is waiting on it: the burst
-  // that held the lock is already over, and a lock released a few milliseconds late costs
-  // nothing. Answering Ok here is not a claim about the future — it is a claim that the request
-  // has been made, which is all a release needs.
   if (!exposure && !whiteBalance && !focus) {
     host_camera_release_locks();
     return Status::Ok();
   }
 
-  // Taking one is the opposite, and this asymmetry is the decision in ADR 0022. A burst's first
-  // frame arrives on the very next tick, so a lock still being applied when it lands would have
-  // the manager comparing candidates on brightness rather than sharpness — and believing
-  // otherwise. So this does not ask; it reads what the page already confirmed is held, and the
-  // client is what makes sure that happened before it armed anything.
+  // Taking a lock is not asked for here: the first frame of the burst is read soon after, and one
+  // still being applied would have the photos differ by brightness. The page takes it before it
+  // arms a burst, and this reads what it confirmed (ADR 0022).
   const bool haveExposure = host_camera_lock(0) != 0;
   const bool haveWhiteBalance = host_camera_lock(1) != 0;
   const bool haveFocus = host_camera_lock(2) != 0;
 
   if ((exposure && !haveExposure) || (whiteBalance && !haveWhiteBalance) ||
       (focus && !haveFocus)) {
-    // Named rather than a bare refusal: which lock is missing decides whether the caller should
-    // drop that one and fire anyway or give up, and it is the difference between a camera that
-    // cannot do it and a client that forgot to ask.
+    // By name, since the caller may drop the missing one and fire without it.
     return Fail(StatusCode::FailedPrecondition, kComponent,
                 std::string("the page has not confirmed these locks: ") +
                     (exposure && !haveExposure ? "exposure " : "") +
@@ -269,10 +221,8 @@ Status BrowserCameraAccess::SetLocks(bool exposure, bool whiteBalance, bool focu
 Status BrowserCameraAccess::Close() {
   opened_ = false;
   previewing_ = false;
-  // Reporting success while the camera kept running let CaptureSessionManager::End return Ok
-  // with the indicator still lit — which a user reads, correctly, as the app still watching them.
-  // Stopping a MediaStreamTrack is synchronous, so this fits the resident-port pattern (ADR 0014)
-  // without needing anything to be awaited.
+  // Stopping a track is synchronous. Without this the browser's indicator would say that the app is
+  // still watching.
   host_camera_close();
   return Status::Ok();
 }

@@ -1,13 +1,8 @@
-# stb's image writer and reader, fetched at a pinned commit and checked by content (ADR 0087).
+# stb's image writer and reader (ADR 0087): `stb_image_write.h` writes the exported JPEG inside the
+# core, and `stb_image.h` decodes one back in the tests.
 #
-# Two single headers of the many the repository carries: `stb_image_write.h` encodes the exported
-# panorama as a JPEG inside the core, where the browser has no synchronous encoder to call, and
-# `stb_image.h` decodes one back in the tests, so they check the file rather than the call.
-#
-# **By git at a commit, then by hash.** The commit is not a branch tip, so the clone is full rather
-# than shallow — fourteen megabytes, once, cached in the build directory. The commit pins what was
-# asked for; the SHA-256 of each header pins what arrived, which is the check a mutable ref or a
-# rewritten history cannot pass.
+# By git at a commit, and then by the hash of each header, which says what arrived. The commit is
+# not the tip of a branch, so the clone is a whole one, of fourteen megabytes.
 
 include(FetchContent)
 

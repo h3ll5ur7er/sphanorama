@@ -12,9 +12,6 @@ namespace {
 
 constexpr const char* kComponent = "BrowserProjectStoreAccess";
 
-// The host side of the port. Each of these calls a synchronous method on the document host the
-// page installed before the core was used; none of them touches IndexedDB directly, because the
-// host has already made the documents resident (ADR 0014).
 
 EM_JS(int32_t, host_project_count, (), {
   return Module.sphHost ? Module.sphHost.projectIds().length : 0;
@@ -70,9 +67,7 @@ Result<std::vector<ProjectId>> BrowserProjectStoreAccess::ListProjects() {
   std::vector<ProjectId> ids;
   ids.reserve(static_cast<size_t>(count < 0 ? 0 : count));
   for (int32_t i = 0; i < count; ++i) {
-    // Ids come back as doubles from whatever keys IndexedDB holds — which may have been written
-    // by an older build, or edited, or corrupted. Casting one that is negative, fractional or out
-    // of range is undefined behaviour, reached while merely listing what exists.
+    // Whatever keys IndexedDB holds, which an older build may have written.
     const double raw = host_project_id_at(i);
     if (!wire::IsRepresentableId(raw)) {
       return Err<std::vector<ProjectId>>(
@@ -94,8 +89,8 @@ Result<ProjectId> BrowserProjectStoreAccess::IssueProjectId() {
     return Err<ProjectId>(StatusCode::FailedPrecondition, kComponent,
                           "no project id left to issue");
   }
-  // Checked rather than cast, as a listed id is, and below 2^53 as well: past it the page holds
-  // two projects under one number.
+  // Checked as a listed id is, and below 2^53 as well: past it the page holds two projects under
+  // one number.
   if (!wire::IsRepresentableId(raw) || raw >= 9007199254740992.0) {
     return Err<ProjectId>(StatusCode::Internal, kComponent,
                           "the document host issued a project id that is not one");

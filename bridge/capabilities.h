@@ -2,15 +2,13 @@
 
 #include <cstdint>
 
-// The C++ side of the WASM boundary. This is the ONLY tree allowed to reference Emscripten:
-// tools/layer_check.py fails the build if browser assumptions appear anywhere in core/.
-//
-// Layer-wise this is a client: it calls managers and nothing else.
+// The C++ side of the WASM boundary, and the only tree that may name Emscripten:
+// tools/layer_check.py fails the build if core/ does. By layer it is a client, which calls managers
+// and nothing else.
 namespace sphanorama::bridge {
 
-// What the runtime can actually do, probed rather than assumed. Threads require cross-origin
-// isolation (COOP/COEP), which some hosts — GitHub Pages among them — cannot serve, so a
-// thread count of zero is a supported configuration and not a degraded one.
+// What this build can do, for the page to show. The one build that ships has no threads (ADR 0088),
+// so all three fields about them answer false or zero.
 struct RuntimeCapabilities {
   bool simd = false;
   bool threads = false;

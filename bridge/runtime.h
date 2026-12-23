@@ -27,14 +27,11 @@
 
 namespace sphanorama::bridge {
 
-// Composition root: the one place that decides which implementation each contract gets.
+// Composition root: the one place that decides which implementation each contract gets. Everything
+// above it is wired by reference and never learns what it was given.
 //
-// Everything above it is wired by reference and never learns what it was given, which is what
-// makes a manager testable against fakes and, later, swappable to a browser-backed port without
-// touching a line of business logic.
-//
-// A singleton because the C ABI has nowhere to keep a handle. It is created on first call and
-// lives for the module's lifetime; the core runs on its own worker, so there is one of it.
+// A singleton because the C ABI has nowhere to keep a handle. The core runs in a worker of its own,
+// so there is one of it.
 class Runtime {
  public:
   static Runtime& Instance();
@@ -49,33 +46,18 @@ class Runtime {
   RingsCoveragePlannerEngine planner_;
   OrientationPoseEngine pose_;
 
-  // Declared before the camera, which holds a reference to it: members are constructed in
-  // declaration order, and a camera handed a store that had not been built yet would be reading
-  // a ceiling of whatever was on the stack.
+  // Before everything that holds a reference to it, since members are constructed in the order of
+  // declaration.
   //
-  // One frame store on both platforms, differing by where a spilled frame's bytes go (ADR 0020).
-  // Natively there is no sink, so there is no spill tier and the store refuses to demote into
-  // one: with 512 MB to spend and a desktop underneath, a ceiling refusal is the honest answer.
-  // In the browser the sink is an OPFS sync access handle the worker opened for the capture, so a
-  // spill actually frees memory — which is the whole reason the core is in a worker at all
-  // (ADR 0019). The first frame identity is one no page before this one has issued, since the
-  // photos of earlier pages are still on the disk (ADR 0097).
+  // One store on both platforms, with a different place to spill to (ADR 0020). In the browser that
+  // is a file the worker holds open (ADR 0019), and there is none where the browser has no such
+  // files: the capture is then kept in memory and goes with the tab, which the page says first.
+  // Natively there is none either, and 512 MB is enough for most tests and can still be filled by
+  // one.
   //
-  // The sink is handed over only if the worker installed a host. A browser without one — no
-  // origin private file system — gets a store with nowhere to spill rather than a store that lies
-  // about having spilled, and a sphere capped at what fits in RAM is degraded rather than broken:
-  // it is captured and built, and gone when the tab closes, which the page says first.
-  //
-  // **The browser's ceiling is read from the device** — `navigator.deviceMemory` for a share of
-  // the machine's RAM, clamped by what the module was linked to allow (`heap_budget.h` has the
-  // arithmetic and the argument for why there is no allocation probe). A WASM heap that grows
-  // past what a phone will give a tab is not an allocation failure the store can report, it is
-  // the operating system killing the tab, so the ceiling has to sit below that and above what a
-  // burst needs.
-  //
-  // **Natively it is stated.** The native tests run on a desktop, where the failure mode does not
-  // exist, and 512 MB is generous enough not to spill in most of them and small enough that a test
-  // can still reach the spill path.
+  // The browser's ceiling is read from the device (`heap_budget.h`), because past what a phone
+  // gives a tab there is no failed allocation, only a killed tab. Its first frame identity is one
+  // no earlier page has issued, since the photos of those are still on the disk (ADR 0097).
 #if defined(__EMSCRIPTEN__)
   static int64_t BrowserHeapCeilingBytes();
   static uint64_t FirstFrame();
@@ -87,12 +69,9 @@ class Runtime {
   MemoryFrameStoreAccess frames_{kNativeHeapCeilingBytes};
 #endif
 
-  // Camera and motion reach the core through ports over state the page established (ADR 0014).
-  // Every call on them is resident and synchronous, the burst included: it is paced by the
-  // manager over the preview frame the page keeps, so nothing here has to wait (ADR 0018).
-  //
-  // The camera takes the frame store because a peeked frame *is* an allocation in it — that is
-  // what a FrameRef means, for every implementation of the contract (ADR 0021).
+  // Ports over state the page keeps up to date, so that every call answers at once (ADR 0014,
+  // ADR 0018). The camera takes the frame store because a frame it answers is an allocation there
+  // (ADR 0021).
 #if defined(__EMSCRIPTEN__)
   BrowserCameraAccess camera_{frames_};
   BrowserMotionSensorAccess motion_;
@@ -101,42 +80,32 @@ class Runtime {
   NullMotionSensorAccess motion_;
 #endif
 
-  // Declared after the store because it reads pixels through it, the one resource access
-  // an engine may touch (docs/03 §3.3 rule 5).
+  // The engines that read pixels, through the one resource access an engine may touch (docs/03
+  // §3.3).
   SharpnessFrameQualityEngine quality_{frames_};
 
-  // Declared beside it and for the same reason: reading a stored frame back out is pixel work,
-  // and pixel work reaches the store. This is what makes a review strip show the frames rather
-  // than what the core knows about them (ADR 0038).
   BoxFramePreviewEngine preview_{frames_};
 
-  // The engines a build runs, beside the other pixel readers for the same reason (ADR 0071). ORB,
-  // because it is the fastest, and a phone waits on extraction once per cell. What the slower ones
-  // buy does not show: ORB places the photograph ring to a median of 0.04 degrees, and a 2048-wide
-  // preview spends 0.18 on a pixel. The 500-feature cap is the engine's own
-  // (`kMaxFeaturesPerFrame`).
+  // ORB, because it is the fastest and a phone waits for one extraction a cell. What the slower
+  // ones buy does not show: ORB places the photograph ring to a median of 0.04 degrees, and a pixel
+  // of a 2048-wide preview is 0.18 (ADR 0071).
   FeatureRegistrationEngine registration_{frames_, FeatureDetector::Orb};
   NearestCentreCompositionEngine composition_{frames_};
 
-  // The one contract with a real implementation on both platforms: a browser port backed by the
-  // page's document host, and an in-memory store natively. Both are held to the same contract
-  // suite (ADR 0010), which is what makes swapping them here safe.
 #if defined(__EMSCRIPTEN__)
   BrowserProjectStoreAccess projects_;
 #else
   MemoryProjectStoreAccess projects_;
 #endif
 
-  // The wall clock the burst interval is paced against (ADR 0018). Injected rather than called
-  // directly so a replayed dataset can drive the same manager from recorded timestamps.
   SystemClock clock_;
 
   CaptureSessionManager capture_session_{planner_, pose_, quality_, preview_, camera_,
                                          motion_, frames_, projects_, clock_};
   PanoramaBuildManager panorama_build_{registration_, composition_, planner_, frames_,
                                        projects_};
-  // An export is written by a codec inside the core, the same in every build, because the browser's
-  // encoders answer too late for a call that cannot wait (ADR 0087).
+  // Inside the core, because a browser's encoders answer too late for a call that cannot wait
+  // (ADR 0087).
   StbImageCodecAccess codec_{frames_};
 #if defined(__EMSCRIPTEN__)
   BrowserExportAccess exporter_;
