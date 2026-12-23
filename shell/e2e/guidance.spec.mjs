@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './phone.mjs';
 import { existsSync } from 'node:fs';
 
 import { quaternionFromDeviceOrientation } from '../src/access/orientation.ts';

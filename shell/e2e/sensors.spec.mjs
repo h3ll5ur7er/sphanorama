@@ -181,7 +181,7 @@ test('Chrome is asked for motion during the press, and a no is explained', async
 
     const stage = page.locator('#stage');
     await expect(stage).toContainText(/permission/i, { timeout: 15000 });
-    await expect(stage).toContainText(/settings/i);
+    await expect(stage).toContainText(/site.s settings/i);
     await expect(page.locator('#motion-state')).toContainText(/permission denied/i);
     expect((await said()).filter((line) => /capturing/.test(line))).toEqual([]);
 
@@ -339,7 +339,7 @@ test('a phone with no motion sensors is told what is required and what is missin
     const stage = page.locator('#stage');
     await expect(stage).toContainText(/motion sensors/i, { timeout: 15000 });
     await expect(stage).toContainText(/needs/i);
-    await expect(stage).toContainText(/settings/i);
+    await expect(stage).toContainText(/site.s settings/i);
     // Not the status code and not the component's own words.
     await expect(stage).not.toContainText('SensorUnavailable');
     // And no session behind it. Both halves: the word `beginSession` writes when one started, and

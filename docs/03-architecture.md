@@ -386,9 +386,10 @@ because the scores alone cannot answer whether the thing the user wanted is even
 (ADR 0038). Choosing one is `ProjectManager.SetSelection(project, node, candidate)`, and the next
 build uses it.
 
-### UC-4 · No motion sensors (permission denied on iOS)
+### UC-4 · No motion sensors (a laptop, or permission denied)
 
-`IMotionSensorAccess.Capabilities()` reports `none`, or fails to answer. `CaptureSessionManager`
+`IMotionSensorAccess.Capabilities()` reports `none`, or fails to answer. The page reports `none` when no
+reading comes within two seconds, because a laptop has the same sensor constructors as a phone. `CaptureSessionManager`
 refuses: `Begin` and `Resume` return `SensorUnavailable`, before either opens a camera, and the
 page turns that into a sentence saying what is required and what is missing (ADR 0044).
 

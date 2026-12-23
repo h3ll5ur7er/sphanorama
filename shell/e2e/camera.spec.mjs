@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './phone.mjs';
 import { existsSync } from 'node:fs';
 
 import { GRAB_MAX_EDGE } from '../src/access/preview-frame.ts';

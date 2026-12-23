@@ -111,12 +111,6 @@ export function deviceOrientationLookingAt(target) {
 /**
  * Points the phone at a cell that still needs shooting, and waits for the core to agree.
  *
- * This replaces waiting for `#capture` to become enabled, which is what most of this suite used
- * as its "the app is ready to capture" signal until ADR 0044 took the button away. That signal
- * had always been a slightly dishonest one: it went enabled because this runner reports *no*
- * orientation until a test dispatches one, so every assertion under it ran the sensorless path —
- * the one path the app no longer has.
- *
  * One event, not a stream, and that is deliberate: an attitude anchors the pose and guidance
  * starts naming the cell the camera is inside, while the dwell stays at zero because it only
  * advances on ticks a sample arrived on (ADR 0043). So a test that wants to arm a burst itself

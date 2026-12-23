@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './phone.mjs';
 import { existsSync } from 'node:fs';
 
 import { MOTION_SAMPLE_LAYOUT } from '../src/access/capture-host.ts';

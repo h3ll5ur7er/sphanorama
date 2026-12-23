@@ -40,9 +40,10 @@ const MESSAGES: Partial<Record<Status['code'], string>> = {
   // here, since it is the old page's copy that is read; this page says `CORE_FROM_ANOTHER_UPDATE`.
   SensorUnavailable:
     'Capture needs motion sensors, and this browser reports none. If you declined the motion '
-    + 'permission, allow it in your browser settings and reload. Otherwise this device cannot '
-    + 'tell which way it is pointing, and a sphere captured on it would have no way to know '
-    + 'where its photos belong.',
+    + 'permission, allow motion sensors in this site\'s settings (the icon beside the address) and '
+    + 'reload. On an iPhone, close the browser completely and open this page again. Otherwise this '
+    + 'device cannot tell which way it is pointing, and a sphere captured on it would have no way '
+    + 'to know where its photos belong.',
   CameraUnavailable:
     'No usable camera. Another tab of this app, or another app, may be holding it — '
     + 'close them and reload. Otherwise this device has no camera facing that way.',

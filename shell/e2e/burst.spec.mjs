@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './phone.mjs';
 import { resolve } from 'node:path';
 import { existsSync } from 'node:fs';
 

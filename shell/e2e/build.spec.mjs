@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './phone.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 
 import { aimAtACell, dist, rotate, serve, viewfinderIsLive } from './support.mjs';
