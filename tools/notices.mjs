@@ -10,7 +10,7 @@ import { join } from 'node:path';
 const PINS = [
   ['opencv', 'cmake/opencv.cmake', /SPHANORAMA_OPENCV_COMMIT\s+"([0-9a-f]{12})/],
   ['stb', 'cmake/stb.cmake', /SPHANORAMA_STB_COMMIT\s+"([0-9a-f]{12})/],
-  ['emscripten', 'tools/setup_emsdk.sh', /(\d+\.\d+\.\d+)/],
+  ['emscripten', 'tools/setup_emsdk.sh', /EMSDK_VERSION\S*?(\d+\.\d+\.\d+)/],
 ];
 
 export async function licences(root) {
