@@ -237,22 +237,27 @@ TEST_F(Refine, TheClosingPairTakesOutACommonDrift) {
   EXPECT_GT(drifted.maxDeg, 0.5);
 }
 
-// The turn between two frames that one pair says are 30 degrees apart and another 38, each with
-// `count` matches laid out in rows over a share of the frame.
+// How many matches back a pair, laid out in rows over a share of the frame.
 struct Claim {
   int count;
   double share;
 };
+PairwiseResult Backed(PairwiseResult pair, const Claim& claim) {
+  pair.inliers = claim.count;
+  pair.correspondences = 2000;
+  const int across = static_cast<int>(std::ceil(std::sqrt(claim.count)));
+  for (int i = 0; i < claim.count; ++i) {
+    const float x = static_cast<float>(640 * claim.share * (i % across + 0.5) / across);
+    const float y = static_cast<float>(480 * claim.share * (i / across + 0.5) / across);
+    pair.inlierMatches.push_back(PixelMatch{x, y, x, y});
+  }
+  return pair;
+}
+
+// The turn between two frames that one pair says are 30 degrees apart and another 38.
 double TurnBetween(FeatureRegistrationEngine& engine, const Claim& says30, const Claim& says38) {
   const auto pair = [](double degrees, const Claim& claim) {
-    PairwiseResult made = Pair(0, 1, {AboutY(0), AboutY(degrees)}, claim.count, 2000);
-    const int across = static_cast<int>(std::ceil(std::sqrt(claim.count)));
-    for (int i = 0; i < claim.count; ++i) {
-      const float x = static_cast<float>(640 * claim.share * (i % across + 0.5) / across);
-      const float y = static_cast<float>(480 * claim.share * (i / across + 0.5) / across);
-      made.inlierMatches.push_back(PixelMatch{x, y, x, y});
-    }
-    return made;
+    return Backed(Pair(0, 1, {AboutY(0), AboutY(degrees)}), claim);
   };
   // Frame 1 has no prior, so it is placed through the pairs alone.
   const std::vector<FramePrior> priors{Prior(0, AboutY(0)), NoPrior(1)};
@@ -268,24 +273,71 @@ double TurnBetween(FeatureRegistrationEngine& engine, const Claim& says30, const
 
 /**
  * A pair counts for how well its matches fix its rotation. Of two that disagree, a few matches over the
- * whole frame outweigh many in one corner of it, which say little of a turn about that corner. More
- * matches as well spread count for more, but not in proportion: what a lens a little wrong puts them
- * out by, it puts them all out by.
+ * whole frame outweigh many in one corner of it, which say little of a turn about that corner. So they
+ * do where both are in a corner. More matches as well spread count for more, but not in proportion:
+ * what a lens a little wrong puts them out by, it puts them all out by.
  */
 TEST_F(Refine, APairCountsForWhatItsMatchesFix) {
   EXPECT_NEAR(TurnBetween(engine_, {49, 1}, {49, 1}), 34, 0.01);
   EXPECT_LT(TurnBetween(engine_, {25, 1}, {225, 0.05}), 31);
+  EXPECT_LT(TurnBetween(engine_, {20, 0.04}, {20, 0.01}), 31);
   const double more = TurnBetween(engine_, {225, 1}, {9, 1});
   EXPECT_LT(more, 33);
   EXPECT_GT(more, 31);
 }
 
-// A ring whose frames are each paired with the next and the one after, so every pair is crossed by
-// others and what one of them says can be checked against the rest.
+/**
+ * Matches all in one place say nothing of a turn about it, so their pair counts for next to nothing
+ * beside one that fixes the whole turn, and refuses no solve. In several places, because it is
+ * rounding that decides what a sum over such matches looks like.
+ */
+TEST_F(Refine, APairWhoseMatchesAreAllInOnePlaceHardlyCounts) {
+  Intrinsics folded = Lens();
+  folded.k1 = -0.6;
+  const Pixel past{640, 480};
+  ASSERT_FALSE(Unproject(folded, past).valid) << "the premise: the lens folds before the corner";
+  std::vector<std::pair<Intrinsics, Pixel>> places{{folded, past}};
+  for (double x = 7.3; x < 640; x += 90.1) {
+    for (double y = 5.9; y < 480; y += 90.1) places.push_back({Lens(), Pixel{x, y}});
+  }
+  // Frame 1 has no prior, so it is placed through the pairs alone.
+  const std::vector<FramePrior> priors{Prior(0, AboutY(0)), NoPrior(1)};
+  for (const auto& [lens, place] : places) {
+    for (const int32_t count : {1, 10, 40}) {
+      PairwiseResult crowded = Pair(0, 1, {AboutY(0), AboutY(38)}, count);
+      const PixelMatch match{static_cast<float>(place.x), static_cast<float>(place.y),
+                             static_cast<float>(place.x), static_cast<float>(place.y)};
+      crowded.inlierMatches.assign(static_cast<size_t>(count), match);
+      const Result<GlobalSolution> solved = engine_.Refine(
+          std::vector{Pair(0, 1, {AboutY(0), AboutY(30)}), crowded}, priors, lens);
+      ASSERT_TRUE(solved.ok()) << solved.status.detail << " at " << place.x << ", " << place.y;
+      EXPECT_NEAR(SeparationDeg(solved.value.rotations.at(0), solved.value.rotations.at(1)), 30, 0.01)
+          << count << " at " << place.x << ", " << place.y;
+    }
+  }
+}
+
+// Rings of `kFrames`, as many as `truth` holds, whose frames are each paired with the next and the one
+// after. So every pair is crossed by others, and what one of them says can be checked against the rest.
 std::vector<PairwiseResult> CrossedRingPairs(const std::vector<Quat>& truth) {
-  std::vector<PairwiseResult> pairs = RingPairs(truth);
-  for (int i = 0; i < kFrames; ++i) pairs.push_back(Pair(i, (i + 2) % kFrames, truth));
+  std::vector<PairwiseResult> pairs;
+  const int frames = static_cast<int>(truth.size());
+  for (const int step : {1, 2}) {
+    for (int i = 0; i < frames; ++i) {
+      const int ring = i / kFrames * kFrames;
+      pairs.push_back(Pair(i, ring + (i + step) % kFrames, truth));
+    }
+  }
   return pairs;
+}
+
+// A second ring, looking `degrees` up from the first.
+std::vector<Quat> TwoRings(double degrees) {
+  std::vector<Quat> truth = Ring();
+  for (int i = 0; i < kFrames; ++i) {
+    truth.push_back(Normalize(Multiply(truth[static_cast<size_t>(i)], AboutX(degrees))));
+  }
+  return truth;
 }
 
 PairwiseResult Turned(PairwiseResult pair, double degrees) {
@@ -316,6 +368,37 @@ TEST_F(Refine, AWrongPairTheOthersContradictIsLeftOut) {
   }
 }
 
+/** Two pairs that are wrong by the same turn are both left out: being as bad excuses neither. */
+TEST_F(Refine, TwoPairsAsWrongAsEachOtherAreBothLeftOut) {
+  const std::vector<Quat> truth = Ring();
+  const std::vector<PairwiseResult> right = CrossedRingPairs(truth);
+  // Three pairs span the step from one frame to the next, so two of them that are wrong by the same turn
+  // outvote the third.
+  const auto spans = [](size_t pair, size_t step) {
+    const size_t from = pair % kFrames;
+    return step == from || (pair >= kFrames && step == (from + 1) % kFrames);
+  };
+  const auto spanOneStep = [&](size_t one, size_t other) {
+    for (size_t step = 0; step < kFrames; ++step) {
+      if (spans(one, step) && spans(other, step)) return true;
+    }
+    return false;
+  };
+  for (size_t one = 0; one < right.size(); ++one) {
+    for (size_t other = one + 1; other < right.size(); ++other) {
+      if (spanOneStep(one, other)) continue;
+      std::vector<PairwiseResult> pairs = right;
+      pairs[one] = Turned(pairs[one], 12);
+      pairs[other] = Turned(pairs[other], 12);
+      const Result<GlobalSolution> solved = engine_.Refine(pairs, PriorsOut(truth), Lens());
+      ASSERT_TRUE(solved.ok()) << solved.status.detail;
+      EXPECT_EQ(solved.value.pairsLeftOut, 2) << one << " and " << other;
+      EXPECT_LT(test::ScoreRotations(solved.value.rotations, truth).maxDeg, 0.01)
+          << one << " and " << other;
+    }
+  }
+}
+
 /** With nothing to contradict it a pair stays, however far from the sensor: without it is a seam. */
 TEST_F(Refine, AWrongPairNothingChecksIsKept) {
   const std::vector<Quat> truth = Ring();
@@ -332,6 +415,70 @@ TEST_F(Refine, AWrongPairNothingChecksIsKept) {
   EXPECT_EQ(solved.value.pairsLeftOut, 0);
   EXPECT_EQ(solved.value.edgesUsed, static_cast<int32_t>(pairs.size()));
   EXPECT_EQ(solved.value.pieces, 1);
+}
+
+/**
+ * Pairs that are all that joins two parts say how the parts lie, however little they count for, and are
+ * never left out for it. The two headings are five degrees apart, as a drifting compass leaves them, so
+ * only the sensor contradicts them.
+ */
+TEST_F(Refine, LightPairsThatAloneJoinTwoPartsAreBelieved) {
+  const std::vector<Quat> truth = TwoRings(40);
+  std::vector<FramePrior> priors = PriorsOut(truth);
+  for (size_t i = kFrames; i < truth.size(); ++i) {
+    Quat& prior = priors[i].pose.orientation;
+    prior = Normalize(Multiply(AboutY(5), prior));
+  }
+  for (const Claim& claim : {Claim{20, 0.1}, Claim{8, 0.02}, Claim{20, 0.01}, Claim{60, 0.001}}) {
+    for (const int joins : {1, 2}) {
+      std::vector<PairwiseResult> pairs = CrossedRingPairs(truth);
+      for (int i = 0; i < joins; ++i) {
+        pairs.push_back(Backed(Pair(5 * i, kFrames + 5 * i, truth), claim));
+      }
+      const Result<GlobalSolution> solved = engine_.Refine(pairs, priors, Lens());
+      ASSERT_TRUE(solved.ok()) << solved.status.detail;
+      const std::string which = std::to_string(joins) + " of " + std::to_string(claim.count);
+      EXPECT_EQ(solved.value.pairsLeftOut, 0) << which;
+      EXPECT_EQ(solved.value.pieces, 1) << which;
+      EXPECT_TRUE(solved.value.converged) << which;
+      EXPECT_LT(test::ScoreRotations(solved.value.rotations, truth).maxDeg, 0.05) << which;
+    }
+  }
+}
+
+/** Two such pairs that disagree both stay, and the one that counts for more has its way, right or wrong. */
+TEST_F(Refine, OfTwoLightPairsAcrossOneJoinTheHeavierDecides) {
+  const std::vector<Quat> truth = TwoRings(40);
+  for (const double heavierOff : {0.0, 8.0}) {
+    std::vector<PairwiseResult> pairs = CrossedRingPairs(truth);
+    const PairwiseResult heavier = Turned(Pair(0, kFrames, truth), heavierOff);
+    pairs.push_back(Backed(heavier, {20, 0.04}));
+    pairs.push_back(Backed(Turned(Pair(5, kFrames + 5, truth), 8 - heavierOff), {20, 0.01}));
+    const Result<GlobalSolution> solved = engine_.Refine(pairs, PriorsOut(truth), Lens());
+    ASSERT_TRUE(solved.ok()) << solved.status.detail;
+    EXPECT_EQ(solved.value.pairsLeftOut, 0) << heavierOff;
+    const Quat across = Normalize(Multiply(Conjugate(solved.value.rotations.at(kFrames)),
+                                           solved.value.rotations.at(0)));
+    EXPECT_LT(SeparationDeg(across, heavier.relativeRotation), 1) << heavierOff;
+  }
+}
+
+/**
+ * Frames the solve cannot place hide no wrong pair. It has no rotation for them, so against what it has
+ * their pairs look as wrong as can be.
+ */
+TEST_F(Refine, AnIslandTheSolveCannotPlaceHidesNoWrongPair) {
+  const std::vector<Quat> truth = TwoRings(40);
+  std::vector<PairwiseResult> pairs = CrossedRingPairs(truth);
+  pairs[3] = Turned(pairs[3], 12);
+  std::vector<FramePrior> priors = PriorsOut(truth);
+  for (int i = kFrames; i < 2 * kFrames; ++i) priors[static_cast<size_t>(i)] = NoPrior(i);
+
+  const Result<GlobalSolution> solved = engine_.Refine(pairs, priors, Lens());
+  ASSERT_TRUE(solved.ok()) << solved.status.detail;
+  EXPECT_EQ(solved.value.droppedFrames.size(), static_cast<size_t>(kFrames));
+  EXPECT_EQ(solved.value.pairsLeftOut, 1);
+  EXPECT_LT(test::ScoreRotations(solved.value.rotations, Ring()).maxDeg, 0.01);
 }
 
 /**
@@ -353,6 +500,19 @@ TEST_F(Refine, ALoopNothingCrossesKeepsAllItsPairs) {
   ASSERT_TRUE(solved.ok()) << solved.status.detail;
   EXPECT_EQ(solved.value.pairsLeftOut, 0);
   EXPECT_NEAR(solved.value.maxEdgeErrorDeg, 4.0, 0.1);
+
+  // And it hides nothing. A pair elsewhere that is half as wrong is left out, and this loop still is not
+  // touched.
+  for (size_t wrong = 0; wrong < 2 * kFrames; ++wrong) {
+    std::vector<PairwiseResult> another = pairs;
+    another[wrong] = Turned(another[wrong], 6);
+    const Result<GlobalSolution> found = engine_.Refine(another, PriorsOut(truth), Lens());
+    ASSERT_TRUE(found.ok()) << found.status.detail;
+    EXPECT_EQ(found.value.pairsLeftOut, 1) << wrong;
+    EXPECT_EQ(found.value.pieces, 1) << wrong;
+    EXPECT_NEAR(found.value.maxEdgeErrorDeg, 4.0, 0.1) << wrong;
+    EXPECT_NEAR(found.value.medianEdgeErrorDeg, 0.0, 0.01) << wrong;
+  }
 }
 
 /** Pairs that are all as far out as each other are how this capture is, and none is left out. */
@@ -379,12 +539,11 @@ TEST_F(Refine, NoMoreThanOnePairInTenIsLeftOut) {
     right.push_back(Pair(i, (i + 3) % kFrames, truth));
     right.push_back(Pair(i, (i + 4) % kFrames, truth));
   }
-  // Each further out than the last, so there is always one that is plainly the worst.
   const auto leftOutOf = [&](int wrong) {
     std::vector<PairwiseResult> pairs = right;
     for (int i = 0; i < wrong; ++i) {
       const size_t at = static_cast<size_t>(i) * 7;
-      pairs[at] = Turned(pairs[at], 12 + 6 * i);
+      pairs[at] = Turned(pairs[at], 12);
     }
     const Result<GlobalSolution> solved = engine_.Refine(pairs, PriorsOut(truth), Lens());
     EXPECT_TRUE(solved.ok()) << solved.status.detail;

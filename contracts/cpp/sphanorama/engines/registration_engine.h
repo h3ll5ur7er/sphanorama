@@ -44,7 +44,8 @@ class IRegistrationEngine {
   // How it refuses:
   //
   // - `RegistrationFailed`: the two frames do not go together. Too few correspondences survived
-  //   matching, or too few of them agreed on one rotation. The detail says which, for a human.
+  //   matching, too few of them agreed on one rotation, or those that did turn the pair too far from the
+  //   prior. The detail says which, for a human.
   // - `InvalidArgument`: the inputs could not be read as a pair. An empty feature set, a set this
   //   engine's extractor did not produce (ADR 0058), a prior that is not a usable rotation, a lens that
   //   cannot project or that cannot be read for either set's frame, turned or not (ADR 0082), a keypoint
@@ -62,13 +63,14 @@ class IRegistrationEngine {
   // The pairs are relative and independently estimated; the priors are absolute and out by degrees.
   // Where the accepted pairs join the frames, the pairs decide how they sit relative to each other
   // and the priors decide which way they face, which is the one thing the pairs cannot say. The
-  // priors also pull on that shape, each on its own frame, at a weight far below any pair's — so they
-  // barely correct it: an accepted pair ten degrees wrong on an open chain stays ten degrees wrong,
+  // priors also pull on that shape, each on its own frame, far more weakly than the pairs hold it — so
+  // they barely correct it: an accepted pair ten degrees wrong on an open chain stays ten degrees wrong,
   // and the error figures read clean over it, since nothing else the pairs say contradicts it. Only
   // another pair does, such as a ring's closing one. A pair counts for how well its matches fix its
   // rotation, which is how many they are and how far they spread over the frame, up to a limit that
-  // no pair goes past (ADR 0095). Where the pairs do not join the frames, nothing but the
-  // priors relates one piece to the other, and the seam between them is placed to the priors' degrees
+  // no pair goes past (ADR 0095). That decides between pairs that disagree. Pairs that alone join two
+  // parts are believed, however little they count for. Where the pairs do not join the frames, nothing
+  // but the priors relates one piece to the other, and the seam between them is placed to the priors' degrees
   // — `GlobalSolution::pieces` says how many pieces there were. That is why a ring's closing pair is
   // worth having: a chain throws it away, and it is the measurement of how far the chain drifted.
   //
