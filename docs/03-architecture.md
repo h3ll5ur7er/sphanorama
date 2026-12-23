@@ -8,6 +8,7 @@ flowchart TB
     C1["Capture Client<br/><i>PWA, TypeScript</i>"]
     C2["Review Client<br/><i>PWA, TypeScript</i>"]
     C3["Panorama Client<br/><i>PWA, TypeScript</i>"]
+    C4["Library Client<br/><i>PWA, TypeScript</i>"]
   end
 
   subgraph MG["Managers — use case sequence"]
@@ -47,6 +48,7 @@ flowchart TB
   C2 --> M3
   C3 --> M1
   C3 --> M2
+  C4 --> M3
 
   M1 --> E1
   M1 --> E2
@@ -94,6 +96,7 @@ the call rules.
 **Clients** own *what the user is trying to do and how it is presented*. The Capture Client shows the
 viewfinder, the reticle and the guidance. The Review Client shows the map of cells and each cell's
 photos. The Panorama Client starts a build, follows it, draws its preview and offers to fill gaps.
+The Library Client lists the captures on the phone, and opens and deletes them.
 Clients hold **no** stitching or capture logic: they turn gestures into manager calls, and the answers
 into pixels on screen.
 
@@ -438,3 +441,17 @@ the stored capture.
 A session outlives its camera. When the camera is taken away, the page goes out of sight or the sphere
 is complete, the page stops the loop, the sensor and the camera. "Go on", coming back, or a fill that
 adds cells starts them again on the same session, without a call to `Resume`.
+
+### UC-6 · The captures on the phone
+
+The Library Client draws what `ProjectManager.List()` answers: each capture's title, which is when it was
+made, how many of its cells are done, and why it cannot be opened where it cannot. The page reads the list
+again when a session begins, stops or ends, and when the panel is opened. Without a capture there is no
+list, and the first start has one button.
+
+Opening a capture ends the one that is open. The page lets the core write the last photos, cancels a build,
+calls `CaptureSessionManager.End`, and then resumes the other as UC-5 does. It asks first where the disk has
+refused some of the photos, because those are lost with the session.
+
+Deleting a capture asks first. An open one is ended before `ProjectManager.Delete`, because its next
+checkpoint would write its documents again.

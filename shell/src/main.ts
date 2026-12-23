@@ -5,7 +5,7 @@
 import type { RuntimeCapabilities, SphanoramaCore } from './bridge/core';
 import { connectCore, type RemoteCore } from './bridge/remote-core';
 import { type LockManagerLike, tierAccess, type TierAccess } from './bridge/tier-claim';
-import type { CapturePlan, ProjectId, ProjectSummary, Result } from '../../contracts/ts/contracts';
+import type { BuildId, CapturePlan, ProjectId } from '../../contracts/ts/contracts';
 import { createCameraAccess } from './access/camera';
 import { createMotionSensorAccess } from './access/motion';
 import { coreReadsThisPagesMotion, flattenImuSamples } from './access/capture-host';
@@ -17,10 +17,11 @@ import { createCameraHold } from './clients/capture/camera-hold';
 import { createCaptureLoop, type CaptureLoop } from './clients/capture/capture-loop';
 import { createGuidanceView } from './clients/capture/guidance-view';
 import { photoStorage, startOffer } from './clients/capture/resume';
-import { createSession } from './clients/capture/session';
+import { createSession, type Session } from './clients/capture/session';
 import {
-  CORE_FROM_ANOTHER_UPDATE, formatCapabilities, panelToggleLabel,
+  CORE_FROM_ANOTHER_UPDATE, describeFailure, formatCapabilities, panelToggleLabel,
 } from './clients/capture/status';
+import { createLibrary } from './clients/library/library';
 import {
   captureNeedsCore, createBuildClient, savePreview, yieldWhile,
 } from './clients/panorama/build';
@@ -33,6 +34,10 @@ const el = <T extends Element = HTMLElement>(id: string) =>
   document.getElementById(id) as unknown as T;
 
 const stage = el('stage');
+/** Asked before a start, in place of its buttons. */
+const question = createQuestion({
+  instead: el('offers'), box: el('ask'), text: el('ask-text'), go: el('ask-go'), stay: el('ask-stay'),
+});
 const coreCaps = el('core-caps');
 const viewfinder = el<HTMLVideoElement>('viewfinder');
 
@@ -80,8 +85,11 @@ function startCore(tier: TierAccess) {
   return connectCore(worker, `${base}core/sphanorama-core.js`, tier);
 }
 
-/** The capture: the camera, the sensor, the loop over them, and what the page offers to press. */
-function wireCapture(core: SphanoramaCore, remote: RemoteCore) {
+/**
+ * The capture: the camera, the sensor, the loop over them, and what the page offers to press.
+ * `changed` hears that the open capture is another one, or has stopped.
+ */
+function wireCapture(core: SphanoramaCore, remote: RemoteCore, changed: () => void) {
   const device = createCameraAccess(navigator.mediaDevices);
   const motion = createMotionSensorAccess(window);
   // Drawing the viewfinder and reading it back is the only way from a <video> to bytes that works
@@ -160,7 +168,10 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore) {
       session.photosKeptChanged();
     },
     failed: callFailed,
-    ended: (why) => session.ended(why),
+    ended(why) {
+      session.ended(why);
+      changed();
+    },
     clock: {
       now: () => performance.now(),
       frame: (run) => { requestAnimationFrame(run); },
@@ -168,7 +179,7 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore) {
     },
   });
 
-  const buildFor = wireBuild(core, () => loop.canFill(), (plan) => session.grew(plan),
+  const { buildFor, endBuild } = wireBuild(core, () => loop.canFill(), (plan) => session.grew(plan),
     () => captureNeedsCore({ stopped: !loop.running(), saving: loop.saving(), ...armer.state() }));
 
   const session = createSession({
@@ -177,6 +188,7 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore) {
       begin: (project, spec) => core.captureSession.begin(project, spec),
       resume: (project) => core.captureSession.resume(project),
       getPlan: () => core.captureSession.getPlan(),
+      end: () => core.captureSession.end(),
       deleteProject: (project) => core.project.delete(project),
     },
     motion: {
@@ -194,7 +206,6 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore) {
     saving: () => saving,
     photosKept: () => photosKept,
     began(project) {
-      review?.close();
       review = createReviewPanel(
         {
           panel: el('review'), map: el('coverage-map'), stripHeading: el('strip-heading'),
@@ -209,12 +220,21 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore) {
         },
         paintPreviewOnCanvas);
       buildFor(project);
+      changed();
+    },
+    async leaving() {
+      review?.close();
+      review = null;
+      await endBuild();
+    },
+    left() {
+      photosKept = true;
+      openPanel(true);
+      changed();
     },
     openPanel,
-    question: createQuestion({
-      instead: el('offers'), box: el('ask'), text: el('ask-text'), go: el('ask-go'),
-      stay: el('ask-stay'),
-    }),
+    pause: () => new Promise((resolve) => { setTimeout(resolve, 50); }),
+    question,
     ui: { stage, motion: motionState, start: el('enable'), resume: el('resume') },
   });
 
@@ -226,13 +246,9 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore) {
   return session;
 }
 
-/**
- * The build client, made for the first session and handed each later one's project. The core holds
- * one build, so the guard against a second has to outlive the session that started it.
- */
+/** The build of the open capture, which goes when its session does. */
 function wireBuild(core: SphanoramaCore, canFill: () => boolean,
                    filled: (plan: CapturePlan) => void, captureBusy: () => boolean) {
-  let project: ProjectId | null = null;
   const ui = {
     button: el<HTMLButtonElement>('build-button'),
     status: el('build-status'),
@@ -241,41 +257,94 @@ function wireBuild(core: SphanoramaCore, canFill: () => boolean,
     fill: el<HTMLButtonElement>('build-fill'),
     keep: el('build-keep'),
   };
+  const nothingBuilt = ui.status.textContent;
   el('build-save').onclick = () => { savePreview(ui.canvas, ui.status); };
-  return (next: ProjectId) => {
-    const first = project === null;
-    project = next;
-    if (!first) return;
-    const client = createBuildClient(ui, {
-      // The widest preview the core draws: 8 MB of RGBA, held several times over while it crosses
-      // (ADR 0071). The other fields have one value each that the core builds, and it refuses the rest.
-      start: () => core.panoramaBuild.start(project as ProjectId, {
-        tier: 'Preview', projection: 'Equirectangular', outputWidth: 2048, ghostAware: false,
-      }),
-      poll: (build) => core.panoramaBuild.poll(build),
-      preview: (build) => core.panoramaBuild.panoramaPreview(build),
-      gaps: (build) => core.panoramaBuild.gaps(build),
-      fill: (found) => core.captureSession.fillGaps(found),
-    }, paintPreviewOnCanvas, yieldWhile(captureBusy), filled, canFill);
-    ui.button.onclick = () => { void client.build(); };
-    ui.fill.onclick = () => { void client.fill(); };
+  /** The core's one build, running or finished. */
+  let latest: BuildId | null = null;
+  /** Settles when the client has drawn the last thing it will of what was pressed. */
+  let drawn: Promise<void> = Promise.resolve();
+  let closing = false;
+  const cancel = async () => {
+    // One the core will not let go of is retried by the next start.
+    if (latest !== null) await core.panoramaBuild.cancel(latest).catch(() => {});
+    latest = null;
+  };
+  return {
+    buildFor(project: ProjectId) {
+      const client = createBuildClient(ui, {
+        // The widest preview the core draws: 8 MB of RGBA, held several times over while it crosses
+        // (ADR 0071). The other fields have one value each that the core builds, and it refuses the rest.
+        async start() {
+          const started = await core.panoramaBuild.start(project, {
+            tier: 'Preview', projection: 'Equirectangular', outputWidth: 2048, ghostAware: false,
+          });
+          if (started.ok) latest = started.value;
+          return started;
+        },
+        async poll(build) {
+          // A cancelled build is not found, and so the client asks no further.
+          if (closing) await cancel();
+          return core.panoramaBuild.poll(build);
+        },
+        preview: (build) => core.panoramaBuild.panoramaPreview(build),
+        gaps: (build) => core.panoramaBuild.gaps(build),
+        fill: (found) => core.captureSession.fillGaps(found),
+      }, paintPreviewOnCanvas, yieldWhile(captureBusy), filled, canFill);
+      ui.button.onclick = () => { drawn = client.build(); };
+      ui.fill.onclick = () => { drawn = client.fill(); };
+    },
+    async endBuild() {
+      ui.button.onclick = null;
+      ui.fill.onclick = null;
+      closing = true;
+      await drawn;
+      await cancel();
+      closing = false;
+      ui.status.textContent = nothingBuilt;
+      ui.progress.value = 0;
+    },
   };
 }
 
-/**
- * Lists the projects, which is what there may be to resume (ADR 0036), and shows the count beside
- * how many methods the core has: a call that went to the core and back.
- */
-async function listProjects(core: SphanoramaCore,
-                            storageError: string | null): Promise<Result<ProjectSummary[]>> {
-  const listed = await core.project.list();
-  // An empty listing from a store that would not load is not a count of nothing (ADR 0078).
-  el('facade').textContent = !listed.ok
-    ? `call failed: ${listed.status.code}`
-    : storageError !== null
-      ? `${core.methods().length} methods · projects not loaded`
-      : `${core.methods().length} methods · ${listed.value.length} projects`;
-  return listed;
+/** The list of captures, and the presses that follow from it. */
+function wireLibrary(core: SphanoramaCore, remote: RemoteCore, session: Session) {
+  /**
+   * Reads what is stored and puts up what can be done with it (ADR 0036). `say` is for a page with
+   * nothing open and nothing more important on its stage line.
+   */
+  const read = async (say: boolean) => {
+    const listed = await core.project.list();
+    const storageError = remote.storageError();
+    const offer = startOffer(listed, storageError, photoStorage(remote));
+    session.offer(offer);
+    library.show(listed.ok ? listed.value : [], session.current());
+    if (say && session.current() === null) stage.textContent = offer.message;
+    return listed;
+  };
+  const library = createLibrary(
+    { section: el('library'), heading: el('library-heading'), list: el('library-list') },
+    {
+      open: (project) => session.open(project),
+      async remove(project) {
+        try {
+          if (!await session.release(project)) return;
+          const removed = await core.project.delete(project);
+          await read(removed.ok);
+          // What was asked before a start may have been about this one, or the room it took.
+          if (removed.ok) question.drop();
+          else {
+            stage.textContent = `That capture was not deleted. ${describeFailure(removed.status)}`;
+          }
+        } catch (cause) {
+          stage.textContent = `That capture was not deleted: ${String(cause)}`;
+        }
+      },
+    });
+  return {
+    read,
+    /** After something changed. A core that is gone lists nothing, and is reported elsewhere. */
+    refresh() { read(false).catch(() => library.show([], null)); },
+  };
 }
 
 async function main() {
@@ -290,7 +359,8 @@ async function main() {
     window.addEventListener('pagehide', () => tier.depart());
     window.addEventListener('pageshow', (event) => { if (event.persisted) tier.resume(); });
     const { core, remote } = await startCore(tier);
-    const session = wireCapture(core, remote);
+    let refresh = () => {};
+    const session = wireCapture(core, remote, () => refresh());
 
     // On the way out, because a phone drops a background tab without warning. On the way back too:
     // whoever left to free some space should see saving resume now, not at the next retry.
@@ -329,10 +399,20 @@ async function main() {
     // Known from the boot, so nothing is asked of a core that this page would misread, and nothing
     // is offered: its own refusal would come after the camera was opened (ADR 0074).
     if (core.sameContracts() && coreReadsThisPagesMotion(core.motionSampleLayout())) {
-      const offer = startOffer(await listProjects(core, storageError), storageError,
-                               photoStorage(remote));
-      session.offer(offer);
-      stage.textContent = offer.message;
+      const library = wireLibrary(core, remote, session);
+      const listed = await library.read(true);
+      // How many methods and projects the core has: a call that went there and back. An empty listing
+      // from a store that would not load is not a count of nothing (ADR 0078).
+      el('facade').textContent = !listed.ok
+        ? `call failed: ${listed.status.code}`
+        : storageError !== null
+          ? `${core.methods().length} methods · projects not loaded`
+          : `${core.methods().length} methods · ${listed.value.length} projects`;
+      refresh = library.refresh;
+      // Its counts are as old as the last look at it.
+      panelToggle.addEventListener('click', () => {
+        if (panel.dataset.open === 'true') refresh();
+      });
     } else {
       el('enable').hidden = true;
       stage.textContent = CORE_FROM_ANOTHER_UPDATE;

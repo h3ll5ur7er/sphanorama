@@ -13,6 +13,7 @@
   <link rel="stylesheet" href="./src/clients/capture/capture.css">
   <link rel="stylesheet" href="./src/clients/review/review.css">
   <link rel="stylesheet" href="./src/clients/panorama/build.css">
+  <link rel="stylesheet" href="./src/clients/library/library.css">
 </head>
 <body>
   <main id="app">
@@ -93,6 +94,10 @@
             <p id="build-save-note">This is a small preview, not the full-size picture.</p>
           </div>
         </section>
+      </section>
+      <section id="library" aria-labelledby="library-heading" hidden>
+        <h2 id="library-heading" tabindex="-1">Your captures</h2>
+        <ul id="library-list"></ul>
       </section>
       <details id="diagnostics">
         <summary>Diagnostics</summary>

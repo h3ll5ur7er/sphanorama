@@ -4,6 +4,7 @@
  */
 #review { display: none; margin-top: 1rem; }
 #review[data-active='true'] { display: block; }
+#review h2 { margin: 1rem 0 0.5rem; font-size: 1rem; }
 
 #coverage-map {
   position: relative;
