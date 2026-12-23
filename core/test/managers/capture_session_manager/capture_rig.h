@@ -1,9 +1,6 @@
-// What the capture session's tests share: the fixtures, a pose engine a test can aim, and the
-// engines that refuse or misbehave on purpose.
-//
-// What those tests ask is *when* the manager calls each collaborator (docs/03 UC-1), never what a
-// collaborator answers — the answers belong to engines behind contracts. Driving it with fakes is
-// cheap because the camera and the sensors are resource accesses rather than browser calls.
+// What the capture session's tests share: the fixtures, a pose engine a test can aim, and engines
+// that refuse or misbehave on purpose. The tests ask when the manager calls each collaborator (UC-1
+// in `docs/03-architecture.md`), and never what an engine answers.
 #pragma once
 
 #include <gtest/gtest.h>
@@ -40,14 +37,13 @@ namespace sphanorama {
 
 inline constexpr ProjectId kProject{1};
 
-// What the capture loop does: arm a cell, then keep ticking until the burst is full and what it took
-// is on disk. A burst takes one frame a tick and no faster than its interval (ADR 0018), so the clock
-// has to move. Bounded, so a burst that never ends fails a test rather than hanging it.
+// What the capture loop does: arm a cell, then tick until the burst is full and its photos are on
+// disk. A burst takes at most one frame a tick and none before its interval is over (ADR 0018), so
+// the clock has to move. Bounded, so a burst that never ends fails a test and does not hang it.
 inline Status FireBurstOn(ICaptureSessionManager& manager, ManualClock& clock, NodeId node,
                    const BurstSpec& burst) {
   if (auto armed = manager.ArmBurst(node, burst); !armed.ok()) return armed;
-  // The first frame waits for the camera to converge on the locks this call just applied
-  // (ADR 0032), so the clock has to cross the settle before any of the intervals below matter.
+  // The first frame waits for the camera to settle on its locks (ADR 0032).
   clock.AdvanceMs(burst.settleMs);
   for (int32_t tick = 0; tick < burst.frameCount * 4 + 8; ++tick) {
     auto guidance = manager.OnMotion();
@@ -64,8 +60,8 @@ inline Status FireBurstOn(ICaptureSessionManager& manager, ManualClock& clock, N
   return Fail(StatusCode::Internal, "test", "the burst never finished");
 }
 
-// One cell straight ahead whatever the lens, so a test fills its whole plan with one burst and
-// need not aim. Everything asked of that plan is answered by the real planner.
+// One cell straight ahead whatever the lens, so a test fills its plan with one burst and need not
+// aim. The real planner answers everything asked of that plan.
 class OneCellCoveragePlannerEngine final : public ICoveragePlannerEngine {
  public:
   Result<CapturePlan> Plan(const CapturePlanSpec& spec) override {
@@ -95,7 +91,7 @@ class OneCellCoveragePlannerEngine final : public ICoveragePlannerEngine {
   RingsCoveragePlannerEngine rings_;
 };
 
-// A pose engine a test can aim: a phone whose sensor works, looking wherever it is told to.
+// A phone whose sensor works, looking wherever a test says.
 class AimablePoseEngine final : public IPoseEngine {
  public:
   void LookAt(const Quat& orientation) { looking_ = orientation; }
@@ -124,9 +120,9 @@ class AimablePoseEngine final : public IPoseEngine {
   }
 
  private:
-  // Every field, because they are one claim: a state that is confident and not anchored is one the
-  // real engine cannot produce (ADR 0042). From `Initial` onwards, because a phone with an absolute
-  // orientation sensor has a reading before the first tick.
+  // Every field, because a state that is confident and not anchored is one the real engine cannot
+  // produce (ADR 0042). From `Initial` on, because a phone with an absolute orientation sensor has
+  // a reading before the first tick.
   void Aim(PoseState& state) const {
     state.pose.orientation = looking_;
     state.pose.confidence = confidence_;
@@ -139,8 +135,8 @@ class AimablePoseEngine final : public IPoseEngine {
   double confidence_ = 1.0;
 };
 
-// Scores every frame alike and ranks a burst in the order it was taken, for the tests whose
-// subject is not which frame is best.
+// Scores every frame alike and ranks a burst in the order it was taken, for tests that are not
+// about which frame is best.
 class CaptureOrderQualityEngine final : public IFrameQualityEngine {
  public:
   Result<QualityScore> Score(const FrameRef&) override {
@@ -155,8 +151,8 @@ class CaptureOrderQualityEngine final : public IFrameQualityEngine {
   }
 };
 
-// Turns the camera to face a cell, and makes the manager notice: the pose is only re-integrated
-// when a reading arrives, so `LookAt` alone changes nothing the manager can see.
+// Turns the camera to face a cell and makes the manager notice. The pose is integrated only when a
+// reading arrives, so `LookAt` alone changes nothing.
 inline void TurnTo(ICaptureSessionManager& manager, FakeMotionSensorAccess& sensor,
                    AimablePoseEngine& aiming, const Quat& orientation) {
   aiming.LookAt(orientation);
@@ -165,30 +161,22 @@ inline void TurnTo(ICaptureSessionManager& manager, FakeMotionSensorAccess& sens
   EXPECT_TRUE(guidance.ok()) << guidance.status.detail;
 }
 
-// The cell the camera is looking at, which since the aim rule is the only one a burst may be armed
-// against. Asked rather than assumed: `plan.nodes.front()` is the first cell of the first ring and
-// has no reason to be the one under the camera, so a test whose subject is not aim takes whichever
-// cell guidance names.
+// The cell the camera is looking at, which is the only one a burst may be armed at.
+// `plan.nodes.front()` has no reason to be that cell.
 inline NodeId AimedNode(ICaptureSessionManager& manager) {
   auto guidance = manager.OnMotion();
   if (!guidance.ok()) {
     ADD_FAILURE() << "there is no aimed cell, guidance was refused: " << guidance.status.detail;
     return NodeId{};
   }
-  // Inside a cone, not merely nearest. `Seek` names the closest cell that is still missing while
-  // the camera is aimed at none of them, and a burst armed at that one would be refused — so a
-  // helper that promises an armable cell has to say so here rather than 900 lines away in whatever
-  // test happened to ask.
+  // Inside a cone and not merely nearest: `Seek` names the closest cell still missing, and a burst
+  // armed at that one is refused.
   EXPECT_NE(guidance.value.action, GuidanceAction::Seek) << "the camera is aimed at no cell";
   return guidance.value.targetNode;
 }
 
-// A preview engine that refuses, for the manager tests that are not about previews.
-//
-// A real one wired to the fixture's store would be wrong wiring in every test that builds a store
-// of its own — inert, because nothing asks it for a preview, and exactly the kind of thing that
-// stops being inert the day somebody adds an assertion. Refusing says what is true: previews are
-// not under test here.
+// A preview engine that refuses, for the tests that are not about previews. A real one would have
+// to be wired to the store each test uses.
 class RefusingFramePreviewEngine final : public IFramePreviewEngine {
  public:
   Result<FramePreview> Reduce(const FrameRef&, int32_t) override {
@@ -196,8 +184,8 @@ class RefusingFramePreviewEngine final : public IFramePreviewEngine {
   }
 };
 
-// Ranks backwards through capture order. What matters is only that it disagrees with the order
-// frames arrived in, so a manager that hands back capture order cannot pass by accident.
+// Ranks backwards through capture order, so a manager that hands back capture order cannot pass by
+// accident.
 class ReversedQualityEngine final : public IFrameQualityEngine {
  public:
   Result<QualityScore> Score(const FrameRef&) override {
@@ -212,8 +200,8 @@ class ReversedQualityEngine final : public IFrameQualityEngine {
     std::vector<CandidateId> ranked;
     ranked.reserve(candidates.size());
     for (auto it = candidates.rbegin(); it != candidates.rend(); ++it) ranked.push_back(it->id);
-    // A misbehaving engine, on demand: naming the same candidate twice is as easy a mistake to
-    // make as omitting one, and the manager already promises to survive the omission.
+    // On demand it names a candidate twice, which the manager has to survive as it does an
+    // omission.
     if (repeat_ && !ranked.empty()) ranked.push_back(ranked.front());
     return Ok(std::move(ranked));
   }
@@ -258,8 +246,7 @@ class CaptureSession : public ::testing::Test {
     sensor = std::make_unique<FakeMotionSensorAccess>();
     sensor->Stream(true);
     projects = std::make_unique<FakeProjectStoreAccess>();
-    // A session belongs to a project that already exists. Creating one here rather than letting
-    // Begin conjure it is the point of the test below.
+    // A session belongs to a project that already exists.
     (void)projects->WriteDocument(kProject, "title", "test project");
 
     manager.reset(new CaptureSessionManager(Manager()));
@@ -291,8 +278,8 @@ class CaptureSession : public ::testing::Test {
 
   NodeId FirstNode() { return manager->GetPlan().value.nodes.front().id; }
 
-  // What a build of the capture's document as it now stands hands a fill: the gaps, and the
-  // session and counter that document says (ADR 0086).
+  // What a build of the capture's document gives a fill: the gaps, and the session and counter the
+  // document says (ADR 0086).
   FoundGaps Found(std::vector<CoverageGap> gaps) {
     FoundGaps found;
     found.gaps = std::move(gaps);
@@ -319,9 +306,8 @@ class CaptureSession : public ::testing::Test {
   std::unique_ptr<CaptureSessionManager> manager;
 };
 
-// A planner that hands out cells nothing can be measured against, which the shipped one refuses
-// to produce. A manager does not get to assume every implementation of a contract validates its
-// own output, so `Begin` is driven with one that does not.
+// A planner that hands out cells nothing can be measured against, which the shipped one refuses to
+// do. A manager may not assume that every planner validates its own output.
 class CarelessCoveragePlannerEngine final : public ICoveragePlannerEngine {
  public:
   explicit CarelessCoveragePlannerEngine(double cone) : cone_(cone) {}
@@ -342,7 +328,7 @@ class CarelessCoveragePlannerEngine final : public ICoveragePlannerEngine {
     CaptureGuidance guidance;
     guidance.targetNode = plan.nodes.front().id;
     guidance.action = GuidanceAction::Seek;
-    // Not the engine's to fill in, so a manager that passed it through publishes this.
+    // Not the engine's to fill in, so a manager that passed it through would publish this.
     guidance.heldFraction = 7.0;
     return Ok(guidance);
   }
@@ -358,17 +344,16 @@ class CarelessCoveragePlannerEngine final : public ICoveragePlannerEngine {
     return Err<std::vector<CoverageGap>>(StatusCode::Unsupported, "test", "judges no gaps");
   }
 
-  // A target the plan can be given as well as a cone, because the two fail the same way and only
-  // one of them was reachable. `AngleBetweenDirections` answers a degenerate direction with `0.0`,
-  // so a cell pointing nowhere is inside an ordinary cone from every direction.
+  // `AngleBetweenDirections` answers a degenerate direction with 0.0, so a cell pointing nowhere is
+  // inside an ordinary cone from every direction.
   void PointNowhere(const Quat& target) { target_ = target; }
-  // And the identity and ring, which a document needs as much as a cone and nothing else reads.
+  // The identity and the ring, which a document has to be able to hold.
   void FileAs(NodeId id, int32_t ring) {
     id_ = id;
     ring_ = ring;
   }
   void LayTwice() { twice_ = true; }
-  // Every cell counted as shot, which a fill waits for, without a burst to shoot it.
+  // What a fill waits for, without a burst for each cell.
   void CountEveryCellShot() { shot_ = true; }
 
  private:
@@ -380,7 +365,6 @@ class CarelessCoveragePlannerEngine final : public ICoveragePlannerEngine {
   bool shot_ = false;
 };
 
-// A quality engine that refuses, so the manager's handling of that refusal can be tested.
 class RefusingFrameQualityEngine final : public IFrameQualityEngine {
  public:
   Result<QualityScore> Score(const FrameRef&) override {
@@ -392,19 +376,16 @@ class RefusingFrameQualityEngine final : public IFrameQualityEngine {
   }
 };
 
-// A sphere of bursts does not fit in a phone's frame store — that is the premise the whole spill
-// tier exists for, and the fixture above cannot reach it: its ceiling holds a thousand of the
-// fake camera's tiny frames and its store has nowhere to spill to. This one has a sink and a
-// ceiling smaller than the capture it is asked to complete.
+// A sphere of bursts does not fit in a phone's frame store, which is what the spill tier is for.
+// This one has a sink, and a ceiling smaller than the capture it is asked to complete.
 
-// The fake camera's preview frame, 32x24 RGBA. Stated rather than derived, because the ceiling
-// has to be chosen before the camera is opened — and asserted below against what actually reaches
-// the sink, so a change to the fake fails a test instead of quietly making these ceilings roomy.
+// The fake camera's preview frame, 32x24 RGBA. Written out because the ceiling is chosen before the
+// camera is opened, and checked against what reaches the sink.
 inline constexpr int64_t kPreviewFrameBytes = 32 * 24 * 4;
 
 class CaptureSessionUnderPressure : public ::testing::Test {
  protected:
-  // Eight frames: enough for a burst, and nothing like enough for the sphere a test captures.
+  // Enough for a burst, and nothing like enough for the sphere a test captures.
   static constexpr int64_t kCeilingBytes = kPreviewFrameBytes * 8;
 
   void SetUp() override {
@@ -440,7 +421,7 @@ class CaptureSessionUnderPressure : public ::testing::Test {
 
   void Begin() { ASSERT_TRUE(manager->Begin(kProject, Spec()).ok()); }
 
-  // Declared before the store so it outlives the store that holds a pointer to it.
+  // Declared before the store, which holds a pointer to it.
   FakeSpillSink sink;
   RingsCoveragePlannerEngine rings;
   AimablePoseEngine aiming;   // several cells to shoot, so the camera has to be able to turn
@@ -454,15 +435,12 @@ class CaptureSessionUnderPressure : public ::testing::Test {
   std::unique_ptr<CaptureSessionManager> manager;
 };
 
-// A session that outlives the tab it was captured in. Everything below builds a second manager
-// over a second store, because that is what a reload leaves standing: the project store's
-// documents, and whatever the spill sink is holding. Nothing in the first manager's memory
-// survives, so a test that reused it would be testing nothing.
+// What a reload leaves standing is the project store's documents and what the spill sink holds. So
+// these tests build a second manager over a second store.
 class ResumedSession : public CaptureSession {
  protected:
-  // A store with somewhere to spill, which the base fixture deliberately does not have: `Cool`
-  // demotes a committed cell's frames (ADR 0023), and a store with no sink refuses that and keeps
-  // them in a heap that is about to be destroyed.
+  // A store with somewhere to spill, which the base fixture does not have: without a sink a
+  // committed cell's frames stay in a heap that is about to go (ADR 0023).
   std::shared_ptr<MemoryFrameStoreAccess> NewStore() {
     return std::make_shared<MemoryFrameStoreAccess>(1 << 22, &sink);
   }
@@ -470,8 +448,8 @@ class ResumedSession : public CaptureSession {
   FakeSpillSink sink;
 };
 
-// The real store, except that it can be told to take only so many frames back, or to refuse a
-// removal, a forget, or the adoption of one frame.
+// The real store, except that it can take back only so many frames, or refuse a removal, a forget,
+// or the adoption of one frame.
 class StubbornStore final : public IFrameStoreAccess {
  public:
   explicit StubbornStore(std::shared_ptr<IFrameStoreAccess> inner,
@@ -529,7 +507,7 @@ class StubbornStore final : public IFrameStoreAccess {
 };
 
 // Replaces the nth whitespace-separated field of the first line with this tag, so a test can
-// corrupt one number in a session document and leave the rest of it exactly as written.
+// corrupt one number and leave the rest as written.
 inline std::string SetField(const std::string& document, const std::string& tag, size_t field,
                      const std::string& value) {
   std::istringstream lines(document);

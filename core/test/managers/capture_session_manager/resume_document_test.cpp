@@ -30,8 +30,8 @@ TEST_F(ResumedSession, AnotherProjectsCaptureLeavesThisOneAsItWas) {
   ASSERT_TRUE(first.End().ok());
   const std::vector<uint8_t> written = sink.Held(captured.front().frame.id.value);
 
-  // Under the very identities the first one's document names: the project keeps them apart, whatever
-  // a store issues. Filled with other bytes, or one photo could not be told from the other.
+  // Under the very identities the first one's document names, because the project keeps them apart.
+  // Filled with other bytes, so that one photo can be told from the other.
   auto second_store = NewStore();
   FakeCameraAccess second_camera(second_store);
   second_camera.FillFrom(0x80);
@@ -54,9 +54,9 @@ TEST_F(ResumedSession, AnotherProjectsCaptureLeavesThisOneAsItWas) {
   EXPECT_TRUE(third_store->Release(captured.front().frame).ok());
 }
 
-// A capture begun again on its own project, in a tab killed before its first document landed: the disk
-// holds the new photos and the old document. No identity is issued twice, so the old document finds its
-// own photos gone, rather than the new ones under its name.
+// A capture begun again on its own project, in a tab killed before its first document was written:
+// the disk holds the new photos and the old document. No identity is issued twice, so the old
+// document finds its own photos gone, and not the new ones under its names.
 TEST_F(ResumedSession, AnOldDocumentNeverFindsTheNextCapturesPhotos) {
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
@@ -103,7 +103,8 @@ TEST_F(ResumedSession, RefusesACaptureWithNoPhotoLeft) {
   EXPECT_TRUE(projects->ReadDocument(kProject, "session").ok()) << "the refusal deleted it";
 }
 
-// The files' own answer, whole: held by another tab, or a disk that cannot say.
+// The status of the store's files comes back as it is: held by another tab, or a disk that cannot
+// say.
 TEST_F(ResumedSession, RefusesToResumeWhereTheFilesCannotBeOpened) {
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
@@ -127,8 +128,7 @@ TEST_F(ResumedSession, RefusesToResumeWhereTheFilesCannotBeOpened) {
 }
 
 // The rings planner with every cell turned about the vertical: the same ids, in other directions.
-// What a later build's planner looks like to a capture begun under this one, which is how ADR 0076
-// moved a 16:9 lens's cells while every stored id still named one of them.
+// It is what a later build's planner looks like to a capture begun under an earlier one.
 class TurnedCoveragePlannerEngine final : public ICoveragePlannerEngine {
  public:
   explicit TurnedCoveragePlannerEngine(ICoveragePlannerEngine& inner) : inner_(inner) {}
@@ -160,8 +160,7 @@ class TurnedCoveragePlannerEngine final : public ICoveragePlannerEngine {
   ICoveragePlannerEngine& inner_;
 };
 
-// The cell straight ahead, which is the only one this fixture's camera can arm: it looks nowhere
-// else.
+// The cell straight ahead, which is the only one this fixture's camera can arm.
 NodeId CellAhead(const CapturePlan& plan) {
   return std::max_element(plan.nodes.begin(), plan.nodes.end(),
                           [](const CoverageNode& a, const CoverageNode& b) {
@@ -172,9 +171,9 @@ NodeId CellAhead(const CapturePlan& plan) {
 }
 
 TEST_F(ResumedSession, KeepsThePlanItWasBegunWithWhenThePlannerHasSinceChanged) {
-  // Node ids name cells of one tessellation, and the planner that made it is not the planner a
-  // later build ships. Replanned from the stored spec, every candidate was filed under whichever
-  // cell now holds its id, and the cells actually shot read as holes (ADR 0077).
+  // Node ids name cells of one tessellation. Replanned from the stored spec by a later build's
+  // planner, every candidate would be filed under whichever cell now holds its id, and the cells
+  // actually shot would read as holes (ADR 0077).
   RingsCoveragePlannerEngine rings;
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
@@ -189,8 +188,8 @@ TEST_F(ResumedSession, KeepsThePlanItWasBegunWithWhenThePlannerHasSinceChanged) 
   ASSERT_TRUE(first.End().ok());
 
   const auto expectTheBegunPlan = [&](const CapturePlan& resumed, const char* when) {
-    // The spec too, which the page reads the lens from: it is the one part of a resumed plan no
-    // planner made, so nothing else would put it there.
+    // The spec too, which the page reads the lens from. No planner makes that part of a resumed
+    // plan, so nothing else would put it there.
     EXPECT_EQ(resumed.spec.horizontalFovDeg, planned.spec.horizontalFovDeg) << when;
     EXPECT_EQ(resumed.spec.verticalFovDeg, planned.spec.verticalFovDeg) << when;
     EXPECT_EQ(resumed.spec.overlapTarget, planned.spec.overlapTarget) << when;
@@ -220,8 +219,8 @@ TEST_F(ResumedSession, KeepsThePlanItWasBegunWithWhenThePlannerHasSinceChanged) 
   expectTheBegunPlan(second.GetPlan().value, "resumed");
   EXPECT_FALSE(second.Candidates(shot).value.empty());
 
-  // And again after the resumed session has written the document itself: a checkpoint that wrote
-  // down what the planner in front of it lays would bring the misfiling back one resume later.
+  // Again, after the resumed session has written the document itself: a checkpoint of what the
+  // planner in front of it lays would misfile the photos one resume later.
   ASSERT_TRUE(FireBurstOn(second, clock, CellAhead(second.GetPlan().value), BurstSpec{}).ok());
   ASSERT_TRUE(second.End().ok());
   auto third_store = NewStore();
@@ -233,9 +232,8 @@ TEST_F(ResumedSession, KeepsThePlanItWasBegunWithWhenThePlannerHasSinceChanged) 
 }
 
 TEST_F(ResumedSession, ADocumentFromBeforePlansWereStoredIsReplanned) {
-  // Version 2 carries the spec and not the cells. Refusing it would strand every capture in flight
-  // when this build arrives, most of which replan correctly; so it is replanned, as every resume
-  // was before (ADR 0077).
+  // Version 2 carries the spec and not the cells. Refusing it would lose every capture begun under
+  // it, and most of them replan correctly (ADR 0077).
   RingsCoveragePlannerEngine rings;
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
@@ -270,18 +268,17 @@ TEST_F(ResumedSession, ADocumentFromBeforePlansWereStoredIsReplanned) {
   CaptureSessionManager second = Manager({.planner = &turned, .camera = &second_camera,
                                           .frames = second_store.get()});
   ASSERT_TRUE(second.Resume(kProject).ok());
-  // Replanned by the planner in front of it, which is the turned one: the only plan it has.
+  // By the turned planner, the only one this manager has.
   const CapturePlan replanned = second.GetPlan().value;
   ASSERT_EQ(replanned.nodes.size(), planned.nodes.size());
   EXPECT_NE(replanned.nodes[1].targetOrientation.w, planned.nodes[1].targetOrientation.w);
 }
 
 TEST_F(ResumedSession, RefusesADocumentFromAShapeThisBuildCannotRead) {
-  // A half-read document is a coverage map missing the cells whose lines did not parse, which
-  // says "captured" about a sphere with holes in it. Refusing is the only honest answer, and the
-  // document is kept rather than deleted: the bytes it names may still be in the sink.
-  // A real document with a newer version stamped on it, rather than a stub: a document that is
-  // malformed anyway would be refused by the parse and prove nothing about the version line.
+  // A half-read document is a coverage map without the cells whose lines did not parse: "captured",
+  // about a sphere with holes in it. So it is refused, and kept, because the photos it names may
+  // still be there. This is a real document with a newer version on it. A malformed one would be
+  // refused by the parser, and show nothing about the version line.
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
   CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
@@ -308,10 +305,10 @@ TEST_F(ResumedSession, RefusesADocumentFromAShapeThisBuildCannotRead) {
 }
 
 TEST(SessionDocument, APlansCellsAreMeasurementsWhateverItsSpecSays) {
-  // `PlanDefect` is the whole of what stands between a cell and `ArmBurst`, and the decoder runs
-  // it with no spec rule beside it. A cone no narrower than the capture's is not enough on its own:
-  // under a spec of `inf`, or 1e300, a cell of the same is inside the capture's and accepts a
-  // camera aimed anywhere. So the cell's cone is a measurement by itself, under a right angle.
+  // `PlanDefect` is all that stands between a stored cell and `ArmBurst`, and it does not judge the
+  // spec. A cone no wider than the capture's is not enough: under a spec of `inf` or 1e300, a cell
+  // of the same accepts a camera aimed anywhere. So the cell's cone is held under a right angle by
+  // itself.
   const auto cell = [](double cone) {
     CoverageNode node;
     node.id = NodeId{1};
@@ -333,8 +330,8 @@ TEST(SessionDocument, APlansCellsAreMeasurementsWhateverItsSpecSays) {
 
 }
 
-// One bound at every door (ADR 0086): a fill refuses past it, and so does the decoder, which is
-// the door a document past it would come in by — edited, or written before the bound moved.
+// One bound everywhere (ADR 0086): a fill refuses past it, and so does the decoder, which an edited
+// document comes in by.
 TEST_F(ResumedSession, RefusesADocumentCarryingMoreCellsThanAPlanHolds) {
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
@@ -360,8 +357,8 @@ TEST_F(ResumedSession, RefusesADocumentCarryingMoreCellsThanAPlanHolds) {
 }
 
 TEST_F(ResumedSession, RefusesADocumentWhoseCellsCannotBeAimedAt) {
-  // A stored cell is acted on without a planner to vouch for it: guidance aims at it, coverage
-  // counts it. Each of these is a cell no planner lays, and a document carrying one was edited.
+  // No planner vouches for a stored cell, and guidance aims at it and coverage counts it. Each of
+  // these is a cell no planner lays.
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
   CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
@@ -385,20 +382,18 @@ TEST_F(ResumedSession, RefusesADocumentWhoseCellsCannotBeAimedAt) {
   EXPECT_FALSE(DecodeSessionDocument(SetField(written.value, "cell", 7, "inf"), document));
   EXPECT_FALSE(DecodeSessionDocument(SetField(written.value, "cell", 7, "nan"), document));
   EXPECT_FALSE(DecodeSessionDocument(SetField(written.value, "cell", 7, "1e400"), document));
-  // A cone wider than the one asked for, which no planner lays: it would arm a burst on a cell the
-  // camera is nowhere near. The spec's is 5; a hair past it is as wide as 1e300 for this rule.
+  // A cone wider than the spec's would arm a burst on a cell the camera is nowhere near. The spec's
+  // is 5.
   EXPECT_FALSE(DecodeSessionDocument(SetField(written.value, "cell", 7, "1e300"), document));
   EXPECT_FALSE(DecodeSessionDocument(SetField(written.value, "cell", 7, "5.0000000001"), document));
-  // As wide as the spec's when the spec's is as wide as a document can spell, which no resume
-  // takes and the decoder is not the one to say so: the cell's cone is refused by itself.
+  // With a spec as wide, which the decoder does not judge, the cell's cone is still refused.
   EXPECT_FALSE(DecodeSessionDocument(
       SetField(SetField(written.value, "spec", 5, "1e300"), "cell", 7, "1e300"), document));
-  // The spec's own, and narrower, are cells a planner could lay.
   EXPECT_TRUE(DecodeSessionDocument(SetField(written.value, "cell", 7, "5"), document));
   EXPECT_TRUE(DecodeSessionDocument(SetField(written.value, "cell", 7, "1"), document));
-  // A target that is a rotation only once normalised, which the page draws without normalising.
-  // Within a rounding of unit is what a planner writes — the rings planner lays cells 2.2e-16 off
-  // on some lenses — and a millionth either way is not.
+  // A target that is a rotation only once normalised, which the page draws without normalising. A
+  // planner's own cells are off by a rounding, 2.2e-16 on some lenses, so that is let through, and
+  // a millionth either way is not.
   {
     SessionDocument read;
     ASSERT_TRUE(DecodeSessionDocument(written.value, read));
@@ -420,7 +415,7 @@ TEST_F(ResumedSession, RefusesADocumentWhoseCellsCannotBeAimedAt) {
     EXPECT_TRUE(DecodeSessionDocument(scaled(1.0 - 1e-12), document));
   }
 
-  // Cells under a version that never had them: the version says what shape the rest is.
+  // Cells under a version that has none.
   std::string mislabelled = written.value;
   const std::string stamp = "sphanorama-session 3";
   ASSERT_EQ(mislabelled.rfind(stamp, 0), 0u);
@@ -435,7 +430,7 @@ TEST_F(ResumedSession, RefusesADocumentWhoseCellsCannotBeAimedAt) {
   twice += twice.substr(at + 1, end - at);
   EXPECT_FALSE(DecodeSessionDocument(twice, document));
 
-  // And a version-3 document with no cells at all, which no plan is.
+  // A version-3 document with no cells at all, which no plan is.
   std::istringstream lines(written.value);
   std::string bare;
   for (std::string line; std::getline(lines, line);) {
@@ -445,9 +440,9 @@ TEST_F(ResumedSession, RefusesADocumentWhoseCellsCannotBeAimedAt) {
 }
 
 TEST_F(ResumedSession, RefusesAStoredSpecNoPlanCouldHaveBeenLaidFrom) {
-  // A resume that takes the stored cells runs no planner, and the planner was what refused a spec
-  // that is not a lens; the page reads the spec back to size its overlay (ADR 0077). Refused before
-  // the camera, and the document is kept.
+  // A resume that takes the stored cells runs no planner, so nothing else would refuse a spec that
+  // is not a lens, and the page sizes its overlay from it (ADR 0077). Refused before the camera
+  // opens, and the document is kept.
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
   CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
@@ -457,9 +452,9 @@ TEST_F(ResumedSession, RefusesAStoredSpecNoPlanCouldHaveBeenLaidFrom) {
   auto written = projects->ReadDocument(kProject, kSessionDocumentKey);
   ASSERT_TRUE(written.ok());
 
-  // Fields: tag, strategy, horizontal, vertical, overlap, cone, poles, motion. Each names the clause
-  // it is refused by, since a field of view of nothing also leaves no cone room. The camera's lens
-  // is 66 by 50, so a cone of 25 is half the narrower field.
+  // Fields: tag, strategy, horizontal, vertical, overlap, cone, poles, motion. The refusal names
+  // the clause, because a field of view of nothing leaves no room for the cone either. The camera's
+  // lens is 66 by 50, so a cone of 25 is half the narrower field.
   const std::vector<std::tuple<size_t, std::string, std::string>> edits = {
       {2, "0", "field of view"},  {3, "-30", "field of view"}, {2, "200", "field of view"},
       {3, "200", "field of view"}, {2, "180.0001", "field of view"},
@@ -473,8 +468,8 @@ TEST_F(ResumedSession, RefusesAStoredSpecNoPlanCouldHaveBeenLaidFrom) {
     auto store_with_sink = NewStore();
     FakeCameraAccess camera(store_with_sink);
     CaptureSessionManager resumed = Manager({.camera = &camera, .frames = store_with_sink.get()});
-    // `Unsupported`, as for a cell no plan was laid with: pressing resume again would refuse again,
-    // and the page offers "try again" on anything else.
+    // `Unsupported`, because a second press would be refused again, and the page offers "try again"
+    // on anything else.
     const Result<SessionId> refused = resumed.Resume(kProject);
     EXPECT_EQ(refused.status.code, StatusCode::Unsupported) << "field " << field << " = " << value;
     EXPECT_NE(refused.status.detail.find(clause), std::string::npos)
@@ -485,10 +480,9 @@ TEST_F(ResumedSession, RefusesAStoredSpecNoPlanCouldHaveBeenLaidFrom) {
     EXPECT_EQ(kept.value, edited) << "field " << field << " = " << value;
   }
 
-  // The unedited document still resumes, so what refused each of those was the edit; and so does
-  // each just inside a line, so the lines are where they say they are: a cone inside half the
-  // narrower field, no overlap and nearly all of it, and a field of view just short of 180, which
-  // is where a rectilinear lens stops and so where the build's camera model stops taking one.
+  // The unedited document still resumes, so the edit is what refused each of those. So does each
+  // just inside a limit: a cone inside half the narrower field, no overlap and nearly all of it,
+  // and a field of view just short of 180, where a rectilinear lens stops.
   for (const std::string& text :
        {written.value, SetField(written.value, "spec", 5, "24.9"),
         SetField(written.value, "spec", 4, "0"), SetField(written.value, "spec", 4, "0.999"),
@@ -526,15 +520,14 @@ class EmptyCoveragePlannerEngine final : public ICoveragePlannerEngine {
 };
 
 TEST_F(ResumedSession, ABeginWhoseSpecNoResumeWouldTakeIsRefused) {
-  // The same rule on the way in, whatever planner is wired in: a planner looser than it began a
-  // capture and saved a document the same build would never resume. The fixture's planner
-  // plans anything, and the field of view comes from the camera.
+  // The same rule at `Begin`, whatever the planner: one looser than it would save a document this
+  // build never resumes. The fixture's planner plans anything, and the field of view comes from the
+  // camera.
   const std::vector<std::tuple<double, double, double>> lenses = {
       {0.0, 0.0, 5.0}, {200.0, 150.0, 5.0}, {180.0, 180.0, 5.0}, {15.0, 15.0, 10.0}};
   for (const auto& [h, v, cone] : lenses) {
     auto store_with_sink = NewStore();
-    // Refused before the project's photos are removed, too: a refusal after it would have destroyed
-    // the capture it held on its way to doing nothing.
+    // Refused before the project's photos are removed, or it would destroy the capture it held.
     StubbornStore stubborn(store_with_sink, 0);
     FakeCameraAccess camera(store_with_sink);
     CameraCapabilities lens = camera.Configured();
@@ -553,9 +546,9 @@ TEST_F(ResumedSession, ABeginWhoseSpecNoResumeWouldTakeIsRefused) {
 }
 
 TEST_F(ResumedSession, AVersionTwoDocumentReplannedIntoNoCellsIsRefused) {
-  // The version-2 path plans, and a plan of no cells would be checkpointed as a document the
-  // decoder refuses, turning one that was readable into one that is not. Refused as `Begin` refuses
-  // it, and the document is left as it was.
+  // A version-2 document is replanned, and a plan of no cells would be checkpointed as a document
+  // the decoder refuses. So it is refused, as `Begin` refuses it, and the document is left as it
+  // was.
   RingsCoveragePlannerEngine rings;
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
@@ -580,13 +573,12 @@ TEST_F(ResumedSession, AVersionTwoDocumentReplannedIntoNoCellsIsRefused) {
   FakeCameraAccess second_camera(second_store);
   CaptureSessionManager second = Manager({.planner = &empty, .camera = &second_camera,
                                           .frames = second_store.get()});
-  // A resume does not checkpoint an empty plan; its `End` would. So if it went through anyway, it
-  // is ended before the document is read, or the document could not show the harm.
+  // A resume does not checkpoint an empty plan, but its `End` would. So one that went through is
+  // ended before the document is read, or the document could not show the harm.
   const Result<SessionId> refused = second.Resume(kProject);
   const bool resumedAnyway = refused.ok();
   EXPECT_FALSE(resumedAnyway);
-  // `Unsupported`: the planner is a pure function, so a resume pressed again would plan nothing
-  // again.
+  // The planner is a pure function, so a second press would plan nothing again.
   EXPECT_EQ(refused.status.code, StatusCode::Unsupported) << refused.status.detail;
   if (resumedAnyway) {
     ASSERT_TRUE(second.End().ok());
@@ -598,10 +590,9 @@ TEST_F(ResumedSession, AVersionTwoDocumentReplannedIntoNoCellsIsRefused) {
 }
 
 TEST_F(ResumedSession, AVersionTwoDocumentThePlannerRefusesIsKeptForABuildThatCan) {
-  // A version-2 document is replanned, and a spec this build's planner refuses is refused on every
-  // press: a capture begun under an earlier planner whose cone this one's line now refuses, or an
-  // edited one. `Unsupported`, as the same spec stored with its cells is (ADR 0077), and not the
-  // planner's own `InvalidArgument`, which says the caller asked for something else.
+  // A spec this build's planner refuses is refused on every press. So it is `Unsupported`, as the
+  // same spec stored with its cells is (ADR 0077), and not the planner's `InvalidArgument`, which
+  // says that the caller asked for something else.
   RingsCoveragePlannerEngine rings;
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
@@ -620,13 +611,11 @@ TEST_F(ResumedSession, AVersionTwoDocumentThePlannerRefusesIsKeptForABuildThatCa
   ASSERT_EQ(older.rfind(stamp, 0), 0u);
   older.replace(0, stamp.size(), "sphanorama-session 2");
 
-  // Fields: tag, strategy, horizontal, vertical, overlap, cone. Each names what refuses it: a
-  // clause of the resume's rule, which a version-2 spec is held to as well, or the planner. A
-  // horizontal field of 200 leaves the cone room on the 50-degree vertical one, so the
-  // field-of-view clause alone refuses it. 24.5 on 66 by 50 is inside half the narrower field, so
-  // only the rings planner's own degree of margin refuses it.
-  // Asked of the rings planner and of the fixture's, which plans anything,
-  // so that the rule and not the planner is what refuses the rule's edits.
+  // Fields: tag, strategy, horizontal, vertical, overlap, cone. Each edit names what refuses it: a
+  // clause of the resume's rule, or the planner. 200 leaves the cone room on the 50-degree vertical
+  // field, so only the field-of-view clause refuses it. 24.5 is inside half of 50, so only the
+  // rings planner's own degree of margin refuses it. The fixture's planner plans anything, so there
+  // it is the rule that refuses.
   struct Edit {
     ICoveragePlannerEngine* planner;
     size_t field;
@@ -652,7 +641,6 @@ TEST_F(ResumedSession, AVersionTwoDocumentThePlannerRefusesIsKeptForABuildThatCa
     EXPECT_NE(refused.status.detail.find(edit.refusedBy), std::string::npos)
         << which << ": " << refused.status.detail;
     EXPECT_EQ(camera.Opens(), 0) << which;
-    // Kept, for a build that can: the document is as it was written.
     auto kept = projects->ReadDocument(kProject, kSessionDocumentKey);
     ASSERT_TRUE(kept.ok()) << which;
     EXPECT_EQ(kept.value, edited) << which;
@@ -660,9 +648,8 @@ TEST_F(ResumedSession, AVersionTwoDocumentThePlannerRefusesIsKeptForABuildThatCa
 }
 
 TEST_F(ResumedSession, ABeginsPlannerSpeaksBeforeTheResumesRule) {
-  // The resume's rule is held at `Begin` for a planner looser than it, after the planner rather
-  // than before: a camera that reports no field of view is one the rings planner calls unknown,
-  // which says more than a field of view that is not a lens.
+  // After the planner, because the planner may know more: a camera that reports no field of view is
+  // one the rings planner calls unknown, which says more than "not a lens".
   RingsCoveragePlannerEngine rings;
   auto store_with_sink = NewStore();
   FakeCameraAccess camera(store_with_sink);
@@ -679,7 +666,7 @@ TEST_F(ResumedSession, ABeginsPlannerSpeaksBeforeTheResumesRule) {
       << refused.status.detail;
 }
 
-// The rings planner, returning a spec of its own beside the cells it laid.
+// The rings planner, returning a spec other than the one it was asked for.
 class SpecRewritingCoveragePlannerEngine final : public ICoveragePlannerEngine {
  public:
   explicit SpecRewritingCoveragePlannerEngine(ICoveragePlannerEngine& inner) : inner_(inner) {}
@@ -707,15 +694,13 @@ class SpecRewritingCoveragePlannerEngine final : public ICoveragePlannerEngine {
 };
 
 TEST_F(ResumedSession, APlanCarriesTheSpecItWasAskedFor) {
-  // The contract does not promise a planner hands its spec back unchanged, and a session that kept
-  // the spec it asked for beside the one the planner returned served the page one and stored the
-  // other: the overlay was sized from one spec while the capture ran and from the other once
-  // resumed (ADR 0077). One copy, the one asked for.
+  // The contract does not promise that a planner hands its spec back unchanged. The page sizes its
+  // overlay from the plan's spec and the document stores the session's, so there is one copy, the
+  // one asked for (ADR 0077).
   //
-  // Read where it is written, too: `Begin`'s own checkpoint, before any `End` rewrites it, since a
-  // tab killed mid-capture never reaches one. And the resumes run on a wider lens than the 66 by
-  // 50 the capture was begun on, so a spec taken from the camera in front of a resume is not the
-  // one asked for by coincidence.
+  // Read from `Begin`'s own checkpoint too, because a tab killed during a capture never reaches
+  // `End`. The resumes run on a wider lens than the 66 by 50 the capture was begun on, so a spec
+  // taken from the camera shows.
   RingsCoveragePlannerEngine rings;
   SpecRewritingCoveragePlannerEngine rewriting(rings);
   auto first_store = NewStore();
@@ -746,7 +731,7 @@ TEST_F(ResumedSession, APlanCarriesTheSpecItWasAskedFor) {
   EXPECT_EQ(second.GetPlan().value.spec.verticalFovDeg, 50.0) << "resumed";
   ASSERT_TRUE(second.End().ok());
 
-  // And replanned from a version-2 document, where the planner runs again.
+  // Replanned from a version-2 document, where the planner runs again.
   auto written = projects->ReadDocument(kProject, kSessionDocumentKey);
   ASSERT_TRUE(written.ok());
   std::istringstream lines(written.value);
@@ -768,9 +753,9 @@ TEST_F(ResumedSession, APlanCarriesTheSpecItWasAskedFor) {
   EXPECT_EQ(third.GetPlan().value.spec.verticalFovDeg, 50.0) << "replanned";
 }
 
-// The rings planner with every cell's cone a degree wider than the spec's, and the spec it returns
-// either left alone or rewritten to match: a planner the contract allows, whose cells the decoder
-// refuses.
+// The rings planner with every cell's cone a degree wider than the spec's, and its returned spec
+// either left alone or widened to match. The contract allows such a planner, and the decoder
+// refuses its cells.
 class WideningCoveragePlannerEngine final : public ICoveragePlannerEngine {
  public:
   WideningCoveragePlannerEngine(ICoveragePlannerEngine& inner, bool saysSo)
@@ -802,10 +787,8 @@ class WideningCoveragePlannerEngine final : public ICoveragePlannerEngine {
 };
 
 TEST_F(ResumedSession, ABeginWhosePlannerLaysCellsNoResumeCouldReadIsRefused) {
-  // The decoder refuses a cell wider than the spec it was laid for, and the contract does not stop
-  // a planner laying one. Begun, such a plan wrote a document from its first checkpoint that no
-  // resume and no build could read (ADR 0077). Refused as an empty plan is, before a photo
-  // is removed.
+  // The decoder refuses a cell wider than its spec, so the first checkpoint of such a plan would be
+  // a document no resume and no build could read (ADR 0077). Refused before a photo is removed.
   RingsCoveragePlannerEngine rings;
   for (const bool saysSo : {false, true}) {
     WideningCoveragePlannerEngine widening(rings, saysSo);
@@ -827,8 +810,8 @@ TEST_F(ResumedSession, ABeginWhosePlannerLaysCellsNoResumeCouldReadIsRefused) {
 }
 
 TEST_F(ResumedSession, ABeginsSpecIsJudgedBeforeItsCells) {
-  // A spec no resume would take, planned into cells no resume could read, is the caller's mistake
-  // before it is the planner's: `InvalidArgument` for the spec, not `Internal` for the cells.
+  // A spec no resume would take is the caller's mistake before it is the planner's:
+  // `InvalidArgument` for the spec, and not `Internal` for the cells.
   WideningCoveragePlannerEngine widening(planner, /*saysSo=*/false);
   auto store_with_sink = NewStore();
   FakeCameraAccess camera(store_with_sink);
@@ -845,10 +828,8 @@ TEST_F(ResumedSession, ABeginsSpecIsJudgedBeforeItsCells) {
   EXPECT_NE(refused.status.detail.find("this capture would be planned from"), std::string::npos)
       << refused.status.detail;
 
-  // And a cone too narrow rather than too wide, and a NaN in each field the rule reads, which only
-  // a planner that does not check the spec it is asked for lets reach the rule: the fixture's null
-  // planner refuses a narrow cone first, and the rings planner a NaN. A NaN that passed would begin
-  // a capture whose document no resume reads, or be reported as the planner's fault.
+  // A cone too narrow, and a NaN in each field the rule reads. The null planner refuses a narrow
+  // cone itself and the rings planner a NaN, so these need a planner that checks nothing.
   const double nan = std::numeric_limits<double>::quiet_NaN();
   const std::vector<std::pair<std::string, std::function<void(CapturePlanSpec&)>>> edits = {
       {"cone 0", [](CapturePlanSpec& s) { s.acceptanceConeDeg = 0.0; }},
@@ -876,17 +857,14 @@ TEST_F(ResumedSession, ABeginsSpecIsJudgedBeforeItsCells) {
   }
 }
 
-// Every way a planner's cell can be one no session document holds, each clause of `PlanDefect`
-// that a caller can reach at least once, so that a caller asking something narrower is caught on
-// its own path. Not the right angle: both callers hold the spec's cone under half a field short of
-// 180 first, and a cell is no wider than the spec's, so that clause is pinned where it can decide,
-// in `APlansCellsAreMeasurementsWhateverItsSpecSays` and the decoder's test.
+// Every way a planner's cell can be one no session document holds: each clause of `PlanDefect` that
+// a caller can reach, so that a caller asking something narrower is caught on its own path. The
+// right angle is not here. Both callers hold the spec's cone under half a field first, so
+// `APlansCellsAreMeasurementsWhateverItsSpecSays` checks that one.
 //
-// Five cones, which is the class rather than a member of it: `NaN` loses every comparison, `inf`
-// wins them, `0.0` used to arm whenever the aim was exact, and `-inf` and `-5.0` used to be refused
-// as bad aim. Three targets that once measured as `0.0` from somewhere, and one that is a rotation
-// only once normalised, which the page draws without normalising. Then a cell filed where no
-// document can find it: under an identity no counter issues, on a ring below zero, or twice.
+// Five cones: `NaN` loses every comparison and `inf` wins them. Three targets that
+// `AngleBetweenDirections` reads as dead on from anywhere, and one that is a rotation only once
+// normalised. Then a cell under an identity no counter issues, on a ring below zero, or twice.
 struct UnreadableCell {
   double cone;
   Quat target;
@@ -929,12 +907,9 @@ std::string Describe(const UnreadableCell& cell) {
 }
 
 TEST_F(ResumedSession, ABeginWhosePlannerLaysCellsThatAreNotMeasurementsIsRefused) {
-  // These cells used to begin, and `ArmBurst` refused the first two kinds one at a time. An
-  // infinite cone puts every direction legitimately inside it, and a degenerate target measures
-  // as dead on from any aim, so neither looks wrong to the comparison that arms a burst. The
-  // decoder refuses every one of them, so the first checkpoint wrote a document nothing could
-  // resume or build from; `Begin` refuses them now, before a photo is removed, and `ArmBurst` no
-  // longer asks (ADR 0077).
+  // An infinite cone has every direction inside it, and a degenerate target measures as dead on
+  // from any aim, so neither looks wrong to the comparison in `ArmBurst`. The decoder refuses all
+  // of these, so `Begin` does before a photo is removed (ADR 0077).
   for (const UnreadableCell& cell : UnreadableCells()) {
     auto inner = NewStore();
     StubbornStore stubborn(inner, 0);
@@ -954,12 +929,11 @@ TEST_F(ResumedSession, ABeginWhosePlannerLaysCellsThatAreNotMeasurementsIsRefuse
 }
 
 TEST_F(ResumedSession, AVersionTwoDocumentReplannedIntoCellsNoResumeCouldReadIsKept) {
-  // The same plans from a version-2 replan: resumed, its first checkpoint overwrote a document
-  // that could be read with one that could not. Refused, and the document is left as it was.
+  // Resumed, its first checkpoint would overwrite a document that can be read with one that cannot.
   //
-  // Both widenings, since one that rewrites its spec to match is told apart from the stored spec
-  // only by which of the two the cells are judged against; and every unreadable cell, so that a
-  // replan asking less than `PlanDefect` does is caught here and not only at `Begin`.
+  // Both widenings, because the one that rewrites its spec to match shows which of the two specs
+  // the cells are judged against. And every unreadable cell, so a replan that asks less than
+  // `PlanDefect` is caught here too.
   RingsCoveragePlannerEngine rings;
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
@@ -1008,10 +982,9 @@ TEST_F(ResumedSession, AVersionTwoDocumentReplannedIntoCellsNoResumeCouldReadIsK
 }
 
 TEST_F(ResumedSession, ABeginWhosePlannerLaysNoCellsIsRefused) {
-  // No planner shipped lays an empty plan, and nothing in the contract forbids one. Begun, it
-  // checkpointed a document with no cells, which the decoder refuses as one that lost them: a
-  // capture nothing could resume, build or pick in (ADR 0077). Refused like a plan that failed,
-  // with the camera closed and the photos left alone.
+  // Nothing in the contract forbids an empty plan. Its checkpoint would be a document without
+  // cells, which the decoder refuses, so nothing could resume, build or pick in the capture (ADR
+  // 0077).
   auto inner = NewStore();
   StubbornStore stubborn(inner, 0);
   FakeCameraAccess camera(inner);
@@ -1025,10 +998,8 @@ TEST_F(ResumedSession, ABeginWhosePlannerLaysNoCellsIsRefused) {
 }
 
 TEST_F(ResumedSession, RefusesADocumentCarryingAnIdentityOfZero) {
-  // Zero is not an identity here: `Id::valid()` is `value != 0`, and every counter in this
-  // codebase starts at 1. A document carrying one is a document this build cannot honour — and
-  // restoring it anyway would file candidates and frames under names nothing can legitimately
-  // hold, so the first thing to go wrong would go wrong a long way from here.
+  // `Id::valid()` is `value != 0`, and every counter starts at 1. Restored, a zero would file
+  // candidates and frames under names nothing can hold, and go wrong a long way from here.
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
   CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
@@ -1058,7 +1029,7 @@ TEST_F(ResumedSession, RefusesADocumentCarryingAnIdentityOfZero) {
 }
 
 TEST_F(ResumedSession, ReadsADocumentThatNamesATier) {
-  // The build before this one wrote a token there, and its captures are still people's.
+  // Version 3 allows a token there, and captures written with one are still people's.
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
   CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
@@ -1080,10 +1051,9 @@ TEST_F(ResumedSession, ReadsADocumentThatNamesATier) {
 }
 
 TEST_F(ResumedSession, RefusesALineCarryingMoreThanItShould) {
-  // All-or-nothing means the whole line, not the prefix of it this build happens to understand.
-  // A line with a field on the end is a document from a shape this one does not have — the
-  // version gate is the only sanctioned way to read one of those, and reading the part that fits
-  // is how a session comes back missing whatever the extra field was there to say.
+  // The whole line or nothing. A field on the end means a shape this build does not have, and
+  // reading the part that fits would lose whatever it says. Only the version line may admit another
+  // shape.
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
   CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
@@ -1113,8 +1083,7 @@ TEST_F(ResumedSession, RefusesALineCarryingMoreThanItShould) {
   }
 }
 
-// Replans as the inner planner does, under other identities: a later planner's different
-// tessellation, which ADR 0077 stores cells to survive.
+// Plans as the inner planner does, under other identities: a later planner's other tessellation.
 class RenumberingCoveragePlannerEngine final : public ICoveragePlannerEngine {
  public:
   explicit RenumberingCoveragePlannerEngine(ICoveragePlannerEngine& inner) : inner_(inner) {}
@@ -1142,9 +1111,8 @@ class RenumberingCoveragePlannerEngine final : public ICoveragePlannerEngine {
   ICoveragePlannerEngine& inner_;
 };
 
-// `FilesEveryCandidate` asked of a version-2 document's replan, which is the case ADR 0077 stores
-// cells for: a later planner lays other cells, and a candidate filed under none of them is refused,
-// not resumed.
+// A version-2 document's replan by a later planner lays other cells, and a candidate filed under
+// none of them is refused (ADR 0077).
 TEST_F(ResumedSession, RefusesAReplanThatDoesNotLayTheCellsTheCaptureWasTakenIn) {
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
@@ -1174,7 +1142,7 @@ TEST_F(ResumedSession, RefusesAReplanThatDoesNotLayTheCellsTheCaptureWasTakenIn)
     CaptureSessionManager second = Manager(parts);
     const Result<SessionId> resumed = second.Resume(kProject);
     if (!renumbered) {
-      // The control: the same document, replanned into its own cells, resumes.
+      // The control: replanned into its own cells, the same document resumes.
       EXPECT_TRUE(resumed.ok()) << resumed.status.detail;
       if (resumed.ok()) {
         ASSERT_TRUE(second.End().ok());
@@ -1189,11 +1157,10 @@ TEST_F(ResumedSession, RefusesAReplanThatDoesNotLayTheCellsTheCaptureWasTakenIn)
 }
 
 TEST_F(ResumedSession, RefusesADocumentNamingACellThePlanDoesNotHave) {
-  // A document naming a candidate under a cell its own cells do not include, which only an edited
-  // or torn one does, and which the decoder does not compare (ADR 0077); `Resume` and a build
-  // judging its gaps do, through `FilesEveryCandidate` (ADR 0085). A candidate filed under
-  // a cell the sphere does not have is one `Coverage` counts and nothing can ever aim at — a
-  // capture that can never finish, with no way to see why.
+  // Only an edited or torn document names a candidate under a cell it does not have. The decoder
+  // does not compare the two, and `FilesEveryCandidate` does, for `Resume` and for a build (ADR
+  // 0085). `Coverage` would count such a candidate and nothing could aim at its cell, so the
+  // capture could never finish.
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
   CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
@@ -1203,7 +1170,7 @@ TEST_F(ResumedSession, RefusesADocumentNamingACellThePlanDoesNotHave) {
 
   auto document = projects->ReadDocument(kProject, "session");
   ASSERT_TRUE(document.ok());
-  // Move one candidate to a cell number no tessellation this size reaches.
+  // A cell number no tessellation of this size reaches.
   std::string tampered = document.value;
   const size_t at = tampered.find("candidate ");
   ASSERT_NE(at, std::string::npos);
@@ -1215,29 +1182,27 @@ TEST_F(ResumedSession, RefusesADocumentNamingACellThePlanDoesNotHave) {
   FakeCameraAccess second_camera(second_store);
   CaptureSessionManager second = Manager({.camera = &second_camera, .frames = second_store.get()});
   EXPECT_FALSE(second.Resume(kProject).ok());
-  // Never asked for, rather than opened and closed again: the prompt and the indicator have
-  // already happened by the time a failure path gets round to closing it.
+  // Never asked for, because opened and closed again it would already have prompted the user and
+  // lit the indicator.
   EXPECT_EQ(second_camera.Opens(), 0);
 }
 
 TEST_F(ResumedSession, RefusesAProjectThatWasNeverCaptured) {
-  // A project with a title and no session document is one that was created and never begun.
-  // Resuming it has to say so rather than handing back an empty session, which would read as a
-  // capture whose cells had all been lost.
+  // A project with a title and no session document was created and never begun. An empty session
+  // would read as a capture whose cells had all been lost.
   auto store_with_sink = NewStore();
   FakeCameraAccess fresh_camera(store_with_sink);
   CaptureSessionManager manager_ = Manager({.camera = &fresh_camera,
                                             .frames = store_with_sink.get()});
   auto resumed = manager_.Resume(kProject);
   EXPECT_EQ(resumed.status.code, StatusCode::NotFound);
-  // And it must not have opened the camera to find that out.
   EXPECT_FALSE(fresh_camera.IsOpen());
 }
 
 TEST_F(ResumedSession, ACandidatePoseRefineWouldRefuseIsRestoredUnanchored) {
-  // Restored as it stands, the pose would be written back by every checkpoint and refuse every
-  // `Refine` built from the capture; refusing the document would cost the whole sphere. So the
-  // frame is kept and only the claim is dropped (ADR 0065).
+  // Restored as it stands, the pose would refuse every `Refine` built from the capture, and
+  // refusing the document would cost the whole sphere. So the frame is kept and only the claim is
+  // dropped (ADR 0065).
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
   CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
@@ -1262,9 +1227,9 @@ TEST_F(ResumedSession, ACandidatePoseRefineWouldRefuseIsRestoredUnanchored) {
   ASSERT_GE(untouched.size(), 2u) << "a second candidate shows the demotion is only the tampered one";
   ASSERT_GT(untouched.front().pose.confidence, 0.0) << "a burst's pose is anchored";
 
-  // `candidate <id> <node> <frame> <buffer> <format> <w> <h> <stride> <ts> <hash> <pose ts>
-  // <qw> <qx> <qy> <qz> <wx> <wy> <wz> <confidence> …`, tampered on the first candidate line and,
-  // separately, the last, so a rule that reads only one of them is not enough.
+  // `candidate <id> <node> <frame> <buffer> <format> <w> <h> <stride> <ts> <hash> <pose ts> <qw>
+  // <qx> <qy> <qz> <wx> <wy> <wz> <confidence> …`. The first candidate line and the last are
+  // tampered with in turn, so a rule that reads only one of them is caught.
   constexpr size_t kId = 1;
   constexpr size_t kConfidence = 19;
   const size_t firstAt = written.value.find("candidate ");

@@ -1,8 +1,8 @@
 // What a capture puts on disk, in which order, and what it says when the disk will not take it.
 //
-// A tab can be killed between any two calls. What is left then is the last session document that
-// landed and whatever the spill tier holds, so the rule under test is about those two: the document
-// names no frame the tier was not offered, and the tier drops none the document names (ADR 0093).
+// A tab can be killed between any two calls. What is left then is the last session document written
+// and whatever the spill tier holds. So the document names no frame the tier was not offered, and
+// the tier drops none the document names (ADR 0093).
 #include "managers/capture_session_manager/capture_rig.h"
 
 #include <algorithm>
@@ -30,7 +30,7 @@ size_t UnsavedOnDisk(FakeProjectStoreAccess& projects) {
   return document.unsaved.size();
 }
 
-// The fixture's document store, checking each session document as it lands.
+// The fixture's document store, checking each session document as it is written.
 class WatchedProjects final : public IProjectStoreAccess {
  public:
   WatchedProjects(FakeProjectStoreAccess& inner, const FakeSpillSink& sink)
