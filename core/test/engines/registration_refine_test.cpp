@@ -553,6 +553,28 @@ TEST_F(Refine, PairsThatAreAllRoughAreAllKept) {
   EXPECT_EQ(solved.value.pairsLeftOut, 0);
 }
 
+/**
+ * Of two pairs that alone hang a frame and disagree, a third says which is wrong if it counts for enough.
+ * One that hardly counts leaves it open, and then all of them stay.
+ */
+TEST_F(Refine, AThirdPairSaysWhichOfTwoIsWrongIfItCountsForEnough) {
+  const std::vector<Quat> ring = Ring();
+  std::vector<Quat> truth = ring;
+  truth.push_back(AboutX(40));
+  const auto leftOutWith = [&](const Claim& third) {
+    std::vector<PairwiseResult> pairs = CrossedRingPairs(ring);
+    pairs.push_back(Turned(Pair(0, kFrames, truth), 12));
+    pairs.push_back(Pair(5, kFrames, truth));
+    pairs.push_back(Backed(Pair(8, kFrames, truth), third));
+    const Result<GlobalSolution> solved = engine_.Refine(pairs, PriorsOut(truth), Lens());
+    EXPECT_TRUE(solved.ok()) << solved.status.detail;
+    return solved.value.pairsLeftOut;
+  };
+  // About a twentieth and a ninetieth of what each of the two counts for.
+  EXPECT_EQ(leftOutWith({20, 0.2}), 1);
+  EXPECT_EQ(leftOutWith({20, 0.1}), 0);
+}
+
 /** One pair in ten is the most that is left out: four of these forty-eight, though five are wrong. */
 TEST_F(Refine, NoMoreThanOnePairInTenIsLeftOut) {
   const std::vector<Quat> truth = Ring();
@@ -573,6 +595,26 @@ TEST_F(Refine, NoMoreThanOnePairInTenIsLeftOut) {
   };
   EXPECT_EQ(leftOutOf(4), 4);
   EXPECT_EQ(leftOutOf(5), 4);
+}
+
+/** A pair that stays, because its loop does not say which of its pairs is wrong, is none of those. */
+TEST_F(Refine, APairThatStaysIsNotOneOfThoseLeftOut) {
+  const std::vector<Quat> ring = Ring();
+  std::vector<Quat> truth = ring;
+  truth.push_back(AboutX(25));
+  truth.push_back(AboutX(50));
+  std::vector<PairwiseResult> pairs = CrossedRingPairs(ring);
+  for (const size_t wrong : {2, 6}) pairs[wrong] = Turned(pairs[wrong], 12);
+  // The furthest out of all, in a triangle off the ring.
+  pairs.push_back(Turned(Pair(0, kFrames, truth), 18));
+  pairs.push_back(Pair(kFrames, kFrames + 1, truth));
+  pairs.push_back(Pair(kFrames + 1, 0, truth));
+  ASSERT_EQ(pairs.size() / 10, 2u) << "room for the two and no more";
+
+  const Result<GlobalSolution> solved = engine_.Refine(pairs, PriorsOut(truth), Lens());
+  ASSERT_TRUE(solved.ok()) << solved.status.detail;
+  EXPECT_EQ(solved.value.pairsLeftOut, 2);
+  EXPECT_EQ(solved.value.pieces, 1);
 }
 
 /**

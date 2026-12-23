@@ -1564,7 +1564,7 @@ void LeaveOutWrongPairs(const std::vector<Quat>& anchors, BelievedPairs* pairs,
                         AveragedRotations* averaged) {
   const size_t most = pairs->edges.size() / kPairsToOneWrong;
   BelievedPairs setAside;
-  while (averaged->valid && pairs->leftOut + setAside.edges.size() < most) {
+  while (averaged->valid && pairs->leftOut < most) {
     const std::optional<Contradicted> worst = MostContradicted(pairs->edges, *averaged);
     if (!worst) break;
     const size_t at = worst->edge;
