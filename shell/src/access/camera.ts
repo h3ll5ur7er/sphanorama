@@ -100,6 +100,11 @@ export interface CameraAccess {
   capabilities(): CameraCapabilities;
   stream(): MediaStream | null;
   /**
+   * Whether the camera is still ours and sends no frames, as during a phone call. The viewfinder keeps its
+   * last picture meanwhile, so a burst would store copies of it.
+   */
+  muted(): boolean;
+  /**
    * Asks the track for the modes these locks imply and reports back what it settled on.
    *
    * The return value is deliberately the *observed* state rather than an acknowledgement: a
@@ -373,6 +378,10 @@ export function createCameraAccess(media: MediaDevices | undefined): CameraAcces
 
     stream() {
       return active;
+    },
+
+    muted() {
+      return active?.getVideoTracks()[0]?.muted === true;
     },
 
     offeredModes() {

@@ -318,6 +318,26 @@ describe('lifecycle', () => {
     expect(camera.stream()).not.toBeNull();
   });
 
+  it('says when the camera is muted, which is not the same as gone', async () => {
+    // A phone call or a split screen mutes a track without ending it: the picture freezes, and every
+    // other question about the camera is still answered as before.
+    const first = fakeTrack();
+    const second = fakeTrack();
+    const camera = createCameraAccess(mediaHanding([first, second]) as never);
+    expect(camera.muted()).toBe(false);
+    await camera.open({ preferRearCamera: true });
+    expect(camera.muted()).toBe(false);
+
+    first.muted = true;
+    expect(camera.muted()).toBe(true);
+    expect(camera.capabilities().maxWidth).toBe(1920);
+
+    await camera.open({ preferRearCamera: true });
+    expect(camera.muted(), 'the new camera was reported by the old one\'s state').toBe(false);
+    await camera.close();
+    expect(camera.muted()).toBe(false);
+  });
+
   it('stops every track on close so the camera light goes out', async () => {
     const stop = vi.fn();
     const stream = {
@@ -372,6 +392,8 @@ function fakeTrack(options: {
   let endOnWrite = false;
   const track = {
     applied,
+    // The browser's to change, at any moment: the camera is still there and sends no frames.
+    muted: false,
     end() {
       readyState = 'ended';
       settings = Object.fromEntries(
