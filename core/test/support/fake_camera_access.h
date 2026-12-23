@@ -37,22 +37,20 @@ class FakeCameraAccess final : public ICameraAccess {
    * path that opens and then closes on its way to failing has already done both.
    */
   int Opens() const { return opens_; }
-  bool ExposureLocked() const { return exposure_locked_; }
-  // The contract's read, and the one tests read the camera through. It was a non-virtual `const&`
-  // accessor before `ICameraAccess` grew `Capabilities()` (ADR 0045), so a test cannot read
-  // something the manager cannot; `Configured()` below is for setting a camera up, not for reading
-  // what it is doing, which a held exposure lock changes.
+  struct Locks {
+    bool exposure = false;
+    bool whiteBalance = false;
+    bool focus = false;
+    bool operator==(const Locks&) const = default;
+  };
+  Locks Held() const { return held_; }
+  bool ExposureLocked() const { return held_.exposure; }
   Result<CameraCapabilities> Capabilities() override {
-    // Not open is not the same fact as cannot open, and conflating them is how a fake hides a
-    // defect: this answered `Ok` with 32x24 for a camera nobody had opened *and* for one it had
-    // closed, so every caller's ordering mistake looked like a working camera.
     if (!open_) {
       return Err<CameraCapabilities>(StatusCode::FailedPrecondition, "FakeCameraAccess",
                                      "no camera open");
     }
-    // Separately refusable from `Open`, because "I cannot acquire a camera" and "I have one and
-    // cannot describe it" are different states and a fake that offers only the first cannot drive
-    // the manager's non-fatal-refusal path at all.
+    // Refusable apart from `Open`: a camera can be held and still not describe itself.
     if (fail_capabilities_) {
       return Err<CameraCapabilities>(StatusCode::Internal, "FakeCameraAccess",
                                      "the camera would not answer");
@@ -60,54 +58,33 @@ class FakeCameraAccess final : public ICameraAccess {
     return Ok(WhatItIsDoing());
   }
   void SetCapabilities(const CameraCapabilities& caps) { capabilities_ = caps; }
-  // What `SetCapabilities` last set, open or not: the starting point for a test that changes one
-  // field. `Capabilities()` refuses a closed camera, and the default struct its refusal carries has
-  // a field of view of zero, which a test reading it before `Begin` handed on unawares.
+  // What was last set, open or not, for a test that changes one field.
   CameraCapabilities Configured() const { return capabilities_; }
   /**
-   * Where this camera's fills start, so two of them can produce frames a test can tell apart.
-   * Every instance counts from 1 otherwise, which is right — a fresh camera in a fresh process is
-   * what it models — and it means two captures write identical bytes. A test about one capture's
-   * frames being written over another's needs them different, and it cannot get there by taking a
-   * frame first: that allocation would step the store's identity counter, and the collision it is
-   * about is the one a store that has just started produces.
+   * Where this camera's fills start. Every instance counts from 1 otherwise, so two captures write
+   * identical bytes, and a test about one's frames landing on another's needs them different.
    */
   void FillFrom(uint8_t value) { next_fill_ = value; }
-  /**
-   * Makes opening fail, which is the ordinary outcome of another app holding the camera or of a
-   * user declining the prompt. The ask is still counted: a refused open has raised the prompt.
-   */
+  /** Makes opening fail. The ask is still counted, since a refused open has raised the prompt. */
   void FailOpen(bool fail) { fail_open_ = fail; }
+  void FailPreview(bool fail) { fail_preview_ = fail; }
   void FailCapabilities(bool fail) { fail_capabilities_ = fail; }
-  // What a real camera does when its exposure is pinned long: the frame rate drops. Nothing in
-  // this fake could change a capability after `Open` before, so ADR 0045's whole subject — a
-  // capability that moves, and moves *because* of a lock write — had no arrangement in the suite,
-  // and moving the re-ask above `SetLocks` left every test green.
-  // The drop is undone when the lock is, which is the half a reviewer found missing: the rate was
-  // dropped by a lock write and restored by nothing — not the unlock, not `Close()` — so a fake
-  // reopened after a locked burst reported the slow rate with no lock held, and a second `Begin`
-  // would have paced by it. A real camera goes back up when it stops holding the exposure.
-  //
-  // Derived rather than stored, which is the second half and came from the same lens one round
-  // later. Holding the free-running rate in a second member alongside the dropped one put two
-  // copies of one fact in a class whose whole job is to be predictable: `SetCapabilities` called
-  // while the exposure was pinned seeded the "free-running" rate from the *dropped* one, and the
-  // write that applied the drop sat above `SetLocks`' own refusal path, so a refused unlock
-  // reported a camera running at 30 fps while still holding the lock. Neither is reachable from
-  // the suite; both stop existing when the rate is a function of `exposure_locked_`.
+  /** The frame rate while the exposure is held, as pinning it long costs a real camera. */
   void SlowToOnLock(double fps) { fps_on_lock_ = fps; }
-  /** Makes releasing the locks fail, which the real port can do: applyConstraints can reject. */
+  /** The locks this camera will not take. A burst that asks for one is refused, and takes none. */
+  void RefuseLocks(const Locks& refused) { refused_ = refused; }
+  /** Makes releasing the locks fail, which leaves them as they were. */
   void FailUnlock(bool fail) { fail_unlock_ = fail; }
-  /** Makes closing fail, which is what leaves a camera both open and possibly still locked. */
+  /** Makes the next `peeks` find no frame grabbed yet, as a page that has fallen behind does. */
+  void BeLateFor(int peeks) { late_ = peeks; }
+  /** Makes closing fail, which leaves the camera open and as locked as it was. */
   void FailClose(bool fail) { fail_close_ = fail; }
 
  private:
-  // What this camera reports right now: what it was configured with, with the exposure lock's cost
-  // applied if it is holding one. One expression, evaluated at every read, so there is no second
-  // copy of the rate to keep in step and no write ordering to get wrong.
+  // Worked out at every read, so there is no second copy of the rate to keep in step.
   CameraCapabilities WhatItIsDoing() const {
     CameraCapabilities now = capabilities_;
-    if (fps_on_lock_ > 0.0 && exposure_locked_) now.maxBurstFps = fps_on_lock_;
+    if (fps_on_lock_ > 0.0 && held_.exposure) now.maxBurstFps = fps_on_lock_;
     return now;
   }
 
@@ -115,12 +92,15 @@ class FakeCameraAccess final : public ICameraAccess {
   CameraCapabilities capabilities_;
   bool open_ = false;
   bool previewing_ = false;
-  bool exposure_locked_ = false;
+  Locks held_;
+  Locks refused_;
   bool fail_open_ = false;
+  bool fail_preview_ = false;
   bool fail_capabilities_ = false;
   double fps_on_lock_ = 0.0;
   bool fail_unlock_ = false;
   bool fail_close_ = false;
+  int late_ = 0;
   int frames_taken_ = 0;
   int opens_ = 0;
   uint8_t next_fill_ = 1;

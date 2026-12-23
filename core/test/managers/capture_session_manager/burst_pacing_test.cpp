@@ -35,6 +35,32 @@ TEST_F(CaptureSession, TakesNoMoreThanOneFramePerInterval) {
   EXPECT_EQ(camera->FramesTaken(), 2);
 }
 
+TEST_F(CaptureSession, FramesStayAnIntervalApartAfterALateTick) {
+  // A phone that stalls for a quarter of a second owes three frames by then. Paid back at once
+  // they are one exposure three times over.
+  Begin();
+  BurstSpec burst;
+  burst.frameCount = 5;
+  burst.intervalMs = 80;
+  ASSERT_TRUE(manager->ArmBurst(FirstNode(), burst).ok());
+  clock.AdvanceMs(burst.settleMs);
+  ASSERT_TRUE(manager->OnMotion().ok());
+  ASSERT_EQ(camera->FramesTaken(), 1);
+
+  clock.AdvanceMs(burst.intervalMs * 3);
+  ASSERT_TRUE(manager->OnMotion().ok());
+  ASSERT_EQ(camera->FramesTaken(), 2);
+
+  for (int ms = 16; ms < burst.intervalMs; ms += 16) {
+    clock.AdvanceMs(16);
+    ASSERT_TRUE(manager->OnMotion().ok());
+    EXPECT_EQ(camera->FramesTaken(), 2) << ms << " ms after the late one";
+  }
+  clock.AdvanceMs(16);
+  ASSERT_TRUE(manager->OnMotion().ok());
+  EXPECT_EQ(camera->FramesTaken(), 3);
+}
+
 TEST_F(CaptureSession, TakesNoFrameUntilTheCameraHasHadTimeToSettle) {
   // Arming applies the locks, and applying one is a thing the camera has to converge to: a focus
   // lock makes some of them re-focus. PeekPreviewFrame borrows the *latest* preview frame, so a

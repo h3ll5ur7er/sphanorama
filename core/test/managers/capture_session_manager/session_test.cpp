@@ -232,6 +232,14 @@ TEST_F(CaptureSession, EndClosesTheCameraSoTheIndicatorGoesOut) {
   EXPECT_EQ(camera->PeekPreviewFrame().status.code, StatusCode::FailedPrecondition);
 }
 
+TEST_F(CaptureSession, EndStopsTheSensor) {
+  // Left running, it costs battery and hands the next session readings from this one.
+  Begin();
+  ASSERT_TRUE(sensor->Running());
+  ASSERT_TRUE(manager->End().ok());
+  EXPECT_FALSE(sensor->Running());
+}
+
 TEST_F(CaptureSession, WorkAfterEndIsRefused) {
   Begin();
   ASSERT_TRUE(manager->End().ok());

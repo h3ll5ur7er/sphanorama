@@ -27,12 +27,17 @@ class FakeMotionSensorAccess final : public IMotionSensorAccess {
   void Enqueue(const ImuSample& sample);
   void EnqueueSpin(int count, int64_t intervalNs, double radiansPerSecondYaw);
 
+  // Makes `Start` refuse with this code, though the sensor says it is there. `Ok` lifts it.
+  void RefuseStart(StatusCode code) { start_refusal_ = code; }
+
   int32_t RequestedHz() const { return requested_hz_; }
+  bool Running() const { return running_; }
 
  private:
   MotionCapability capability_;
   std::deque<ImuSample> pending_;
   bool running_ = false;
+  StatusCode start_refusal_ = StatusCode::Ok;
   int32_t requested_hz_ = 0;
 };
 

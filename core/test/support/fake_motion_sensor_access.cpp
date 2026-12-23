@@ -20,6 +20,9 @@ Status FakeMotionSensorAccess::Start(int32_t requestedHz) {
   if (requestedHz <= 0) {
     return Fail(StatusCode::InvalidArgument, kComponent, "sample rate must be positive");
   }
+  if (start_refusal_ != StatusCode::Ok) {
+    return Fail(start_refusal_, kComponent, "the sensor would not start");
+  }
   requested_hz_ = requestedHz;
   running_ = true;
   return Status::Ok();
@@ -40,6 +43,8 @@ Result<int32_t> FakeMotionSensorAccess::Drain(std::span<ImuSample> out) {
 
 Status FakeMotionSensorAccess::Stop() {
   running_ = false;
+  // As the browser's does: the next session does not start on readings from before this one ended.
+  pending_.clear();
   return Status::Ok();
 }
 

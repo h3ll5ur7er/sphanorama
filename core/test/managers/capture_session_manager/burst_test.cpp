@@ -400,6 +400,61 @@ TEST_F(CaptureSession, LocksExposureWhileABurstIsInFlightAndReleasesItAfter) {
   EXPECT_FALSE(camera->ExposureLocked()) << "and given back when the burst completes";
 }
 
+TEST_F(CaptureSession, ABurstTakesTheLocksItsSpecNamesAndGivesEveryOneBack) {
+  using Locks = FakeCameraAccess::Locks;
+  Begin();
+  for (const Locks& wanted : {Locks{true, false, false}, Locks{false, true, false},
+                              Locks{false, false, true}, Locks{true, true, true}}) {
+    BurstSpec burst;
+    burst.frameCount = 1;
+    burst.lockExposure = wanted.exposure;
+    burst.lockWhiteBalance = wanted.whiteBalance;
+    burst.lockFocus = wanted.focus;
+    ASSERT_TRUE(manager->ArmBurst(FirstNode(), burst).ok());
+    EXPECT_EQ(camera->Held(), wanted);
+
+    clock.AdvanceMs(burst.settleMs);
+    auto filled = manager->OnMotion();
+    ASSERT_TRUE(filled.ok()) << filled.status.detail;
+    ASSERT_EQ(filled.value.action, GuidanceAction::CellDone);
+    EXPECT_EQ(camera->Held(), Locks{});
+  }
+}
+
+TEST_F(CaptureSession, ALockTheCameraWillNotTakeRefusesTheBurst) {
+  // Fired anyway, the burst would compare its frames on whatever the camera changed between them.
+  using Locks = FakeCameraAccess::Locks;
+  Begin();
+  for (const Locks& refused : {Locks{true, false, false}, Locks{false, true, false},
+                               Locks{false, false, true}}) {
+    camera->RefuseLocks(refused);
+    EXPECT_EQ(manager->ArmBurst(FirstNode(), BurstSpec{}).code, StatusCode::FailedPrecondition);
+
+    clock.AdvanceMs(1000);
+    auto after = manager->OnMotion();
+    ASSERT_TRUE(after.ok()) << after.status.detail;
+    EXPECT_NE(after.value.action, GuidanceAction::Firing) << "a refused arm left a burst running";
+  }
+  EXPECT_EQ(camera->FramesTaken(), 0);
+  camera->RefuseLocks({});
+  EXPECT_TRUE(FireBurst(FirstNode(), BurstSpec{}).ok());
+}
+
+TEST_F(CaptureSession, AFrameThatIsNotThereWhenItIsDueDropsTheBurstAndFreesTheCamera) {
+  Begin();
+  const NodeId node = FirstNode();
+  ASSERT_TRUE(manager->ArmBurst(node, BurstSpec{}).ok());
+  clock.AdvanceMs(BurstSpec{}.settleMs);
+  ASSERT_TRUE(manager->OnMotion().ok());
+
+  camera->BeLateFor(1);
+  clock.AdvanceMs(BurstSpec{}.intervalMs);
+  EXPECT_EQ(manager->OnMotion().status.code, StatusCode::CameraUnavailable);
+  EXPECT_EQ(camera->Held(), FakeCameraAccess::Locks{});
+  EXPECT_TRUE(manager->Candidates(node).value.empty());
+  EXPECT_TRUE(FireBurst(node, BurstSpec{}).ok()) << "the next burst finds the camera ready";
+}
+
 TEST_F(CaptureSession, RefusesASecondBurstWhileOneIsStillInFlight) {
   // Two at once is not something a single camera can honestly serve, and the second arm would
   // strand the first one's exposure lock and its rollback mark.
