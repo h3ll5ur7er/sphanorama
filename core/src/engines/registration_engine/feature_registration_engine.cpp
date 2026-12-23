@@ -1654,6 +1654,153 @@ std::optional<FocalFit> FitFocalScale(const Intrinsics& initial,
   return FocalFit{bestScale, std::move(best.edges), std::move(best.averaged)};
 }
 
+// The frames the priors name, by the number the solver knows each by: its place among the priors.
+struct PriorFrames {
+  std::map<uint64_t, int32_t> indexOf;
+  std::vector<Quat> anchors;  // which way each faces, and the zero quaternion where nothing says
+  std::vector<Shape> shapes;
+  int32_t used = 0;
+};
+
+Result<PriorFrames> ReadPriors(std::span<const FramePrior> priors, const Intrinsics& initial) {
+  PriorFrames read;
+  for (const FramePrior& prior : priors) {
+    if (!prior.frame.valid()) {
+      return Err<PriorFrames>(StatusCode::InvalidArgument, kComponent, "a prior names no frame");
+    }
+    const std::string frame = "frame " + std::to_string(prior.frame.value);
+    if (!read.indexOf.emplace(prior.frame.value, static_cast<int32_t>(read.anchors.size())).second) {
+      return Err<PriorFrames>(StatusCode::InvalidArgument, kComponent, frame + " has two priors");
+    }
+    // A confidence of zero is the one way to say there is no prior. Anything else that is not a
+    // rotation is refused, since read as no prior it would only make the answer rest on less.
+    if (const std::optional<std::string_view> defect = PoseSampleDefect(prior.pose)) {
+      return Err<PriorFrames>(StatusCode::InvalidArgument, kComponent,
+                              "the prior for " + frame + " has " + std::string(*defect));
+    }
+    // Its pairs' matches are pixels of it, read through the lens as it was held (ADR 0082).
+    if (!IsUsableLens(LensForFrame(initial, prior.width, prior.height))) {
+      return Err<PriorFrames>(StatusCode::InvalidArgument, kComponent,
+                              frame + " is another shape than the lens, turned or not");
+    }
+    read.shapes.push_back(Shape{prior.width, prior.height});
+    // At a confidence of zero the direction is relative to wherever the sensor started (ADR 0041), and
+    // averaged in it would turn the whole answer toward that accident.
+    const bool anchored = prior.pose.confidence > 0.0;
+    read.anchors.push_back(anchored ? prior.pose.orientation : Quat{0, 0, 0, 0});
+    if (anchored) ++read.used;
+  }
+  return Ok(std::move(read));
+}
+
+// What makes an accepted pair one that no engine answers with, or none.
+std::optional<std::string_view> AcceptedPairDefect(const PairwiseResult& pair, const Shape& a,
+                                                   const Shape& b) {
+  if (!IsUsableRotation(pair.relativeRotation)) return "carries no rotation";
+  // Being accepted is having a share of its correspondences behind it (ADR 0056).
+  if (pair.inliers < 1 || pair.correspondences < pair.inliers) return "has counts no engine fills in";
+  // The matches are the inliers counted, and where the two differ nothing here can say which is wrong.
+  // None at all is a pair made without them, which is allowed.
+  if (pair.inlierMatches.empty()) return std::nullopt;
+  if (pair.inlierMatches.size() != static_cast<size_t>(pair.inliers)) {
+    return "carries matches its inlier count disagrees with";
+  }
+  for (const PixelMatch& match : pair.inlierMatches) {
+    if (!std::isfinite(match.ax) || !std::isfinite(match.ay) || !std::isfinite(match.bx) ||
+        !std::isfinite(match.by)) {
+      return "carries matches that are not pixels";
+    }
+    // One past the edge was measured in a frame of another shape, and would be read the wrong way round.
+    if (!a.Holds(match.ax, match.ay) || !b.Holds(match.bx, match.by)) {
+      return "carries matches outside the frame its prior names";
+    }
+  }
+  return std::nullopt;
+}
+
+// The accepted pairs that are still believed.
+struct BelievedPairs {
+  std::vector<RelativeRotation> edges;
+  std::vector<const PairwiseResult*> sources;  // parallel to `edges`
+  size_t leftOut = 0;
+};
+
+Result<BelievedPairs> ReadPairs(std::span<const PairwiseResult> pairs, const PriorFrames& frames,
+                                const Intrinsics& initial) {
+  BelievedPairs read;
+  for (const PairwiseResult& pair : pairs) {
+    // Checked on every pair, accepted or not: a frame nobody gave a prior is not a measurement to
+    // disbelieve, it is a caller and a capture disagreeing about which frames exist.
+    const auto from = frames.indexOf.find(pair.a.value);
+    const auto to = frames.indexOf.find(pair.b.value);
+    if (from == frames.indexOf.end() || to == frames.indexOf.end()) {
+      return Err<BelievedPairs>(StatusCode::InvalidArgument, kComponent,
+                                "a pair names a frame with no prior");
+    }
+    if (from->second == to->second) {
+      return Err<BelievedPairs>(
+          StatusCode::InvalidArgument, kComponent,
+          "a pair joins frame " + std::to_string(pair.a.value) + " to itself");
+    }
+    if (!pair.accepted) continue;
+    const Shape& a = frames.shapes[static_cast<size_t>(from->second)];
+    const Shape& b = frames.shapes[static_cast<size_t>(to->second)];
+    if (const std::optional<std::string_view> defect = AcceptedPairDefect(pair, a, b)) {
+      return Err<BelievedPairs>(StatusCode::InvalidArgument, kComponent,
+                                "an accepted pair " + std::string(*defect));
+    }
+    read.sources.push_back(&pair);
+    read.edges.push_back(
+        RelativeRotation{from->second, to->second, pair.relativeRotation,
+                         WhatAPairCounts(pair, LensForFrame(initial, b.width, b.height))});
+  }
+  return Ok(std::move(read));
+}
+
+// Leaves out the pairs the others contradict, and solves again without them. One at a time, because the
+// worst wrong pair bends what the others are judged against. Whether there were any.
+bool LeaveOutWrongPairs(const std::vector<Quat>& anchors, BelievedPairs* pairs,
+                        AveragedRotations* averaged) {
+  const size_t before = pairs->leftOut;
+  const size_t most = (pairs->edges.size() + pairs->leftOut) / kPairsToOneWrong;
+  while (averaged->valid && pairs->leftOut < most) {
+    const std::optional<size_t> wrong = WrongPair(pairs->edges, *averaged);
+    if (!wrong) break;
+    pairs->edges.erase(pairs->edges.begin() + static_cast<std::ptrdiff_t>(*wrong));
+    pairs->sources.erase(pairs->sources.begin() + static_cast<std::ptrdiff_t>(*wrong));
+    *averaged = AverageRotations(pairs->edges, anchors, kPriorWeight);
+    ++pairs->leftOut;
+  }
+  return pairs->leftOut > before;
+}
+
+// The solver's answer with each frame called by its name.
+GlobalSolution NameFrames(const AveragedRotations& averaged, std::span<const FramePrior> priors) {
+  GlobalSolution solution;
+  solution.medianEdgeErrorDeg = averaged.medianEdgeErrorDeg;
+  solution.maxEdgeErrorDeg = averaged.maxEdgeErrorDeg;
+  solution.edgesUsed = averaged.edgesUsed;
+  solution.priorsUsed = averaged.anchorsUsed;
+  solution.pieces = averaged.pieces;
+  solution.converged = averaged.converged;
+  const auto frameOf = [&](int32_t i) { return priors[static_cast<size_t>(i)].frame; };
+  for (const int32_t i : averaged.unplaced) solution.droppedFrames.push_back(frameOf(i));
+  for (const int32_t i : averaged.priorOnly) solution.priorOnlyFrames.push_back(frameOf(i));
+  for (const int32_t i : averaged.ambiguous) solution.ambiguousFrames.push_back(frameOf(i));
+
+  // `unplaced` is ascending, so one pass leaves each dropped frame out.
+  size_t next = 0;
+  for (int32_t i = 0; i < static_cast<int32_t>(priors.size()); ++i) {
+    if (next < averaged.unplaced.size() && averaged.unplaced[next] == i) {
+      ++next;
+      continue;
+    }
+    solution.frames.push_back(frameOf(i));
+    solution.rotations.push_back(averaged.rotations[static_cast<size_t>(i)]);
+  }
+  return solution;
+}
+
 }  // namespace
 
 Result<GlobalSolution> FeatureRegistrationEngine::Refine(std::span<const PairwiseResult> pairs,
@@ -1680,190 +1827,50 @@ Result<GlobalSolution> FeatureRegistrationEngine::Solve(std::span<const Pairwise
     return Err<GlobalSolution>(StatusCode::InvalidArgument, kComponent,
                                "no priors, so no frames to solve for");
   }
-  // Refused up front: the focal search scales it, and it comes back as the lens the answer is
-  // expressed under, fitted or not — an answer under no lens is one nothing downstream can project.
+  // Whether or not it is fitted, the answer is expressed under it.
   if (!IsUsableLens(initial)) {
     return Err<GlobalSolution>(StatusCode::InvalidArgument, kComponent,
                                "the lens given is not a usable lens");
   }
-  // Indexed with `int32_t` because the solver is. Past that the index wraps and the solver refuses
-  // the size — as it does 2^31 accepted pairs — which comes back as `Internal`: a `FramePrior` is
-  // 96 bytes on a 64-bit build, so that needs 206 GB of priors, and wasm32 cannot address it
-  // at all.
-  std::map<uint64_t, int32_t> indexOf;
-  std::vector<Quat> anchors;
-  anchors.reserve(priors.size());
-  std::vector<Shape> shapes;
-  shapes.reserve(priors.size());
-  int32_t priorsUsed = 0;
-  for (const FramePrior& prior : priors) {
-    if (!prior.frame.valid()) {
-      return Err<GlobalSolution>(StatusCode::InvalidArgument, kComponent, "a prior names no frame");
-    }
-    const auto [at, added] =
-        indexOf.emplace(prior.frame.value, static_cast<int32_t>(anchors.size()));
-    if (!added) {
-      return Err<GlobalSolution>(StatusCode::InvalidArgument, kComponent,
-                                 "frame " + std::to_string(prior.frame.value) + " has two priors");
-    }
-    // No prior is `confidence` zero and nothing else — a direction relative to wherever the sensor
-    // started (ADR 0041), which averaged with anchored priors would turn the whole answer toward
-    // that accident, so the frame is placed through its pairs or dropped. `ArmBurst` refuses to fire
-    // on one, so a captured frame has confidence when it is taken; a restored one whose
-    // pose `Resume` demoted may not. Any other way of looking absent is refused, by the predicate
-    // every door into the capture asks: read as no prior, a NaN from upstream arithmetic would leave `priorsUsed` one short and name no frame, or, on every prior at once,
-    // send its caller to the sensor.
-    if (const std::optional<std::string_view> defect = PoseSampleDefect(prior.pose)) {
-      return Err<GlobalSolution>(StatusCode::InvalidArgument, kComponent,
-                                 "the prior for frame " + std::to_string(prior.frame.value) +
-                                     " has " + std::string(*defect));
-    }
-    // Its pairs' matches are pixels of it, read through the lens as it was held (ADR 0082).
-    if (!IsUsableLens(LensForFrame(initial, prior.width, prior.height))) {
-      return Err<GlobalSolution>(StatusCode::InvalidArgument, kComponent,
-                                 "frame " + std::to_string(prior.frame.value) +
-                                     " is another shape than the lens, turned or not");
-    }
-    shapes.push_back(Shape{prior.width, prior.height});
-    const bool anchoredPrior = prior.pose.confidence > 0.0;
-    anchors.push_back(anchoredPrior ? prior.pose.orientation : Quat{0, 0, 0, 0});
-    if (anchoredPrior) ++priorsUsed;
-  }
-  std::vector<RelativeRotation> edges;
-  std::vector<const PairwiseResult*> sources;  // parallel to `edges`
-  for (const PairwiseResult& pair : pairs) {
-    const auto from = indexOf.find(pair.a.value);
-    const auto to = indexOf.find(pair.b.value);
-    // Checked on every pair, accepted or not: a frame nobody gave a prior is not a measurement to
-    // disbelieve, it is a caller and a capture disagreeing about which frames exist.
-    if (from == indexOf.end() || to == indexOf.end()) {
-      return Err<GlobalSolution>(StatusCode::InvalidArgument, kComponent,
-                                 "a pair names a frame with no prior");
-    }
-    if (from->second == to->second) {
-      return Err<GlobalSolution>(StatusCode::InvalidArgument, kComponent,
-                                 "a pair joins frame " + std::to_string(pair.a.value) + " to itself");
-    }
-    if (!pair.accepted) continue;
-    if (!IsUsableRotation(pair.relativeRotation)) {
-      return Err<GlobalSolution>(StatusCode::InvalidArgument, kComponent,
-                                 "an accepted pair carries no rotation");
-    }
-    // Counts `EstimatePairwise` never answers with. An accepted pair has a share of its
-    // correspondences behind it (ADR 0056), so with no inliers it contradicts itself — and weighed
-    // at nothing it would be left out silently, its frames named prior-only or dropped although an
-    // accepted pair touches them. Zero correspondences is `PairwiseResult`'s own word for a result
-    // no engine filled in, and fewer correspondences than inliers is not a count at all.
-    if (pair.inliers < 1 || pair.correspondences < pair.inliers) {
-      return Err<GlobalSolution>(StatusCode::InvalidArgument, kComponent,
-                                 "an accepted pair has counts no engine fills in");
-    }
-    // The matches are the inliers `inliers` counts, so a pair carrying both says one thing twice,
-    // and where the two differ nothing here can tell which is wrong (ADR 0066). None at all is a
-    // pair built without them, which is allowed and leaves the lens unfitted.
-    if (!pair.inlierMatches.empty()) {
-      if (pair.inlierMatches.size() != static_cast<size_t>(pair.inliers)) {
-        return Err<GlobalSolution>(StatusCode::InvalidArgument, kComponent,
-                                   "an accepted pair carries matches its inlier count disagrees "
-                                   "with");
-      }
-      for (const PixelMatch& match : pair.inlierMatches) {
-        if (!std::isfinite(match.ax) || !std::isfinite(match.ay) || !std::isfinite(match.bx) ||
-            !std::isfinite(match.by)) {
-          return Err<GlobalSolution>(StatusCode::InvalidArgument, kComponent,
-                                     "an accepted pair carries matches that are not pixels");
-        }
-        // The prior names the shape the match is read by (ADR 0082), so one past that frame's
-        // edge was measured in another, and would be read the wrong way round.
-        if (!shapes[static_cast<size_t>(from->second)].Holds(match.ax, match.ay) ||
-            !shapes[static_cast<size_t>(to->second)].Holds(match.bx, match.by)) {
-          return Err<GlobalSolution>(StatusCode::InvalidArgument, kComponent,
-                                     "an accepted pair carries matches outside the frame its "
-                                     "prior names");
-        }
-      }
-    }
-    sources.push_back(&pair);
-    const Shape& shapeB = shapes[static_cast<size_t>(to->second)];
-    edges.push_back(
-        RelativeRotation{from->second, to->second, pair.relativeRotation,
-                         WhatAPairCounts(pair, LensForFrame(initial, shapeB.width, shapeB.height))});
-  }
-
-  // After the pairs are checked, so a malformed pair is refused as the caller's defect whatever
-  // the priors say; before the solve, so the solver's refusal never has to be guessed at. The code
-  // is `ArmBurst`'s for the same condition — nothing measured where the camera pointed — because
-  // the remedy is the sensor, where `RegistrationFailed` would send a caller back to the pixels.
-  if (priorsUsed == 0) {
+  const Result<PriorFrames> read = ReadPriors(priors, initial);
+  if (!read.ok()) return read.status;
+  const PriorFrames& frames = read.value;
+  Result<BelievedPairs> believed = ReadPairs(pairs, frames, initial);
+  if (!believed.ok()) return believed.status;
+  // After the pairs, so that a malformed one is refused as such whatever the priors say. The remedy is
+  // the sensor, where `RegistrationFailed` would send a caller back to the pixels.
+  if (frames.used == 0) {
     return Err<GlobalSolution>(StatusCode::FailedPrecondition, kComponent,
                                "no prior is an anchored rotation, so nothing fixes which way the "
                                "reconstruction faces");
   }
 
-  AveragedRotations averaged = AverageRotations(edges, anchors, kPriorWeight);
-  // Whether any pair was left out, with the solve made again without it. One at a time, because the
-  // worst wrong pair bends what the others are judged against.
-  const size_t mostLeftOut = edges.size() / kPairsToOneWrong;
-  size_t leftOut = 0;
-  const auto leaveOutWrongPairs = [&] {
-    const size_t before = leftOut;
-    while (averaged.valid && leftOut < mostLeftOut) {
-      const std::optional<size_t> wrong = WrongPair(edges, averaged);
-      if (!wrong) break;
-      edges.erase(edges.begin() + static_cast<std::ptrdiff_t>(*wrong));
-      sources.erase(sources.begin() + static_cast<std::ptrdiff_t>(*wrong));
-      averaged = AverageRotations(edges, anchors, kPriorWeight);
-      ++leftOut;
-    }
-    return leftOut > before;
-  };
-  leaveOutWrongPairs();
-  // Everything the solver refuses is refused above with its reason, so this is a refusal that list
-  // did not anticipate — reported as ours rather than guessed at as one of the caller's.
+  AveragedRotations averaged = AverageRotations(believed.value.edges, frames.anchors, kPriorWeight);
+  LeaveOutWrongPairs(frames.anchors, &believed.value, &averaged);
+  // Everything the solver refuses is refused above with its reason.
   if (!averaged.valid) {
     return Err<GlobalSolution>(StatusCode::Internal, kComponent,
                                "the rotation solver refused input this engine had checked");
   }
 
-  GlobalSolution solution;
-  solution.intrinsics = initial;
-
   // Twice at the most: a pair can look like the rest under a lens a tenth out and stand out under the
   // one fitted, and the fit made with it is then made again without it.
+  std::optional<double> scale;
   for (int round = 0; round < 2; ++round) {
-    std::optional<FocalFit> fit =
-        FitFocalScale(initial, edges, sources, shapes, anchors, averaged);
+    std::optional<FocalFit> fit = FitFocalScale(initial, believed.value.edges, believed.value.sources,
+                                                frames.shapes, frames.anchors, averaged);
     if (!fit) break;
-    edges = std::move(fit->edges);
+    scale = fit->scale;
+    believed.value.edges = std::move(fit->edges);
     averaged = std::move(fit->averaged);
-    solution.focalScale = fit->scale;
-    solution.intrinsics = ScaledLens(initial, fit->scale);
-    solution.lensFitted = true;
-    if (!leaveOutWrongPairs()) break;
+    if (!LeaveOutWrongPairs(frames.anchors, &believed.value, &averaged)) break;
   }
-  solution.medianEdgeErrorDeg = averaged.medianEdgeErrorDeg;
-  solution.maxEdgeErrorDeg = averaged.maxEdgeErrorDeg;
-  solution.edgesUsed = averaged.edgesUsed;
-  solution.pairsLeftOut = static_cast<int32_t>(leftOut);
-  // The solver's count rather than ours: the one the answer was actually made from.
-  solution.priorsUsed = averaged.anchorsUsed;
-  solution.pieces = averaged.pieces;
-  solution.converged = averaged.converged;
-  const auto frameOf = [&](int32_t i) { return priors[static_cast<size_t>(i)].frame; };
-  for (const int32_t i : averaged.unplaced) solution.droppedFrames.push_back(frameOf(i));
-  for (const int32_t i : averaged.priorOnly) solution.priorOnlyFrames.push_back(frameOf(i));
-  for (const int32_t i : averaged.ambiguous) solution.ambiguousFrames.push_back(frameOf(i));
 
-  // `unplaced` is ascending, so one pass leaves each dropped frame out.
-  size_t next = 0;
-  for (int32_t i = 0; i < static_cast<int32_t>(priors.size()); ++i) {
-    if (next < averaged.unplaced.size() && averaged.unplaced[next] == i) {
-      ++next;
-      continue;
-    }
-    solution.frames.push_back(frameOf(i));
-    solution.rotations.push_back(averaged.rotations[static_cast<size_t>(i)]);
-  }
+  GlobalSolution solution = NameFrames(averaged, priors);
+  solution.pairsLeftOut = static_cast<int32_t>(believed.value.leftOut);
+  solution.lensFitted = scale.has_value();
+  solution.focalScale = scale.value_or(1.0);
+  solution.intrinsics = scale ? ScaledLens(initial, *scale) : initial;
   return Ok(std::move(solution));
 }
 
