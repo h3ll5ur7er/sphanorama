@@ -2,7 +2,7 @@
  * The one way into the core: a method id and bytes in, bytes out (ADR 0012, ADR 0013). The ids are looked
  * up from the names the core publishes, because they shift when a method is added above them.
  */
-import { Reader } from './wire';
+import type { Reader } from './wire';
 import type { Status, StatusCode } from '../../../contracts/ts/contracts';
 import { StatusCodeValues } from './codec.generated';
 

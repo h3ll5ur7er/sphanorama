@@ -615,7 +615,7 @@ describe('choosing a source', () => {
   it('falls back when the sensor constructor throws outright', async () => {
     // Where the permissions policy forbids it, the constructor throws, before there is a sensor to listen
     // to.
-    const ctor = function () { throw new Error('SecurityError'); } as unknown as new () => unknown;
+    const ctor = class { constructor() { throw new Error('SecurityError'); } };
     const host = fakeWindow({ AbsoluteOrientationSensor: ctor });
     const access = createMotionSensorAccess(host as never);
     const started = await access.start(60);

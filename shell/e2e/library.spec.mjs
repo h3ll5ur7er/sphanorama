@@ -30,7 +30,7 @@ const storedKeys = (page) => page.evaluate(async () => {
 });
 
 /** Presses Delete and then Delete again, once the question takes an answer. */
-async function deleteRow(page, row) {
+async function deleteRow(row) {
   await row.getByRole('button', { name: 'Delete' }).click();
   await row.locator('.capture-ask').getByRole('button', { name: 'Delete' }).click();
 }
@@ -53,7 +53,7 @@ test('a capture is listed with how far it is, and deleted only after a yes', asy
   await rows(page).getByRole('button', { name: 'Keep it' }).click();
   await expect(rows(page).getByRole('button', { name: 'Open' })).toBeVisible();
 
-  await deleteRow(page, rows(page));
+  await deleteRow(rows(page));
   await expect(page.locator('#library')).toBeHidden();
   await expect(page.locator('#enable')).toBeFocused();
   // There is nothing to go back to, and so nothing that a new one would cost.
@@ -72,7 +72,7 @@ test('deleting a capture takes back the question that it answers', async ({ page
   await reload(page);
   await page.locator('#enable').click();
   await expect(page.locator('#ask-text')).toContainText('Delete a capture below', { timeout: 15000 });
-  await deleteRow(page, rows(page));
+  await deleteRow(rows(page));
   await expect(page.locator('#ask')).toBeHidden();
   await expect(page.locator('#enable')).toBeEnabled();
 });
@@ -87,7 +87,7 @@ test('deleting the capture that is running ends it, and nothing writes it back',
   await page.locator('#panel-toggle').click();
   await expect(rows(page)).toContainText('open now');
 
-  await deleteRow(page, rows(page));
+  await deleteRow(rows(page));
   await expect(page.locator('#library')).toBeHidden();
   expect(await tracks.evaluate((all) => all.map((track) => track.readyState))).toEqual(['ended']);
   await expect(page.locator('#review')).toBeHidden();
@@ -125,7 +125,7 @@ test('the line beside the circle goes with the capture it is about', async ({ pa
   });
   await page.locator('#panel-toggle').click();
   const running = rows(page).filter({ hasText: 'open now' });
-  await deleteRow(page, running);
+  await deleteRow(running);
   await expect(running).toHaveCount(0);
   await expect(line).toHaveText('');
   // What became of a burst that was still being asked for then is nobody's business any more.
@@ -144,7 +144,7 @@ test('a capture that another tab has open is neither opened nor deleted, and the
   await open.click();
   await expect(second.locator('#stage')).toContainText('open in another tab', { timeout: 15000 });
   await expect(open).toBeFocused();
-  await deleteRow(second, rows(second));
+  await deleteRow(rows(second));
   await expect(second.locator('#stage')).toContainText(/not deleted.*open in another tab/, { timeout: 15000 });
   await expect(rows(second)).toContainText('1 of');
 });
@@ -233,7 +233,7 @@ test('a phone that can start nothing keeps the keyboard on the page when its las
   await page.locator('#enable').click();
   await expect(page.locator('#enable')).toBeHidden({ timeout: 15000 });
   const why = await page.locator('#stage').textContent();
-  await deleteRow(page, rows(page));
+  await deleteRow(rows(page));
   await expect(page.locator('#library')).toBeHidden();
   await expect(page.locator('#stage')).toHaveText(why);
   await expect(page.locator('#panel-toggle')).toBeFocused();

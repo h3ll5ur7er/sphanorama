@@ -93,7 +93,7 @@ export async function startServer({ roots, port = 0, basePath = '/' }) {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const args = process.argv.slice(2);
-  const roots = args.reduce((acc, arg, i) => (arg === '--root' ? [...acc, args[i + 1]] : acc), []);
+  const roots = args.filter((_arg, i) => args[i - 1] === '--root');
   const portIndex = args.indexOf('--port');
   const server = await startServer({
     roots: roots.length ? roots : ['.'],

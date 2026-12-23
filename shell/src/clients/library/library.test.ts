@@ -101,7 +101,7 @@ describe('the list of captures', () => {
 
   it('offers a recording only on a page asked to, and not of a capture whose files change', () => {
     r.library.show([capture(3), capture(2)], 3 as ProjectId);
-    expect([0, 1].map(r.offered).flat()).not.toContain('Save this session');
+    expect([0, 1].flatMap(r.offered)).not.toContain('Save this session');
     r = rig({ record: (project) => { r.did.push(`record ${project}`); } });
     r.library.show([capture(3), capture(2)], 3 as ProjectId);
     expect([0, 1].map(r.offered)).toEqual([['Delete'], ['Open', 'Delete', 'Save this session']]);

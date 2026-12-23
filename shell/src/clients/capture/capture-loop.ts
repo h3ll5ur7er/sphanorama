@@ -153,7 +153,7 @@ export function createCaptureLoop<Sample extends { orientation: Quat }>(
     while (missed < UNREACHED_LIMIT) {
       const asked = await core.onMotion().catch(() => null);
       if (mine !== ticket) return;
-      const state = asked !== null && asked.ok ? asked.value.saveState : null;
+      const state = asked?.ok ? asked.value.saveState : null;
       run.saving = state === 'Saving';
       missed = state === null ? missed + 1 : 0;
       if (state !== null) ports.showPhotosKept(state !== 'NotSaving');
@@ -305,7 +305,7 @@ export function createCaptureLoop<Sample extends { orientation: Quat }>(
         coverage: createCoverageRefresh<CoverageState>({
           read: async () => {
             const state = await core.coverage().catch(() => null);
-            return state !== null && state.ok ? state.value : null;
+            return state?.ok ? state.value : null;
           },
           accept(state) {
             run.covered = state;

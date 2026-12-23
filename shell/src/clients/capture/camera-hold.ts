@@ -132,7 +132,7 @@ export function createCameraHold(
       return opened;
     },
 
-    held: () => stream !== null && stream.getTracks().some((track) => track.readyState === 'live'),
+    held: () => stream?.getTracks().some((track) => track.readyState === 'live') ?? false,
     takenAway: () => taken,
     muted: () => stream !== null && device.muted(),
     current: () => stream,
