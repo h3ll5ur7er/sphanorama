@@ -28,7 +28,7 @@ Once the cell that guidance names has its photos, the arrow points at the neares
 - "The nearest" is now written twice, in the planner and in the page. A planner that chooses by more than
   distance, for example along a ring, needs the field turned down below.
 
-## Rejected alternative
+## Rejected alternatives
 
 **A `nextNode` in `CaptureGuidance`.** It would keep the rule in one place. It costs a contract change and a
 field on every tick, for an answer the page can already read off the plan and the coverage.
