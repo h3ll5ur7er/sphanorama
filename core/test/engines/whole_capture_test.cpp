@@ -187,9 +187,9 @@ class WholeCapture : public ::testing::Test {
 TEST_F(WholeCapture, ASparseOffice) {
   const Capture capture = Take(test::SparseOffice());
   const Outcome office = Solve("sparse office", capture, Pairs(capture));
-  EXPECT_GE(office.placed, 27u);
-  EXPECT_LE(office.pieces, 7);
-  EXPECT_LT(office.medianDeg, 0.5);
+  EXPECT_GE(office.placed, 28u);
+  EXPECT_LE(office.pieces, 5);
+  EXPECT_LT(office.medianDeg, 0.3);
   EXPECT_LT(office.maxDeg, 3.5);   // what the sensor alone gives, for a frame no pair reached
   EXPECT_EQ(office.wrongPairs, 0);
 }
@@ -202,8 +202,8 @@ TEST_F(WholeCapture, AFurnishedRoomAndThenOneWrongPairInIt) {
   const Outcome room = Solve("furnished room", capture, pairs);
   EXPECT_EQ(room.placed, 32u);
   EXPECT_EQ(room.pieces, 1);
-  EXPECT_LT(room.medianDeg, 0.1);
-  EXPECT_LT(room.maxDeg, 0.22);
+  EXPECT_LT(room.medianDeg, 0.09);
+  EXPECT_LT(room.maxDeg, 0.18);
   EXPECT_EQ(room.wrongPairs, 0);
   EXPECT_NEAR(room.focalScale, 1.0, 0.002);
 
@@ -216,8 +216,8 @@ TEST_F(WholeCapture, AFurnishedRoomAndThenOneWrongPairInIt) {
   strongest = Rolled(strongest, 12);
   const Outcome misled = Solve("furnished room, one pair wrong", capture, pairs);
   EXPECT_EQ(misled.wrongPairs, 1);
-  EXPECT_LT(misled.medianDeg, 0.1);
-  EXPECT_LT(misled.maxDeg, 0.22);
+  EXPECT_LT(misled.medianDeg, 0.09);
+  EXPECT_LT(misled.maxDeg, 0.18);
 }
 
 // The phone swings round the person holding it, not round its lens, so near things shift between two
@@ -229,10 +229,10 @@ TEST_F(WholeCapture, AFurnishedRoomAtArmsLength) {
   const Outcome room = Solve("furnished room, 20 cm arm", capture, Pairs(capture));
   EXPECT_EQ(room.placed, 32u);
   EXPECT_EQ(room.pieces, 1);
-  EXPECT_LT(room.medianDeg, 2.1);
-  EXPECT_LT(room.maxDeg, 2.9);
+  EXPECT_LT(room.medianDeg, 2.0);
+  EXPECT_LT(room.maxDeg, 2.7);
   EXPECT_EQ(room.wrongPairs, 0);
-  EXPECT_GT(room.focalScale, 1.05);
+  EXPECT_GT(room.focalScale, 1.09);
   EXPECT_LT(room.focalScale, 1.15);
 }
 
