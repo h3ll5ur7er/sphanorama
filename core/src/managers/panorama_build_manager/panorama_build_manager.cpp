@@ -130,18 +130,7 @@ Result<BuildId> PanoramaBuildManager::Start(ProjectId project, const BuildSpec& 
     build.poses.push_back(chosen->pose);
   }
 
-  // Two cells naming one frame would give it two priors, which the solve refuses — after every
-  // extraction and pair had been paid for.
-  for (size_t a = 0; a < build.frames.size(); ++a) {
-    for (size_t b = a + 1; b < build.frames.size(); ++b) {
-      if (build.frames[a].id == build.frames[b].id) {
-        return Err<BuildId>(StatusCode::FailedPrecondition, kComponent,
-                            "this capture names " + Named("frame", build.frames[a].id.value)
-                                + " in two cells");
-      }
-    }
-  }
-  // Nor does the solve face a panorama nothing anchored, and it would say so only at the end.
+  // The solve cannot face a panorama nothing anchored, and would say so only at the end.
   if (std::none_of(build.poses.begin(), build.poses.end(),
                    [](const PoseSample& pose) { return pose.confidence > 0.0; })) {
     return Err<BuildId>(StatusCode::FailedPrecondition, kComponent,

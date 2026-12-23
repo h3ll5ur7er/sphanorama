@@ -481,12 +481,13 @@ TEST_F(PanoramaBuildManagerTest, StartRefusesAStoreWithNoSpillTier) {
   EXPECT_TRUE(tierless.Forget(frame.value).ok());
 }
 
-// Each would reach the solve, which refuses it, after every extraction and pair had been paid for.
+// It would reach the solve as two priors for one frame, and be refused there once every extraction and
+// pair had been paid for.
 TEST_F(PanoramaBuildManagerTest, StartRefusesOneFrameInTwoCells) {
   CaptureRing(3);
   document_.candidates[2].frame = document_.candidates[0].frame;
   WriteDocument();
-  EXPECT_EQ(manager_.Start(kProject, BuildSpec{}).status.code, StatusCode::FailedPrecondition);
+  EXPECT_EQ(manager_.Start(kProject, BuildSpec{}).status.code, StatusCode::Unsupported);
 }
 
 TEST_F(PanoramaBuildManagerTest, StartRefusesACaptureNoMeasuredPoseAnchors) {

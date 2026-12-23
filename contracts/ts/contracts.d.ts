@@ -1113,7 +1113,7 @@ export interface PanoramaBuildManager {
    * another build is running, on a store with no spill tier, for a capture with nothing in it, one
    * whose frames the store no longer holds — a tab reloaded without resuming, or a tier a newer
    * capture emptied, or a document a failed rewrite left naming frames a retake had discarded — one
-   * naming a frame in two cells, one with no measured pose, frames of more than one size either way
+   * with no measured pose, frames of more than one size either way
    * round, a field of view that is not a lens, and a recorded pick newer than the document, which
    * an earlier build's `SetSelection` or an edited store can leave; `Internal` for a recorded pick
    * that is not a candidate at all; the store's own status, whole, where it could not read the

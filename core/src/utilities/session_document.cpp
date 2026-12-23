@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <concepts>
+#include <cstdlib>
 #include <iomanip>
 #include <set>
 #include <sstream>
@@ -17,13 +19,35 @@ constexpr int kSessionVersion = 3;
 // every capture in flight when the build that writes them arrives (ADR 0077).
 constexpr int kPlanlessVersion = 2;
 
-// Every double round-trips: 17 significant digits is what IEEE-754 needs to come back bit for
-// bit, and a pose that drifts in the last place on every reload would be a slow corruption of the
-// only thing anchoring a cell to a direction.
+// 17 significant digits is what a double needs to come back bit for bit, and a pose that drifted in
+// the last place on every reload would slowly lose the direction its cell was shot in.
 std::string Digits(double value) {
   std::ostringstream out;
   out << std::setprecision(17) << value;
   return out.str();
+}
+
+// Whatever `Digits` writes. `>>` refuses a NaN and an infinity, and in a candidate that would refuse
+// every other candidate with it.
+bool ReadDouble(std::istringstream& in, double& out) {
+  std::string token;
+  if (!(in >> token)) return false;
+  char* end = nullptr;
+  out = std::strtod(token.c_str(), &end);
+  return end == token.c_str() + token.size();
+}
+
+template <std::same_as<double>... Doubles>
+bool ReadDoubles(std::istringstream& in, Doubles&... out) {
+  return (ReadDouble(in, out) && ...);
+}
+
+bool Skip(std::istringstream& in, int fields) {
+  std::string unread;
+  for (int i = 0; i < fields; ++i) {
+    if (!(in >> unread)) return false;
+  }
+  return true;
 }
 
 template <typename Enum>
@@ -60,6 +84,10 @@ std::string EncodeSessionDocument(const SessionDocument& stored) {
         << ' ' << Digits(node.acceptanceConeDeg) << '\n';
   }
 
+  // Seven places hold a zero that nothing reads: a turn rate, a flag and three scores no reader wanted.
+  // Kept, so that this build and the one before it can open each other's captures. The brightness has
+  // the place after the sharpness, which every earlier build wrote as zero: the blur it was for was
+  // never measured. Zero is also what a brightness nobody measured reads as.
   for (const Candidate& candidate : stored.candidates) {
     const FrameRef& frame = candidate.frame;
     const PoseSample& pose = candidate.pose;
@@ -72,12 +100,9 @@ std::string EncodeSessionDocument(const SessionDocument& stored) {
         << ' ' << pose.timestampNs
         << ' ' << Digits(pose.orientation.w) << ' ' << Digits(pose.orientation.x)
         << ' ' << Digits(pose.orientation.y) << ' ' << Digits(pose.orientation.z)
-        << ' ' << Digits(pose.angularVelocity.x) << ' ' << Digits(pose.angularVelocity.y)
-        << ' ' << Digits(pose.angularVelocity.z)
-        << ' ' << Digits(pose.confidence) << ' ' << (pose.visuallyCorrected ? 1 : 0)
-        << ' ' << Digits(quality.sharpness) << ' ' << Digits(quality.motionBlur)
-        << ' ' << Digits(quality.exposureAgreement) << ' ' << Digits(quality.alignmentResidual)
-        << ' ' << Digits(quality.moverPenalty) << ' ' << Digits(quality.aggregate) << '\n';
+        << " 0 0 0 " << Digits(pose.confidence) << " 0"
+        << ' ' << Digits(quality.sharpness) << ' ' << Digits(quality.meanLuma)
+        << ' ' << Digits(quality.exposureAgreement) << " 0 0 0\n";
   }
   return out.str();
 }
@@ -110,6 +135,7 @@ bool DecodeSessionDocument(const std::string& text, SessionDocument& out) {
   };
 
   bool sawSession = false, sawLens = false, sawSpec = false, sawTier = false;
+  std::set<uint64_t> candidates, frames;
   while (std::getline(lines, line)) {
     if (line.empty()) continue;
     std::istringstream in(line);
@@ -158,7 +184,6 @@ bool DecodeSessionDocument(const std::string& text, SessionDocument& out) {
       out.nodes.push_back(node);
     } else if (tag == "candidate") {
       Candidate candidate;
-      int corrected = 0;
       if (!(in >> candidate.id.value >> candidate.node.value
                >> candidate.frame.id.value >> candidate.frame.buffer.value)) {
         return false;
@@ -166,15 +191,15 @@ bool DecodeSessionDocument(const std::string& text, SessionDocument& out) {
       if (!ReadEnum(in, 7, candidate.frame.format)) return false;
       if (!(in >> candidate.frame.width >> candidate.frame.height >> candidate.frame.stride
                >> candidate.frame.timestampNs >> candidate.frame.contentHash
-               >> candidate.pose.timestampNs
-               >> candidate.pose.orientation.w >> candidate.pose.orientation.x
-               >> candidate.pose.orientation.y >> candidate.pose.orientation.z
-               >> candidate.pose.angularVelocity.x >> candidate.pose.angularVelocity.y
-               >> candidate.pose.angularVelocity.z
-               >> candidate.pose.confidence >> corrected
-               >> candidate.quality.sharpness >> candidate.quality.motionBlur
-               >> candidate.quality.exposureAgreement >> candidate.quality.alignmentResidual
-               >> candidate.quality.moverPenalty >> candidate.quality.aggregate)) {
+               >> candidate.pose.timestampNs)) {
+        return false;
+      }
+      Quat& orientation = candidate.pose.orientation;
+      QualityScore& quality = candidate.quality;
+      if (!ReadDoubles(in, orientation.w, orientation.x, orientation.y, orientation.z)
+          || !Skip(in, 3) || !ReadDoubles(in, candidate.pose.confidence) || !Skip(in, 1)
+          || !ReadDoubles(in, quality.sharpness, quality.meanLuma, quality.exposureAgreement)
+          || !Skip(in, 3)) {
         return false;
       }
       // Same rule as the session line above, and it matters more here: a candidate or frame under
@@ -186,14 +211,20 @@ bool DecodeSessionDocument(const std::string& text, SessionDocument& out) {
           || !candidate.frame.buffer.valid()) {
         return false;
       }
-      // A pose `Refine` would refuse keeps its frame and loses its claim: it comes
-      // back unanchored, which is what a pose nobody measured already is. Restored as it stands, it
-      // would be written back by every checkpoint and refuse every `Refine` built from the capture;
-      // refusing the document instead cost the whole sphere, since the page reads a refusal here
-      // as one a later build can open and the one button it leaves clears the tier (ADR 0065).
+      // Two candidates under one identity are one to a ranking, which drops the other and leaves its
+      // frame in the store for good. One frame under two is let go by either, from under the other.
+      if (!candidates.insert(candidate.id.value).second
+          || !frames.insert(candidate.frame.id.value).second) {
+        return false;
+      }
+      // A pose `Refine` would refuse keeps its frame and loses its claim, since one such pose would
+      // fail every build of the capture, and refusing the document would lose the sphere (ADR 0065).
       if (PoseSampleDefect(candidate.pose)) candidate.pose.confidence = 0.0;
+      // A score the same: a ranking sorted on a NaN has no order.
+      for (double* score : {&quality.sharpness, &quality.meanLuma, &quality.exposureAgreement}) {
+        if (!std::isfinite(*score)) *score = 0.0;
+      }
       if (!exhausted(in)) return false;
-      candidate.pose.visuallyCorrected = corrected != 0;
       out.candidates.push_back(candidate);
     } else {
       // An unknown tag is a document from a shape this build does not have, which the version
