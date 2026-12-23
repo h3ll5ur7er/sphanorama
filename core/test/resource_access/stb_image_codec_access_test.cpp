@@ -1,6 +1,5 @@
-// The codec an export encodes through (ADR 0087): a frame from the store in, a JPEG out, tagged as
-// a photo sphere when asked. Checked by decoding the file it wrote, with a decoder that is not the
-// encoder, rather than by trusting the call.
+// The codec an export encodes through (ADR 0087). Checked by decoding the file it wrote, with a
+// decoder that is not the encoder.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -86,9 +85,8 @@ class StbImageCodec : public ::testing::Test {
     return std::search(bytes.begin(), bytes.end(), text.begin(), text.end()) != bytes.end();
   }
 
-  // The XMP packet as a reader finds it: walking the segments from the start of image to the start
-  // of scan, in an APP1 that opens with the XMP namespace. Text anywhere else in the file is not
-  // metadata a viewer reads.
+  // The XMP packet as a reader finds it: in an APP1 segment that opens with the XMP namespace,
+  // before the start of scan. Text anywhere else in the file is not metadata a viewer reads.
   static std::optional<std::string> XmpPacketIn(const std::vector<uint8_t>& jpeg) {
     const std::string xmp = std::string("http://ns.adobe.com/xap/1.0/") + '\0';
     if (jpeg.size() < 2 || jpeg[0] != 0xFF || jpeg[1] != 0xD8) return std::nullopt;
@@ -128,8 +126,8 @@ TEST_F(StbImageCodec, AFrameIsWrittenAsAJpegOfThatPicture) {
   EXPECT_EQ(jpeg.value[1], 0xD8);
   EXPECT_EQ(jpeg.value[jpeg.value.size() - 2], 0xFF);
   EXPECT_EQ(jpeg.value[jpeg.value.size() - 1], 0xD9);
-  // A smooth picture at high quality decodes to within a couple of levels of itself; a transposed,
-  // mirrored or channel-swapped write is off by tens.
+  // A smooth picture at high quality decodes to within a couple of levels of itself. Transposed,
+  // mirrored or with its channels swapped it is off by tens.
   EXPECT_LT(MeanError(frame, jpeg.value), 3.0);
   EXPECT_FALSE(XmpPacketIn(jpeg.value).has_value()) << "tagged as a sphere without being asked";
   EXPECT_FALSE(Contains(jpeg.value, "GPano"));
@@ -165,8 +163,8 @@ TEST_F(StbImageCodec, ASphereIsTaggedWithGPanoAndStillDecodes) {
   EXPECT_LT(MeanError(frame, jpeg.value), 3.0);
 }
 
-// A band about the horizon, in a sphere the spec names: placed centred, as a capture with no caps
-// is, and refused where it cannot be part of the sphere named.
+// A band about the horizon, in a sphere the spec names. It is placed centred, and refused where it
+// cannot be part of that sphere.
 TEST_F(StbImageCodec, ABandIsPlacedAboutTheHorizonOfTheSphereNamed) {
   // Twenty rows of thirty-two, so the band's top, (32 - 20) / 2, is no other simple sum of them.
   const FrameRef frame = Picture(64, 20);
@@ -195,7 +193,7 @@ TEST_F(StbImageCodec, ABandIsPlacedAboutTheHorizonOfTheSphereNamed) {
   spec.fullPanoWidth = 64;
   spec.fullPanoHeight = 32;
   EXPECT_EQ(codec.Encode(half, spec).status.code, StatusCode::InvalidArgument);
-  // And a sphere named by one size only is none.
+  // A sphere named by one size only is none.
   spec.fullPanoWidth = 64;
   spec.fullPanoHeight = 0;
   EXPECT_EQ(codec.Encode(frame, spec).status.code, StatusCode::InvalidArgument);
@@ -210,8 +208,8 @@ TEST_F(StbImageCodec, WhatThisCodecDoesNotWriteIsUnsupported) {
   }
 }
 
-// Rows padded past the frame's width are packed before they are written: a writer handed the
-// padded rows as they are would read each row from the wrong place, and shear the picture.
+// Handed the padded rows as they are, a writer would read each row from the wrong place and shear
+// the picture.
 TEST_F(StbImageCodec, PaddedRowsAreWrittenAsThePicture) {
   const FrameRef whole = Picture(32, 16);
   FrameRef narrower = whole;
@@ -222,8 +220,8 @@ TEST_F(StbImageCodec, PaddedRowsAreWrittenAsThePicture) {
   EXPECT_LT(MeanError(narrower, jpeg.value), 3.0);
 }
 
-// A handle is the caller's account of a frame, and the store's entry is the only thing that knows
-// the allocation: a claim it cannot back is refused before a byte is read.
+// Only the store knows what was allocated, so a handle that claims more is refused before a byte is
+// read.
 TEST_F(StbImageCodec, AHandleTheStoreCannotBackIsRefused) {
   const FrameRef frame = Picture(16, 8);
   FrameRef taller = frame;
@@ -251,8 +249,8 @@ TEST_F(StbImageCodec, AHandleTheStoreCannotBackIsRefused) {
   EXPECT_NE(missing.code, StatusCode::InvalidArgument) << "the store's own answer, not a guess";
 }
 
-// A JPEG's sides are sixteen bits, and stb writes them without asking: a side past 65535 would be
-// a smaller picture under the same name. Refused before the writer sees it.
+// A JPEG's sides are sixteen bits, and stb writes them without asking: past 65535 it would be a
+// smaller picture under the same name.
 TEST_F(StbImageCodec, ASideAJpegCannotHoldIsRefused) {
   const FrameRef frame = Picture(256, 256);
   FrameRef wide = frame;
@@ -266,7 +264,7 @@ TEST_F(StbImageCodec, ASideAJpegCannotHoldIsRefused) {
   tall.height = 65536;
   tall.stride = 4;
   EXPECT_EQ(codec.Encode(tall, Jpeg()).status.code, StatusCode::InvalidArgument);
-  // And 65535 is written, at the size it says: the limit is the format's, not a margin under it.
+  // 65535 is written, at the size it says.
   for (const auto& [width, height, stride] : {std::tuple{65535, 1, 65535 * 4}, std::tuple{1, 65535, 4}}) {
     FrameRef longest = frame;
     longest.width = width;
@@ -283,8 +281,8 @@ TEST_F(StbImageCodec, ASideAJpegCannotHoldIsRefused) {
   }
 }
 
-// The size a build hands across (ADR 0071's 2048 by 1024 preview), through this codec rather than
-// the fake the manager tests use: a limit set below it would refuse every export the page makes.
+// The size a build hands across (ADR 0071), through this codec and not the fake. A limit below it
+// would refuse every export the page makes.
 TEST(StbImageCodecLimits, APreviewAsLargeAsABuildMakesIsWritten) {
   MemoryFrameStoreAccess large{int64_t{1} << 24};
   StbImageCodecAccess codec(large);
@@ -302,8 +300,8 @@ TEST(StbImageCodecLimits, APreviewAsLargeAsABuildMakesIsWritten) {
   EXPECT_EQ(h, 1024);
 }
 
-// A store that says it holds far more than it does, so a frame stb's int index would overflow on
-// can be asked about without allocating one. The codec must refuse it before reading a byte.
+// A store that says it holds far more than it does, to ask about a frame that stb's `int` index
+// would overflow on without allocating one.
 class VastFrameStore final : public IFrameStoreAccess {
  public:
   Result<FrameRef> Allocate(int32_t, int32_t, PixelFormat) override {
@@ -341,8 +339,7 @@ TEST(StbImageCodecLimits, AFrameTooLargeForTheWritersIndexIsRefused) {
   EXPECT_EQ(codec.Encode(frame, spec).status.code, StatusCode::InvalidArgument);
 }
 
-// Read and put back: the frame is in the tier it was in, unpinned, whether the encode worked or
-// not.
+// Whether the encode worked or not, the frame is unpinned and in the tier it was in.
 TEST_F(StbImageCodec, TheFrameIsLeftWhereItWas) {
   const FrameRef frame = Picture(16, 8);
   ASSERT_TRUE(store.Demote(frame, Residency::Spilled).ok());
@@ -369,8 +366,8 @@ TEST_F(StbImageCodec, TheFrameIsLeftWhereItWas) {
       << "nor by a refusal after the pin";
 }
 
-// A store that will not let the frame go, or put it back, is said: an encode that left a pin or a
-// faulted-in frame behind and answered success would leak it for the session.
+// An encode that left a pin or a faulted-in frame behind and answered success would leak it for the
+// session.
 TEST_F(StbImageCodec, AStoreThatWillNotTakeTheFrameBackIsSaid) {
   RecordingFrameStoreAccess recording(store);
   StbImageCodecAccess through(recording);
@@ -386,17 +383,15 @@ TEST_F(StbImageCodec, AStoreThatWillNotTakeTheFrameBackIsSaid) {
   EXPECT_EQ(recording.demotions().back(), Residency::Spilled);
 }
 
-// The byte limit is exactly what an `int` counts, asked without allocating it: a store that will
-// not say where a frame is answers for every handle the limits let past, so which answer comes
-// back says which side of them the handle landed on, and nothing is read either way.
+// The byte limit is what an `int` counts, asked without allocating it. This store will not say
+// where a frame is, so its refusal shows that the limits let the handle past.
 TEST_F(StbImageCodec, TheByteLimitIsExactlyTheFramesAnIntCounts) {
   RecordingFrameStoreAccess unsure(store);
   unsure.RefuseResidency(true);
   StbImageCodecAccess through(unsure);
   FrameRef frame = Picture(16, 8);
   frame.stride = 0;
-  // One pixel under a quarter of `INT_MAX`, with both sides within a JPEG's: as close to the limit
-  // as a frame can be and still be let past, to the store.
+  // One pixel under a quarter of `INT_MAX`, with both sides within a JPEG's.
   frame.width = 9718;
   frame.height = 55245;
   EXPECT_EQ(through.Encode(frame, Jpeg()).status.code, StatusCode::Internal);
@@ -406,22 +401,20 @@ TEST_F(StbImageCodec, TheByteLimitIsExactlyTheFramesAnIntCounts) {
       << "two gigabytes is refused";
 }
 
-// Put back is a demotion only for the tiers a pin faults in from: a spilled frame and one on the
-// GPU are demoted to where they were, and a resident one, or one its caller already holds pinned,
-// is asked for nothing, since the release alone puts it back.
+// A spilled frame and one on the GPU are demoted to where they were. For a resident one, or one its
+// caller holds pinned, the release alone puts it back.
 TEST_F(StbImageCodec, OnlyAFrameFaultedInIsDemotedBack) {
   RecordingFrameStoreAccess recording(store);
   StbImageCodecAccess through(recording);
   const FrameRef frame = Picture(16, 8);
   recording.ClaimResidency(Residency::GpuTexture);
-  // This store has no GPU tier, so its refusal of the demotion is the answer; what was asked is
-  // the point.
+  // This store has no GPU tier, so it refuses the demotion. What was asked is the point.
   EXPECT_EQ(through.Encode(frame, Jpeg()).status.code, StatusCode::Unsupported);
   EXPECT_EQ(recording.demotions(), std::vector<Residency>{Residency::GpuTexture});
   recording.ClaimResidency(Residency::HeapEncoded);
   ASSERT_TRUE(through.Encode(frame, Jpeg()).ok());
   EXPECT_EQ(recording.demotions().size(), 1u) << "a resident frame is not demoted";
-  // Held by its caller across the encode: still theirs afterwards, and theirs to release.
+  // Held by its caller across the encode, and still theirs to release.
   ASSERT_TRUE(store.Pin(frame).ok());
   ASSERT_TRUE(codec.Encode(frame, Jpeg()).ok());
   EXPECT_EQ(store.ResidencyOf(frame).value, Residency::HeapPinned);

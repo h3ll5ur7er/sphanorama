@@ -1,5 +1,4 @@
-// The project-store contract. Everything a session needs to survive a killed tab goes through
-// here, so "what happens to a key that was never written" is a load-bearing question.
+// The project-store contract. Whatever a session needs to survive a killed tab goes through here.
 #include <gtest/gtest.h>
 
 #include <memory>
@@ -64,8 +63,8 @@ TYPED_TEST(ProjectStoreAccessContract, TextComesBackWholeWhateverIsInIt) {
 }
 
 TYPED_TEST(ProjectStoreAccessContract, AMissingDocumentIsNotFoundRatherThanEmpty) {
-  // An empty string would be indistinguishable from a document that was written empty, and a
-  // resume path would silently start from a blank plan.
+  // An empty string would look like a document that was written empty, and a resume would start
+  // from a blank plan.
   ASSERT_TRUE(this->store->WriteDocument(kProject, "plan", "{}").ok());
   EXPECT_EQ(this->store->ReadDocument(kProject, "absent").status.code, StatusCode::NotFound);
 }
@@ -172,9 +171,8 @@ TYPED_TEST(ProjectStoreAccessContract, IssuingAnIdCreatesNothing) {
 }
 
 TYPED_TEST(ProjectStoreAccessContract, AnIdIsNotIssuedAgainOnceItsProjectIsDeleted) {
-  // A deleted project's id names nothing on disk, but a document written against it may still
-  // name it somewhere else. Within one opening of the store; the browser's forgets across a reload
-  // what IndexedDB does not hold (ADR 0081).
+  // A document somewhere else may still name a deleted project's id. Within one opening of the
+  // store: after a reload the browser's knows only the ids that IndexedDB holds (ADR 0081).
   auto first = this->store->IssueProjectId();
   ASSERT_TRUE(first.ok());
   ASSERT_TRUE(this->store->WriteDocument(first.value, "title", "a").ok());
@@ -185,8 +183,7 @@ TYPED_TEST(ProjectStoreAccessContract, AnIdIsNotIssuedAgainOnceItsProjectIsDelet
 }
 
 TYPED_TEST(ProjectStoreAccessContract, AnIdIsNotIssuedAtOrBelowOneWrittenWithoutBeingIssued) {
-  // A write creates on demand, so a project can exist under an id this store never issued: one
-  // an older build counted out, or one written before the store held the listing it has now.
+  // A write creates on demand, so a project can exist under an id this store never issued.
   ASSERT_TRUE(this->store->WriteDocument(ProjectId{40}, "title", "a").ok());
   ASSERT_TRUE(this->store->DeleteProject(ProjectId{40}).ok());
   auto issued = this->store->IssueProjectId();
@@ -195,9 +192,8 @@ TYPED_TEST(ProjectStoreAccessContract, AnIdIsNotIssuedAtOrBelowOneWrittenWithout
 }
 
 TYPED_TEST(ProjectStoreAccessContract, NoIdIsIssuedThatADoubleCannotHold) {
-  // Every id crosses to the page as a JavaScript number, where one past 2^53 is the same number
-  // as its neighbour. Refused rather than issued, because two projects under one key is the
-  // overwrite this method exists to prevent.
+  // Every id crosses to the page as a JavaScript number, and one past 2^53 is the same number as
+  // its neighbour. Two projects under one key would overwrite each other, so it is refused.
   constexpr uint64_t kLargestExact = (uint64_t{1} << 53) - 1;
   ASSERT_TRUE(this->store->WriteDocument(ProjectId{kLargestExact - 1}, "title", "a").ok());
   auto last = this->store->IssueProjectId();
@@ -206,8 +202,8 @@ TYPED_TEST(ProjectStoreAccessContract, NoIdIsIssuedThatADoubleCannotHold) {
   EXPECT_EQ(this->store->IssueProjectId().status.code, StatusCode::FailedPrecondition);
 }
 
-// What the next page finds, which only the fake can be asked without waiting: the page's own host is
-// covered in document-host.test.ts.
+// What the next page finds. The page's own store is covered in
+// `shell/src/access/document-host.test.ts`.
 TEST(FakeProjectStore, WhatWasNotSavedIsGoneFromTheNextPage) {
   FakeProjectStoreAccess store;
   ASSERT_TRUE(store.WriteDocument(kProject, "plan", "saved").ok());

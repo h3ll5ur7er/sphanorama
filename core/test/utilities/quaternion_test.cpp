@@ -1,6 +1,5 @@
-// Orientation maths. The expected output of a fused pose is not knowable in advance, but these
-// invariants are — and they are the ones the coverage planner and the registration engine will
-// silently violate if this is wrong (docs/00 §0.2).
+// Orientation maths. The right value of a fused pose is not known in advance, and these invariants
+// are (docs/00 §0.2).
 #include <gtest/gtest.h>
 
 #include <cmath>
@@ -31,8 +30,8 @@ TEST(Normalize, MakesAUnitQuaternion) {
 }
 
 TEST(Normalize, LeavesADegenerateQuaternionAsIdentityRatherThanNaN) {
-  // A zero quaternion arrives from uninitialised sensor data more often than it should. Dividing
-  // by its norm would poison every downstream rotation with NaN, and NaN does not fail loudly.
+  // Uninitialised sensor data brings a zero quaternion. Divided by its norm it would turn every
+  // rotation after it into NaN, which does not fail loudly.
   const Quat q = Normalize(Quat{0, 0, 0, 0});
   EXPECT_DOUBLE_EQ(q.w, 1.0);
   EXPECT_NEAR(Norm(q), 1.0, 1e-12);
@@ -52,8 +51,7 @@ TEST(AngleBetween, IsSymmetric) {
 }
 
 TEST(AngleBetween, TreatsQAndMinusQAsTheSameOrientation) {
-  // A quaternion and its negation are the same rotation. A planner that missed this would report
-  // a cell as 180 degrees away the moment the sensor's sign flipped, and the reticle would jump.
+  // A planner that missed this would move the reticle whenever the sensor's sign flipped.
   const Quat q = Yaw(37);
   const Quat negated{-q.w, -q.x, -q.y, -q.z};
   EXPECT_NEAR(AngleBetween(q, negated), 0.0, kSameRotationRad);
@@ -67,9 +65,8 @@ TEST(AngleBetween, NeverExceedsPi) {
   }
 }
 
-// A caller's threshold reads the answer, so what is not a rotation has to read as no turn at all: not
-// NaN, which loses every comparison, and not the angle from a level phone, which is what measuring
-// against the identity `Normalize` puts in its place would give.
+// A caller compares the answer with a threshold. A NaN would lose every comparison, and the angle
+// from the identity that `Normalize` puts in its place is one nobody measured.
 TEST(AngleBetween, IsZeroWhereEitherIsNotARotation) {
   const double nan = std::numeric_limits<double>::quiet_NaN();
   for (const Quat& unusable : {Quat{0, 0, 0, 0}, Quat{nan, 0, 0, 0}, Quat{0, 1e200, 0, 0}}) {
@@ -81,7 +78,8 @@ TEST(AngleBetween, IsZeroWhereEitherIsNotARotation) {
 }
 
 // The cosine of half a small angle is one to rounding, so an angle read from it is noise below a
-// millionth of a degree, and a solver waiting for its answers to stop moving waits on that noise.
+// millionth of a degree, and a solver waiting for its answers to stop moving would wait on that
+// noise.
 TEST(AngleBetween, MeasuresATurnFarBelowAMillionthOfADegree) {
   const Quat from = Normalize(Multiply(Yaw(37), FromAxisAngle(Vec3{1, 0.3, -0.2}, 0.9)));
   for (const double radians : {1e-3, 1e-6, 1e-8, 1e-10, 1e-12}) {
@@ -93,10 +91,8 @@ TEST(AngleBetween, MeasuresATurnFarBelowAMillionthOfADegree) {
   EXPECT_LT(AngleBetween(from, from), 1e-15);
 }
 
-// An angle that is not a measurement gives the identity, like an axis that is not one.
-//
-// `sin` and `cos` of a NaN are NaN, and `IsUsableRotation` would refuse the result further on; but the
-// header says identity, and a caller that trusts it and skips the check would get four NaNs.
+// `sin` and `cos` of a NaN are NaN, and a caller that trusts the header's promise of the identity
+// would get four of them.
 TEST(FromAxisAngle, AnAngleThatIsNotAMeasurementGivesTheIdentity) {
   const double nan = std::numeric_limits<double>::quiet_NaN();
   const double infinity = std::numeric_limits<double>::infinity();
@@ -111,7 +107,7 @@ TEST(FromAxisAngle, AnAngleThatIsNotAMeasurementGivesTheIdentity) {
     EXPECT_TRUE(IsUsableRotation(q)) << "the identity is a rotation; angle " << degenerate;
   }
 
-  // A finite angle still turns, so the guard is refusing the degenerate case rather than everything.
+  // A finite angle still turns.
   const Quat real = FromAxisAngle(axis, 1.0);
   EXPECT_NE(real.w, 1.0);
 }
@@ -126,7 +122,7 @@ TEST(FromAxisAngle, ARotationOfZeroIsIdentity) {
 }
 
 TEST(FromAxisAngle, IgnoresAxisLength) {
-  // Callers pass unnormalised axes constantly; scaling the axis must not scale the rotation.
+  // Callers pass axes of any length, and a longer axis is not a larger turn.
   const double a = AngleBetween(Quat{}, FromAxisAngle(Vec3{0, 1, 0}, 0.7));
   const double b = AngleBetween(Quat{}, FromAxisAngle(Vec3{0, 5, 0}, 0.7));
   EXPECT_NEAR(a, b, 1e-12);
@@ -138,10 +134,10 @@ TEST(FromAxisAngle, ADegenerateAxisYieldsIdentityRatherThanNaN) {
   EXPECT_NEAR(Norm(q), 1.0, 1e-12);
 }
 
-// An axis whose components are finite and whose *length* is not. Divided by an infinity it leaves
-// {cos(half), 0, 0, 0}, which `IsUsableRotation` accepts and `Normalize` answers with the identity: a
-// caller that did everything right would get "straight ahead" where it asked for a turn. Asserted on
-// the norm, because comparing rotations normalises the difference away.
+// Finite components, and a *length* that is not. Divided by an infinity the axis leaves {cos(half),
+// 0, 0, 0}, which `IsUsableRotation` accepts and `Normalize` answers with the identity: "straight
+// ahead" where a turn was asked for. Asserted on the norm, because comparing rotations normalises
+// the difference away.
 TEST(FromAxisAngle, AnAxisWhoseLengthOverflowsYieldsIdentityRatherThanAShortenedQuaternion) {
   const Quat q = FromAxisAngle(Vec3{1e200, 1e200, 0}, 1.0);
   EXPECT_TRUE(std::isfinite(Norm(q)));
@@ -150,9 +146,9 @@ TEST(FromAxisAngle, AnAxisWhoseLengthOverflowsYieldsIdentityRatherThanAShortened
 }
 
 // A quaternion the gate admits is one `Normalize` can derive a rotation from, at both ends of the
-// admissible range. A compiler free to fuse a sum of squares does so differently in different places,
-// and then a quaternion admitted within an ulp of a threshold comes back as the identity. `Norm` is
-// one compiled copy for that reason. Only a build that fuses can fail this: `clang++ -O3
+// range. A compiler free to fuse a sum of squares may do so differently in different places, and
+// one admitted within an ulp of a threshold would then come back as the identity. `Norm` is one
+// compiled copy for that reason. Only a build that fuses can fail this, as `clang++ -O3
 // -ffp-contract=fast -march=x86-64-v3` does where `Norm` may be inlined.
 TEST(Quaternion, EveryQuaternionTheGateAdmitsNormalizesToItsOwnRotation) {
   std::mt19937_64 rng(0x5eed);
@@ -184,9 +180,8 @@ TEST(Quaternion, EveryQuaternionTheGateAdmitsNormalizesToItsOwnRotation) {
     }
   }
   for (const End& end : ends) {
-    // Each end on its own: the walk has to straddle that threshold, admitting some inputs and not
-    // all of them, or it never reached the edge it exists to cross. This is also what catches the
-    // walk's own copy of 1e-12 drifting from the gate's.
+    // The walk has to straddle each threshold, or it never reached the edge it is for. This also
+    // catches its own copy of 1e-12 drifting from the gate's.
     EXPECT_GT(end.admitted, 0) << end.name;
     EXPECT_LT(end.admitted, kPool * kSteps) << end.name;
     EXPECT_EQ(end.wrong, 0) << "at the " << end.name << " the gate admitted " << end.wrong
@@ -194,10 +189,8 @@ TEST(Quaternion, EveryQuaternionTheGateAdmitsNormalizesToItsOwnRotation) {
   }
 }
 
-// The three exceptions the header's promise of totality names, as they behave.
 TEST(Quaternion, TheTotalityPromiseNamesThreeExceptionsAndTheyBehaveAsNamed) {
-  // `Multiply` is algebra: zero in, zero out. `IsUsableRotation` then refuses it, which is the
-  // whole reason this is the *safer* of the two possible behaviours.
+  // `Multiply` is algebra: zero in, zero out, and `IsUsableRotation` can still refuse it.
   const Quat zeroProduct = Multiply(Quat{0, 0, 0, 0}, Quat{});
   EXPECT_EQ(zeroProduct.w, 0.0);
   EXPECT_EQ(zeroProduct.x, 0.0);
@@ -205,21 +198,17 @@ TEST(Quaternion, TheTotalityPromiseNamesThreeExceptionsAndTheyBehaveAsNamed) {
   EXPECT_EQ(zeroProduct.z, 0.0);
   EXPECT_FALSE(IsUsableRotation(zeroProduct)) << "the zero has to stay detectable downstream";
 
-  // `Conjugate` normalises first, so it answers the identity — and `IsUsableRotation` says yes to
-  // it. That is the substitution the header calls the worse failure, and it is pinned here so the
-  // carve-out cannot quietly stop being true.
+  // `Conjugate` normalises first, so it answers the identity, and `IsUsableRotation` accepts that.
   const Quat conjugated = Conjugate(Quat{0, 0, 0, 0});
   EXPECT_NEAR(Norm(conjugated), 1.0, 1e-12) << "it is the identity, not the zero";
   EXPECT_TRUE(IsUsableRotation(conjugated));
-  // Component by component, since `AngleBetween` answers zero for what is not a rotation and for a
-  // sign.
+  // Component by component, because `AngleBetween` answers zero for what is not a rotation.
   EXPECT_EQ(conjugated.w, 1.0);
   EXPECT_EQ(conjugated.x, 0.0);
   EXPECT_EQ(conjugated.y, 0.0);
   EXPECT_EQ(conjugated.z, 0.0);
 
-  // `Norm` propagates. A `Norm` that answered zero for a NaN would break the predicate that catches
-  // the NaN, so this is correct rather than tolerated.
+  // `Norm` answers NaN and infinity as they are, because `IsUsableRotation` is built on it.
   EXPECT_TRUE(std::isnan(Norm(Quat{std::numeric_limits<double>::quiet_NaN(), 0, 0, 0})));
   EXPECT_TRUE(std::isinf(Norm(Quat{0, 1e200, 0, 0})));
 }
@@ -232,8 +221,7 @@ TEST(Direction, PointsForwardForIdentity) {
 }
 
 TEST(Direction, TurnsWithTheOrientation) {
-  // Rotating the forward vector (-Z) about +Y by theta gives (-sin theta, 0, -cos theta), so a
-  // quarter turn lands the view on the X axis with the sign following the rotation direction.
+  // Rotating -Z about +Y by theta gives (-sin theta, 0, -cos theta).
   const Vec3 quarter = Direction(Yaw(90));
   EXPECT_NEAR(quarter.x, -1.0, 1e-6);
   EXPECT_NEAR(quarter.z, 0.0, 1e-6);
@@ -274,8 +262,8 @@ TEST(Rotate, PreservesLength) {
 }
 
 TEST(Rotate, AgreesWithDirection) {
-  // Direction(q) is defined as the forward axis rotated by q; if these two ever disagree the
-  // planner and the tests that check it would be measuring different geometry.
+  // `Direction` is defined as the forward axis rotated. If the two disagreed, the planner and its
+  // tests would measure different geometry.
   const Quat q = FromAzimuthElevation(37.0, -12.0);
   const Vec3 byRotate = Rotate(q, Vec3{0, 0, -1});
   const Vec3 byDirection = Direction(q);
@@ -311,29 +299,16 @@ TEST(FromAzimuthElevation, AzimuthSweepsTheHorizon) {
 
 TEST(FromAzimuthElevation, MeetsTheDatasetGeneratorAtNumbersNeitherDerived) {
   // The twin of `test_from_azimuth_elevation_meets_the_core_at_numbers_neither_derived` in
-  // `tools/test_synth_dataset.py`. Both assert these same decimals, so the two implementations meet
-  // an outside reference rather than each other.
+  // `tools/test_synth_dataset.py`. Both assert these decimals, so the two implementations meet an
+  // outside reference and not each other: a dataset rendered in a wrong convention that both shared
+  // would register wrong in the compensating way, and score perfect (ADR 0050).
   //
-  // Why this exists: `synth_dataset.py` promises in a docstring that its poses name the same
-  // directions the coverage planner would, and until now nothing executable checked it. Each side
-  // was pinned to hand-derived vectors *separately*, which catches a mistake in one but not a
-  // convention both share — and a dataset rendered in the wrong rotation convention would register
-  // wrong in exactly the compensating way, and score perfect. That is the failure ADR 0050 exists
-  // to prevent, so the promise with the largest consequence should not be the one resting on two
-  // files having been read side by side.
-  //
-  // The numbers are worked out from the right-hand rule, calling neither implementation.
-  // `FromAzimuthElevation(az, el)` is a yaw about +Y followed by a pitch about +X *in the yawed
-  // frame*, so `Rotate(q, v) = yaw(pitch(v))`. Applied to forward (0, 0, -1):
-  //   pitch about +X:  (0, +sin el, -cos el)
-  //   then yaw about +Y: (-cos el * sin az, sin el, -cos el * cos az)
-  // and applied to the camera's +X axis, which the pitch leaves alone:
+  // Worked out from the right-hand rule. `FromAzimuthElevation(az, el)` is a yaw about +Y and then a
+  // pitch about +X in the yawed frame, so forward is
+  //   (-cos el * sin az, sin el, -cos el * cos az)
+  // and the camera's +X axis, which the pitch leaves alone, is
   //   (cos az, 0, -sin az)
-  //
-  // The second row is what makes this more than a restatement of `Direction`: a convention that got
-  // the forward axis right and the roll wrong would pass on forward alone. And the pair separates a
-  // *reversed* composition order — pitch-then-yaw at (37, -12) differs by 0.0419 in its largest
-  // component, seven orders over the tolerance here.
+  // The second catches a convention that has the forward axis right and the roll wrong.
   struct Case {
     double azimuth, elevation;
     Vec3 forward, right;
@@ -382,8 +357,7 @@ TEST(Vec3Maths, DotAndCrossFollowTheRightHandRule) {
 }
 
 TEST(Vec3Maths, NormalizeIsTotal) {
-  // Same rule as the quaternion side: a degenerate input yields a zero vector a caller can test
-  // for, never a NaN that propagates silently through a whole session.
+  // A degenerate input gives a zero vector, which a caller can test for, and never a NaN.
   const Vec3 zero = Normalize(Vec3{0, 0, 0});
   EXPECT_DOUBLE_EQ(zero.x, 0.0);
   EXPECT_DOUBLE_EQ(zero.y, 0.0);
@@ -391,12 +365,8 @@ TEST(Vec3Maths, NormalizeIsTotal) {
   const Vec3 unit = Normalize(Vec3{0, 3, 4});
   EXPECT_NEAR(std::sqrt(Dot(unit, unit)), 1.0, 1e-12);
 
-  // A finite length is not enough: `Dot` squares before it sums, so a component large enough
-  // overflows and the length is an infinity that `length > 1e-12` waves through. Dividing by it
-  // gives NaN wherever the component was itself infinite, and zero elsewhere — half a vector.
-  // The `isfinite` half of the guard is what makes this the origin like every other degenerate
-  // input, and it had no test: dropping it left all 554 green, because `AngleBetweenDirections`
-  // catches both spellings one call later.
+  // `Dot` squares before it sums, so a large component makes the length an infinity, and dividing
+  // by that gives NaN or half a vector.
   const double inf = std::numeric_limits<double>::infinity();
   for (const Vec3 unusable : {Vec3{inf, 0, 0}, Vec3{1e300, 1e300, 1e300}, Vec3{-inf, inf, 0}}) {
     const Vec3 answered = Normalize(unusable);
@@ -413,16 +383,8 @@ TEST(AngleBetweenDirections, IgnoresLengthAndMeasuresTheAngle) {
 }
 
 TEST(AngleBetweenDirections, ADegenerateDirectionIsNotAnAngleEvenWhenItIsInfinite) {
-  // The function's own comment says "a degenerate direction is not an angle" and returns 0.0 for
-  // one. It got that right for a zero vector and for NaN — both normalise to zero, and the
-  // `Dot(x, x) < 0.5` test catches them — and wrong for an infinite component, which normalises to
-  // `inf/inf` = NaN *per element*: `Dot(x, x)` is then NaN, `NaN < 0.5` is false, and the
-  // degeneracy check hands NaN through to `acos`.
-  //
-  // It matters because the answer is an angular error, and every caller compares it against a
-  // threshold. A NaN loses every comparison, so `angle > cone` reads as "inside the cone" and
-  // `angle <= cone` reads as "outside" — the same number arriving at two callers as two different
-  // answers, which is the shape of defect this branch has now closed three times.
+  // An angular error is compared with a threshold, and a NaN loses every comparison: `angle > cone`
+  // would read as inside the cone, and `angle <= cone` as outside it.
   const double inf = std::numeric_limits<double>::infinity();
   const double nan = std::numeric_limits<double>::quiet_NaN();
   for (const Vec3 degenerate : {Vec3{inf, 0, 0}, Vec3{-inf, 0, 0}, Vec3{nan, 0, 0}, Vec3{0, 0, 0},
@@ -432,9 +394,9 @@ TEST(AngleBetweenDirections, ADegenerateDirectionIsNotAnAngleEvenWhenItIsInfinit
   }
 }
 
-// Every degenerate *quaternion* comes back through `Direction` as something that measures a finite
-// angle. The guarantee and not a guard: `Normalize(Vec3)` and `AngleBetweenDirections` each catch
-// these inputs, so removing either alone leaves this green, and each has a test of its own above.
+// Every degenerate quaternion comes back through `Direction` as something that measures a finite
+// angle. `Normalize` and `AngleBetweenDirections` each catch these, so removing either alone leaves
+// this green, and each has a test of its own above.
 TEST(AngleBetweenDirections, EveryDegenerateQuaternionStillMeasuresAFiniteAngle) {
   const double inf = std::numeric_limits<double>::infinity();
   const double nan = std::numeric_limits<double>::quiet_NaN();
@@ -448,9 +410,9 @@ TEST(AngleBetweenDirections, EveryDegenerateQuaternionStillMeasuresAFiniteAngle)
 }
 
 TEST(IsUsableRotation, RefusesAQuaternionWhoseNormIsNotFinite) {
-  // Every component finite and the *norm* infinite: `Norm` squares before it sums, so anything above
-  // about 1.34e154 overflows on the way. `Quat{0, 1e200, 0, 0}` is a half turn about X that looks
-  // backward; taken for usable it normalises to straight ahead, at whatever confidence it came with.
+  // Every component is finite and the norm is not: `Norm` squares before it sums, so anything above
+  // about 1.34e154 overflows. `Quat{0, 1e200, 0, 0}` is a half turn about X that looks backward;
+  // taken for usable, it would normalise to straight ahead.
   for (const Quat overflowing : {Quat{0, 1e200, 0, 0}, Quat{1e300, 1e300, 1e300, 1e300},
                                  Quat{1e155, 0, 0, 0}, Quat{0, 0, -1e200, 0}}) {
     EXPECT_FALSE(IsUsableRotation(overflowing))
@@ -464,8 +426,7 @@ TEST(IsUsableRotation, RefusesAQuaternionWhoseNormIsNotFinite) {
 }
 
 TEST(IsUsableRotation, AcceptsTheRotationsAPhoneActuallyProduces) {
-  // The other side of it, because a predicate that refuses everything is also wrong and would have
-  // passed the test above. A unit quaternion, an unnormalised but honest one, and the identity.
+  // The other side, because a predicate that refuses everything would pass the test above.
   EXPECT_TRUE(IsUsableRotation(FromAzimuthElevation(37.0, -12.0)));
   EXPECT_TRUE(IsUsableRotation(Quat{2, 0, 0, 0}));
   EXPECT_TRUE(IsUsableRotation(Quat{}));
@@ -486,10 +447,9 @@ TEST(RollBetween, MeasuresRotationAboutTheViewingAxisAndIsSigned) {
   }
 }
 
-// A phone rolled by some angle about its own view reads that angle, wherever it looks relative to
-// the target: the roll is what is left once the shortest turn has carried one view onto the other.
-// Pure azimuth and pure elevation are both that shortest turn, so the roll put on comes back whole —
-// at ninety degrees of separation, where projecting an axis would collapse, and either side of it.
+// The roll is what is left once the shortest turn has carried one view onto the other. Pure azimuth
+// and pure elevation are both that shortest turn, so the roll put on comes back whole, at ninety
+// degrees of separation too, where projecting an axis would collapse.
 TEST(RollBetween, IsTheRollAboutTheCurrentViewWhereverTheTwoLook) {
   const Quat target = FromAzimuthElevation(0.0, 0.0);
   std::vector<Quat> places;
@@ -509,8 +469,8 @@ TEST(RollBetween, IsTheRollAboutTheCurrentViewWhereverTheTwoLook) {
   }
 }
 
-// A quaternion and its negative are one rotation, and a sensor may hand over either. The negative's
-// half-angle lands a half-turn away, so the doubled angle is a whole turn off until it is wrapped.
+// A sensor may hand over either sign. The negative's half-angle lands a half turn away, so the
+// doubled angle is a whole turn off until it is wrapped.
 TEST(RollBetween, ReadsTheSameRollFromEitherSignOfTheSameRotation) {
   const Quat target = FromAzimuthElevation(0.0, 0.0);
   const Quat place = FromAzimuthElevation(60.0, 20.0);
@@ -525,9 +485,9 @@ TEST(RollBetween, ReadsTheSameRollFromEitherSignOfTheSameRotation) {
   }
 }
 
-// Level is not zero apart away from the horizon: the shortest turn between views at different
-// azimuths tips the horizon on the way, by about the azimuth times the sine of the elevation. The
-// figure the declaration quotes, and the horizon where it is exactly zero.
+// The shortest turn between views at different azimuths tips the horizon on the way, by about the
+// azimuth times the sine of the elevation. The figure the declaration quotes, and the horizon,
+// where it is zero.
 TEST(RollBetween, TwoLevelOrientationsAwayFromTheHorizonAreRolledApart) {
   EXPECT_NEAR(RollBetween(FromAzimuthElevation(15.0, 30.0), FromAzimuthElevation(0.0, 30.0)) *
                   kDegPerRad,
@@ -536,7 +496,7 @@ TEST(RollBetween, TwoLevelOrientationsAwayFromTheHorizonAreRolledApart) {
               1e-12);
 }
 
-// Asking the other way round is the inverse turn, so the roll is the same size and the other sign.
+// Asking the other way round is the inverse turn.
 TEST(RollBetween, IsAntisymmetric) {
   const Quat a = Multiply(FromAxisAngle(Vec3{0.3, -0.8, 0.5}, 0.7), FromAzimuthElevation(37.0, -12.0));
   const Quat b = Multiply(FromAxisAngle(Vec3{-0.2, 0.4, 0.9}, -1.9), FromAzimuthElevation(-81.0, 48.0));
@@ -546,8 +506,7 @@ TEST(RollBetween, IsAntisymmetric) {
 }
 
 // Looking exactly opposite ways, every axis perpendicular to the view is a shortest turn and each
-// leaves a different roll, so there is none to report — and zero is what is reported, as for a
-// level pair. Just short of it the turn is unique again and the roll comes back.
+// leaves another roll, so there is none to report.
 TEST(RollBetween, IsZeroOnlyNearWhereTheTwoLookOppositeWays) {
   const Quat target = FromAzimuthElevation(0.0, 0.0);
   const Quat away = FromAzimuthElevation(180.0, 0.0);
@@ -560,8 +519,7 @@ TEST(RollBetween, IsZeroOnlyNearWhereTheTwoLookOppositeWays) {
   EXPECT_NEAR(RollBetween(rolled, target) * kDegPerRad, 30.0, 1e-6);
 }
 
-// Where the band the declaration names sits: about two millionths of a radian of separation either
-// side of opposite. A floor ten times tighter or looser moves one of these across it.
+// The band the declaration names. A floor ten times tighter or looser moves one of these across it.
 TEST(RollBetween, ReadsZeroWithinTwoMillionthsOfARadianOfOpposite) {
   const Quat target{};
   for (const auto& [shortOf, expected] : {std::pair{4e-6, 90.0}, std::pair{2.5e-6, 90.0},
@@ -573,8 +531,7 @@ TEST(RollBetween, ReadsZeroWithinTwoMillionthsOfARadianOfOpposite) {
   }
 }
 
-// A half-turn of roll is pi, the one end of (-pi, pi] the range keeps, so it reads pi from either
-// side rather than pi and -pi.
+// pi is the one end of (-pi, pi] that the range keeps.
 TEST(RollBetween, AHalfTurnOfRollReadsPiWhicheverWayItIsAsked) {
   const Quat target = FromAzimuthElevation(20.0, 10.0);
   const Quat rolled = Multiply(FromAxisAngle(Direction(target), std::numbers::pi), target);
@@ -582,8 +539,8 @@ TEST(RollBetween, AHalfTurnOfRollReadsPiWhicheverWayItIsAsked) {
   EXPECT_NEAR(RollBetween(target, rolled), std::numbers::pi, 1e-12);
 }
 
-// A rotation is a rotation at any length, and a short one must not fall under the opposite-views
-// floor just for being short: that floor is a fraction of a unit turn.
+// The floor for opposite views is a fraction of a unit turn, and a short quaternion must not fall
+// under it for being short.
 TEST(RollBetween, ReadsARotationAtAnyLength) {
   const Quat target = FromAzimuthElevation(0.0, 20.0);
   const Quat rolled = Multiply(FromAxisAngle(Direction(target), 30.0 / kDegPerRad), target);
@@ -604,8 +561,8 @@ TEST(RollBetween, ReadsZeroForWhatIsNotARotation) {
 // ------------------------------------------------------------------ roll from level
 
 TEST(RollFromLevel, ALevelOrientationReadsZeroWhereverItLooks) {
-  // The point of it: unlike `RollBetween` against some cell, nothing here depends on where else the
-  // phone might be asked to look, so a level phone reads level everywhere a level is defined.
+  // Unlike `RollBetween` against some cell, nothing here depends on where else the phone might be
+  // asked to look.
   for (double az = 0.0; az < 360.0; az += 30.0) {
     for (double el = -85.0; el <= 85.0; el += 17.0) {
       EXPECT_NEAR(RollFromLevel(FromAzimuthElevation(az, el)), 0.0, 1e-9) << az << "," << el;
@@ -614,8 +571,8 @@ TEST(RollFromLevel, ALevelOrientationReadsZeroWhereverItLooks) {
 }
 
 TEST(RollFromLevel, MeasuresRotationAboutTheViewingAxisAndIsSigned) {
-  // The same sign as `RollBetween`: positive is clockwise as the user, looking along the view, sees
-  // the phone turn — a right-handed turn about the view.
+  // The same sign as `RollBetween`: positive is a right-handed turn about the view, clockwise to
+  // the user looking along it.
   for (const double el : {-60.0, 0.0, 45.0, 89.0}) {
     const Quat level = FromAzimuthElevation(40.0, el);
     for (const double degrees : {30.0, -45.0, 170.0}) {
@@ -633,9 +590,8 @@ TEST(RollFromLevel, ReadsZeroForWhatIsNotARotation) {
 }
 
 }  // namespace
-// No pose is spelled with `confidence` zero, and at zero the orientation is not read: an unset pose
-// and a gyroscope's unanchored one are both well-formed. Everything else outside [0, 1], and an
-// orientation that is not a rotation where the confidence claims one, is a defect with a reason.
+// At zero confidence the orientation is not read: an unset pose and a gyroscope's unanchored one
+// are both well formed.
 TEST(PoseSampleDefect, ZeroConfidenceIsNoPoseWhateverTheOrientationSays) {
   EXPECT_FALSE(PoseSampleDefect(PoseSample{}).has_value());
   PoseSample unread;
@@ -652,7 +608,7 @@ TEST(PoseSampleDefect, EveryConfidenceThePoseEngineWritesIsWellFormed) {
 }
 
 TEST(PoseSampleDefect, AConfidenceOutsideTheUnitIntervalIsADefect) {
-  // The least double outside each end too, so no tolerance around [0, 1] can pass for the rule.
+  // The least double outside each end too, so that no tolerance around [0, 1] passes.
   for (const double confidence :
        {-std::numeric_limits<double>::denorm_min(), std::nextafter(1.0, 2.0), -0.25, 1.5,
         std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
@@ -665,7 +621,7 @@ TEST(PoseSampleDefect, AConfidenceOutsideTheUnitIntervalIsADefect) {
 }
 
 TEST(PoseSampleDefect, AClaimedOrientationThatIsNotARotationIsADefect) {
-  // At every confidence that claims one, down to the least above zero.
+  // Down to the least above zero.
   for (const double confidence : {std::numeric_limits<double>::denorm_min(), 0.5, 1.0}) {
     for (const Quat& orientation :
          {Quat{0, 0, 0, 0}, Quat{std::numeric_limits<double>::quiet_NaN(), 0, 0, 0}}) {

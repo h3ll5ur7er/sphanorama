@@ -1,4 +1,4 @@
-// What makes an exported JPEG open as a photo sphere rather than a wide photograph: Google's GPano
+// What makes an exported JPEG open as a photo sphere and not as a wide photograph: Google's GPano
 // XMP properties, in an APP1 segment a viewer finds before the image data (ADR 0087).
 #include <gtest/gtest.h>
 
@@ -37,8 +37,8 @@ void ExpectAttribute(const std::string& packet, const std::string& name, const s
       << written << " in\n" << packet;
 }
 
-// What a reader would find unbalanced: every element opened is closed, innermost first, and a
-// processing instruction stands alone. Not an XML parser; nothing in this packet quotes a '>'.
+// The elements left open, or what a reader would trip over. Not an XML parser: nothing in this
+// packet quotes a '>'.
 std::vector<std::string> Unbalanced(const std::string& xml) {
   std::vector<std::string> open;
   size_t at = 0;
@@ -86,14 +86,13 @@ TEST(GPanoXmp, APacketSaysWhereTheImageSitsInAnEquirectangularSphere) {
   // A packet wrapper a reader can find, and one it may rewrite in place.
   EXPECT_EQ(packet->rfind("<?xpacket begin=", 0), 0u);
   EXPECT_NE(packet->find("<?xpacket end=\"w\"?>"), std::string::npos);
-  // And a document a reader can parse: one it cannot is discarded whole, tag and all.
+  // A document a reader cannot parse is discarded whole, tag and all.
   EXPECT_EQ(Unbalanced(*packet), std::vector<std::string>{});
   EXPECT_EQ(DescriptionTag(*packet).back(), '>');
   EXPECT_EQ(DescriptionTag(*packet).rfind("/>"), DescriptionTag(*packet).size() - 2);
 }
 
-// An area that is not part of a sphere is not one a viewer could place: nothing rather than a
-// packet that would draw the image somewhere it is not.
+// A viewer could not place it, and a packet would draw the image somewhere it is not.
 TEST(GPanoXmp, AnAreaThatIsNotPartOfASphereHasNoPacket) {
   EXPECT_TRUE(GPanoPacket(Sphere(2048)).has_value());
   GPanoArea none = Sphere(2048);
@@ -177,8 +176,7 @@ TEST(GPanoXmp, WhatIsNotAJpegIsRefused) {
   EXPECT_EQ(WithXmpPacket(torn, "p").status.code, StatusCode::InvalidArgument);
   const std::vector<uint8_t> shortLength = Bytes({0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x01, 0xFF, 0xD9});
   EXPECT_EQ(WithXmpPacket(shortLength, "p").status.code, StatusCode::InvalidArgument);
-  // A JFIF marker with no room for its length: refused without reading past the end, which is
-  // what the address sanitizer would see if it were read.
+  // A JFIF marker with no room for its length. The address sanitizer would see a read past the end.
   for (const std::vector<uint8_t>& cut : {Bytes({0xFF, 0xD8, 0xFF, 0xE0}),
                                           Bytes({0xFF, 0xD8, 0xFF, 0xE0, 0x00})}) {
     EXPECT_EQ(WithXmpPacket(cut, "p").status.code, StatusCode::InvalidArgument) << cut.size();
@@ -186,7 +184,7 @@ TEST(GPanoXmp, WhatIsNotAJpegIsRefused) {
 }
 
 // A segment's length is sixteen bits and counts itself, so the packet has a ceiling, and one at it
-// fits: the bound is exact rather than a margin.
+// fits.
 TEST(GPanoXmp, APacketPastWhatOneSegmentHoldsIsRefused) {
   const size_t most = 0xFFFF - 2 - kXmpNamespace.size() - 1;
   auto fits = WithXmpPacket(kJfif, std::string(most, 'x'));

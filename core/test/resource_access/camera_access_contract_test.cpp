@@ -1,7 +1,6 @@
-// The camera contract. Ordering is the most of it: a capture session drives open -> preview -> burst
-// -> close, and every implementation has to refuse the same out-of-order calls rather than
-// returning something plausible. The rest is what a camera does by itself: it holds back a lock, has
-// no picture yet, or goes.
+// The camera contract. A session drives open, preview, burst and close, and every implementation
+// refuses the same calls out of that order. The rest is what a camera does by itself: it holds back
+// a lock, has no picture yet, or goes.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -19,9 +18,9 @@
 namespace sphanorama {
 namespace {
 
-// A `Factory` makes a camera that has a picture and takes every lock, and can change its mind:
-// `HoldsOnly`, `HasNoPicture` and `EndStream` are what the device does while a session runs. `IsOn` and
-// `IsLocked` ask the device rather than the port, which could say `Ok` and leave it as it was.
+// A `Factory` makes a camera that has a picture and takes every lock. `HoldsOnly`, `HasNoPicture`
+// and `EndStream` are what the device does while a session runs. `IsOn` and `IsLocked` ask the
+// device, because the port could say `Ok` and leave it as it was.
 template <typename Factory>
 class CameraAccessContract : public ::testing::Test {
  protected:
@@ -34,9 +33,8 @@ class CameraAccessContract : public ::testing::Test {
   }
 };
 
-// A build for one platform adds that platform's port (`bridge/test/browser_ports.h`), which compiles
-// nowhere else. `NullCameraAccess` has a test of its own below, since refusing what needs a camera is
-// its whole job.
+// A build for one platform adds that platform's port (`bridge/test/browser_ports.h`), which
+// compiles nowhere else. `NullCameraAccess` has a test of its own below.
 #if defined(PLATFORM_PORTS)
 using Implementations =
     ::testing::Types<FakeCameraAccessFactory, platform::CameraAccessFactory>;

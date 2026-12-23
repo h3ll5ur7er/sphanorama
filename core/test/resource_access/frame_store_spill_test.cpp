@@ -1,10 +1,6 @@
-// What a spill does when there is somewhere to spill *to*.
-//
-// The contract suite next door runs against a store that has one, because every implementation of
-// IFrameStoreAccess has to agree about what a spilled frame does. These tests are the sink's own:
-// the bytes actually leaving and coming back, what the store does when the place they went says
-// no, and — at the bottom — what a store with no sink at all answers, which is that it will not
-// pretend to have spilled.
+// What a spill does with the bytes: they leave and come back, what the store does when the sink
+// refuses, and what a store with no sink answers. What every store has to agree on is in
+// `frame_store_access_contract_test.cpp`.
 #include <gtest/gtest.h>
 
 #include <string>
@@ -74,8 +70,8 @@ class Spilling : public ::testing::Test {
     Write(store, frame, grey);
   }
 
-  // Every pixel another colour, up to the brightest and the most colourful, which do not come back as
-  // they were.
+  // Every pixel another colour, up to the brightest and the most colourful, which come back
+  // changed.
   static Bytes Colourful() {
     Bytes pixels(static_cast<size_t>(kFrameBytes), 255);
     for (size_t at = 0; at < pixels.size(); at += 4) {
@@ -108,11 +104,8 @@ class FrameStoreSpillOverASinkThatLosesCopies : public Spilling<FakeSpillSink> {
 };
 
 TEST_F(FrameStoreSpill, SpillingHandsTheBytesToTheSinkRatherThanRelabellingThem) {
-  // The counter moving is not the evidence: it is the bytes arriving somewhere else, and the
-  // store's own vector being empty afterwards. A spill that only bookkeeps frees budget without
-  // freeing memory, and on a phone that is the difference between a sphere that fits and a tab
-  // the operating system kills — which is why a store with no sink now refuses outright, at the
-  // bottom of this file.
+  // The bytes arriving somewhere else are the evidence. A spill that only moved a counter would
+  // free budget and no memory, and the phone would kill the tab.
   const FrameRef frame = Allocate();
   Fill(frame, 0xA7);
 
@@ -125,9 +118,7 @@ TEST_F(FrameStoreSpill, SpillingHandsTheBytesToTheSinkRatherThanRelabellingThem)
 }
 
 TEST_F(FrameStoreSpill, FaultingInBringsThePictureBack) {
-  // The whole point of a spill tier: what comes back is what went out. A store that faulted in
-  // zeroes would produce a stitch nobody could trace back to here, because the frames either
-  // side of it would be perfect.
+  // Zeroes here would be a stitch fault nobody could trace back to the store.
   const FrameRef frame = Allocate();
   Fill(frame, 0x3C);
   ASSERT_TRUE(store.Demote(frame, Residency::Spilled).ok());
@@ -143,9 +134,8 @@ TEST_F(FrameStoreSpill, FaultingInBringsThePictureBack) {
 }
 
 TEST_F(FrameStoreSpill, ASinkThatRefusesTheWriteLeavesTheFrameWhereItWas) {
-  // A phone out of quota is the ordinary case, not the exotic one. The frame has to still be
-  // there afterwards: a demotion that reported failure while dropping the bytes would lose a
-  // captured cell to a full disk.
+  // A full disk is ordinary on a phone. A demotion that reported failure and dropped the bytes
+  // would lose a captured cell.
   const FrameRef frame = Allocate();
   Fill(frame, 0x5E);
   sink.FailWrites(true);
@@ -164,9 +154,9 @@ TEST_F(FrameStoreSpill, ASinkThatRefusesTheWriteLeavesTheFrameWhereItWas) {
   EXPECT_TRUE(store.Release(frame).ok());
 }
 
-// A photo changes once, when it is stored: from then on every reader gets the same one, or a build
-// would differ from the build before it. Storing what came back a second time would change it again
-// wherever a colour ran into the end of its range, so what was only read is never written.
+// A photo changes once, when it is stored. After that every reader gets the same one, or a build
+// would differ from the build before it. Stored a second time it would change again where a colour
+// ran into the end of its range, so what was only read is never written.
 TEST_F(FrameStoreSpill, AStoredPhotoIsTheSameAtEveryReadFromThenOn) {
   const FrameRef frame = Allocate();
   Write(store, frame, Colourful());
@@ -190,7 +180,7 @@ TEST_F(FrameStoreSpill, AStoredPhotoIsTheSameAtEveryReadFromThenOn) {
   EXPECT_EQ(sink.Writes(), 1);
 }
 
-// Refused, it is still what the camera gave, so nothing is lost to a full disk that a later try saves.
+// Refused, it is still what the camera gave, so a later try saves all of it.
 TEST_F(FrameStoreSpill, APhotoTheSinkRefusedIsStoredFromWhatTheCameraGave) {
   const FrameRef frame = Allocate();
   Write(store, frame, Colourful());
@@ -204,8 +194,8 @@ TEST_F(FrameStoreSpill, APhotoTheSinkRefusedIsStoredFromWhatTheCameraGave) {
   EXPECT_EQ(sink.Held(frame.id.value), once);
 }
 
-// A capture from before photos were packed: raw, with no hash. It is read, put back and deleted as it
-// is, and the photos taken after it was resumed are packed beside it.
+// A capture stored before photos were packed is raw and has no hash. It is read, put back and
+// deleted as it is, and photos taken after its resume are packed beside it.
 TEST_F(FrameStoreSpill, APhotoFromBeforeTheyWerePackedIsReadAsItIs) {
   const Bytes raw = Colourful();
   FrameRef old;
@@ -254,8 +244,8 @@ TEST_F(FrameStoreSpill, AFrameThatIsNoOpaquePictureIsStoredBitForBit) {
   EXPECT_EQ(Read(store, table), rows);
 }
 
-// The handle is out of a document, and the store reads a shape from it and no row length: its rows are
-// packed, whatever that says.
+// The handle comes out of a document. The store reads its shape and not its row length, because its
+// own rows are packed.
 TEST_F(FrameStoreSpill, AnAdoptedHandlesRowLengthChangesNothing) {
   const FrameRef frame = store.Allocate(3, 5, PixelFormat::RGBA8).value;
   Bytes red(3 * 5 * 4);
@@ -271,10 +261,8 @@ TEST_F(FrameStoreSpill, AnAdoptedHandlesRowLengthChangesNothing) {
   EXPECT_EQ(Read(reloaded, wide), read);
 }
 
-// A frame faulted in only to be read and then put back is already in the sink, byte for byte, so
-// putting it back writes nothing. Rewriting it would be a write for nothing on every read — and on
-// a sink that gives up the old copy for a rewrite it then refuses, a read-only caller could lose a
-// captured cell to a full disk.
+// The sink already holds these bytes. On a sink that gives up the old copy for a rewrite and then
+// refuses it, a caller that only read could lose a captured cell to a full disk.
 TEST_F(FrameStoreSpill, AFrameReadAndPutBackUnchangedIsNotWrittenAgain) {
   const FrameRef frame = Allocate();
   Fill(frame, 0x3C);
@@ -294,10 +282,8 @@ TEST_F(FrameStoreSpill, AFrameReadAndPutBackUnchangedIsNotWrittenAgain) {
   EXPECT_TRUE(store.Release(frame).ok());
 }
 
-// An adopted frame is in the sink too, and the read that faulted it in is what vouches for the
-// copy: the handle it was adopted by has no hash, which lies in the index beside the photos. Rewriting it would
-// put every frame of a resumed sphere through the write this exists to avoid, and a refused one,
-// on a sink that gives up the old copy first, loses the frame across the next reload.
+// The read that faulted it in vouches for the sink's copy, because the handle it was adopted by has
+// no hash. Written again, every frame of a resumed sphere would risk a refusal that loses it.
 TEST_F(FrameStoreSpillOverASinkThatLosesCopies, AnAdoptedFrameReadAndPutBackIsNotWrittenAgain) {
   FrameRef frame;
   {
@@ -329,8 +315,8 @@ TEST_F(FrameStoreSpillOverASinkThatLosesCopies, AnAdoptedFrameReadAndPutBackIsNo
   EXPECT_TRUE(reloaded.Release(frame).ok());
 }
 
-// Bytes that changed on the disk are a stitch artefact nobody could trace back to it, so they are never
-// handed over; and the photo counts as lost, or every resume would offer it and every build fail on it.
+// Bytes that changed on the disk would be a stitch fault nobody could trace, so they are never
+// handed over. The photo counts as lost, or every resume would offer it and every build fail on it.
 TEST_F(FrameStoreSpill, APhotoWhoseBytesChangedOnTheDiskIsLost) {
   const FrameRef frame = Allocate();
   Fill(frame, 0x3C);
@@ -370,7 +356,7 @@ TEST_F(FrameStoreSpill, TheHashOfAPhotoIsExactAsADouble) {
   }
 }
 
-// But a frame written to while it was resident goes back as it is now.
+// A frame written to while it was resident goes back as it is now.
 TEST_F(FrameStoreSpill, AFrameChangedWhileResidentIsWrittenAgain) {
   const FrameRef frame = Allocate();
   Fill(frame, 0x3C);
@@ -381,8 +367,8 @@ TEST_F(FrameStoreSpill, AFrameChangedWhileResidentIsWrittenAgain) {
   EXPECT_EQ(sink.Held(frame.id.value).front(), 0x4D);
 }
 
-// Whether a write can be skipped is decided by a hash, so a change the hash missed would be a change
-// the sink never got. Five pixels, so that the last bytes are not a whole word of eight.
+// A hash decides whether a write can be skipped, so a change it missed would never reach the sink.
+// Five pixels, so that the last bytes are not a whole word of eight.
 TEST_F(FrameStoreSpill, AChangeToAnyByteIsWrittenAgain) {
   const FrameRef frame = store.Allocate(5, 1, PixelFormat::RGBA8).value;
   ASSERT_TRUE(store.Demote(frame, Residency::Spilled).ok());
@@ -400,9 +386,7 @@ TEST_F(FrameStoreSpill, AChangeToAnyByteIsWrittenAgain) {
   EXPECT_TRUE(writtenAfterFlipping({7, 15})) << "two changes that cancel out";
 }
 
-// A frame changed and changed back is compared with what the sink holds now, not with the first
-// thing it ever held — so the copy is rewritten, and a spilled frame's hash is of the bytes down
-// there.
+// Compared with what the sink holds now, and not with the first thing it ever held.
 TEST_F(FrameStoreSpill, AFrameChangedAndChangedBackIsWrittenEachTime) {
   const FrameRef frame = Allocate();
   Fill(frame, 0x3C);
@@ -415,8 +399,7 @@ TEST_F(FrameStoreSpill, AFrameChangedAndChangedBackIsWrittenEachTime) {
   EXPECT_EQ(sink.Held(frame.id.value).front(), 0x3C);
 }
 
-// A rewrite the sink refused, on a sink that kept the old copy, still leaves something down there
-// with the frame's name on it: forgetting the frame drops it.
+// A sink that refused a rewrite and kept the old copy still holds something under the frame's name.
 TEST_F(FrameStoreSpill, AFrameWhoseRewriteWasRefusedIsStillDroppedWhenForgotten) {
   const FrameRef frame = Allocate();
   Fill(frame, 0x3C);
@@ -429,8 +412,8 @@ TEST_F(FrameStoreSpill, AFrameWhoseRewriteWasRefusedIsStillDroppedWhenForgotten)
   EXPECT_FALSE(sink.Holds(frame.id.value));
 }
 
-// Deleting is how somebody makes room again, so it must not need any, not even where the sink has written
-// nothing down but the one photo.
+// Deleting is how somebody makes room, so it must not need any, even where the sink has written
+// nothing but the one photo.
 TEST_F(FrameStoreSpill, AFullDiskCanStillBeEmptied) {
   ASSERT_TRUE(store.Open(ProjectId{7}).ok());
   const FrameRef first = Allocate();
@@ -447,9 +430,8 @@ TEST_F(FrameStoreSpill, AFullDiskCanStillBeEmptied) {
   EXPECT_FALSE(store.HasPhotosOf(ProjectId{8}).value);
 }
 
-// A rewrite the sink refused may have taken the old copy with it, so the
-// store no longer counts on that copy: the next put-back writes, rather than skipping a write
-// because the bytes still match a copy that is gone.
+// A refused rewrite may have taken the old copy with it, so the next put-back writes even where the
+// bytes match that copy.
 TEST_F(FrameStoreSpillOverASinkThatLosesCopies, AFailedRewriteIsNotTakenForACopyStillThere) {
   const FrameRef frame = Allocate();
   Fill(frame, 0x3C);
@@ -470,8 +452,7 @@ TEST_F(FrameStoreSpillOverASinkThatLosesCopies, AFailedRewriteIsNotTakenForACopy
 }
 
 TEST_F(FrameStoreSpill, ASinkThatRefusesTheReadLeavesTheFrameSpilledRatherThanEmpty) {
-  // Pin is the only route to bytes, so a failed fault-in must not look like a successful one.
-  // Leaving the frame classified as spilled is what makes the next attempt meaningful.
+  // The frame stays spilled, so that the next attempt can succeed.
   const FrameRef frame = Allocate();
   Fill(frame, 0x11);
   ASSERT_TRUE(store.Demote(frame, Residency::Spilled).ok());
@@ -483,7 +464,7 @@ TEST_F(FrameStoreSpill, ASinkThatRefusesTheReadLeavesTheFrameSpilledRatherThanEm
   EXPECT_EQ(residency.value, Residency::Spilled);
   EXPECT_EQ(HeapUsed(), 0) << "a failed fault-in charged the heap for bytes it does not hold";
 
-  // And the failure is not terminal: the next read succeeds and the frame is intact.
+  // The next read succeeds and the frame is intact.
   sink.FailReads(false);
   auto pinned = store.Pin(frame);
   ASSERT_TRUE(pinned.ok()) << pinned.status.detail;
@@ -492,8 +473,8 @@ TEST_F(FrameStoreSpill, ASinkThatRefusesTheReadLeavesTheFrameSpilledRatherThanEm
 }
 
 TEST_F(FrameStoreSpill, ForgettingASpilledFrameDropsItFromTheSink) {
-  // Nothing else ever will. The store is the only thing that knows this frame is down there, and
-  // a sphere's worth of abandoned bursts left behind would fill the device's quota silently.
+  // Only the store knows that this frame is in the sink. Abandoned bursts left there would fill the
+  // device's quota.
   const FrameRef frame = Allocate();
   ASSERT_TRUE(store.Demote(frame, Residency::Spilled).ok());
 
@@ -503,11 +484,8 @@ TEST_F(FrameStoreSpill, ForgettingASpilledFrameDropsItFromTheSink) {
 }
 
 TEST_F(FrameStoreSpill, AFrameThatCameBackFromTheSinkIsStillDroppedWhenItIsForgotten) {
-  // Residency says where the bytes are *now*, and the sink's copy outlives a fault-in: the read
-  // does not take it away, and dropping it there would make a successful Pin depend on a cleanup
-  // that has nothing to do with it. So the store has to remember that a copy is down there.
-  // Without that, every candidate that was spilled, examined and then discarded — which is what
-  // selection does to a burst — would leave its bytes in the file until the session ended.
+  // The sink's copy outlives a fault-in, so the store has to remember it. Otherwise every candidate
+  // that was spilled, looked at and discarded would stay in the file.
   const FrameRef frame = Allocate();
   ASSERT_TRUE(store.Demote(frame, Residency::Spilled).ok());
   ASSERT_TRUE(store.Pin(frame).ok());
@@ -520,18 +498,16 @@ TEST_F(FrameStoreSpill, AFrameThatCameBackFromTheSinkIsStillDroppedWhenItIsForgo
 }
 
 TEST_F(FrameStoreSpill, TheSinkIsNotAskedAboutAFrameThatNeverLeftTheHeap) {
-  // Cheap to get wrong and invisible when it is: a Drop per forgotten frame would turn every
-  // discarded burst into a round trip to the file system for bytes that were never written.
+  // A `Drop` for each forgotten frame would turn every discarded burst into a round trip to the
+  // file system for bytes that were never written.
   const FrameRef frame = Allocate();
   ASSERT_TRUE(store.Forget(frame).ok());
   EXPECT_EQ(sink.Drops(), 0);
 }
 
 TEST_F(FrameStoreSpill, DemotingASpilledFrameBackToTheHeapBringsItsBytesWithIt) {
-  // Demote is named for the direction it usually goes, and the contract lets a caller name any
-  // producible tier — a heap one included. Reclassifying without reading the bytes back would
-  // leave a frame that reports itself resident and pins to nothing, and the pin would then hand
-  // an engine an empty span rather than failing.
+  // `Demote` takes any tier it can produce, a heap one too. Relabelled without reading the bytes
+  // back, the frame would pin to an empty span.
   const FrameRef frame = Allocate();
   Fill(frame, 0x9B);
   ASSERT_TRUE(store.Demote(frame, Residency::Spilled).ok());
@@ -546,9 +522,7 @@ TEST_F(FrameStoreSpill, DemotingASpilledFrameBackToTheHeapBringsItsBytesWithIt) 
 }
 
 TEST_F(FrameStoreSpill, FaultingInStillRespectsTheCeiling) {
-  // Spilling gave the budget back and something else took it. The sink changes where the bytes
-  // are, not whether there is room for them — and a store that skipped the check because the
-  // read succeeded would be over its ceiling with the frame already in hand.
+  // The sink changes where the bytes are, and not whether there is room for them.
   MemoryFrameStoreAccess tight(kFrameBytes * 2, &sink);
   auto spilled = tight.Allocate(kWidth, kHeight, PixelFormat::RGBA8);
   ASSERT_TRUE(spilled.ok());
@@ -568,10 +542,8 @@ TEST_F(FrameStoreSpill, FaultingInStillRespectsTheCeiling) {
 }
 
 TEST_F(FrameStoreSpill, AForgetTheSinkRefusesLeavesTheFrameAccountedFor) {
-  // The store is the only thing that knows this frame is in the file, so a Forget that erased the
-  // entry after a failed Drop would strand the bytes with nothing left able to name them — and
-  // would free budget for room the device does not have. The entry stays, the budget keeps
-  // counting it, and the caller is told.
+  // Only the store knows that this frame is in the file. Erasing the entry after a failed `Drop`
+  // would strand the bytes, and free budget for room the device does not have.
   const FrameRef frame = Allocate();
   ASSERT_TRUE(store.Demote(frame, Residency::Spilled).ok());
   const int64_t spilledBefore = Spilled();
@@ -584,19 +556,15 @@ TEST_F(FrameStoreSpill, AForgetTheSinkRefusesLeavesTheFrameAccountedFor) {
   ASSERT_TRUE(residency.ok()) << "the entry was erased despite the refusal";
   EXPECT_EQ(residency.value, Residency::Spilled);
 
-  // And it is still forgettable once the sink recovers, which is what makes the refusal a
-  // deferral rather than a leak of its own.
+  // It can be forgotten once the sink recovers.
   sink.FailDrops(false);
   EXPECT_TRUE(store.Forget(frame).ok());
   EXPECT_FALSE(sink.Holds(frame.id.value));
 }
 
 TEST(FrameStoreWithoutASink, RefusesToSpillRatherThanRelabelling) {
-  // A store with nowhere to put a frame has no spill tier, and the honest answer is a refusal.
-  // Relabelling is what it used to do: the frame moved from the heap total to the spilled total
-  // and kept its vector, so the store freed budget without freeing a byte — and the next
-  // allocation took room that was never released. On a phone the thing that notices is the
-  // operating system, and there is no status code for that.
+  // A store with nowhere to put a frame refuses. One that moved the frame from the heap total to
+  // the spilled total would free budget without freeing a byte, and the phone would kill the tab.
   MemoryFrameStoreAccess store{kFrameBytes * 2};
   auto frame = store.Allocate(kWidth, kHeight, PixelFormat::RGBA8);
   ASSERT_TRUE(frame.ok());
@@ -645,10 +613,8 @@ TEST(FrameStoreIdentities, StartWhereTheCompositionRootSays) {
 
 // ------------------------------------------------------- saying why the store ran out
 //
-// A refused spill and a capture genuinely too large for the device both end at the same place: an
-// allocation that does not fit. They are not the same problem and the fixes are opposite — one is
-// a full disk, the other is a sphere the phone cannot hold — so a refusal that names only the
-// ceiling sends whoever reads it looking in the wrong place.
+// A full disk and a sphere the phone cannot hold both end in an allocation that does not fit, and
+// the remedies are opposite. So the refusal says which it was.
 
 TEST(FrameStoreRefusal, ARefusalSaysWhenTheSinkIsWhyThereIsNoRoom) {
   FakeSpillSink sink;
@@ -663,17 +629,14 @@ TEST(FrameStoreRefusal, ARefusalSaysWhenTheSinkIsWhyThereIsNoRoom) {
   ASSERT_TRUE(second.ok());
   auto third = store.Allocate(kWidth, kHeight, PixelFormat::RGBA8);
   ASSERT_EQ(third.status.code, StatusCode::FrameStoreExhausted);
-  // The sink's own words, not merely the word "spill": what this exists to carry is the reason,
-  // and a fixed sentence about spilling would satisfy a looser assertion while losing exactly the
-  // thing that distinguishes a full disk from a device out of room.
+  // The sink's own words, because they tell a full disk from a device out of room.
   EXPECT_NE(third.status.detail.find("no room to spill this frame"), std::string::npos)
       << "the refusal was: " << third.status.detail;
 }
 
 TEST(FrameStoreRefusal, ARefusalThatSaidNothingIsStillARefusal) {
-  // `Fail`'s detail argument defaults to empty, so a sink can refuse a write and say nothing
-  // about it and still be conforming. Reading "no detail" as "no refusal" would report only the
-  // ceiling for that sink — the exact case this was built for, missed on a technicality.
+  // `Fail`'s detail is empty by default, so a sink can refuse a write and say nothing. That is
+  // still a refusal.
   FakeSpillSink sink;
   MemoryFrameStoreAccess store{kFrameBytes * 2, &sink};
   auto first = store.Allocate(kWidth, kHeight, PixelFormat::RGBA8);
@@ -690,8 +653,7 @@ TEST(FrameStoreRefusal, ARefusalThatSaidNothingIsStillARefusal) {
 }
 
 TEST(FrameStoreRefusal, ARefusalWithNoRefusedSpillBehindItDoesNotInventOne) {
-  // The other half, and the one that makes the message worth reading: a store that mentions the
-  // sink every time it runs out is a store that has told you nothing.
+  // A store that named the sink every time it ran out would say nothing.
   FakeSpillSink sink;
   MemoryFrameStoreAccess store{kFrameBytes, &sink};
   ASSERT_TRUE(store.Allocate(kWidth, kHeight, PixelFormat::RGBA8).ok());
@@ -702,8 +664,8 @@ TEST(FrameStoreRefusal, ARefusalWithNoRefusedSpillBehindItDoesNotInventOne) {
       << "the refusal was: " << refused.status.detail;
 }
 
-// A put-back that wrote nothing tells the store nothing about the sink, so it does not clear the
-// blame a refused write earned: the next refusal still names the full disk.
+// A put-back that wrote nothing says nothing about the sink, so the next refusal still names the
+// full disk.
 TEST(FrameStoreRefusal, APutBackThatWroteNothingDoesNotClearTheBlame) {
   FakeSpillSink sink;
   MemoryFrameStoreAccess store{kFrameBytes * 2, &sink};
@@ -726,8 +688,7 @@ TEST(FrameStoreRefusal, APutBackThatWroteNothingDoesNotClearTheBlame) {
 }
 
 TEST(FrameStoreRefusal, ASinkThatStartsWorkingAgainStopsBeingBlamed) {
-  // A phone whose quota was freed, or a transient write error. Keeping the blame forever would
-  // make the message a permanent scar from one bad moment rather than a description of now.
+  // A phone whose quota was freed, or a write error that passed.
   FakeSpillSink sink;
   MemoryFrameStoreAccess store{kFrameBytes * 2, &sink};
   auto first = store.Allocate(kWidth, kHeight, PixelFormat::RGBA8);
@@ -738,7 +699,7 @@ TEST(FrameStoreRefusal, ASinkThatStartsWorkingAgainStopsBeingBlamed) {
   sink.FailWrites(false);
   ASSERT_TRUE(store.Demote(first.value, Residency::Spilled).ok());
 
-  // Room again, because that frame really left this time — so fill it and ask.
+  // That frame really left this time, so there is room to fill again.
   ASSERT_TRUE(store.Allocate(kWidth, kHeight, PixelFormat::RGBA8).ok());
   ASSERT_TRUE(store.Allocate(kWidth, kHeight, PixelFormat::RGBA8).ok());
   auto refused = store.Allocate(kWidth, kHeight, PixelFormat::RGBA8);

@@ -1,5 +1,5 @@
-// What a page can hold as text. Each refusal is a form a decoder in the page would replace with
-// U+FFFD, so the bytes would not come back.
+// What a page can hold as text. A decoder in the page would replace each refused form with U+FFFD,
+// so the bytes would not come back.
 #include <gtest/gtest.h>
 
 #include <string>
