@@ -12,7 +12,7 @@ import { decodeStatus, malformedResponse } from './facade';
 import * as codec from './codec.generated';
 
 /** What this side was generated from, compared with the core's own at boot. */
-export const CONTRACT_FINGERPRINT = 1041688340;
+export const CONTRACT_FINGERPRINT = 350637496;
 
 export function createCaptureSessionManagerProxy(call: FacadeCall) {
   return {
@@ -317,9 +317,8 @@ export function createProjectManagerProxy(call: FacadeCall) {
         'malformed response: ProjectManager.getSelection returned a value that did not decode') } as const;
       return { ok: true, value } as const;
     },
-    async export(project: C.ProjectId, panorama: C.PanoramaRef, spec: C.ExportSpec) {
+    async export(panorama: C.PanoramaRef, spec: C.ExportSpec) {
       const args = new Writer();
-      args.f64(project);
       codec.encodePanoramaRef(args, panorama);
       codec.encodeExportSpec(args, spec);
       const raw = await call('ProjectManager.export', args.finish());

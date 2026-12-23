@@ -186,9 +186,7 @@ Result<CandidateId> ProjectManager::GetSelection(ProjectId project, NodeId node)
   return Ok(*chosen);
 }
 
-Status ProjectManager::Export(ProjectId project, const PanoramaRef& panorama,
-                             const ExportSpec& spec) {
-  if (Status exists = Exists(project); !exists.ok()) return exists;
+Status ProjectManager::Export(const PanoramaRef& panorama, const ExportSpec& spec) {
   if (!NameSays(spec.filename, spec.encode.format)) {
     return Fail(StatusCode::InvalidArgument, kComponent,
                 "an export's filename names no directory and ends in its format's extension");
@@ -199,9 +197,8 @@ Status ProjectManager::Export(ProjectId project, const PanoramaRef& panorama,
   if (!panorama.preview.id.valid()) {
     return Fail(StatusCode::InvalidArgument, kComponent, "this panorama has no preview to write");
   }
-  // A new capture empties the store, so a panorama handed across before one is gone: to be built
-  // again, as `IPanoramaBuildManager::Panorama` says of it, rather than the `NotFound` that here
-  // means the project. Only `NotFound` says so; a store that could not answer has not said it.
+  // A new capture empties the store, so a panorama handed across before one is gone, and is to be
+  // built again. Only `NotFound` says so; a store that could not answer has not said it.
   if (auto held = frames_.ResidencyOf(panorama.preview); !held.ok()) {
     if (held.status.code != StatusCode::NotFound) return held.status;
     return Fail(StatusCode::FailedPrecondition, kComponent,

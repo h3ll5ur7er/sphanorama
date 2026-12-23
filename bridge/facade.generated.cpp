@@ -66,7 +66,7 @@ constexpr int32_t kMethodCount = 26;
 
 extern "C" {
 
-SPH_EXPORT int32_t sph_contract_fingerprint() { return 1041688340; }
+SPH_EXPORT int32_t sph_contract_fingerprint() { return 350637496; }
 
 SPH_EXPORT int32_t sph_facade_method_count() { return kMethodCount; }
 
@@ -424,8 +424,6 @@ SPH_EXPORT int32_t sph_facade_call(int32_t methodId, const uint8_t* args,
       break;
     }
     case 25: {  // ProjectManager.export
-      ProjectId project{};
-      project.value = in.GetId();
       PanoramaRef panorama{};
       (void)codec::Decode(in, panorama);
       ExportSpec spec{};
@@ -435,7 +433,7 @@ SPH_EXPORT int32_t sph_facade_call(int32_t methodId, const uint8_t* args,
                             "malformed arguments"));
         break;
       }
-      const Status status = runtime.project().Export(project, panorama, spec);
+      const Status status = runtime.project().Export(panorama, spec);
       PutStatus(out, status);
       break;
     }

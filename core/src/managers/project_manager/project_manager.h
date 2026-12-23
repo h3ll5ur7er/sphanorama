@@ -28,7 +28,7 @@ class ProjectManager final : public IProjectManager {
   Status Delete(ProjectId project) override;
   Status SetSelection(ProjectId project, NodeId node, CandidateId candidate) override;
   Result<CandidateId> GetSelection(ProjectId project, NodeId node) override;
-  Status Export(ProjectId project, const PanoramaRef& panorama, const ExportSpec& spec) override;
+  Status Export(const PanoramaRef& panorama, const ExportSpec& spec) override;
 
  private:
   // Ok, or why not: `NotFound`, or the store's own status where it could not say.
