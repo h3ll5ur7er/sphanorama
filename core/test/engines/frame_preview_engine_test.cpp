@@ -256,6 +256,27 @@ TEST_F(FramePreviewEngine, AFrameShorterThanItClaimsIsRefusedRatherThanReadPast)
   EXPECT_EQ(reduced.status.code, StatusCode::FailedPrecondition);
 }
 
+TEST_F(FramePreviewEngine, AFrameThatEndsAtItsLastPixelNeedsNoPaddingAfterIt) {
+  // Seven pixels, held as two rows of three with one of padding between: the scoring and the
+  // composition read such a frame, so its thumbnail has to come too.
+  FrameRef padded = Frame(7, 1, PixelFormat::RGBA8, [](int32_t x, int32_t) -> Rgb {
+    return {static_cast<uint8_t>(x * 10), 0, 0};
+  });
+  padded.width = 3;
+  padded.height = 2;
+  padded.stride = 4 * 4;
+
+  const auto preview = engine.Reduce(padded, 8);
+  ASSERT_TRUE(preview.ok()) << preview.status.detail;
+  EXPECT_EQ(PixelAt(preview.value, 2, 0)[0], 20);
+  EXPECT_EQ(PixelAt(preview.value, 0, 1)[0], 40);
+  EXPECT_EQ(PixelAt(preview.value, 2, 1)[0], 60);
+
+  // One more pixel of padding, and the last row runs past the end.
+  padded.stride = 5 * 4;
+  EXPECT_EQ(engine.Reduce(padded, 8).status.code, StatusCode::FailedPrecondition);
+}
+
 TEST_F(FramePreviewEngine, AFrameThinnerThanOneBlockIsNotReadPastItsEdge) {
   // The block is sized from the *longest* edge, so a very wide, very short frame gets a block
   // taller than the frame is. `rows` is then forced up to 1 — a preview of no rows is not an
@@ -283,20 +304,13 @@ TEST_F(FramePreviewEngine, AFrameThinnerThanOneBlockIsNotReadPastItsEdge) {
 }
 
 TEST_F(FramePreviewEngine, AHandleWhoseStrideIsLessThanARowIsRefused) {
-  // The span check compares `stride * height` against the bytes that arrived, and a handle that
-  // understates its stride slips underneath it: the product is small, the check passes, and the
-  // reads still index by `x * 4` across the full width. A frame claiming a 64-pixel row in a
-  // 4-byte stride passes a 32-byte requirement and then reads 283 bytes into a 256-byte
-  // allocation.
-  //
-  // A stride is bytes-per-row and cannot be less than a row. Saying so is what closes it, and it
-  // is worth closing rather than making the arithmetic cleverer: a `FrameRef` is a plain value a
-  // caller passes in, and after a reload it comes from a document that could say anything.
+  // Rows that overlap read inside the allocation, so only this refuses them: what they would show is
+  // a shear of the picture. A handle comes from a document after a reload, which could say anything.
   const FrameRef real = Flat(8, 8, Rgb{10, 20, 30});
 
   FrameRef lying = real;
-  lying.width = 64;      // four rows' worth of pixels claimed
-  lying.stride = 4;      // in one pixel's worth of bytes
+  lying.width = 16;
+  lying.stride = 4;
   auto refused = engine.Reduce(lying, 8);
   EXPECT_FALSE(refused.ok()) << "a handle that understates its stride was believed";
   EXPECT_EQ(refused.status.code, StatusCode::FailedPrecondition);

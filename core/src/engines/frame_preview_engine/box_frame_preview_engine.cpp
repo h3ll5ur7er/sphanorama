@@ -73,30 +73,23 @@ Result<FramePreview> BoxFramePreviewEngine::Reduce(const FrameRef& frame, int32_
       static_cast<int64_t>(frame.width) * std::max(BytesPerPixel(frame.format), 1);
   const int64_t stride = frame.stride > 0 ? frame.stride : derived;
 
-  // A stride is bytes per row, so it cannot be less than a row. Checked before the span, because
-  // it is what makes the span check mean anything: `stride * height` is small when the stride is
-  // understated, so a handle claiming a wide row in a narrow stride satisfies a requirement of a
-  // few dozen bytes and then reads across the full width anyway. Sixty-four pixels claimed in a
-  // four-byte stride passes a 32-byte requirement and reads 283 bytes into a 256-byte frame.
+  // A stride is bytes per row, so it cannot be less than a row. Rows that overlap are not a frame
+  // anybody allocated.
   if (stride < derived) {
     return Err<FramePreview>(StatusCode::FailedPrecondition, kComponent,
                              "this frame's stride is narrower than one row of its own width");
   }
 
-  // The handle's dimensions are checked against the bytes that actually arrived. A `FrameRef` is
-  // a plain value the caller passes in and the store's entry is the only thing that knows how
-  // large the allocation really is; trusting the handle reads off the end of it, which is a crash
-  // on a good day and somebody else's pixels on a bad one.
+  // The handle's dimensions are the caller's claim, and only the store knows how large the
+  // allocation is; believing the handle reads off its end. A frame may end at its last pixel, so the
+  // last row owes no padding, as in the other engines that read one.
   //
-  // What is required is `stride * height` — the whole of every row including the last one's
-  // padding, which is the stricter reading and the safe side of a bounds check. It is *asked* by
-  // division, because the multiplication is the very thing a hostile handle reaches for: both
-  // dimensions are `int32_t`, so the largest of each derives a stride of 8.6e9 and multiplies it
-  // by 2.1e9 — about 1.8e19, past where an `int64_t` stops, and signed overflow is undefined
-  // before the check that exists to catch this can run at all. `a * b <= c` and `a <= c / b` are
-  // the same statement for positive integers, and only one of them can overflow.
+  // `rows * stride + derived <= available`, asked by division: the product of two `int32_t`s at
+  // their largest and four bytes a pixel is past an `int64_t`.
   const int64_t available = static_cast<int64_t>(pinned.value.size());
-  if (stride > available / frame.height) {
+  const int64_t rowsBeforeLast = static_cast<int64_t>(frame.height) - 1;
+  if (derived > available ||
+      (rowsBeforeLast > 0 && stride > (available - derived) / rowsBeforeLast)) {
     return Err<FramePreview>(StatusCode::FailedPrecondition, kComponent,
                              "this frame holds fewer bytes than its handle describes");
   }
