@@ -84,7 +84,9 @@ because one that skipped what it did not understand would let the two sides drif
 looks. [contracts/README.md](../contracts/README.md) has the rules.
 
 A test in each language checks the same bytes, so the two halves of one build agree. The page and the
-core of *different* builds would not notice that they disagree ([06](06-roadmap.md) lists it as open).
+core of *different* builds compare a number at boot, taken from the contracts and from the functions the
+core calls in the page. If it differs, the page asks for a reload
+(ADR [0092](adr/0092-a-page-and-a-core-compare-their-contracts.md)).
 
 ## 4.7 Errors
 

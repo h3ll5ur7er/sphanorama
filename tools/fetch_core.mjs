@@ -38,15 +38,15 @@ await mkdir(join(build, 'bridge'), { recursive: true });
 for (const [name, bytes] of files) await writeFile(join(build, 'bridge', name), bytes);
 console.log(`downloaded the core deployed at ${site}. Next: npm run build:core`);
 
-// The page and the core read each other's bytes by position, so a core built from other contracts
-// answers with plausible nonsense rather than an error. This compares with `main`, which the site is
-// behind while a deploy runs and for as long as `main` is red.
+// The page refuses a core built from other contracts (ADR 0092), and can only say "reload". This says
+// why beforehand. It compares with `main`, which the site is behind while a deploy runs and for as
+// long as `main` is red.
 try {
   execFileSync('git', ['diff', '--quiet', 'origin/main', '--', 'contracts', 'bridge'],
                { cwd: repoRoot, stdio: 'ignore' });
 } catch (error) {
   if (error.status === 1) {
     console.warn('warning: contracts/ or bridge/ differ here from origin/main, which that core was ' +
-                 'built from. Build the core yourself, or expect wrong answers.');
+                 'built from. If the page says "different updates", build the core yourself.');
   }
 }

@@ -15,17 +15,20 @@ its own, raised by hand. Nothing did that for the rest of the contract.
 
 ## Decision
 
-The generator takes one number from everything that crosses: both codecs, and the name, arguments and
-answer of every method. It writes the number into the core and into the page. At boot the page compares
+The generator takes one number from both codecs, from the name, arguments and answer of every method, and
+from the text of the `EM_JS` functions in `bridge/`, through which the core calls the page. It writes the number into the core and into the page. At boot the page compares
 them. If they differ, or the core has none, it offers nothing and says that the page and the core are from
 different updates.
 
 ## Consequences
 
-- The first launch after a deploy that changes a contract asks for a reload. A deploy that does not is not
+- The first launch after a deploy that changes one of these asks for a reload. A deploy that does not is not
   affected, and nor is a comment.
-- A change to the generated code that leaves the bytes alone also changes the number. It costs one reload.
-- The motion data keeps its own version. It is written by hand on both sides, so the generator cannot see it.
+- A change that leaves the bytes alone, such as a renamed argument, also changes the number. It costs one
+  reload.
+- Whoever changes an `EM_JS` function runs the generator again. CI fails if they do not.
+- The motion data keeps its own version, raised by hand. The order of its numbers is written in
+  `motion_sample_layout.cpp` and `capture-host.ts`, where the generator does not look.
 - An old page with a new core does not ask, since it does not know the question.
 
 ## Rejected
@@ -33,5 +36,5 @@ different updates.
 - **A version raised by hand.** Forgetting it is the failure this is for, and it had just been forgotten.
 - **Comparing the names of the methods.** The method that broke kept its name.
 - **A new URL for the core with each deploy.** It removes the mismatch and is the better end. It needs the
-  service worker and the build to agree on the name, and belongs with the work on delivery. Until then this
-  makes the mismatch harmless.
+  service worker and the build to agree on the name, and belongs with the work on delivery. Until then a
+  mismatch costs a reload, and no capture.

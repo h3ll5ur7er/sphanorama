@@ -77,9 +77,12 @@ INCLUDE_RE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*(?:"([^"]+)"|<([^>]+)>)', r
 IMPORT_RE = re.compile(
     r"""(?:(?:^|;)[ \t]*(?:import|export)\b[^'"`;]*?\bfrom|(?:^|;)[ \t]*import"""
     r"""|\b(?:import|require)\s*\(|\bnew\s+URL\s*\()\s*['"`]([^'"`]+)['"`]""", re.MULTILINE)
-# A string is matched so that the `//` of an address in it is not taken for a comment.
+# A string is matched so that the `//` of an address in it is not taken for a comment, and a regular
+# expression, where one can stand, for the `/*` that trims slashes.
 COMMENT_RE = re.compile(
-    r"""('(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`)|//[^\n]*|/\*.*?\*/""", re.DOTALL)
+    r"""('(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`"""
+    r"""|(?:[(\[{,;:=!&|?]|\breturn\b|=>)\s*/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\[\n])+/)"""
+    r"""|//[^\n]*|/\*.*?\*/""", re.DOTALL)
 
 # Everything but bridge/. A comment counts: "on Emscripten we do X" is the core reasoning about a
 # platform it is not supposed to know.

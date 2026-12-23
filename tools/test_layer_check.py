@@ -443,13 +443,17 @@ class PageTest(unittest.TestCase):
                      "/* why */ import { a } from '../../access/camera';",
                      "const c = await import(\n  // the page's\n  '../../access/camera');",
                      "import c = require('../../access/camera');",
-                     "const u = 'https://a.b'; import c from '../../access/camera';"):
+                     "const u = 'https://a.b'; import c from '../../access/camera';",
+                     "const b = u.replace(/\\/*$/, '');\nimport('../../access/camera');\n/** Next. */",
+                     "const s = /[/*]/.test(u);\nimport('../../access/camera');\n/** Next. */"):
             with self.subTest(body=body):
                 self.assertRefused(self.CLIENT, body, "camera")
 
     def test_an_import_in_a_comment_is_not_one(self):
         self.assertEqual(self.judged(self.CLIENT, "/** As `import('./gone')` would. */\n"
                                                   "// import '../../access/camera';"), [])
+        self.assertEqual(self.judged(self.CLIENT, "call(1, /* import('../../access/camera') */ 2);\n"
+                                                  "const half = (a) / 2; // import('./gone')"), [])
 
     def test_a_client_may_import_what_it_needs(self):
         self.assertEqual(self.judged(

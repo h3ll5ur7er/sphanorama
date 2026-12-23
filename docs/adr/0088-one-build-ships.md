@@ -28,8 +28,9 @@ and did not wait: a `main` that failed its native tests was published anyway.
 ## Consequences
 
 - A red job on `main` leaves the last good site up.
-- Runs on `main` wait for each other, so they deploy in order. Of several waiting, only the newest
-  runs. A re-run of an older one checks first whether `main` has moved on, and then deploys nothing.
+- Runs on `main` wait for each other, so they deploy in order. Of several waiting, only the last one
+  queued runs. A re-run of an older commit checks first whether `main` has moved on, and then deploys
+  nothing.
 - To deploy again, press "Run workflow" on `main`. "Re-run all jobs" fails at the last step, because
   the run then holds two bundles.
 - A native build that fuses multiply-adds, such as one for ARM, is no longer tested.

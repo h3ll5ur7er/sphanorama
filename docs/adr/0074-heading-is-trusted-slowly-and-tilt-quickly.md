@@ -1,6 +1,7 @@
 # ADR 0074 — The compass's heading is trusted slowly and gravity's tilt quickly
 
-**Status:** accepted
+**Status:** accepted; extended by [0092](0092-a-page-and-a-core-compare-their-contracts.md), which
+compares the rest of what crosses
 
 ## Context
 A capture on a Pixel 9 Pro XL reported that in some directions the reticle kept moving with the

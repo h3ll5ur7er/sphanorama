@@ -245,12 +245,16 @@ class InterfaceTest(unittest.TestCase):
 
     def test_a_marker_inside_a_sentence_is_refused_not_guessed_at(self):
         # Either reading would be silent: the interface crosses unasked, or does not cross.
-        for comment in ("// V3, things. @boundary @facade", "// Not marked @boundary: it moves bytes."):
+        for comment in ("// V3, things. @boundary @facade", "// Not marked @boundary: it moves bytes.",
+                        "/** @boundary @facade */", "/**\n * @boundary\n */"):
             with self.subTest(comment=comment), \
                     self.assertRaises(contract_gen.ContractSyntaxError) as refused:
                 parse(comment + "\nclass IThing {\n public:\n"
                       "  virtual Status Drop(FrameId frame) = 0;\n};\n")
             self.assertIn("begins its comment line", str(refused.exception))
+        with self.assertRaises(contract_gen.ContractSyntaxError):
+            parse("class IThing {  // @boundary\n public:\n"
+                  "  virtual Status Drop(FrameId frame) = 0;\n};\n")
 
     def test_trailing_const_on_a_method_is_accepted(self):
         ts = emit("// @boundary\nclass ICaptureSessionManager {\n public:\n"

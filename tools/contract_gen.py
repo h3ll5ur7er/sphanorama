@@ -22,7 +22,7 @@ from pathlib import Path
 BOUNDARY_MARKER = "@boundary"
 FACADE_MARKER = "@facade"
 
-# A marker begins its comment line, in any of the comment styles. Anywhere else it is refused, because
+# A marker begins a line that starts with `//`, `///` or `//!`. Anywhere else it is refused, because
 # whichever way it was read, an interface would cross or not cross without a word.
 MARKER_LINE_RE = re.compile(r"[/!]?\s*(?:@boundary|@facade)\b")
 STRAY_MARKER_RE = re.compile(r"@(?:boundary|facade)\b")
@@ -164,6 +164,8 @@ class Interface:
 @dataclass
 class Module:
     declarations: list[object] = field(default_factory=list)
+    # The text of the functions the core calls in the page, for `contract_fingerprint`.
+    host_calls: str = ""
 
 
 # ---------------------------------------------------------------------------- type mapping
@@ -256,13 +258,13 @@ def _parse(text: str, at: _Place) -> Module:
             continue
 
         doc_match = DOC_RE.match(line)
+        if STRAY_MARKER_RE.search(line) and not (
+                doc_match and MARKER_LINE_RE.match(doc_match.group(1))):
+            raise ContractSyntaxError(
+                f"{line.strip()!r}: a marker begins its comment line, and the comment is a `//` one. "
+                f"To write about one, leave out the @")
         if doc_match:
-            comment = doc_match.group(1)
-            if STRAY_MARKER_RE.search(comment) and not MARKER_LINE_RE.match(comment):
-                raise ContractSyntaxError(
-                    f"{comment!r}: a marker begins its comment line. To write about one, leave out "
-                    f"the @")
-            pending.append(comment)
+            pending.append(doc_match.group(1))
             i += 1
             continue
 
@@ -747,7 +749,15 @@ def _parse_contracts(root: Path) -> Module:
             continue
         module.declarations.extend(
             parse(path.read_text(), str(path.relative_to(root))).declarations)
+    module.host_calls = "\n".join(host_calls(path.read_text())
+                                  for path in sorted((root / "bridge").rglob("*.cpp")))
     return module
+
+
+def host_calls(source: str) -> str:
+    """The `EM_JS` functions in a source file, without the comments that have a line of their own."""
+    calls = "\n".join(HOST_CALL_RE.findall(source))
+    return re.sub(r"^\s*//.*\n", "", calls, flags=re.M)
 
 
 def generate(root: Path) -> str:
@@ -1173,12 +1183,19 @@ def _cpp_result_encode(kind: str, enums: set[str], ids: set[str]) -> str:
     return _cpp_put(kind, "result.value", enums, ids, qualifier="codec::")
 
 
+# From the macro to the first `});` that begins a line, which is how each one here is laid out.
+HOST_CALL_RE = re.compile(r"^EM_JS\(.*?^\}\);", re.M | re.S)
+
+
 def contract_fingerprint(module: Module) -> int:
     """A number for what crosses and how, which a page and a core compare before either reads the
-    other. Taken from the wire and the signatures, so a comment does not change it."""
-    calls = [f"{m.wire_name}({', '.join(p.ts for p in m.params)}): {m.returns}"
+    other. Taken from the wire, the signatures and the functions the core calls in the page, so a
+    comment does not change it."""
+    # With the arguments' names, since two of one type can change places.
+    calls = [f"{m.wire_name}({', '.join(f'{p.name}: {p.ts}' for p in m.params)}): {m.returns}"
              for m in method_table(module)]
-    crossing = "\n".join([emit_cpp_codec(module), emit_ts_codec(module), *calls])
+    crossing = "\n".join([emit_cpp_codec(module), emit_ts_codec(module), *calls,
+                          module.host_calls])
     # 31 bits, so that it is the same number as an int32_t and in JavaScript.
     return int(hashlib.sha256(crossing.encode()).hexdigest()[:8], 16) & 0x7FFFFFFF
 

@@ -36,8 +36,9 @@ npm run dev               # http://localhost:5173, reloads as you edit shell/
 ```
 
 This is enough to change anything in `shell/`. If you change `contracts/`, `core/` or `bridge/`, build the
-core yourself, as below. Do that too if the page says `malformed arguments`: then the site is running an
-older core than your checkout expects.
+core yourself, as below. If the page says that it and the app behind it "are from different updates", the
+core you downloaded was built from other contracts than your checkout has. Reloading does not help here:
+run the two core commands again, or build the core yourself.
 
 **On a laptop** you get the page and the camera, but no capture: that needs a motion sensor. The browser
 tests fake one.

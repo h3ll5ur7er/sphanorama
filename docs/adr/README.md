@@ -87,7 +87,7 @@ The Status column says what became of a record after it was written.
 | [0071](0071-the-browser-builds-a-preview-and-shows-it.md) | The browser builds a preview, with ORB, and the page is handed its pixels | accepted; partly superseded by 0088 | ORB, because a preview cannot show what the slower detectors gain. |
 | [0072](0072-the-guidance-roll-is-measured-from-level.md) | The guidance roll is measured from level, faded out near the poles | accepted | Level reads the same whichever cell is the target. |
 | [0073](0073-a-tie-names-its-whole-piece.md) | A tie names its whole piece | accepted; amended by 0080 | If one frame was placed by chance, so was everything joined to it. |
-| [0074](0074-heading-is-trusted-slowly-and-tilt-quickly.md) | The compass's heading is trusted slowly and gravity's tilt quickly | accepted | An indoor compass creeps and gravity does not. |
+| [0074](0074-heading-is-trusted-slowly-and-tilt-quickly.md) | The compass's heading is trusted slowly and gravity's tilt quickly | accepted; extended by 0092 | An indoor compass creeps and gravity does not. |
 | [0075](0075-a-burst-frame-is-taken-only-on-its-cell.md) | A burst's frames are taken only on its cell, and a ring closes where it is widest | accepted; amended by 0076 | A frame that falls due while aimed elsewhere drops the burst. |
 | [0076](0076-the-planner-checks-its-own-plan.md) | The planner checks its own plan | accepted; amended by 0077 | If any direction is left uncovered, the rings are laid closer and checked again. |
 | [0077](0077-a-capture-keeps-the-plan-it-was-begun-with.md) | A capture keeps the plan it was begun with | accepted; extended by 0086 | The plan's cells are saved, because a newer planner would lay others. |

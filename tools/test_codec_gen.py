@@ -5,6 +5,7 @@ about field order or widths. What is worth testing is the shape of what it emits
 the contract mirror — what it refuses, since a type it silently skipped is one that crosses the
 boundary as garbage.
 """
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -236,6 +237,37 @@ class MethodTableTest(unittest.TestCase):
         # An argument dropped, a field of another width, and an argument of another type.
         self.assertEqual(len({number(), number(params=''), number(field='double'),
                               number(params='bool at')}), 4)
+        # Two of one type that changed places.
+        self.assertNotEqual(number(params='int32_t left, int32_t top'),
+                            number(params='int32_t top, int32_t left'))
+
+    def test_the_number_moves_with_a_function_the_core_calls_in_the_page(self):
+        # Written by hand on both sides, and a missing one ends the core (ADR 0091).
+        port = ('#include "x.h"\n'
+                'EM_JS(int32_t, host_open, (), {\n'
+                '  // Why it is asked.\n'
+                '  const host = Module.sphHost;\n'
+                '  return host.open ? 1 : 0;\n'
+                '});\n'
+                'EM_JS(void, host_close, (), {\n  Module.sphHost.close();\n});\n'
+                'int unrelated() { return 1; }\n')
+        def number(source):
+            module = parse('')
+            module.host_calls = contract_gen.host_calls(source)
+            return contract_gen.contract_fingerprint(module)
+        for change in (('host.open ?', 'host.opened ?'), ('.close()', '.stop()')):
+            self.assertNotEqual(number(port), number(port.replace(*change)), change)
+        for change in (('Why it is asked', 'Another reason'), ('return 1; }', 'return 2; }')):
+            self.assertEqual(number(port), number(port.replace(*change)), change)
+
+    def test_every_function_the_core_calls_in_the_page_is_in_the_number(self):
+        bridge = Path(__file__).parent.parent / 'bridge'
+        declared = [name for path in bridge.rglob('*.cpp')
+                    for name in re.findall(r'^\s*EM_\w+\(\w+, (\w+)', path.read_text(), re.M)]
+        self.assertGreater(len(declared), 10)
+        counted = contract_gen._parse_contracts(bridge.parent).host_calls
+        for name in declared:
+            self.assertIn(f' {name},', counted)
 
     def test_the_dispatcher_covers_every_method(self):
         cpp = contract_gen.emit_cpp_facade(self.module)
