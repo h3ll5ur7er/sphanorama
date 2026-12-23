@@ -48,7 +48,7 @@ export async function openStores(access: ResidentAccess, open: StoreOpeners = BR
     console.warn('sphanorama worker: no spill tier —', String(cause));
   }
 
-  // Which of the two opens first does not matter, measured: a debounced write the old worker had
+  // Which of the two opens first does not matter, measured: a write the old worker had
   // not issued dies with it either way, and one it had issued is ordered by IndexedDB itself
   // (ADR 0063). Hydrated whether or not the tier opened, since a missing tier costs spilling and a
   // missing document store costs every session.

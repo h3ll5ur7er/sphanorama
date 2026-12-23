@@ -48,10 +48,6 @@ test('a pick survives the tab that made it', async ({ page }) => {
     await buttons.nth(last).click();
     await expect.poll(pressedIndex, { timeout: 15000 }).toBe(last);
 
-    // The host coalesces writes behind a 250 ms timer (ADR 0014), which a reload does not wait for.
-    // This is the call `main.ts` makes from `pagehide`, made directly so that the test does not
-    // race it.
-    await page.evaluate(() => window.sphanoramaHost.flush());
     await page.reload();
     await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
     await page.locator('#resume').click();

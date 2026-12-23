@@ -29,6 +29,9 @@ set is loaded once at startup, reads are memory reads, and a write is visible to
 immediately. Durability follows within a flush window, and the client flushes explicitly at
 session end and on `pagehide`.
 
+*2026-12-23: there is no flush window now. A save starts as soon as the call that made it returns, and
+a failed one is tried again (issue #83).*
+
 Two consequences are deliberate:
 
 - **A write is not durable when the call returns.** For project metadata that is the right trade;

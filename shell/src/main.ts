@@ -1693,13 +1693,11 @@ async function main() {
         .then((write) => showLocksReleased(locksOut, write, had));
     });
 
-    // Durability on the way out. A phone backgrounds a tab without warning, and pagehide is the
-    // last event that reliably fires; visibilitychange covers the cases where it does not.
+    // On the way out, because a phone drops a background tab without warning. On the way back too:
+    // whoever left to free some space should see saving resume now, not at the next retry.
     const flush = () => { void remote.flush(); };
     window.addEventListener('pagehide', flush);
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden') flush();
-    });
+    document.addEventListener('visibilitychange', flush);
 
     renderCapabilities(await core.capabilities({
       hardwareConcurrency: navigator.hardwareConcurrency ?? 1,
