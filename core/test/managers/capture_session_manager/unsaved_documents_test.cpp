@@ -86,10 +86,15 @@ TEST_F(UnsavedDocuments, ACellShotMeanwhileIsAHoleAgainAndCanBeShotAgain) {
 }
 
 TEST_F(UnsavedDocuments, ACellEmptiedMeanwhileIsAHoleRatherThanPhotosThatAreGone) {
+  // Beside one that stays, since a capture that has lost every photo is refused.
+  projects->FailSaves(false);
+  Shoot(cells[1]);
+  projects->FailSaves(true);
   ASSERT_TRUE(capture->RequestRetake(cells[0].id, /*replace=*/true).ok());
   KillAndResume();
   EXPECT_EQ(Photos(0), 0u);
-  EXPECT_EQ(capture->Coverage().value.nodesSatisfied, 0);
+  EXPECT_EQ(Photos(1), 5u);
+  EXPECT_EQ(capture->Coverage().value.nodesSatisfied, 1);
 }
 
 TEST_F(UnsavedDocuments, ACellTrimmedMeanwhileKeepsThePhotosThatAreLeft) {

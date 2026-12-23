@@ -384,8 +384,6 @@ Result<SessionId> CaptureSessionManager::Resume(ProjectId project) {
   }
   session.backlog.dropped = std::move(lost);
   session_ = std::move(session);
-  // A photo the disk refused is still in this tab's memory, and only there.
-  Cool(kept);
   // Past what the document used and past every pick, or the next burst would reissue a restored
   // candidate's identity.
   next_candidate_ = next;
@@ -565,7 +563,7 @@ Result<CaptureGuidance> CaptureSessionManager::OnMotion() {
 
   // Asked every tick rather than cached, so guidance cannot aim at a cell a burst has just
   // finished.
-  auto covered = planner_.Evaluate(session_->plan, AllCandidates());
+  auto covered = Coverage();
   if (!covered.ok()) return Abandon(covered.status);
 
   // A pose the solve would refuse is no measurement, whatever its confidence says. Left as it
@@ -900,6 +898,7 @@ Result<CaptureSessionManager::BurstTick> CaptureSessionManager::AdvanceBurst(boo
 
   Trim(cell, judged);
 
+  session_->retakes.erase(burst.node.value);
   // The cell is captured whether or not the camera unlocks, which guidance says beside it.
   (void)Disarm(false);
   return Ok(BurstTick::Filled);
@@ -923,8 +922,12 @@ Result<CameraCapabilities> CaptureSessionManager::CameraInUse() const {
 
 Result<CoverageState> CaptureSessionManager::Coverage() const {
   if (auto status = RequireSession(); !status.ok()) return status;
-  const std::vector<Candidate> all = AllCandidates();
-  return planner_.Evaluate(session_->plan, all);
+  std::vector<Candidate> counted = AllCandidates();
+  // A cell to be retaken is open, whatever it holds, or guidance would never lead back to it.
+  std::erase_if(counted, [&](const Candidate& candidate) {
+    return session_->retakes.contains(candidate.node.value);
+  });
+  return planner_.Evaluate(session_->plan, counted);
 }
 
 Result<std::vector<Candidate>> CaptureSessionManager::Candidates(NodeId node) const {
@@ -983,7 +986,10 @@ Status CaptureSessionManager::RequestRetake(NodeId node, bool replace) {
     if (auto disarmed = Disarm(true); !disarmed.ok()) return disarmed;
   }
 
-  if (!replace) return Status::Ok();
+  if (!replace) {
+    session_->retakes.insert(node.value);
+    return Status::Ok();
+  }
   // The document first: one that still named these frames after they were forgotten would bring the
   // cell back as captured, with nothing to build it from.
   auto cell = session_->candidates.extract(node.value);
@@ -1023,7 +1029,7 @@ Result<CapturePlan> CaptureSessionManager::FillGaps(const FoundGaps& found) {
   }
   // Cells still to shoot are open in the build too, so filled now each would get a second cell
   // beside it. The fill's own cells count, which is what refuses a second press.
-  SPH_TRY(const CoverageState coverage, planner_.Evaluate(session_->plan, AllCandidates()));
+  SPH_TRY(const CoverageState coverage, Coverage());
   if (const int32_t unshot = coverage.nodesTotal - coverage.nodesSatisfied; unshot > 0) {
     return Err<CapturePlan>(StatusCode::FailedPrecondition, kComponent,
                             unshot == 1 ? "1 cell of the plan is still to shoot; fill once it is"

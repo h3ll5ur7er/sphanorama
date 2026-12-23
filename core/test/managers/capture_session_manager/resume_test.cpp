@@ -40,6 +40,24 @@ TEST_F(ResumedSession, AResumeOnADeviceWithNoMotionSensorIsRefusedWithoutTouchin
   EXPECT_TRUE(third.Resume(kProject).ok());
 }
 
+TEST_F(ResumedSession, ARetakeNobodyMadeIsForgottenWithItsSession) {
+  auto store_with_sink = NewStore();
+  FakeCameraAccess first_camera(store_with_sink);
+  CaptureSessionManager first = Manager({.camera = &first_camera, .frames = store_with_sink.get()});
+  ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
+  const NodeId node = first.GetPlan().value.nodes.front().id;
+  ASSERT_TRUE(FireBurstOn(first, clock, node, BurstSpec{}).ok());
+  ASSERT_TRUE(first.RequestRetake(node, /*replace=*/false).ok());
+  ASSERT_EQ(first.Coverage().value.nodesSatisfied, 0);
+  ASSERT_TRUE(first.End().ok());
+
+  FakeCameraAccess second_camera(store_with_sink);
+  CaptureSessionManager second = Manager({.camera = &second_camera,
+                                          .frames = store_with_sink.get()});
+  ASSERT_TRUE(second.Resume(kProject).ok());
+  EXPECT_EQ(second.Coverage().value.nodesSatisfied, 1);
+}
+
 TEST_F(ResumedSession, AResumeCheckpointsTheSpecItWasPlannedFromRatherThanTheDeviceItCameBackOn) {
   // `CapturePlanSpec.motion` is filled from the live capability at `Begin` and stored, and a review
   // round called the stored value stale because `Resume` decides on the live one instead. A fix

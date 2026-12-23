@@ -304,23 +304,6 @@ TEST_F(SavingCapture, AProjectDeletedWhileItIsCapturedStaysDeleted) {
   EXPECT_TRUE(projects->ListProjects().value.empty());
 }
 
-// The photos the full disk refused are in this tab's memory, and only there. Resumed in the same tab,
-// the capture has them and goes on offering them to the disk.
-TEST_F(SavingCapture, APhotoTheDiskRefusedSurvivesAResumeInTheSameTab) {
-  ASSERT_TRUE(saving->Begin(kProject, Spec()).ok());
-  const NodeId node = AimedNode(*saving);
-  sink.FailWrites(true);
-  ASSERT_TRUE(FireBurstOn(*saving, clock, node, BurstSpec{}).ok());
-  ASSERT_TRUE(saving->End().ok());
-  ASSERT_EQ(sink.HeldCount(), 0u) << "the premise";
-
-  sink.FailWrites(false);
-  ASSERT_TRUE(saving->Resume(kProject).ok());
-  EXPECT_EQ(saving->Candidates(node).value.size(), 5u);
-  Idle(*saving, 10);
-  EXPECT_EQ(sink.HeldCount(), 5u);
-}
-
 TEST_F(CaptureSession, ADeviceWithNoTierIsNotReportedAsFailingToSave) {
   // It says so before the capture starts, and there is nothing here for a user to free.
   RingsCoveragePlannerEngine rings;

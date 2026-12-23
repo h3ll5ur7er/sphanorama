@@ -19,6 +19,9 @@
 >
 > **Extended by [ADR 0105](0105-the-arrow-leads-on-from-a-finished-cell.md).** Guidance still names
 > the captured cell the camera rests in. The arrow then points at the nearest one without photos.
+>
+> **Extended by [ADR 0106](0106-a-retake-opens-its-cell-until-a-burst-fills-it.md).** A cell asked for
+> again counts as open until a burst fills it.
 
 ## Context
 

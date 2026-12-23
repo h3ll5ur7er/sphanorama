@@ -78,9 +78,10 @@ class ICaptureSessionManager {
 
   // Makes a cell ready to be shot again, dropping a burst in flight on it.
   //
-  // With `replace`, its photos are deleted and it is a hole that guidance leads back to. That is
-  // written down first, so a store that will not write it keeps the photos. Without `replace` they
-  // stay: the cell still reads as captured, and nothing asks for the new burst by itself.
+  // The cell is a hole that guidance leads back to, until a burst fills it. With `replace` its photos
+  // are deleted, which is written down first, so a store that will not write it keeps them. Without
+  // `replace` they stay and are ranked with the new ones, and the session forgets the request when it
+  // ends.
   virtual Status RequestRetake(NodeId node, bool replace) = 0;
 
   // Appends a cell at each gap's target, so guidance leads there, writes the plan down and answers

@@ -191,10 +191,11 @@ test('the keyboard keeps its place through a pick and a cell completing', async 
   }
 });
 
-test('asking for a cell again goes back to the picture and keeps its photos', async ({ page }) => {
+test('a cell can be retaken, beside the photos it has', async ({ page }) => {
   const server = await serve();
   try {
     await openPage(page, server);
+    // Still pointing there afterwards.
     await captureOneCell(page);
     await page.locator('#panel-toggle').click();
     await page.locator('#coverage-map .cell[data-state="covered"]').click();
@@ -202,6 +203,11 @@ test('asking for a cell again goes back to the picture and keeps its photos', as
 
     await expect(page.locator('#panel')).toHaveAttribute('data-open', 'false');
     expect(await countCandidates(page)).toBe(5);
+    // Guidance is back on the cell and fires by itself. A cell keeps the best eight.
+    await expect.poll(() => countCandidates(page), { timeout: 20000 }).toBe(8);
+    await expect(page.locator('#guidance')).toContainText('captured', { timeout: 15000 });
+    await page.locator('#panel-toggle').click();
+    await expect(page.locator('#strip-heading')).toHaveText(/^Cell \d+: 8 photos/, { timeout: 15000 });
   } finally {
     await server.close();
   }
