@@ -2,7 +2,8 @@
 
 **Status:** accepted; its sweep figures withdrawn by
 [ADR 0064](0064-the-solver-chooses-each-pieces-gauge-every-sweep.md); extended by
-[ADR 0065](0065-refine-solves-rotations-and-passes-the-lens-through.md), which gives the solver its caller
+[ADR 0065](0065-refine-solves-rotations-and-passes-the-lens-through.md), which gives the solver its caller; amended
+by [ADR 0102](0102-the-norm-is-one-compiled-function.md), under which the norm no longer fuses by hand
 
 > **The sweep table this file cites in `rotation_averaging.cpp`, and the `590` below, are withdrawn by [ADR 0064](0064-the-solver-chooses-each-pieces-gauge-every-sweep.md).**
 > They were right for the solver they measured. Since 0064 each piece's gauge is chosen outright

@@ -151,8 +151,9 @@ TEST(FromAxisAngle, AnAxisWhoseLengthOverflowsYieldsIdentityRatherThanAShortened
 
 // A quaternion the gate admits is one `Normalize` can derive a rotation from, at both ends of the
 // admissible range. A compiler free to fuse a sum of squares does so differently in different places,
-// and then a quaternion admitted within an ulp of a threshold comes back as the identity; `Norm`
-// leaves it no such freedom, and this walks across both thresholds to hold it to that.
+// and then a quaternion admitted within an ulp of a threshold comes back as the identity. `Norm` is
+// one compiled copy for that reason. Only a build that fuses can fail this: `clang++ -O3
+// -ffp-contract=fast -march=x86-64-v3` does where `Norm` may be inlined.
 TEST(Quaternion, EveryQuaternionTheGateAdmitsNormalizesToItsOwnRotation) {
   std::mt19937_64 rng(0x5eed);
   std::normal_distribution<double> gauss(0.0, 1.0);

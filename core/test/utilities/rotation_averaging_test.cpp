@@ -147,7 +147,7 @@ TEST(AverageRotations, ConsistentEdgesAndTruthfulAnchorsReproduceTheTruth) {
  * believed rather than the solver being approximate.
  *
  * **What 0.0000226 is *not* is the solver's precision**, and an earlier version of this paragraph
- * said it was. Run to the fixed point it is 4.83e-6: about four fifths of what this asserts is the
+ * said it was. Run to the fixed point it is 4.91e-6: about four fifths of what this asserts is the
  * stopping rule, not the anchors. The conclusion above survives because 0.0477 is two thousand times
  * the stopping floor and cannot be explained by it — but the small number is where `kSettledDeg`
  * stops, and reading it as anything else gets the cause wrong. What settles it is making the
@@ -240,13 +240,13 @@ TEST(AverageRotations, TheClosingEdgeIsWhatRemovesAChainsDrift) {
                drifted.maxDeg, recovered.maxDeg, closed.sweeps);
 
   // **0.0000278 is where the solver stops, not what it converges to.** Run to the fixed point the
-  // worst frame is 2.4e-6 degrees — this figure is `kSettledDeg` showing through, and it moves if
+  // worst frame is 2.9e-6 degrees — this figure is `kSettledDeg` showing through, and it moves if
   // that constant does. It is asserted anyway, and published anyway, because the claim it supports
   // is a comparison across five orders of magnitude: 1.100000 against 0.0000278 says the same thing
-  // about the closing edge that 1.100000 against 0.0000024 would. What it must not be read as is the
+  // about the closing edge that 1.100000 against 0.0000029 would. What it must not be read as is the
   // precision of the solve.
 
-  // `kSettledDeg`'s comment in `rotation_averaging.cpp` derives its value from these two figures.
+  // `kSettledDeg`'s comment in `rotation_averaging.cpp` quotes these two figures.
   //
   // Asserted rather than bounded, and the bound is why: this was `EXPECT_LT(recovered.maxDeg, 1e-4)`
   // — 3.6 times looser than the number it was published beside, so the published digits reached a

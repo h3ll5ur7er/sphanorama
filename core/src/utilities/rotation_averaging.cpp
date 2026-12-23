@@ -16,45 +16,12 @@ constexpr double kDegPerRad = 180.0 / std::numbers::pi;
 
 // The largest per-frame move, in degrees, below which a sweep counts as having changed nothing.
 //
-// **Bounded below by the resolution of the thing that measures it**, which is the interesting half.
-// The move is `AngleBetween`, and `AngleBetween` of two nearly-equal rotations is `2 acos(|dot|)`
-// with `dot` one ulp from 1 — so its smallest non-zero output is **1.7075e-6 degrees**, and above
-// that it answers in quantised steps: 1.7075e-6, 2.4148e-6, 2.9576e-6 for the first three ulps.
+// Far under what a build can show, and a trade: each decade tighter costs about a fifth more sweeps
+// on a ring of twelve and doubles them on a weakly anchored ring of two hundred.
 //
-// The first version of this constant was 1e-9, which is *below* that floor: it could only ever be
-// met by a move of exactly zero, so a solve that had genuinely stopped reported `converged == false`
-// and burned its whole budget, with the per-sweep move parked on a fixed 1.7e-6 or 3.0e-6 for
-// thousands of sweeps. Those two plateaus are the first and third steps above, which is the evidence
-// that the floor is what they are.
-//
-// The floor stood here at half its value for a while — 8.5e-7 is `acos`, and `AngleBetween` doubles
-// it — in the same paragraph whose own measurements are the doubled figures. So 1e-5 degrees is
-// **5.9 times** the floor rather than the order of magnitude once claimed.
-//
-// **And 5.9 times is close enough to the floor that the next decade down is not available.** At
-// 1e-6 the largest move can fall under the threshold only by being *exactly* zero, since the
-// smallest non-zero answer is 1.7e-6, so an arrangement whose moves settle into a quantisation cycle
-// never converges at all. Measured, closed rings with exact edges and three-degree anchors, budget
-// 200,000:
-//
-//     frames / anchorWeight      1e-5        1e-6
-//               12 / 0.01      46          54
-//               60 / 1.00      15          20
-//               60 / 10.0       6      never settles
-//              200 / 1.00      16      never settles
-//              200 / 10.0       6      never settles
-//
-// The heavily anchored rows are the argument: the *easy* cases, a handful of sweeps at the committed
-// tolerance, turn into solves that run forever a decade tighter. So this number is bracketed —
-// 1.7e-6 below it and a regime that stops converging just past that. Which rows land in that regime
-// is itself a rounding accident: ninety frames at ten never settled before each piece's gauge was
-// chosen per sweep (ADR 0064) and settle in 11 since.
-//
-// What it costs is that **the answer is where the solver stopped, not the fixed point it was heading
-// for**: run the closing-edge fixture to convergence and its worst frame is 2.4e-6 degrees rather
-// than the 2.8e-5 this tolerance returns. That is a fact about this constant and is written wherever
-// those figures are, because a reader who takes 2.8e-5 for the solver's precision has the cause
-// wrong by a factor of eleven.
+// **The answer is where the solver stopped, not the fixed point it was heading for.** At the fixed
+// point the worst frame of the closing-edge fixture is 2.9e-6 degrees out, where this returns 2.8e-5.
+// So 2.8e-5 is this constant showing through, and not the solver's precision.
 constexpr double kSettledDeg = 1e-5;
 
 // How many sweeps the solver is allowed before it reports that it did not settle.
