@@ -13,6 +13,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import re
 import sys
 from dataclasses import dataclass, field
@@ -1172,6 +1173,16 @@ def _cpp_result_encode(kind: str, enums: set[str], ids: set[str]) -> str:
     return _cpp_put(kind, "result.value", enums, ids, qualifier="codec::")
 
 
+def contract_fingerprint(module: Module) -> int:
+    """A number for what crosses and how, which a page and a core compare before either reads the
+    other. Taken from the wire and the signatures, so a comment does not change it."""
+    calls = [f"{m.wire_name}({', '.join(p.ts for p in m.params)}): {m.returns}"
+             for m in method_table(module)]
+    crossing = "\n".join([emit_cpp_codec(module), emit_ts_codec(module), *calls])
+    # 31 bits, so that it is the same number as an int32_t and in JavaScript.
+    return int(hashlib.sha256(crossing.encode()).hexdigest()[:8], 16) & 0x7FFFFFFF
+
+
 def emit_cpp_facade(module: Module) -> str:
     structs, enum_map, id_set = _index(module)
     enums = set(enum_map)
@@ -1189,6 +1200,9 @@ def emit_cpp_facade(module: Module) -> str:
     out.append("}  // namespace")
     out.append("")
     out.append("extern \"C\" {")
+    out.append("")
+    out.append("SPH_EXPORT int32_t sph_contract_fingerprint() { return "
+               f"{contract_fingerprint(module)}; }}")
     out.append("")
     out.append("SPH_EXPORT int32_t sph_facade_method_count() { return kMethodCount; }")
     out.append("")
@@ -1334,6 +1348,9 @@ def emit_ts_facade(module: Module) -> str:
         by_interface.setdefault(method.interface, []).append(method)
 
     out = [TS_FACADE_PREAMBLE]
+    out.append("/** What this side was generated from, compared with the core's own at boot. */")
+    out.append(f"export const CONTRACT_FINGERPRINT = {contract_fingerprint(module)};")
+    out.append("")
     for interface, group in by_interface.items():
         out.append(f"export function create{interface}Proxy(call: FacadeCall) {{")
         out.append("  return {")

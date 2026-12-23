@@ -139,20 +139,25 @@ test('the core tells the page which motion layout it reads', async ({ page }) =>
 // Answers for the core as the page assigns it, which is after the boot asked the real core for its
 // capabilities and before the page decides what to offer. The shipped core always matches the
 // page, so this is how a skew is made; `window.sphanoramaCore` is the object the page holds.
-function answerForTheCore(layout) {
+function answerForTheCore({ layout, sameContracts }) {
   let core;
   Object.defineProperty(window, 'sphanoramaCore', {
     configurable: true,
     get: () => core,
     set: (value) => {
-      value.motionSampleLayout = () => layout;
+      if (layout !== undefined) value.motionSampleLayout = () => layout;
+      if (sameContracts !== undefined) value.sameContracts = () => sameContracts;
       core = value;
     },
   });
 }
 
-for (const reported of [MOTION_SAMPLE_LAYOUT + 1, null]) {
-  test(`a core that reports motion layout ${reported} is refused at boot, with nothing offered`,
+for (const [what, reported] of [
+  [`motion layout ${MOTION_SAMPLE_LAYOUT + 1}`, { layout: MOTION_SAMPLE_LAYOUT + 1 }],
+  ['no motion layout', { layout: null }],
+  ['other contracts', { sameContracts: false }],
+]) {
+  test(`a core that reports ${what} is refused at boot, with nothing offered`,
     async ({ page }) => {
     // `#enable` is visible from first paint, so hiding it is something the check has to do, and
     // hidden is what keeps the camera from being asked for. `null` is every core from before the
@@ -186,7 +191,7 @@ test('a core from another update is refused at boot, and a stored capture is not
       .toContainText(/captured|cell done/i, { timeout: 15000 });
     await page.evaluate(() => window.sphanoramaHost.flush());
 
-    await page.addInitScript(answerForTheCore, MOTION_SAMPLE_LAYOUT + 1);
+    await page.addInitScript(answerForTheCore, { layout: MOTION_SAMPLE_LAYOUT + 1 });
     await page.reload();
 
     await expect(page.locator('#stage')).toContainText('different updates', { timeout: 15000 });

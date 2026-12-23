@@ -158,6 +158,8 @@ test('the panel and the guidance can be read against a bright sky, and the panel
       await readable(selector);
     }
     await page.locator('#panel-toggle').click();
+    // On an upright phone the open panel reaches past the circle the line belongs to.
+    await expectReadable(page.locator('#guidance'));
     await page.locator('#coverage-map .cell[data-state="covered"]').first().click();
     await expect(page.locator('#strip-heading')).toContainText(/best first|photos/i,
                                                               { timeout: 15000 });

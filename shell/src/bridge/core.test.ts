@@ -4,6 +4,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { loadCore } from './core';
+import { CONTRACT_FINGERPRINT } from './facade.generated';
 import type { EmscriptenModule } from './core';
 
 /** A stand-in for the compiled module, laid out the way the real one describes itself. */
@@ -12,6 +13,7 @@ function fakeModule(options: {
   values?: Record<string, number>;
   probeStatus?: number;
   motionSampleLayout?: number;
+  contractFingerprint?: number;
 } = {}): EmscriptenModule & { freed: number[]; allocated: number[] } {
   const fields = options.fields ?? ['simd', 'threads', 'sharedMemory', 'hardwareConcurrency'];
   const values = options.values ?? { simd: 1, threads: 0, sharedMemory: 0, hardwareConcurrency: 0 };
@@ -41,6 +43,8 @@ function fakeModule(options: {
     },
     ...(options.motionSampleLayout === undefined ? {}
       : { _sph_motion_sample_layout: () => options.motionSampleLayout as number }),
+    ...(options.contractFingerprint === undefined ? {}
+      : { _sph_contract_fingerprint: () => options.contractFingerprint as number }),
     _malloc: (bytes: number) => {
       const pointer = next;
       next += bytes;
@@ -64,6 +68,17 @@ describe('the motion layout the core reads', () => {
     expect(named.motionSampleLayout()).toBe(7);
     const unnamed = await loadCore(async () => fakeModule());
     expect(unnamed.motionSampleLayout()).toBeNull();
+  });
+});
+
+describe('whether the core was made from this page\'s contracts', () => {
+  it('is only where the core says the same number', async () => {
+    const same = async (contractFingerprint?: number) =>
+      (await loadCore(async () => fakeModule({ contractFingerprint }))).sameContracts();
+    expect(await same(CONTRACT_FINGERPRINT)).toBe(true);
+    expect(await same(CONTRACT_FINGERPRINT + 1)).toBe(false);
+    // Every core before the question existed.
+    expect(await same()).toBe(false);
   });
 });
 

@@ -2,7 +2,9 @@
 import { test, expect } from '@playwright/test';
 import { existsSync } from 'node:fs';
 
-import { captureOneCell, dist, expectReadable, serve } from './support.mjs';
+import {
+  captureOneCell, commitNewerDatabase, dist, expectReadable, serve,
+} from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
 
@@ -205,6 +207,49 @@ test('a resume the core did not answer offers the resume again', async ({ page }
     await page.locator('#resume').click();
     await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
     expect(await cellsDone(page)).toBe(1);
+  } finally {
+    await server.close();
+  }
+});
+
+test('each question waits before it can be answered, however soon after the last one', async ({ page }) => {
+  // The wait is what keeps the second tap of a double one off the button that erases.
+  const server = await serve();
+  try {
+    await open(page, server);
+    await captureOneCell(page);
+    await page.reload();
+    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+
+    await page.clock.install();
+    const press = (id) => page.evaluate((name) => document.getElementById(name).click(), id);
+    await press('enable');
+    await page.clock.runFor(450);
+    await press('ask-stay');
+    await press('enable');
+    // Past the end of the first question's wait and inside the second one's.
+    await page.clock.runFor(300);
+    await expect(page.locator('#ask-go')).toBeDisabled();
+    await page.clock.runFor(400);
+    await expect(page.locator('#ask-go')).toBeEnabled();
+  } finally {
+    await server.close();
+  }
+});
+
+test('a capture that will not be saved is asked about, and the panel says so while it is open',
+  async ({ page }) => {
+  const server = await serve();
+  try {
+    await commitNewerDatabase(page, server);
+    await page.goto(server.appUrl);
+    await expect(page.locator('#stage')).toContainText('the saved projects did not load',
+                                                       { timeout: 15000 });
+    await expect(page.locator('#panel-toggle')).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.locator('#panel-toggle')).toContainText('not saving');
+    await page.locator('#enable').click();
+    await expectReadable(page.locator('#ask-text'));
+    await expect(page.locator('#ask-text')).toContainText(/will be lost/);
   } finally {
     await server.close();
   }

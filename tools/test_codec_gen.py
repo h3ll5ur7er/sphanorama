@@ -166,6 +166,7 @@ class MethodTableTest(unittest.TestCase):
         # TypeScript, @facade also generates dispatch for it. Only managers carry both.
         self.module = parse(
             "using ProjectId = Id<ProjectTag>;\n"
+            "struct CoverageState { int32_t nodesSatisfied = 0; };\n"
             "// @boundary @facade\n"
             "class IProjectManager {\n"
             " public:\n"
@@ -214,6 +215,27 @@ class MethodTableTest(unittest.TestCase):
         cpp = contract_gen.emit_cpp_facade(self.module)
         self.assertIn('sph_facade_method_name', cpp)
         self.assertIn('"ProjectManager.create"', cpp)
+
+    def test_both_sides_carry_one_number_for_the_contracts(self):
+        # The page and the core are cached separately, so each has to be able to say what it was
+        # generated from before it reads the other.
+        number = str(contract_gen.contract_fingerprint(self.module))
+        self.assertIn(f'sph_contract_fingerprint() {{ return {number}; }}',
+                      contract_gen.emit_cpp_facade(self.module))
+        self.assertIn(f'CONTRACT_FINGERPRINT = {number};', contract_gen.emit_ts_facade(self.module))
+
+    def test_the_number_moves_with_what_crosses_and_not_with_a_comment(self):
+        header = ('struct Report {{ {field} seen = 0; }};{comment}\n'
+                  '// @boundary @facade\n'
+                  'class IProjectManager {{\n public:\n'
+                  '  virtual Result<Report> Look({params}) = 0;\n}};\n')
+        def number(field='int32_t', params='int32_t at', comment=''):
+            return contract_gen.contract_fingerprint(
+                parse(header.format(field=field, params=params, comment=comment)))
+        self.assertEqual(number(), number(comment=' // What was seen.'))
+        # An argument dropped, a field of another width, and an argument of another type.
+        self.assertEqual(len({number(), number(params=''), number(field='double'),
+                              number(params='bool at')}), 4)
 
     def test_the_dispatcher_covers_every_method(self):
         cpp = contract_gen.emit_cpp_facade(self.module)
@@ -289,6 +311,7 @@ class MethodTableTest(unittest.TestCase):
         # contract — a pixel count, a tile index — could not cross at all. The subset is meant to
         # fail the build on what it cannot represent, and this it can.
         module = parse(
+            "struct CoverageState { int32_t nodesSatisfied = 0; };\n"
             "// @boundary @facade\n"
             "class ICaptureSessionManager {\n"
             " public:\n"
@@ -305,6 +328,7 @@ class MethodTableTest(unittest.TestCase):
         # in the one place nobody would look again, because the plain spelling still works.
         for spelling in ("const int32_t maxEdge", "const int32_t& maxEdge"):
             module = parse(
+                "struct CoverageState { int32_t nodesSatisfied = 0; };\n"
                 "// @boundary @facade\n"
                 "class ICaptureSessionManager {\n"
                 " public:\n"
@@ -320,6 +344,7 @@ class MethodTableTest(unittest.TestCase):
         # `GetId` exists for, one door along. The reader has to refuse those rather than convert
         # them, or a malformed message becomes whatever the cast happened to produce.
         module = parse(
+            "struct CoverageState { int32_t nodesSatisfied = 0; };\n"
             "// @boundary @facade\n"
             "class ICaptureSessionManager {\n"
             " public:\n"
@@ -366,6 +391,7 @@ class MethodTableTest(unittest.TestCase):
         # The other half again: an angle is not a count, and routing one through an integer read
         # would refuse every fraction the contract exists to carry.
         module = parse(
+            "struct CoverageState { int32_t nodesSatisfied = 0; };\n"
             "// @boundary @facade\n"
             "class ICaptureSessionManager {\n"
             " public:\n"
@@ -378,6 +404,7 @@ class MethodTableTest(unittest.TestCase):
         # contracts are angles and fractions, and rounding one at the boundary would be a
         # reticle in the wrong place rather than a compile error.
         module = parse(
+            "struct CoverageState { int32_t nodesSatisfied = 0; };\n"
             "// @boundary @facade\n"
             "class ICaptureSessionManager {\n"
             " public:\n"

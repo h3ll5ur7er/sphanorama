@@ -27,7 +27,7 @@ import {
   RETICLE_MAX_RADIUS,
 } from './clients/capture/guidance';
 import {
-  describeResumeRefusal, onFallbackTier, startOffer, type StartQuestion,
+  askWhileNotSaving, describeResumeRefusal, photoStorage, startOffer, type StartQuestion,
 } from './clients/capture/resume';
 import { describeAttitude } from './clients/capture/attitude';
 import { planOverlay } from './clients/capture/overlay';
@@ -1727,21 +1727,17 @@ async function main() {
     // project has a session to return to is a fact about the project, and finding it out by
     // *trying* would start the very capture the user has not chosen yet (ADR 0036).
     const storageError = remote.storageError();
-    const offer = startOffer(await reportFacade(core, storageError), storageError,
-                             onFallbackTier(remote));
+    // Known from the boot, so nothing is asked of a core that this page would misread, and nothing is
+    // offered: its own refusal would come at `Begin`, after the camera was opened (ADR 0074). Withdrawn
+    // rather than disabled, since no press changes the answer and a reload does.
+    const matched = core.sameContracts() && coreReadsThisPagesMotion(core.motionSampleLayout());
+    const offer = matched
+      ? startOffer(await reportFacade(core, storageError), storageError, photoStorage(remote))
+      : { resume: null, question: null, message: CORE_FROM_ANOTHER_UPDATE };
     waiting = { resume: offer.resume, question: offer.question };
     resumeButton.hidden = offer.resume === null;
+    enableButton.hidden = !matched;
     stage.textContent = offer.message;
-    // Known from the boot, so neither offer is made to a core that cannot read this page's motion.
-    // Its own refusal would come at `Begin`, after `enable` has asked for and opened a camera
-    // (ADR 0074). Withdrawn rather than disabled, as for a device with no sensors: no press changes
-    // the answer, a reload does. Asked only here, since the answer is fixed at boot and `#enable`
-    // is still disabled from the markup until after this line.
-    if (!coreReadsThisPagesMotion(core.motionSampleLayout())) {
-      stage.textContent = CORE_FROM_ANOTHER_UPDATE;
-      resumeButton.hidden = true;
-      enableButton.hidden = true;
-    }
     // Whether a session is already on its way up. Several of these buttons can be on screen at once,
     // and a second press before the first has a session would start a second render loop over the
     // same `#cell-layer`.
@@ -1760,9 +1756,11 @@ async function main() {
     };
     // Asks what a new capture would cost before starting one. `start` runs inside the press that
     // answers, because iOS grants motion only to a press.
+    let armed: ReturnType<typeof setTimeout> | undefined;
     const askThenStart = (pressed: HTMLButtonElement, start: () => void) => {
       if (sessionStarting) return;
-      const { question } = waiting;
+      // Asked now rather than at boot, since a store can stop saving at any time.
+      const question = saving ? waiting.question : askWhileNotSaving(waiting.question);
       if (question === null) {
         start();
         return;
@@ -1777,8 +1775,10 @@ async function main() {
       ask.hidden = false;
       askStay.focus();
       // The buttons change places under the finger, and the second tap of a double one must not erase.
+      // The timer of an earlier question would end this one's wait early.
       askGo.disabled = true;
-      setTimeout(() => { askGo.disabled = false; }, 600);
+      clearTimeout(armed);
+      armed = setTimeout(() => { askGo.disabled = false; }, 600);
     };
     enableButton.addEventListener('click', () => {
       askThenStart(enableButton, () => { startOnce(() => enable(core, null)); });

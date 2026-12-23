@@ -274,10 +274,13 @@ export function createReviewPanel(
       elements.panel.dataset.active = 'true';
       // An earlier session drew its own cells on this map.
       if (dots.size === 0) elements.map.replaceChildren();
+      let openedChanged = false;
       for (const cell of mapCoverage(plan, coverage)) {
         // A cell that is drawn already is updated where it stands: replacing it would take the
         // focus, or a tap that is half done, away with it.
         const dot = dots.get(cell.node) ?? addDot(cell.node);
+        const before = dot.dataset.state;
+        openedChanged ||= cell.node === opened && before !== undefined && before !== cell.state;
         dot.dataset.state = cell.state;
         dot.style.left = percent(cell.x);
         dot.style.top = percent(cell.y);
@@ -286,6 +289,8 @@ export function createReviewPanel(
           `Cell ${cell.node}, ${cell.state === 'hole' ? 'not captured' : 'captured'}`);
       }
       markOpened();
+      // Its strip was read before the cell was captured, and would go on saying that nothing was.
+      if (openedChanged && opened !== null) void open(opened);
     },
     open,
   };

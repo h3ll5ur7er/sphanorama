@@ -7,6 +7,7 @@
  */
 import { createFacadeCall, type FacadeCall, type FacadeModule } from './facade';
 import {
+  CONTRACT_FINGERPRINT,
   createCaptureSessionManagerProxy,
   createPanoramaBuildManagerProxy,
   createProjectManagerProxy,
@@ -21,6 +22,8 @@ export interface EmscriptenModule extends FacadeModule {
   _sph_probe_runtime(concurrency: number, crossOriginIsolated: number, out: number): number;
   /** Absent on every core from before the motion layout was named (ADR 0074). */
   _sph_motion_sample_layout?(): number;
+  /** Absent on every core from before it was asked. */
+  _sph_contract_fingerprint?(): number;
   _malloc(bytes: number): number;
   _free(pointer: number): void;
 }
@@ -55,6 +58,12 @@ export interface CoreRuntime {
    * page can refuse a core from another deploy before it asks for a camera (ADR 0074).
    */
   motionSampleLayout(): number | null;
+  /**
+   * Whether the core was generated from the contracts this page was. The two are cached separately, so
+   * after a deploy they can differ once, and then nothing may be called: each would misread the other
+   * (ADR 0092).
+   */
+  sameContracts(): boolean;
   capabilities(host: HostState): Promise<RuntimeCapabilities>;
   call: FacadeCall;
 }
@@ -107,6 +116,7 @@ export async function loadCoreRuntime(factory: ModuleFactory): Promise<CoreRunti
   return {
     methods: () => methodNames,
     motionSampleLayout: () => motionSampleLayout,
+    sameContracts: () => module._sph_contract_fingerprint?.() === CONTRACT_FINGERPRINT,
     call,
 
     async capabilities(host: HostState): Promise<RuntimeCapabilities> {

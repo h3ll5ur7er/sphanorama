@@ -889,6 +889,28 @@ describe('keeping the keyboard where it was', () => {
     expect(dot.dataset.state).toBe('covered');
   });
 
+  it('reads the open cell again once it is captured, and not while nothing about it changed', async () => {
+    const { core, answer, candidateCalls } = deferredCore();
+    const { paint } = recordingPainter();
+    const ui = mounted();
+    const panel = createReviewPanel(ui, core, paint);
+    panel.show(plan, { ...coverage, holes: [1, 2] as NodeId[] });
+    void panel.open(1 as NodeId);
+    answer(1, []);
+    await settle();
+    expect(ui.stripHeading.textContent).toContain('nothing captured yet');
+
+    // Another cell's capture is not this one's.
+    panel.show(plan, { ...coverage, holes: [1] as NodeId[] });
+    expect(candidateCalls).toEqual([1]);
+
+    panel.show(plan, { ...coverage, holes: [] as NodeId[] });
+    expect(candidateCalls).toEqual([1, 1]);
+    answer(1, [candidate(4, 1)]);
+    await settle();
+    expect(ui.stripHeading.textContent).toContain('1 photo');
+  });
+
   it('adds the cells a fill appended', () => {
     const { core } = deferredCore();
     const { paint } = recordingPainter();

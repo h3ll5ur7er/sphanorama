@@ -98,15 +98,14 @@ export function formatCapabilities(capabilities: RuntimeCapabilities, canSpill: 
 }
 
 /**
- * The panel toggle's label: the press it offers, and, folded, whether anything is being saved.
+ * The panel toggle's label: the press it offers, and whether anything is being saved.
  *
- * The panel folds away when a capture starts and the capabilities row goes with it, so the toggle
- * is the one control left on screen through the capture a store that would not load is not
- * keeping (ADR 0078).
+ * It is the one control that is on the screen all the time, folded or open, through the capture that a
+ * store which would not load is not keeping (ADR 0078).
  */
 export function panelToggleLabel(open: boolean, saving: boolean): string {
-  if (open) return 'hide';
-  return saving ? 'details' : 'details · not saving';
+  const press = open ? 'hide' : 'details';
+  return saving ? press : `${press} · not saving`;
 }
 
 // The shape the page confirmed and pushed to the core, not a third copy of it. `ICameraAccess`

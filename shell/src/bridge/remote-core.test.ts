@@ -41,7 +41,7 @@ function fakeWorker() {
   const boot = async (methods: string[] = ['ProjectManager.list']) => {
     const connecting = connectCore(worker, 'https://example.test/core.js', unclaimed);
     await Promise.resolve();
-    reply({ kind: 'booted', seq: seqOf('boot'), methods, spill: true, resident: true });
+    reply({ kind: 'booted', seq: seqOf('boot'), methods, spill: true, resident: true, sameContracts: true });
     return connecting;
   };
   return { worker, sent, reply, raise, seqOf, boot, wasTerminated: () => terminated };
@@ -56,11 +56,24 @@ describe('the core\'s motion layout', () => {
       const connecting = connectCore(w.worker, 'https://example.test/core.js', unclaimed);
       await Promise.resolve();
       w.reply({
-        kind: 'booted', seq: w.seqOf('boot'), methods: [], spill: true, resident: true,
+        kind: 'booted', seq: w.seqOf('boot'), methods: [], spill: true, resident: true, sameContracts: true,
         motionSampleLayout,
       });
       const { remote } = await connecting;
       expect(remote.motionSampleLayout()).toBe(motionSampleLayout);
+    }
+  });
+});
+
+describe('whether the core was made from this page\'s contracts', () => {
+  it('reaches the page as the worker found it', async () => {
+    for (const sameContracts of [true, false]) {
+      const w = fakeWorker();
+      const connecting = connectCore(w.worker, 'https://example.test/core.js', unclaimed);
+      await Promise.resolve();
+      w.reply({ kind: 'booted', seq: w.seqOf('boot'), methods: [], spill: true, resident: true,
+                sameContracts });
+      expect((await connecting).core.sameContracts()).toBe(sameContracts);
     }
   });
 });
@@ -77,7 +90,7 @@ describe('the document store\'s load', () => {
       const connecting = connectCore(w.worker, 'https://example.test/core.js', unclaimed);
       await Promise.resolve();
       w.reply({
-        kind: 'booted', seq: w.seqOf('boot'), methods: [], spill: true, resident: true,
+        kind: 'booted', seq: w.seqOf('boot'), methods: [], spill: true, resident: true, sameContracts: true,
         ...(storageError === undefined ? {} : { storageError }),
       });
       const { remote } = await connecting;
@@ -94,7 +107,7 @@ describe('the spill tier\'s residency', () => {
       const w = fakeWorker();
       const connecting = connectCore(w.worker, 'https://example.test/core.js', unclaimed);
       await Promise.resolve();
-      w.reply({ kind: 'booted', seq: w.seqOf('boot'), methods: [], spill: true, resident });
+      w.reply({ kind: 'booted', seq: w.seqOf('boot'), methods: [], spill: true, resident, sameContracts: true });
       const { remote } = await connecting;
       expect(remote.holdsResidentTier()).toBe(resident);
     }
@@ -114,7 +127,7 @@ describe('connecting', () => {
       const w = fakeWorker();
       const connecting = connectCore(w.worker, 'https://example.test/core.js', { access, settle: () => {} });
       await Promise.resolve();
-      w.reply({ kind: 'booted', seq: w.seqOf('boot'), methods: [], spill: true, resident: false });
+      w.reply({ kind: 'booted', seq: w.seqOf('boot'), methods: [], spill: true, resident: false, sameContracts: true });
       await connecting;
       expect(w.sent[0].message).toMatchObject({ kind: 'boot', access });
     }
@@ -127,7 +140,7 @@ describe('connecting', () => {
       const connecting = connectCore(w.worker, 'https://example.test/core.js',
                                      { access: 'try', settle: (r: boolean) => { settled.push(r); } });
       await Promise.resolve();
-      w.reply({ kind: 'booted', seq: w.seqOf('boot'), methods: [], spill: true, resident });
+      w.reply({ kind: 'booted', seq: w.seqOf('boot'), methods: [], spill: true, resident, sameContracts: true });
       await connecting;
       expect(settled).toEqual([resident]);
     }
@@ -432,7 +445,7 @@ describe('a boot that fails', () => {
     const connecting = connectCore(w.worker, 'https://example.test/core.js',
                                    { access: 'try', settle: (r: boolean) => { settled.push(r); } });
     await Promise.resolve();
-    w.reply({ kind: 'booted', seq: w.seqOf('boot'), methods: [], spill: true, resident: true });
+    w.reply({ kind: 'booted', seq: w.seqOf('boot'), methods: [], spill: true, resident: true, sameContracts: true });
     await connecting;
     w.raise('error', { message: 'boom' });
     expect(settled).toEqual([true, false]);

@@ -71,7 +71,7 @@ Only written down here:
 - **A sensor that reports turning but never a direction.** The session starts, nothing is ever captured, and
   nobody says why (ADR 0044). The page as it is cannot send such samples.
 - **The core's URL does not change between deploys.** The first launch after a deploy can pair the new page
-  with the old core, and only the motion data notices (ADR 0074).
+  with the old core. The page notices and asks for a reload (ADR 0092), which it should not have to.
 - **A phone turned during a capture.** Its photos build, but the plan is still laid for how it was held at
   the start, so they overlap less (ADR 0082).
 - **Numbers that come from one phone, or from none:** the 150 ms a camera gets to settle after a lock

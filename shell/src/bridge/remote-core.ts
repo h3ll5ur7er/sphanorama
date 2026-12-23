@@ -203,9 +203,11 @@ export async function connectCore(worker: WorkerLike, coreUrl: string,
   const methodNames = booted.methods;
 
   const motionSampleLayout = booted.motionSampleLayout ?? null;
+  const sameContracts = booted.sameContracts;
   const runtime: CoreRuntime = {
     methods: () => methodNames,
     motionSampleLayout: () => motionSampleLayout,
+    sameContracts: () => sameContracts,
 
     async capabilities(host: HostState): Promise<RuntimeCapabilities> {
       const answer = await ask({

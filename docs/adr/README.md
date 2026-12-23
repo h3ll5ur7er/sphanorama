@@ -105,3 +105,4 @@ The Status column says what became of a record after it was written.
 | [0089](0089-contracts-declare-only-what-is-called.md) | Contracts declare only what is called | accepted | A method nothing calls is deleted, and returns with its first caller. |
 | [0090](0090-six-checkers-are-retired.md) | Six checkers are retired | accepted | What they guarded was smaller than they were. |
 | [0091](0091-a-throw-ends-the-core.md) | A throw ends the core, and only text crosses as text | accepted | After one, the core is half changed. Bytes that are not UTF-8 come back from the browser changed. |
+| [0092](0092-a-page-and-a-core-compare-their-contracts.md) | A page and a core compare their contracts before either calls the other | accepted | They are cached separately, and each reads the other's bytes by position. |

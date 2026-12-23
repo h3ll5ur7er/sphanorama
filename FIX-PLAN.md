@@ -201,9 +201,9 @@ in the repository. The agents would then work from the two review files alone. W
 
 **If a task goes wrong,** I leave it out of that wave's PR. The others stand, because they share no files.
 
-**Reserved ADR numbers:** 0088 ci, 0089 core-deletions, 0090 checkers, 0091 the review of
-wave 1, 0092 capture-core, 0093 projects-and-builds, 0094 registration, 0095 quality, 0096 capture-files,
-0097 engine-tidy, 0098 worker-paths, 0099 delivery.
+**Reserved ADR numbers:** 0088 ci, 0089 core-deletions, 0090 checkers, 0091 and 0092 the review of
+wave 1, 0093 capture-core, 0094 projects-and-builds, 0095 registration, 0096 quality, 0097 capture-files,
+0098 engine-tidy, 0099 worker-paths, 0100 delivery.
 
 ## Cost
 
@@ -252,7 +252,7 @@ M1 to M34 are the rows of REVIEW-2's "Minor" table, in order. N1 to N7 are its n
 | M30 | No linter or formatter for either language. ESLint finds only 22 things, so adding one is cheap | 5 · finish |
 | M31 | Dependabot's happy-dom and pillow updates have waited since October; #115 fixes the critical Vite one | 1 · ci |
 | M32 | The contracting job tests fused arithmetic that no shipped build performs | 1 · ci |
-| M33 | Nothing enforces "no pixel ever leaves the device". A CSP works and costs one tag | 1 · page-first-aid |
+| M33 | Nothing enforces "no pixel ever leaves the device". A CSP works and costs one tag | 1 · page-first-aid (the page), 4 · delivery (the core's worker, which the tag does not reach) |
 | M34 | `HeapEncoded` is not encoded; "tier" means three things; a cell is a node is a cell | 5 · finish |
 | N1 | App icon and favicon | 4 · delivery |
 | N2 | `.gitattributes` | 0 · prepare |

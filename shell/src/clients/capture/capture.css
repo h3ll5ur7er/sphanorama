@@ -81,6 +81,8 @@ html, body { height: 100%; margin: 0; background: var(--bg); color: var(--ink);
 #guidance-line { position: absolute; left: 50%; bottom: calc(50% + 11vmin);
   transform: translateX(-50%); width: max-content; max-width: calc(100% - 36px);
   display: grid; justify-items: center; gap: 4px; text-align: center; font-weight: 600; }
+/* Above the open panel too, which on an upright phone reaches past the circle. */
+main:has(#panel[data-open='true']) #guidance-line { bottom: max(50% + 11vmin, 62% + 8px); }
 #guidance-line p { margin: 0; padding: 4px 12px; border-radius: 3px; background: var(--bg); }
 #guidance { font-size: 1.05rem; }
 /* Still in the page while empty, since a live region that appears with its text is not read out. */
