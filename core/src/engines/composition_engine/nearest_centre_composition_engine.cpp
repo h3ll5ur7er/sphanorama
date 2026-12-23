@@ -180,11 +180,12 @@ Result<std::vector<View>> ViewsOf(const GlobalSolution& solution, std::span<cons
 // those that see it. A question of geometry alone, so no frame is read for it.
 void Settle(const std::vector<View>& views, const PinnedFrame& picture, int32_t rows,
             PreviewDraft& draft) {
-  const EquirectGrid grid{draft.preview.width, draft.preview.height};
+  const int32_t width = draft.preview.width;
+  const EquirectGrid grid{width, draft.preview.height};
   const int32_t end = draft.rowsSettled + std::min(rows, draft.preview.height - draft.rowsSettled);
   for (int32_t y = draft.rowsSettled; y < end; ++y) {
     uint8_t* pixel = picture.Row(y);
-    for (int32_t x = 0; x < draft.preview.width; ++x, pixel += kChannels) {
+    for (int32_t x = 0; x < width; ++x, pixel += kChannels) {
       size_t chosen = 0;
       const Vec3 direction = grid.At(x, y);
       double squarest = -std::numeric_limits<double>::infinity();
@@ -211,12 +212,13 @@ void Settle(const std::vector<View>& views, const PinnedFrame& picture, int32_t 
 // Every pixel that was settled on frame `index`, from that frame.
 void Paint(const View& view, const FrameRef& frame, const PinnedFrame& pixels, size_t index,
            const PreviewDraft& draft, const PinnedFrame& picture) {
-  const EquirectGrid grid{draft.preview.width, draft.preview.height};
-  const EquirectGrid twiceAsFine{draft.preview.width * 2, draft.preview.height * 2};
+  const int32_t width = draft.preview.width;
+  const EquirectGrid grid{width, draft.preview.height};
+  const EquirectGrid twiceAsFine{width * 2, draft.preview.height * 2};
   const PreviewDraft::Rows rows = draft.coloured[index];
   for (int32_t y = rows.first; y <= rows.last; ++y) {
     uint8_t* pixel = picture.Row(y);
-    for (int32_t x = 0; x < draft.preview.width; ++x, pixel += kChannels) {
+    for (int32_t x = 0; x < width; ++x, pixel += kChannels) {
       // Alpha says that a pixel is painted, and its colour is then no longer a frame's number.
       if (pixel[3] != 0 || static_cast<size_t>(pixel[0] | (pixel[1] << 8)) != index + 1) continue;
       // Settled only where it lands, so this is an answer here.
