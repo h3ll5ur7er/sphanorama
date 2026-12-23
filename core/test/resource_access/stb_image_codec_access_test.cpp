@@ -312,7 +312,7 @@ class VastFrameStore final : public IFrameStoreAccess {
     return Ok(std::span<uint8_t>(reinterpret_cast<uint8_t*>(&byte_), size_t{1} << 33));
   }
   Status Release(const FrameRef&) override { return Status::Ok(); }
-  Result<Residency> ResidencyOf(const FrameRef&) override { return Ok(Residency::HeapEncoded); }
+  Result<Residency> ResidencyOf(const FrameRef&) override { return Ok(Residency::HeapUnpinned); }
   Status Demote(const FrameRef&, Residency) override { return Status::Ok(); }
   Status Adopt(const FrameRef&) override { return Status::Ok(); }
   Status Forget(const FrameRef&) override { return Status::Ok(); }
@@ -358,11 +358,11 @@ TEST_F(StbImageCodec, TheFrameIsLeftWhereItWas) {
   EXPECT_EQ(store.ResidencyOf(frame).value, Residency::Spilled);
   const FrameRef resident = Picture(16, 8);
   ASSERT_TRUE(codec.Encode(resident, Jpeg()).ok());
-  EXPECT_EQ(store.ResidencyOf(resident).value, Residency::HeapEncoded) << "and no pin is left";
+  EXPECT_EQ(store.ResidencyOf(resident).value, Residency::HeapUnpinned) << "and no pin is left";
   FrameRef tallerResident = resident;
   tallerResident.height = 4096;
   ASSERT_EQ(codec.Encode(tallerResident, Jpeg()).status.code, StatusCode::InvalidArgument);
-  EXPECT_EQ(store.ResidencyOf(resident).value, Residency::HeapEncoded)
+  EXPECT_EQ(store.ResidencyOf(resident).value, Residency::HeapUnpinned)
       << "nor by a refusal after the pin";
 }
 
@@ -411,7 +411,7 @@ TEST_F(StbImageCodec, OnlyAFrameFaultedInIsDemotedBack) {
   // This store has no GPU tier, so it refuses the demotion. What was asked is the point.
   EXPECT_EQ(through.Encode(frame, Jpeg()).status.code, StatusCode::Unsupported);
   EXPECT_EQ(recording.demotions(), std::vector<Residency>{Residency::GpuTexture});
-  recording.ClaimResidency(Residency::HeapEncoded);
+  recording.ClaimResidency(Residency::HeapUnpinned);
   ASSERT_TRUE(through.Encode(frame, Jpeg()).ok());
   EXPECT_EQ(recording.demotions().size(), 1u) << "a resident frame is not demoted";
   // Held by its caller across the encode, and still theirs to release.
@@ -419,7 +419,7 @@ TEST_F(StbImageCodec, OnlyAFrameFaultedInIsDemotedBack) {
   ASSERT_TRUE(codec.Encode(frame, Jpeg()).ok());
   EXPECT_EQ(store.ResidencyOf(frame).value, Residency::HeapPinned);
   ASSERT_TRUE(store.Release(frame).ok());
-  EXPECT_EQ(store.ResidencyOf(frame).value, Residency::HeapEncoded);
+  EXPECT_EQ(store.ResidencyOf(frame).value, Residency::HeapUnpinned);
 }
 
 }  // namespace

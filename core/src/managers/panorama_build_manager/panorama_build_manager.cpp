@@ -248,8 +248,8 @@ Status PanoramaBuildManager::PutBack(Misplaced& misplaced) {
   // is where it was, or where something else has put it since. One that was in the heap to begin
   // with has no colder tier to go back to.
   const bool foundInHeap =
-      misplaced.found == Residency::HeapEncoded || misplaced.found == Residency::HeapPinned;
-  if (now.value != Residency::HeapEncoded || foundInHeap) return Status::Ok();
+      misplaced.found == Residency::HeapUnpinned || misplaced.found == Residency::HeapPinned;
+  if (now.value != Residency::HeapUnpinned || foundInHeap) return Status::Ok();
   return frames_.Demote(misplaced.frame, misplaced.found);
 }
 

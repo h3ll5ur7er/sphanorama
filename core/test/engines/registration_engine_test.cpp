@@ -1242,7 +1242,7 @@ TEST_P(Extraction, ReadingASpilledFrameLeavesItInTheHeap) {
   const Result<Residency> after = spilling.ResidencyOf(frame.value);
   ASSERT_TRUE(after.ok());
   // And not `HeapPinned`, which a leaked pin would leave.
-  EXPECT_EQ(after.value, Residency::HeapEncoded)
+  EXPECT_EQ(after.value, Residency::HeapUnpinned)
       << "if this ever comes back Spilled, the contract comment on FeatureSet is the thing to fix";
   if (features.value.count > 0) {
     EXPECT_TRUE(spilling.Forget(features.value.descriptors).ok());
@@ -1368,7 +1368,7 @@ TEST(DetectorCoverage, AValueThatIsNotADetectorIsRefusedRatherThanBuilt) {
 
   const Result<Residency> residency = store.ResidencyOf(allocated.value);
   ASSERT_TRUE(residency.ok());
-  EXPECT_EQ(residency.value, Residency::HeapEncoded) << "the refused extraction left it pinned";
+  EXPECT_EQ(residency.value, Residency::HeapUnpinned) << "the refused extraction left it pinned";
   EXPECT_TRUE(store.Forget(allocated.value).ok());
 }
 

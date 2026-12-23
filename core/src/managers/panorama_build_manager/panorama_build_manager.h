@@ -34,7 +34,7 @@ class PanoramaBuildManager final : public IPanoramaBuildManager {
   // A capture frame the build handed to an engine and has not yet put back where it was found.
   struct Misplaced {
     FrameRef frame;
-    Residency found = Residency::HeapEncoded;
+    Residency found = Residency::HeapUnpinned;
     // Whether a pin the frame carries may be an engine's that could not release it, which the build
     // then owes. Once it is released, a pin is somebody else's.
     bool pinOwed = true;

@@ -191,7 +191,7 @@ TYPED_TEST(FrameStoreAccessContract, DemotingAPinnedFrameIsRefused) {
   std::fill(pinned.value.begin(), pinned.value.end(), uint8_t{0x42});
 
   EXPECT_EQ(this->store->Demote(frame, Residency::Spilled).code, StatusCode::FailedPrecondition);
-  EXPECT_EQ(this->store->Demote(frame, Residency::HeapEncoded).code,
+  EXPECT_EQ(this->store->Demote(frame, Residency::HeapUnpinned).code,
             StatusCode::FailedPrecondition);
   EXPECT_EQ(this->store->ResidencyOf(frame).value, Residency::HeapPinned);
   EXPECT_EQ(this->sink.Writes(), 0);
@@ -582,7 +582,7 @@ TYPED_TEST(FrameStoreAccessContract, RefusesToDemoteToATierADemotionCannotProduc
   // Refused and unchanged.
   auto residency = this->store->ResidencyOf(frame);
   ASSERT_TRUE(residency.ok());
-  EXPECT_EQ(residency.value, Residency::HeapEncoded);
+  EXPECT_EQ(residency.value, Residency::HeapUnpinned);
   EXPECT_TRUE(this->store->Pin(frame).ok()) << "the refused demotion left the frame unusable";
   EXPECT_TRUE(this->store->Release(frame).ok());
 }

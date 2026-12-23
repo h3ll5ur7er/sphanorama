@@ -81,13 +81,13 @@ class Reader {
       lie.tell(handle);
       const Status refused = Read(handle);
       EXPECT_EQ(refused.code, lie.refused) << lie.name << ": " << refused.detail;
-      EXPECT_EQ(store.ResidencyOf(frame).value, Residency::HeapEncoded)
+      EXPECT_EQ(store.ResidencyOf(frame).value, Residency::HeapUnpinned)
           << lie.name << " left the frame pinned";
     }
     // The truth is read, by the engine that refused all of those.
     const Status read = Read(frame);
     EXPECT_TRUE(read.ok()) << read.detail;
-    EXPECT_EQ(store.ResidencyOf(frame).value, Residency::HeapEncoded);
+    EXPECT_EQ(store.ResidencyOf(frame).value, Residency::HeapUnpinned);
   }
 
   FrameRef Textured(PixelFormat format) {

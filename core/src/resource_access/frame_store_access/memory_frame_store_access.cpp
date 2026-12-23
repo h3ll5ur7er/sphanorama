@@ -140,7 +140,7 @@ Result<FrameRef> MemoryFrameStoreAccess::Allocate(int32_t width, int32_t height,
   entry.height = height;
   entry.format = format;
   entry.bytes.assign(static_cast<size_t>(size), 0);
-  entry.residency = Residency::HeapEncoded;
+  entry.residency = Residency::HeapUnpinned;
   entries_.emplace(frame.id.value, std::move(entry));
   heap_used_ += size;
   return Ok(frame);
@@ -197,7 +197,7 @@ Status MemoryFrameStoreAccess::Release(const FrameRef& frame) {
   }
   // Counted, since two may hold the same frame, and the first to finish must not take the other's
   // span.
-  if (--entry->pins == 0) Reclassify(*entry, Residency::HeapEncoded);
+  if (--entry->pins == 0) Reclassify(*entry, Residency::HeapUnpinned);
   return Status::Ok();
 }
 

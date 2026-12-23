@@ -66,7 +66,7 @@ class MemoryFrameStoreAccess final : public IFrameStoreAccess {
     // Not the same as `inSink`: a refused rewrite may have cost the copy, and `Forget` still owes a
     // `Drop` for what is left.
     std::optional<uint64_t> readAs;
-    Residency residency = Residency::HeapEncoded;
+    Residency residency = Residency::HeapUnpinned;
     int pins = 0;
   };
 

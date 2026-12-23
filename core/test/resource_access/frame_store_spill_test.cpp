@@ -143,7 +143,7 @@ TEST_F(FrameStoreSpill, ASinkThatRefusesTheWriteLeavesTheFrameWhereItWas) {
   EXPECT_EQ(store.Demote(frame, Residency::Spilled).code, StatusCode::StorageQuotaExceeded);
   auto residency = store.ResidencyOf(frame);
   ASSERT_TRUE(residency.ok());
-  EXPECT_EQ(residency.value, Residency::HeapEncoded) << "the frame was demoted anyway";
+  EXPECT_EQ(residency.value, Residency::HeapUnpinned) << "the frame was demoted anyway";
   EXPECT_EQ(HeapUsed(), kFrameBytes) << "the budget moved for a spill that never happened";
 
   auto pinned = store.Pin(frame);
@@ -512,7 +512,7 @@ TEST_F(FrameStoreSpill, DemotingASpilledFrameBackToTheHeapBringsItsBytesWithIt) 
   Fill(frame, 0x9B);
   ASSERT_TRUE(store.Demote(frame, Residency::Spilled).ok());
 
-  ASSERT_TRUE(store.Demote(frame, Residency::HeapEncoded).ok());
+  ASSERT_TRUE(store.Demote(frame, Residency::HeapUnpinned).ok());
   EXPECT_EQ(HeapUsed(), kFrameBytes);
   auto pinned = store.Pin(frame);
   ASSERT_TRUE(pinned.ok()) << pinned.status.detail;

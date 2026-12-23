@@ -206,10 +206,10 @@ TEST_F(CaptureSessionUnderPressure, ReadingAPreviewLeavesAResidentFrameResident)
   ASSERT_TRUE(FireBurstOn(viewer, clock, node, burst).ok());
   sink.FailWrites(false);
   const Candidate resident = viewer.Candidates(node).value.front();
-  ASSERT_EQ(store->ResidencyOf(resident.frame).value, Residency::HeapEncoded);
+  ASSERT_EQ(store->ResidencyOf(resident.frame).value, Residency::HeapUnpinned);
 
   ASSERT_TRUE(viewer.CandidatePreview(node, resident.id, 128).ok());
-  EXPECT_EQ(store->ResidencyOf(resident.frame).value, Residency::HeapEncoded);
+  EXPECT_EQ(store->ResidencyOf(resident.frame).value, Residency::HeapUnpinned);
 }
 
 TEST_F(CaptureSessionUnderPressure, ARetakeThatIsAbandonedLeavesNothingInTheHeap) {

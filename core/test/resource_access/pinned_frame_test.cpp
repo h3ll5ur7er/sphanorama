@@ -59,7 +59,7 @@ TEST_F(PinnedFrameTest, HoldsOnePinHoweverOftenItIsMovedAndLetsItGoOnce) {
   }
   EXPECT_EQ(Where(frame), Residency::HeapPinned) << "somebody else's pin went with it";
   EXPECT_TRUE(store.Release(frame).ok());
-  EXPECT_EQ(Where(frame), Residency::HeapEncoded);
+  EXPECT_EQ(Where(frame), Residency::HeapUnpinned);
 }
 
 TEST_F(PinnedFrameTest, ARefusedReleaseIsReportedAndNotAskedForAgain) {

@@ -123,7 +123,7 @@ export type MotionCapability = 'None' | 'OrientationOnly' | 'GyroAccel' | 'GyroA
 
 export type PixelFormat = 'Unknown' | 'RGBA8' | 'BGRA8' | 'NV12' | 'I420' | 'Gray8' | 'EncodedJpeg';
 
-export type Residency = 'HeapPinned' | 'HeapEncoded' | 'GpuTexture' | 'Spilled';
+export type Residency = 'HeapPinned' | 'HeapUnpinned' | 'GpuTexture' | 'Spilled';
 
 /**
  * A handle, not a buffer. Where the bytes are is asked of `IFrameStoreAccess::ResidencyOf`: a copy

@@ -1244,7 +1244,7 @@ TEST_F(PanoramaBuildManagerTest, ACaptureFrameTheStoreWouldNotPutBackIsTriedAgai
   EXPECT_EQ(manager.Cancel(build.value).code, StatusCode::Internal);
   EXPECT_EQ(store_.ResidencyOf(first).value, Residency::HeapPinned);
   EXPECT_TRUE(manager.Cancel(build.value).ok());
-  EXPECT_EQ(store_.ResidencyOf(first).value, Residency::HeapEncoded);
+  EXPECT_EQ(store_.ResidencyOf(first).value, Residency::HeapUnpinned);
   EXPECT_EQ(store_.ResidencyOf(cold).value, Residency::Spilled);
   EXPECT_TRUE(store_.Open(kAnother).ok());
 }
@@ -1290,7 +1290,7 @@ TEST_F(PanoramaBuildManagerTest, AFrameWhoseTierCannotBeReadAfterThePreviewIsTri
   EXPECT_NE(failed.value.failure.detail.find("cannot say where it is"), std::string::npos);
   EXPECT_EQ(store_.ResidencyOf(first).value, Residency::HeapPinned);
   EXPECT_TRUE(manager.Cancel(build.value).ok());
-  EXPECT_EQ(store_.ResidencyOf(first).value, Residency::HeapEncoded);
+  EXPECT_EQ(store_.ResidencyOf(first).value, Residency::HeapUnpinned);
   EXPECT_TRUE(store_.Open(kAnother).ok());
 }
 
@@ -1310,7 +1310,7 @@ TEST_F(PanoramaBuildManagerTest, ARetryReleasesOnlyThePinTheBuildOwes) {
   reluctant.demoteRefusals = 1;
   ASSERT_EQ(manager.Poll(build.value).value.stage, BuildStage::Failed);
   ASSERT_EQ(reluctant.demoteRefusals, 0);
-  ASSERT_EQ(store_.ResidencyOf(cold).value, Residency::HeapEncoded);
+  ASSERT_EQ(store_.ResidencyOf(cold).value, Residency::HeapUnpinned);
   ASSERT_TRUE(store_.Pin(cold).ok());
   EXPECT_TRUE(manager.Cancel(build.value).ok());
   EXPECT_EQ(store_.ResidencyOf(cold).value, Residency::HeapPinned);
@@ -1431,7 +1431,7 @@ TEST_F(PanoramaBuildManagerTest, AFrameWhoseTierCannotBeReadAfterItsReleaseIsTri
   ASSERT_EQ(manager.Poll(build.value).value.stage, BuildStage::Failed);
   ASSERT_EQ(reluctant.residencyRefusals, 0);
   // Released and not yet put back: the refusal came on the read after the release.
-  ASSERT_EQ(store_.ResidencyOf(cold).value, Residency::HeapEncoded);
+  ASSERT_EQ(store_.ResidencyOf(cold).value, Residency::HeapUnpinned);
   EXPECT_TRUE(manager.Cancel(build.value).ok());
   EXPECT_EQ(store_.ResidencyOf(cold).value, Residency::Spilled);
 }
@@ -1451,7 +1451,7 @@ TEST_F(PanoramaBuildManagerTest, APinPaidBeforeARefusedReadIsNotPaidAgain) {
   reluctant.residencyRefusals = 1;
   ASSERT_EQ(manager.Poll(build.value).value.stage, BuildStage::Failed);
   ASSERT_EQ(reluctant.residencyRefusals, 0);
-  ASSERT_EQ(store_.ResidencyOf(cold).value, Residency::HeapEncoded);
+  ASSERT_EQ(store_.ResidencyOf(cold).value, Residency::HeapUnpinned);
   ASSERT_TRUE(store_.Pin(cold).ok());
   EXPECT_TRUE(manager.Cancel(build.value).ok());
   EXPECT_TRUE(store_.Release(cold).ok()) << "the build released a pin that was not its own";
@@ -1656,7 +1656,7 @@ TEST_F(PanoramaBuildManagerTest, APictureWithFewerRowsThanItClaimsIsNotReadPastI
   ASSERT_EQ(RunToEnd(build.value).back().stage, BuildStage::Complete);
   EXPECT_EQ(manager_.PanoramaPreview(build.value).status.code, StatusCode::InvalidArgument);
   EXPECT_EQ(store_.ResidencyOf(manager_.Panorama(build.value).value.preview).value,
-            Residency::HeapEncoded);
+            Residency::HeapUnpinned);
 }
 
 // The same refusals `Panorama` gives, for the same reasons.
@@ -1772,7 +1772,7 @@ TEST_F(PanoramaBuildManagerTest, AFrameThatCannotGoBackToItsTierFailsTheBuild) {
   EXPECT_EQ(polled.value.stage, BuildStage::Failed);
   EXPECT_EQ(polled.value.failure.code, StatusCode::StorageQuotaExceeded);
   // Tried again, and not left in the heap for good.
-  EXPECT_EQ(store_.ResidencyOf(document_.candidates[0].frame).value, Residency::HeapEncoded);
+  EXPECT_EQ(store_.ResidencyOf(document_.candidates[0].frame).value, Residency::HeapUnpinned);
   EXPECT_TRUE(manager.Cancel(build.value).ok());
   EXPECT_EQ(store_.ResidencyOf(document_.candidates[0].frame).value, Residency::Spilled);
 }

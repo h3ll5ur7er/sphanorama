@@ -8,7 +8,7 @@
 namespace sphanorama {
 
 enum class PixelFormat : uint8_t { Unknown, RGBA8, BGRA8, NV12, I420, Gray8, EncodedJpeg };
-enum class Residency  : uint8_t { HeapPinned, HeapEncoded, GpuTexture, Spilled };
+enum class Residency  : uint8_t { HeapPinned, HeapUnpinned, GpuTexture, Spilled };
 
 // A handle, not a buffer. Where the bytes are is asked of `IFrameStoreAccess::ResidencyOf`: a copy
 // of a handle taken before a spill would go on saying that they are in memory.

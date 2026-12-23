@@ -1105,7 +1105,7 @@ TEST(NearestCentrePreview, AFrameFoundInTheHeapIsLeftInTheHeap) {
   SpilledForward resident(false);
   Result<FrameRef> answer = WholePreview(resident.engine, resident.store, resident.solution, resident.frames, 64);
   ASSERT_TRUE(answer.ok()) << answer.status.detail;
-  EXPECT_EQ(resident.store.ResidencyOf(resident.frames[0]).value, Residency::HeapEncoded);
+  EXPECT_EQ(resident.store.ResidencyOf(resident.frames[0]).value, Residency::HeapUnpinned);
   EXPECT_TRUE(resident.store.Forget(answer.value).ok());
 }
 
