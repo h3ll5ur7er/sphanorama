@@ -515,29 +515,6 @@ TYPED_TEST(FrameStoreAccessContract, OperationsOnAnUnknownFrameReportNotFound) {
   stranger.id = FrameId{999999};
   EXPECT_EQ(this->store->Pin(stranger).status.code, StatusCode::NotFound);
   EXPECT_EQ(this->store->Demote(stranger, Residency::Spilled).code, StatusCode::NotFound);
-  EXPECT_EQ(this->store->ContentHash(stranger).status.code, StatusCode::NotFound);
-}
-
-TYPED_TEST(FrameStoreAccessContract, ContentHashDependsOnBytesNotIdentity) {
-  // The build graph is keyed on this. Two cells that captured the same pixels must produce the
-  // same fingerprint, or a rebuild recomputes work it already has cached.
-  const FrameRef a = this->Allocate();
-  const FrameRef b = this->Allocate();
-  this->Fill(a, 0x11);
-  this->Fill(b, 0x11);
-  auto ha = this->store->ContentHash(a);
-  auto hb = this->store->ContentHash(b);
-  ASSERT_TRUE(ha.ok());
-  ASSERT_TRUE(hb.ok());
-  EXPECT_EQ(ha.value, hb.value);
-}
-
-TYPED_TEST(FrameStoreAccessContract, ContentHashChangesWhenThePixelsChange) {
-  const FrameRef frame = this->Allocate();
-  this->Fill(frame, 0x11);
-  const uint64_t before = this->store->ContentHash(frame).value;
-  this->Fill(frame, 0x22);
-  EXPECT_NE(this->store->ContentHash(frame).value, before);
 }
 
 TYPED_TEST(FrameStoreAccessContract, BudgetTracksWhatIsHeldInTheHeap) {

@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "resource_access/frame_store_access/memory_frame_store_access.h"
+#include "resource_access/frame_store_access/stored_photo.h"
 #include "support/fake_spill_sink.h"
 
 namespace sphanorama {
@@ -22,6 +23,10 @@ namespace {
 constexpr int32_t kWidth = 8;
 constexpr int32_t kHeight = 8;
 constexpr int64_t kFrameBytes = kWidth * kHeight * 4;
+// The brightness of each pixel and the colour of every four (ADR 0103).
+constexpr int64_t kStoredBytes = kFrameBytes * 3 / 8;
+
+using Bytes = std::vector<uint8_t>;
 
 class FrameStoreSpill : public ::testing::Test {
  protected:
@@ -34,11 +39,40 @@ class FrameStoreSpill : public ::testing::Test {
     return allocated.value;
   }
 
-  void Fill(const FrameRef& frame, uint8_t value) {
-    auto pinned = store.Pin(frame);
+  static void Write(MemoryFrameStoreAccess& into, const FrameRef& frame, const Bytes& pixels) {
+    auto pinned = into.Pin(frame);
     ASSERT_TRUE(pinned.ok()) << pinned.status.detail;
-    std::fill(pinned.value.begin(), pinned.value.end(), value);
-    ASSERT_TRUE(store.Release(frame).ok());
+    ASSERT_EQ(pinned.value.size(), pixels.size());
+    std::copy(pixels.begin(), pixels.end(), pinned.value.begin());
+    ASSERT_TRUE(into.Release(frame).ok());
+  }
+
+  static Bytes Read(MemoryFrameStoreAccess& from, const FrameRef& frame) {
+    auto pinned = from.Pin(frame);
+    EXPECT_TRUE(pinned.ok()) << pinned.status.detail;
+    if (!pinned.ok()) return {};
+    Bytes pixels(pinned.value.begin(), pinned.value.end());
+    EXPECT_TRUE(from.Release(frame).ok());
+    return pixels;
+  }
+
+  // A plain grey photo, which the disk keeps bit for bit.
+  void Fill(const FrameRef& frame, uint8_t value) {
+    Bytes grey(static_cast<size_t>(kFrameBytes), value);
+    for (size_t alpha = 3; alpha < grey.size(); alpha += 4) grey[alpha] = 255;
+    Write(store, frame, grey);
+  }
+
+  // Every pixel another colour, up to the brightest and the most colourful, which do not come back as
+  // they were.
+  static Bytes Colourful() {
+    Bytes pixels(static_cast<size_t>(kFrameBytes), 255);
+    for (size_t at = 0; at < pixels.size(); at += 4) {
+      pixels[at] = static_cast<uint8_t>(at);
+      pixels[at + 1] = static_cast<uint8_t>(255 - at * 7);
+      pixels[at + 2] = at % 8 == 0 ? 255 : 0;
+    }
+    return pixels;
   }
 
   int64_t HeapUsed() {
@@ -66,12 +100,12 @@ TEST_F(FrameStoreSpill, SpillingHandsTheBytesToTheSinkRatherThanRelabellingThem)
   ASSERT_TRUE(store.Demote(frame, Residency::Spilled).ok());
   EXPECT_EQ(sink.Writes(), 1);
   ASSERT_TRUE(sink.Holds(frame.id.value));
-  EXPECT_EQ(sink.Held(frame.id.value).size(), static_cast<size_t>(kFrameBytes));
+  EXPECT_EQ(sink.Held(frame.id.value).size(), static_cast<size_t>(kStoredBytes));
   EXPECT_EQ(sink.Held(frame.id.value).front(), 0xA7);
   EXPECT_EQ(HeapUsed(), 0);
 }
 
-TEST_F(FrameStoreSpill, FaultingInReadsTheBytesBackByteForByte) {
+TEST_F(FrameStoreSpill, FaultingInBringsThePictureBack) {
   // The whole point of a spill tier: what comes back is what went out. A store that faulted in
   // zeroes would produce a stitch nobody could trace back to here, because the frames either
   // side of it would be perfect.
@@ -82,8 +116,9 @@ TEST_F(FrameStoreSpill, FaultingInReadsTheBytesBackByteForByte) {
   auto pinned = store.Pin(frame);
   ASSERT_TRUE(pinned.ok()) << pinned.status.detail;
   EXPECT_EQ(pinned.value.size(), static_cast<size_t>(kFrameBytes));
-  EXPECT_TRUE(std::all_of(pinned.value.begin(), pinned.value.end(),
-                          [](uint8_t b) { return b == 0x3C; }));
+  for (size_t at = 0; at < pinned.value.size(); ++at) {
+    ASSERT_EQ(pinned.value[at], at % 4 == 3 ? 255 : 0x3C) << "byte " << at;
+  }
   EXPECT_TRUE(store.Release(frame).ok());
   EXPECT_EQ(HeapUsed(), kFrameBytes);
 }
@@ -108,6 +143,113 @@ TEST_F(FrameStoreSpill, ASinkThatRefusesTheWriteLeavesTheFrameWhereItWas) {
       << "the bytes were freed before the sink accepted them";
   EXPECT_EQ(pinned.value.front(), 0x5E);
   EXPECT_TRUE(store.Release(frame).ok());
+}
+
+// A photo changes once, when it is stored: from then on every reader gets the same one, or a build
+// would differ from the build before it. Storing what came back a second time would change it again
+// wherever a colour ran into the end of its range, so what was only read is never written.
+TEST_F(FrameStoreSpill, AStoredPhotoIsTheSameAtEveryReadFromThenOn) {
+  const FrameRef frame = Allocate();
+  Write(store, frame, Colourful());
+  ASSERT_TRUE(store.Demote(frame, Residency::Spilled).ok());
+  const Bytes stored = sink.Held(frame.id.value);
+  const Bytes first = Read(store, frame);
+  EXPECT_NE(first, Colourful()) << "the premise: storing it cost something";
+  Bytes again(stored.size());
+  ASSERT_TRUE(PackPhoto(first, kWidth, kHeight, again));
+  EXPECT_NE(again, stored) << "the premise: storing it twice would cost something more";
+
+  for (int round = 0; round < 3; ++round) {
+    ASSERT_TRUE(store.Demote(frame, Residency::Spilled).ok());
+    EXPECT_EQ(Read(store, frame), first) << "put back " << round + 1 << " times";
+  }
+  ASSERT_TRUE(store.Demote(frame, Residency::Spilled).ok());
+  MemoryFrameStoreAccess reloaded{1 << 20, &sink};
+  ASSERT_TRUE(reloaded.Adopt(frame).ok());
+  EXPECT_EQ(Read(reloaded, frame), first) << "and in the next page";
+  EXPECT_EQ(sink.Held(frame.id.value), stored);
+  EXPECT_EQ(sink.Writes(), 1);
+}
+
+// Refused, it is still what the camera gave, so nothing is lost to a full disk that a later try saves.
+TEST_F(FrameStoreSpill, APhotoTheSinkRefusedIsStoredFromWhatTheCameraGave) {
+  const FrameRef frame = Allocate();
+  Write(store, frame, Colourful());
+  sink.FailWrites(true);
+  ASSERT_FALSE(store.Demote(frame, Residency::Spilled).ok());
+  EXPECT_EQ(Read(store, frame), Colourful());
+  sink.FailWrites(false);
+  ASSERT_TRUE(store.Demote(frame, Residency::Spilled).ok());
+  Bytes once(static_cast<size_t>(kStoredBytes));
+  ASSERT_TRUE(PackPhoto(Colourful(), kWidth, kHeight, once));
+  EXPECT_EQ(sink.Held(frame.id.value), once);
+}
+
+// A capture from before photos were packed: raw, with no hash. It is read, put back and deleted as it
+// is, and the photos taken after it was resumed are packed beside it.
+TEST_F(FrameStoreSpill, APhotoFromBeforeTheyWerePackedIsReadAsItIs) {
+  const Bytes raw = Colourful();
+  FrameRef old;
+  old.id = FrameId{40};
+  old.buffer = BufferId{40};
+  old.format = PixelFormat::RGBA8;
+  old.width = kWidth;
+  old.height = kHeight;
+  old.stride = kWidth * 4;
+  ASSERT_TRUE(sink.Write(old.id.value, raw, 0).ok());
+  const int written = sink.Writes();
+
+  ASSERT_TRUE(store.Adopt(old).ok());
+  EXPECT_TRUE(store.Has(old).value);
+  EXPECT_EQ(Read(store, old), raw);
+  ASSERT_TRUE(store.Demote(old, Residency::Spilled).ok());
+  EXPECT_EQ(sink.Writes(), written) << "so it stays bit for bit what it was";
+  EXPECT_EQ(sink.Held(old.id.value), raw);
+
+  const FrameRef taken = Allocate();
+  Write(store, taken, raw);
+  ASSERT_TRUE(store.Demote(taken, Residency::Spilled).ok());
+  EXPECT_EQ(sink.Held(taken.id.value).size(), static_cast<size_t>(kStoredBytes));
+  EXPECT_EQ(Read(store, old), raw) << "still";
+  EXPECT_TRUE(store.Has(taken).value);
+
+  ASSERT_TRUE(store.Forget(old).ok());
+  EXPECT_FALSE(sink.Holds(old.id.value));
+}
+
+// No camera gives one, and packing would lose what is not a photo: an alpha, or a table of features.
+TEST_F(FrameStoreSpill, AFrameThatIsNoOpaquePictureIsStoredBitForBit) {
+  const FrameRef clear = Allocate();
+  Bytes pixels = Colourful();
+  pixels[7] = 254;
+  Write(store, clear, pixels);
+  ASSERT_TRUE(store.Demote(clear, Residency::Spilled).ok());
+  EXPECT_EQ(sink.Held(clear.id.value), pixels);
+  EXPECT_EQ(Read(store, clear), pixels);
+
+  const FrameRef table = store.Allocate(32, 5, PixelFormat::Gray8).value;
+  const Bytes rows(32 * 5, 255);
+  Write(store, table, rows);
+  ASSERT_TRUE(store.Demote(table, Residency::Spilled).ok());
+  EXPECT_EQ(sink.Held(table.id.value), rows);
+  EXPECT_EQ(Read(store, table), rows);
+}
+
+// The handle is out of a document, and the store reads a shape from it and no row length: its rows are
+// packed, whatever that says.
+TEST_F(FrameStoreSpill, AnAdoptedHandlesRowLengthChangesNothing) {
+  const FrameRef frame = store.Allocate(3, 5, PixelFormat::RGBA8).value;
+  Bytes red(3 * 5 * 4);
+  for (size_t at = 0; at < red.size(); ++at) red[at] = at % 4 == 0 || at % 4 == 3 ? 255 : 0;
+  Write(store, frame, red);
+  ASSERT_TRUE(store.Demote(frame, Residency::Spilled).ok());
+  const Bytes read = Read(store, frame);
+
+  FrameRef wide = frame;
+  wide.stride = 64;
+  MemoryFrameStoreAccess reloaded{1 << 20, &sink};
+  ASSERT_TRUE(reloaded.Adopt(wide).ok());
+  EXPECT_EQ(Read(reloaded, wide), read);
 }
 
 // A frame faulted in only to be read and then put back is already in the sink, byte for byte, so
@@ -199,11 +341,13 @@ TEST_F(FrameStoreSpill, APhotoWithNoStoredHashIsRead) {
 }
 
 // The browser's sink keeps the hash as a JavaScript number. One it rounded would call a whole photo damaged.
-TEST_F(FrameStoreSpill, AContentHashIsExactAsADouble) {
+TEST_F(FrameStoreSpill, TheHashOfAPhotoIsExactAsADouble) {
   const FrameRef frame = Allocate();
   for (int value = 1; value <= 8; ++value) {
     Fill(frame, static_cast<uint8_t>(value));
-    const uint64_t hash = store.ContentHash(frame).value;
+    ASSERT_TRUE(store.Demote(frame, Residency::Spilled).ok());
+    const uint64_t hash = sink.HashOf(frame.id.value);
+    EXPECT_NE(hash, 0u) << "which stands for a photo with none";
     EXPECT_EQ(static_cast<uint64_t>(static_cast<double>(hash)), hash) << "filled with " << value;
   }
 }
@@ -244,17 +388,13 @@ TEST_F(FrameStoreSpill, AChangeToAnyByteIsWrittenAgain) {
 TEST_F(FrameStoreSpill, AFrameChangedAndChangedBackIsWrittenEachTime) {
   const FrameRef frame = Allocate();
   Fill(frame, 0x3C);
-  const uint64_t first = store.ContentHash(frame).value;
   ASSERT_TRUE(store.Demote(frame, Residency::Spilled).ok());
   Fill(frame, 0x4D);
-  const uint64_t second = store.ContentHash(frame).value;
   ASSERT_TRUE(store.Demote(frame, Residency::Spilled).ok());
-  EXPECT_EQ(store.ContentHash(frame).value, second) << "spilled, it answers for what is down there";
   Fill(frame, 0x3C);
   ASSERT_TRUE(store.Demote(frame, Residency::Spilled).ok());
   EXPECT_EQ(sink.Writes(), 3);
   EXPECT_EQ(sink.Held(frame.id.value).front(), 0x3C);
-  EXPECT_EQ(store.ContentHash(frame).value, first);
 }
 
 // A rewrite the sink refused, on a sink that kept the old copy, still leaves something down there
@@ -300,7 +440,6 @@ TEST_F(FrameStoreSpill, ASinkThatRefusesTheReadLeavesTheFrameSpilledRatherThanEm
   const FrameRef frame = Allocate();
   Fill(frame, 0x11);
   ASSERT_TRUE(store.Demote(frame, Residency::Spilled).ok());
-  const uint64_t hash = store.ContentHash(frame).value;
   sink.FailReads(true);
 
   EXPECT_FALSE(store.Pin(frame).ok());
@@ -308,7 +447,6 @@ TEST_F(FrameStoreSpill, ASinkThatRefusesTheReadLeavesTheFrameSpilledRatherThanEm
   ASSERT_TRUE(residency.ok());
   EXPECT_EQ(residency.value, Residency::Spilled);
   EXPECT_EQ(HeapUsed(), 0) << "a failed fault-in charged the heap for bytes it does not hold";
-  EXPECT_EQ(store.ContentHash(frame).value, hash) << "a read that failed learnt nothing";
 
   // And the failure is not terminal: the next read succeeds and the frame is intact.
   sink.FailReads(false);
@@ -352,30 +490,6 @@ TEST_F(FrameStoreSpill, TheSinkIsNotAskedAboutAFrameThatNeverLeftTheHeap) {
   const FrameRef frame = Allocate();
   ASSERT_TRUE(store.Forget(frame).ok());
   EXPECT_EQ(sink.Drops(), 0);
-}
-
-TEST_F(FrameStoreSpill, AFrameKeepsItsContentHashWhileItsBytesAreInTheSink) {
-  // The build graph fingerprints by content hash, so a spilled frame that hashed the empty vector
-  // left behind would be identical to every other spilled frame — and an incremental rebuild
-  // would reuse one cell's work for another's. That failure appears as a wrong panorama long
-  // after the spill that caused it, which is the worst kind this store can produce.
-  const FrameRef frame = Allocate();
-  Fill(frame, 0x6D);
-  auto resident = store.ContentHash(frame);
-  ASSERT_TRUE(resident.ok());
-
-  ASSERT_TRUE(store.Demote(frame, Residency::Spilled).ok());
-  auto spilled = store.ContentHash(frame);
-  ASSERT_TRUE(spilled.ok());
-  EXPECT_EQ(spilled.value, resident.value);
-
-  // And it is the same again once the bytes are back, which is what says the cached answer was
-  // the real one rather than a plausible constant.
-  ASSERT_TRUE(store.Pin(frame).ok());
-  ASSERT_TRUE(store.Release(frame).ok());
-  auto faulted = store.ContentHash(frame);
-  ASSERT_TRUE(faulted.ok());
-  EXPECT_EQ(faulted.value, resident.value);
 }
 
 TEST_F(FrameStoreSpill, DemotingASpilledFrameBackToTheHeapBringsItsBytesWithIt) {

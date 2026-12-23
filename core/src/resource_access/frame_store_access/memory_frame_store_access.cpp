@@ -5,6 +5,7 @@
 #include <string>
 #include <utility>
 
+#include "resource_access/frame_store_access/stored_photo.h"
 #include "utilities/pixel_format.h"
 #include "utilities/session_document.h"
 
@@ -93,6 +94,11 @@ void MemoryFrameStoreAccess::Reclassify(Entry& entry, Residency target) {
   entry.residency = target;
 }
 
+Result<bool> MemoryFrameStoreAccess::IsStoredPacked(const Entry& entry, uint64_t id) {
+  if (entry.format != PixelFormat::RGBA8) return Ok(false);
+  return spill_->Has(id, PackedPhotoBytes(entry.width, entry.height));
+}
+
 Result<FrameStoreBudget> MemoryFrameStoreAccess::Budget() {
   FrameStoreBudget budget;
   budget.heapCeilingBytes = ceiling_;
@@ -136,6 +142,9 @@ Result<FrameRef> MemoryFrameStoreAccess::Allocate(int32_t width, int32_t height,
 
   Entry entry;
   entry.size = size;
+  entry.width = width;
+  entry.height = height;
+  entry.format = format;
   entry.bytes.assign(static_cast<size_t>(size), 0);
   entry.residency = Residency::HeapEncoded;
   entries_.emplace(frame.id.value, std::move(entry));
@@ -156,27 +165,26 @@ Status MemoryFrameStoreAccess::FaultIn(Entry& entry, uint64_t id) {
     return Fail(StatusCode::FrameStoreExhausted, kComponent,
                 "faulting this frame in would exceed the heap ceiling");
   }
-  // Read into a buffer of its own and moved in only once it is whole, rather than filled in
-  // place. A read that failed halfway would otherwise leave the entry holding a frame-sized
-  // allocation full of nothing while still classified as spilled — memory the store does not
-  // charge itself for, on a device that spilled precisely because it had none. Rolling that back
-  // by hand is a line nothing can observe and everything depends on; not creating the state is
-  // better than remembering to undo it.
-  std::vector<uint8_t> bytes(static_cast<size_t>(entry.size));
-  SPH_TRY(const uint64_t written, spill_->Read(id, std::span<uint8_t>(bytes)));
-  const uint64_t hash = HashBytes(bytes);
-  if (written != 0 && written != hash) {
+  // Read into a buffer of its own, and the entry left alone until that is whole. A read that failed
+  // halfway would otherwise leave it holding memory the store does not charge itself for, on a device
+  // that spilled precisely because it had none.
+  SPH_TRY(const bool packed, IsStoredPacked(entry, id));
+  std::vector<uint8_t> stored(static_cast<size_t>(
+      packed ? PackedPhotoBytes(entry.width, entry.height) : entry.size));
+  SPH_TRY(const uint64_t written, spill_->Read(id, std::span<uint8_t>(stored)));
+  if (written != 0 && written != HashBytes(stored)) {
     // Given up, or every resume would offer this photo again and every build would fail on it.
     (void)spill_->Drop(id);
     return Fail(StatusCode::Internal, kComponent,
                 "a stored photo is damaged; open this capture again to retake it");
   }
-  // A whole read is what vouches for the sink's copy: it holds exactly these bytes. Recorded so
-  // that putting the frame back unchanged skips the write, which matters most for an adopted
-  // frame: its document carries no hash.
-  entry.spilledHash = hash;
-  entry.sinkCopyIntact = true;
-  entry.bytes = std::move(bytes);
+  if (packed) {
+    entry.bytes.resize(static_cast<size_t>(entry.size));
+    UnpackPhoto(stored, entry.width, entry.height, entry.bytes);
+  } else {
+    entry.bytes = std::move(stored);
+  }
+  entry.readAs = HashBytes(entry.bytes);
   return Status::Ok();
 }
 
@@ -242,22 +250,25 @@ Status MemoryFrameStoreAccess::Demote(const FrameRef& frame, Residency target) {
   if (target == Residency::Spilled && entry->residency != Residency::Spilled) {
     // A frame faulted in to be read and put back unchanged is already in the sink. Writing it
     // again costs a write per read, and a sink may give up the old copy for a rewrite that it then
-    // refuses, so a caller that only read a frame could lose it to a full disk.
-    const uint64_t hash = HashBytes(entry->bytes);
-    if (!(entry->sinkCopyIntact && hash == entry->spilledHash)) {
+    // refuses, so a caller that only read a frame could lose it to a full disk. And packing is not
+    // quite repeatable: a photo packed at every read would never stop changing.
+    if (!(entry->readAs.has_value() && *entry->readAs == HashBytes(entry->bytes))) {
       // The write comes first and the heap is freed only once it succeeds. A sink out of quota is
       // the ordinary case on a phone, and a demotion that dropped the bytes and then reported
       // failure would lose a captured cell to a full disk.
-      if (auto written =
-              spill_->Write(frame.id.value, std::span<const uint8_t>(entry->bytes), hash);
-          !written.ok()) {
+      std::vector<uint8_t> packed;
+      std::span<const uint8_t> stored(entry->bytes);
+      if (entry->format == PixelFormat::RGBA8) {
+        packed.resize(static_cast<size_t>(PackedPhotoBytes(entry->width, entry->height)));
+        if (PackPhoto(entry->bytes, entry->width, entry->height, packed)) stored = packed;
+      }
+      if (auto written = spill_->Write(frame.id.value, stored, HashBytes(stored)); !written.ok()) {
         spill_refusal_ = written.detail;
-        entry->sinkCopyIntact = false;
+        entry->readAs.reset();
         return written;
       }
       // Whatever was wrong is not wrong now, so the next refusal should not still be blaming it.
       spill_refusal_.reset();
-      entry->spilledHash = hash;
       entry->inSink = true;
     }
     std::vector<uint8_t>().swap(entry->bytes);
@@ -305,6 +316,9 @@ Status MemoryFrameStoreAccess::Adopt(const FrameRef& frame) {
 
   Entry entry;
   entry.size = size;
+  entry.width = frame.width;
+  entry.height = frame.height;
+  entry.format = frame.format;
   entry.inSink = true;
   entry.residency = Residency::Spilled;
   entries_.emplace(frame.id.value, std::move(entry));
@@ -321,6 +335,8 @@ Result<bool> MemoryFrameStoreAccess::Has(const FrameRef& frame) {
   const Entry* entry = Find(frame);
   if (entry == nullptr) return Ok(false);
   if (entry->residency != Residency::Spilled) return Ok(true);
+  SPH_TRY(const bool packed, IsStoredPacked(*entry, frame.id.value));
+  if (packed) return Ok(true);
   return spill_->Has(frame.id.value, entry->size);
 }
 
@@ -406,16 +422,6 @@ Status MemoryFrameStoreAccess::Forget(const FrameRef& frame) {
   }
   entries_.erase(frame.id.value);
   return Status::Ok();
-}
-
-Result<uint64_t> MemoryFrameStoreAccess::ContentHash(const FrameRef& frame) {
-  Entry* entry = Find(frame);
-  if (entry == nullptr) return Err<uint64_t>(StatusCode::NotFound, kComponent, "no such frame");
-  // A frame in the sink still has a content hash, and the build graph's fingerprints depend on
-  // it: hashing the empty vector left behind would make every spilled frame identical to every
-  // other, so an incremental rebuild would reuse one cell's work for another's.
-  if (entry->residency == Residency::Spilled) return Ok(entry->spilledHash);
-  return Ok(HashBytes(entry->bytes));
 }
 
 }  // namespace sphanorama
