@@ -68,6 +68,8 @@ function rig() {
     /** What the loop was told, in order, and whether it runs. */
     loop: [] as string[],
     running: false,
+    /** How often the line above the picture was emptied. */
+    emptied: 0,
     plans: [] as CapturePlan[],
     /** The plans that the phone was asked for room for, and how often it was asked to keep things. */
     measured: [] as CapturePlan[],
@@ -116,6 +118,7 @@ function rig() {
     pause: async () => { did.push('pause'); },
     starting: (now) => { seen.starting = now; },
     openPanel: (open) => { seen.panel = open; },
+    emptyGuidance: () => { seen.emptied += 1; },
     question: createQuestion(ask),
     ui,
   });
@@ -437,6 +440,18 @@ describe('what the page says when nothing is open', () => {
     r.session.tell('That capture was not deleted.');
     expect(r.stage()).toBe('That capture was not deleted.');
   });
+
+  it('is what the open capture waits for again, once what was told is out of date', async () => {
+    r.offer(STORED);
+    await r.press(r.ui.resume);
+    r.session.ended('done');
+    const rests = r.stage();
+    r.session.tell('That capture was not deleted.');
+    r.offer(STORED);
+    expect(r.stage()).toBe('That capture was not deleted.');
+    r.offer(STORED, null, 'What there is.', true);
+    expect(r.stage()).toBe(rests);
+  });
 });
 
 describe('picking a capture back up', () => {
@@ -551,6 +566,37 @@ describe('a new capture that there is no room for', () => {
     expect(r.on()).toEqual(ALL_ON);
   });
 
+  it('goes when the open capture goes on, and gives its buttons their place back', async () => {
+    await r.press(r.ask.stay);
+    await r.press(r.ui.resume);
+    r.session.ended('camera');
+    await r.press(r.ui.start);
+    expect(r.ask.text.textContent).toBe(SHORT.text);
+    r.session.retake(PLAN.nodes[0].id);
+    await settle();
+    expect(r.on()).toEqual(ALL_ON);
+    r.session.ended('camera');
+    expect(r.ask.box.hidden).toBe(true);
+    expect(r.offered()).toEqual(['Go on', 'Start']);
+  });
+
+  it('is not the last word where the open capture would lose photos by then', async () => {
+    await r.press(r.ask.stay);
+    await r.press(r.ui.resume);
+    r.session.ended('camera');
+    await r.press(r.ui.start);
+    r.world.photos = 'refused';
+    await vi.advanceTimersByTimeAsync(600);
+    r.did.length = 0;
+    await r.press(r.ask.go);
+    expect(r.ask.text.textContent).toMatch(/not all photos of the open capture are saved/i);
+    expect(r.did).toEqual([]);
+    expect(r.session.current()).toBe(STORED);
+    await vi.advanceTimersByTimeAsync(600);
+    await r.press(r.ask.go);
+    expect(r.session.current()).toBe(MADE);
+  });
+
   it('is not asked about one that goes on, which has much of its room already', async () => {
     await r.press(r.ask.stay);
     await r.press(r.ui.resume);
@@ -632,14 +678,18 @@ describe('a capture that stops', () => {
   it('keeps the way on while the camera is still away', async () => {
     const open = r.device.open;
     r.session.ended('camera');
+    expect(r.seen.emptied).toBe(0);
     r.device.open = async () => refused('CameraUnavailable');
     await r.press(r.ui.resume);
     expect(r.stage()).toMatch(/camera.*What you captured is kept/i);
+    // It would go on asking for a phone held still, over no picture.
+    expect(r.seen.emptied).toBe(1);
     expect(r.offered()).toEqual(['Go on', 'Start']);
     expect(r.on()).toEqual(ALL_OFF);
     r.device.open = async () => { throw new Error('no answer'); };
     await r.press(r.ui.resume);
     expect(r.offered()).toEqual(['Go on', 'Start']);
+    expect(r.seen.emptied).toBe(2);
     expect(r.on()).toEqual(ALL_OFF);
     r.device.open = open;
     await r.press(r.ui.resume);

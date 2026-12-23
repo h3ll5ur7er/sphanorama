@@ -63,6 +63,8 @@ export interface SessionPorts {
   left(): void;
   /** The panel is folded while the picture is the interface, and open when there is something to press. */
   openPanel(open: boolean): void;
+  /** Takes away the line that says what to do with the phone. */
+  emptyGuidance(): void;
   /** Whether a capture is starting. Whatever else would start one does nothing until that is over. */
   starting(now: boolean): void;
   /** Asks in place of the two buttons. */
@@ -84,7 +86,8 @@ export interface Waiting {
 export interface Session {
   /**
    * Puts up what can be started, where nothing is. The buttons do nothing before the first of these.
-   * `say` is to put its message on the stage line too, whatever is there.
+   * `say` is to put its message on the stage line too, whatever is there, or what the open capture waits
+   * for.
    */
   offer(waiting: Waiting, say?: boolean): void;
   /** Says what came of something that was asked of another capture. */
@@ -332,8 +335,9 @@ export function createSession(ports: SessionPorts): Session {
     put({});
   };
 
-  const askAboutRoom = (short: Question) =>
-    ports.question.ask(short, () => change('start', null, true), () => ui.start.focus());
+  // The disk can have filled up before the answer, and an open capture then has photos to lose.
+  const askAboutRoom = (short: Question) => ports.question.ask(short,
+    () => askFirst(null, ui.start, () => change('start', null, true)), () => ui.start.focus());
 
   /**
    * A session, and the loop over its plan. No `pressed` is a press in the list of captures, and `anyway`
@@ -393,6 +397,7 @@ export function createSession(ports: SessionPorts): Session {
       // Goes on when the page is back, whatever stopped it before.
       resting = 'hidden';
     } else {
+      ports.emptyGuidance();
       stageAtRest(missing.line, KEPT);
       offerToGoOn();
       ports.openPanel(true);
@@ -420,6 +425,8 @@ export function createSession(ports: SessionPorts): Session {
   const attempt = (pressed: Button | null, start: () => Promise<void>) => {
     if (starting) return;
     starting = true;
+    // Asked before this, it is about how things were.
+    ports.question.drop();
     const focused = document.activeElement;
     ui.start.disabled = true;
     ui.resume.disabled = true;
@@ -429,6 +436,7 @@ export function createSession(ports: SessionPorts): Session {
         stage(`could not start: ${cause instanceof Error ? cause.message : String(cause)}`);
         if (plan === null) offerAgain(pressed);
         else {
+          ports.emptyGuidance();
           switchOff();
           offerToGoOn();
         }
@@ -453,8 +461,6 @@ export function createSession(ports: SessionPorts): Session {
 
   /** Starts a new capture, or goes on with `resume`, in place of the one that is open. */
   const change = (pressed: Button | null, resume: ProjectId | null, anyway = false) => {
-    // A press in the list goes past it.
-    ports.question.drop();
     attempt(pressed, async () => {
       const replaces = project !== null;
       if (replaces && laid !== null && resume === null && !anyway) {
@@ -513,7 +519,11 @@ export function createSession(ports: SessionPorts): Session {
         }
         attempt('resume', goOnAndFold);
       };
-      if (starting || project !== null) return;
+      if (starting) return;
+      if (project !== null) {
+        if (say) atRest();
+        return;
+      }
       offerAgain();
       if (say || shown) sayOffer();
     },
