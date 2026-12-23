@@ -712,6 +712,28 @@ TEST(Project, TheDistortionTermsAreOpenCVsInOpenCVsOrder) {
   EXPECT_NEAR((p.pixel.y - lens.cy) / lens.fy, 0.2215689182, 1e-9);
 }
 
+// A lens with no coefficient is projected without them, so one that has any single one of the five must
+// not be taken for it.
+TEST(Project, AnyOneCoefficientAloneBendsTheImage) {
+  const Vec3 off{0.3, -0.2, -1.0};
+  const Pixel straight = Project(Phone(), off).pixel;
+  for (double Intrinsics::*coefficient : {&Intrinsics::k1, &Intrinsics::k2, &Intrinsics::k3,
+                                          &Intrinsics::p1, &Intrinsics::p2}) {
+    Intrinsics lens = Phone();
+    lens.*coefficient = 0.05;
+    const ProjectedPixel bent = Project(lens, off);
+    ASSERT_TRUE(bent.valid);
+    EXPECT_GT(std::hypot(bent.pixel.x - straight.x, bent.pixel.y - straight.y), 0.01);
+
+    // And one too small to bend anything lands on the straight lens's pixel, to the bit.
+    lens.*coefficient = 1e-300;
+    const ProjectedPixel barely = Project(lens, off);
+    ASSERT_TRUE(barely.valid);
+    EXPECT_EQ(barely.pixel.x, straight.x);
+    EXPECT_EQ(barely.pixel.y, straight.y);
+  }
+}
+
 TEST(Unproject, DistortionIsNotQuietlyIgnored) {
   // Guards the pair of tests above against the reading that makes both trivially pass: a Project
   // and an Unproject that both drop the coefficients round-trip perfectly and are both wrong.

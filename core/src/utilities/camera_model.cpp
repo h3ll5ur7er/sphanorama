@@ -100,6 +100,10 @@ constexpr int kBacktrackSteps = 30;
 // no longer the method in use.
 constexpr double kSettledStepNormalised = 1e-14;
 
+bool HasDistortion(const Intrinsics& lens) {
+  return lens.k1 != 0.0 || lens.k2 != 0.0 || lens.k3 != 0.0 || lens.p1 != 0.0 || lens.p2 != 0.0;
+}
+
 // The radial polynomial, and its derivative with respect to r rather than to r^2.
 //
 // The derivative is the one that decides whether a pixel exists at all. The map is
@@ -366,15 +370,18 @@ ProjectedPixel Project(const Intrinsics& lens, const Vec3& cameraSpace) {
   const double yn = -cameraSpace.y / depth;   // the world's up is the image's down
   if (!std::isfinite(xn) || !std::isfinite(yn)) return out;
 
-  if (!DistortionInvertsAlongTheRay(lens, xn, yn)) return out;
-  // Through `DistortAt` rather than rebuilt here. This is the copy that *adjudicates* the solver's
-  // answer, so of the three places this arithmetic used to live it is the one that could least
-  // afford to drift from the other two.
-  const Distorted at = DistortAt(lens, xn, yn);
-  if (!(at.radial > 0.0)) return out;
-
-  const double xd = at.x;
-  const double yd = at.y;
+  double xd = xn;
+  double yd = yn;
+  // Every lens in use so far is a pinhole, and this is asked for every pixel of a preview: the fold
+  // and the polynomial are worth asking about only where there is one.
+  if (HasDistortion(lens)) {
+    if (!DistortionInvertsAlongTheRay(lens, xn, yn)) return out;
+    // Through `DistortAt`, as the solver goes, so the two cannot disagree about where a point lands.
+    const Distorted at = DistortAt(lens, xn, yn);
+    if (!(at.radial > 0.0)) return out;
+    xd = at.x;
+    yd = at.y;
+  }
 
   const double u = lens.fx * xd + lens.cx;
   const double v = lens.fy * yd + lens.cy;
