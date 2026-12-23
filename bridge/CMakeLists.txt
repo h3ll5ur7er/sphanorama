@@ -5,7 +5,7 @@ set(SPHANORAMA_BRIDGE_SOURCES capabilities.cpp facade.generated.cpp heap_budget.
                               resource_access/motion_sensor_access/motion_sample_layout.cpp)
 if(EMSCRIPTEN)
   # Browser-backed ports: resource-access code that needs Emscripten, which is why it lives here
-  # rather than in core/ (tools/no_browser_check.py enforces that split).
+  # rather than in core/ (tools/layer_check.py enforces that split).
   list(APPEND SPHANORAMA_BRIDGE_SOURCES
     resource_access/camera_access/browser_camera_access.cpp
     resource_access/frame_store_access/opfs_spill_sink.cpp
@@ -17,18 +17,14 @@ add_library(sphanorama_bridge ${SPHANORAMA_BRIDGE_SOURCES})
 
 target_include_directories(sphanorama_bridge PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(sphanorama_bridge PUBLIC sphanorama_core)
-# The runtime composes the OpenCV-backed engine wherever there is one (ADR 0071), and linking it
-# brings the exception-handling runtime its throws need (ADR 0069).
-if(SPHANORAMA_WITH_OPENCV)
-  target_link_libraries(sphanorama_bridge PUBLIC sphanorama_registration)
-endif()
+# Linking the registration engine brings the exception-handling runtime its throws need (ADR 0069).
+target_link_libraries(sphanorama_bridge PUBLIC sphanorama_registration)
 target_compile_options(sphanorama_bridge PRIVATE
   -fno-exceptions -Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror)
 
 if(EMSCRIPTEN)
-  # The module clients load. Two variants are produced by the two wasm presets: a threaded one
-  # for hosts that can serve COOP/COEP, and a single-threaded one for hosts that cannot
-  # (ADR 0011). Both must be correct; neither is a fallback.
+  # The module the page loads. It has no threads, because GitHub Pages cannot send the headers a
+  # browser asks for before it allows them (ADR 0088).
   add_executable(sphanorama_module module_main.cpp)
   target_link_libraries(sphanorama_module PRIVATE sphanorama_bridge)
   target_link_options(sphanorama_module PRIVATE

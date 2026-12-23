@@ -83,11 +83,6 @@ class CheckTest(unittest.TestCase):
 
 
 class BudgetFileTest(unittest.TestCase):
-    def test_the_committed_budget_file_declares_every_profile_ci_builds(self):
-        budgets = size_budget.load_budgets(Path(__file__).parent.parent)
-        self.assertIn("wasm-release", budgets)
-        self.assertIn("wasm-release-threaded", budgets)
-
     def test_the_core_budget_matches_the_documented_eight_megabytes(self):
         budgets = size_budget.load_budgets(Path(__file__).parent.parent)
         self.assertEqual(budgets["wasm-release"]["sphanorama-core.wasm"], 8 * 1024 * 1024)
