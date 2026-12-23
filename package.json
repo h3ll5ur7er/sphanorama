@@ -13,7 +13,7 @@
     "test:browser": "playwright test",
     "serve": "node tools/static_server.mjs",
     "typecheck": "tsc --noEmit",
-    "format": "biome check --write --error-on-warnings",
+    "format": "biome check --write --linter-enabled=false && biome ci --error-on-warnings",
     "format:check": "biome ci --error-on-warnings",
     "build:sw": "node tools/build_sw.mjs"
   },
