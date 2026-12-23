@@ -222,7 +222,7 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore,
       review = createReviewPanel(
         {
           panel: el('review'), map: el('coverage-map'), stripHeading: el('strip-heading'),
-          strip: el('strip'),
+          retake: el('retake'), strip: el('strip'),
         },
         {
           candidates: (node) => core.captureSession.candidates(node),
@@ -230,6 +230,11 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore,
             core.captureSession.candidatePreview(node, candidate, maxEdge),
           setSelection: (node, candidate) => core.project.setSelection(project, node, candidate),
           selection: (node) => core.project.getSelection(project, node),
+          async retake(node) {
+            const asked = await core.captureSession.requestRetake(node, false);
+            if (asked.ok) session.retake();
+            return asked;
+          },
         },
         paintPreviewOnCanvas);
       buildFor(project);

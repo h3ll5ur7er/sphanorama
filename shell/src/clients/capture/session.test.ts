@@ -541,6 +541,27 @@ describe('a capture that stops', () => {
     expect(r.stage()).toBe('capturing — 4 cells planned');
   });
 
+  it('goes back to the picture for a cell to be retaken, running or not', async () => {
+    r.seen.panel = true;
+    r.session.retake();
+    expect(r.seen.panel).toBe(false);
+    expect(r.did).toEqual([]);
+
+    r.session.ended('done');
+    r.session.retake();
+    await settle();
+    expect(r.on()).toEqual(ALL_ON);
+    expect(r.seen.panel).toBe(false);
+    expect(r.seen.plans).toEqual([PLAN, PLAN, PLAN]);
+
+    r.session.ended('camera');
+    r.device.open = async () => refused('CameraUnavailable');
+    r.session.retake();
+    await settle();
+    expect(r.seen.panel).toBe(true);
+    expect(r.offered()).toEqual(['Go on', 'Start']);
+  });
+
   it('only takes the new plan where it never stopped', async () => {
     r.session.grew(planOf(1, 2, 3, 4));
     await settle();

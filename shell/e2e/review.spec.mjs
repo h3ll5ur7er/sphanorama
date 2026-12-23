@@ -2,7 +2,10 @@ import { test, expect } from './phone.mjs';
 import { existsSync } from 'node:fs';
 
 import { PREVIEW_MAX_EDGE } from '../src/clients/review/panel.ts';
-import { aimAtACell, dist, serve, shoot, untilSaved, viewfinderIsLive } from './support.mjs';
+import {
+  aimAtACell, captureOneCell, countCandidates, dist, openPage, serve, shoot, untilSaved,
+  viewfinderIsLive,
+} from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
 
@@ -183,6 +186,22 @@ test('the keyboard keeps its place through a pick and a cell completing', async 
     await page.locator('#coverage-map .cell[aria-pressed="true"]').focus();
     await shootACell(2);
     expect(await focused()).toMatchObject({ cell, pressed: 'true' });
+  } finally {
+    await server.close();
+  }
+});
+
+test('asking for a cell again goes back to the picture and keeps its photos', async ({ page }) => {
+  const server = await serve();
+  try {
+    await openPage(page, server);
+    await captureOneCell(page);
+    await page.locator('#panel-toggle').click();
+    await page.locator('#coverage-map .cell[data-state="covered"]').click();
+    await page.getByRole('button', { name: 'Retake this cell' }).click();
+
+    await expect(page.locator('#panel')).toHaveAttribute('data-open', 'false');
+    expect(await countCandidates(page)).toBe(5);
   } finally {
     await server.close();
   }

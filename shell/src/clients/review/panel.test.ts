@@ -15,7 +15,10 @@ import type {
  */
 function elements(): ReviewElements {
   const make = () => document.createElement('div');
-  return { panel: make(), map: make(), stripHeading: make(), strip: make() };
+  return {
+    panel: make(), map: make(), stripHeading: make(), strip: make(),
+    retake: document.createElement('button'),
+  };
 }
 
 function candidate(id: number, node: number): Candidate {
@@ -117,6 +120,7 @@ function deferredCore() {
         selectionReadable
           ? { ok: true as const, value: (recorded.get(node as number) ?? 0) as CandidateId }
           : { ok: false as const })),
+    retake: async () => ({ ok: true }),
   };
   async function releaseWrite(index: number): Promise<void> {
     const [release] = writes.splice(index, 1);
@@ -861,6 +865,75 @@ describe('paintPreviewOnCanvas', () => {
     const canvas = document.createElement('canvas');
     paintPreviewOnCanvas(canvas, shaped(4, 3, 4 * 3 * 4));
     expect(canvas.dataset.preview).not.toBe('malformed');
+  });
+});
+
+describe('asking for a cell again', () => {
+  async function opened(photos: number, retake: ReviewCore['retake']) {
+    const { core, answer } = deferredCore();
+    const ui = elements();
+    const panel = createReviewPanel(ui, { ...core, retake }, recordingPainter().paint);
+    panel.show(plan, coverage);
+    const opening = panel.open(1 as NodeId);
+    answer(1, Array.from({ length: photos }, (_, i) => candidate(10 + i, 1)));
+    await opening;
+    return { ui, panel, answer };
+  }
+  const agreed = async () => ({ ok: true });
+
+  it('is offered for a cell with photos, and for no other', async () => {
+    const { core } = deferredCore();
+    const fresh = elements();
+    createReviewPanel(fresh, core, recordingPainter().paint);
+    expect(fresh.retake.hidden).toBe(true);
+    // Guidance leads to a cell without photos by itself.
+    expect((await opened(0, agreed)).ui.retake.hidden).toBe(true);
+    const { ui, panel } = await opened(2, agreed);
+    expect(ui.retake.hidden).toBe(false);
+    panel.close();
+    expect(ui.retake.hidden).toBe(true);
+  });
+
+  it('asks for the cell whose photos are shown', async () => {
+    const asked: NodeId[] = [];
+    const { ui, panel, answer } = await opened(2, async (node) => { asked.push(node); return { ok: true }; });
+    ui.retake.click();
+    const opening = panel.open(2 as NodeId);
+    ui.retake.click();
+    await settle();
+    answer(2, [candidate(20, 2)]);
+    await opening;
+    ui.retake.click();
+    await settle();
+    // The second press came while the first was out.
+    expect(asked).toEqual([1, 2]);
+  });
+
+  it('says so when the core will not, and can be pressed again', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    for (const no of [async () => ({ ok: false }), async () => { throw new Error('gone'); }]) {
+      const { ui } = await opened(2, no);
+      ui.retake.click();
+      expect(ui.retake.disabled).toBe(true);
+      await settle();
+      expect(ui.stripHeading.textContent).toMatch(/^Cell 1 cannot be retaken now/);
+      expect(ui.retake.disabled).toBe(false);
+    }
+  });
+
+  it('does not say it over another cell', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    let refuse = () => {};
+    const { ui, panel, answer } = await opened(2, () => new Promise((resolve) => {
+      refuse = () => resolve({ ok: false });
+    }));
+    ui.retake.click();
+    const opening = panel.open(2 as NodeId);
+    answer(2, [candidate(20, 2)]);
+    await opening;
+    refuse();
+    await settle();
+    expect(ui.stripHeading.textContent).toMatch(/^Cell 2: 1 photo/);
   });
 });
 

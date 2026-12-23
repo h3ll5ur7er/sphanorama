@@ -3,7 +3,7 @@
  * pick.
  *
  * It decides nothing: where a cell sits comes from `mapCoverage`, the strip's order from the core's
- * ranking, and a click is a `SetSelection` (UC-3). The core arrives as four functions rather than
+ * ranking, and a click is a `SetSelection` (UC-3). The core arrives as a few functions rather than
  * the facade, so the panel can be driven without a worker and can call nothing else.
  */
 import type {
@@ -16,6 +16,8 @@ export interface ReviewElements {
   panel: HTMLElement;
   map: HTMLElement;
   stripHeading: HTMLElement;
+  /** Asks for the open cell again, where it has photos. */
+  retake: HTMLButtonElement;
   strip: HTMLElement;
 }
 
@@ -51,6 +53,8 @@ export interface ReviewCore {
   /** A refusal carries the core's status, which goes to the console: the screen cannot say why. */
   setSelection(
     node: NodeId, candidate: CandidateId): Promise<{ readonly ok: boolean; readonly status?: unknown }>;
+  /** Leads the capture back to this cell. Its photos stay, beside the ones to come. */
+  retake(node: NodeId): Promise<{ readonly ok: boolean; readonly status?: unknown }>;
   /** What the core has recorded for this cell. A zero candidate means nobody has chosen. */
   selection(node: NodeId): Promise<Answered<CandidateId>>;
 }
@@ -130,6 +134,7 @@ export function createReviewPanel(
   // and the strip has to show what the core ended up holding.
   const outstanding = new Map<NodeId, number>();
   elements.stripHeading.textContent = NO_CELL_OPEN;
+  elements.retake.hidden = true;
 
   /**
    * Fills in the strip's pictures one at a time, so they appear as they arrive and a cell the user
@@ -174,6 +179,18 @@ export function createReviewPanel(
     for (const [node, dot] of dots) dot.setAttribute('aria-pressed', String(node === opened));
   }
 
+  async function retake(node: NodeId): Promise<void> {
+    const ticket = latest;
+    elements.retake.disabled = true;
+    const asked = await core.retake(node).catch((reason: unknown) => ({ ok: false, status: reason }));
+    elements.retake.disabled = false;
+    if (asked.ok) return;
+    console.error('sphanorama review: the core refused a retake', asked.status);
+    if (ticket === latest) {
+      elements.stripHeading.textContent = `Cell ${node} cannot be retaken now. Try again.`;
+    }
+  }
+
   async function open(node: NodeId): Promise<void> {
     opened = node;
     // Before the await: the mark answers the tap, and the strip follows when the core does.
@@ -191,6 +208,9 @@ export function createReviewPanel(
     };
     buttons.clear();
     elements.strip.replaceChildren();
+    // Guidance leads to a cell without photos in any case.
+    elements.retake.hidden = !answered.ok || answered.value.length === 0;
+    elements.retake.onclick = () => { void retake(node); };
     if (!answered.ok) {
       elements.stripHeading.textContent = `Cell ${node} could not be read.`;
       restoreFocus();
@@ -300,6 +320,7 @@ export function createReviewPanel(
       elements.map.replaceChildren();
       elements.strip.replaceChildren();
       elements.stripHeading.textContent = NO_CELL_OPEN;
+      elements.retake.hidden = true;
     },
   };
 }

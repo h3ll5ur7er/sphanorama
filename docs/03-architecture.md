@@ -167,7 +167,7 @@ estimate. Its loop is:
   writes the plan down; the client hands `PanoramaBuildManager::Gaps`' answer across whole, with
   the capture it judged, and gaps of a capture that has taken a frame since are refused (ADR 0086).
 - `RequestRetake(nodeId, replace)` → with `replace`, clears a cell's candidates so that the cell is open
-  again and the dwell can fire on it. No screen calls it yet; see UC-2.
+  again and the dwell can fire on it. No screen asks for that yet; see UC-2.
 - `CandidatePreview(node, candidate, maxEdge)` → asks `FramePreviewEngine` for a reduced copy of
   one candidate's frame, and puts the frame back in the tier it found it in. A review client needs to
   *see* the frames, and a cell's full frames are 39 MB against a 128 MB budget (ADR 0038).
@@ -376,13 +376,13 @@ is anywhere cheaper at all, and what happens when the frame is asked for again a
 
 ### UC-2 · Retake a cell
 
-**Half built: the core can do it, and no screen offers it.** `RequestRetake(node, replace: true)` stops a
-burst in flight on that cell and empties it. The cell is open again, so the user goes back to it, aims,
-and UC-1 runs for that cell alone. A retake is never a shutter that fires where the phone happens to
-point: `ArmBurst` refuses while the camera is aimed elsewhere (ADR 0041).
+**Half built: the page asks, and the core does not lead back to the cell yet.** "Retake this cell" in the
+review panel calls `RequestRetake(node, replace: false)`, folds the panel, and starts the camera and the
+sensor again where the capture had stopped. A retake is never a shutter that fires where the phone happens
+to point: `ArmBurst` refuses while the camera is aimed elsewhere (ADR 0041).
 
-With `replace: false` nothing happens that a user can see. The cell stays covered, so guidance answers
-`AlreadyCaptured` and the dwell never fires on it.
+The cell stays covered, so guidance answers `AlreadyCaptured` and the dwell never fires on it. With
+`replace: true`, which no screen asks for, its photos are deleted and it is open again.
 
 The panorama is then built again from the start. Showing the user *which* cells to retake, because
 something moved through them, and rebuilding only what changed, are not built

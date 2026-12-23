@@ -91,6 +91,8 @@ export interface Session {
   seen(visible: boolean): void;
   /** The plan has new cells, so there is something to capture again. */
   grew(plan: CapturePlan): void;
+  /** A cell of the plan is to be captured once more. */
+  retake(): void;
 }
 
 type Button = 'start' | 'resume';
@@ -427,6 +429,21 @@ export function createSession(ports: SessionPorts): Session {
     else ports.question.ask(asked, go, () => from?.focus());
   };
 
+  /** Captures over a plan that has cells to shoot again, which a session at rest wakes up for. */
+  const captureMore = (over: CapturePlan, start: () => Promise<void>) => {
+    plan = over;
+    loop.replan(over);
+    if (resting === null || resting === 'core') return;
+    if (hidden) resting = 'hidden';
+    else attempt('resume', start);
+  };
+
+  /** Goes on, and folds the panel where that worked. */
+  const goOnAndFold = async () => {
+    await goOn();
+    if (resting === null) ports.openPanel(false);
+  };
+
   return {
     offer(offered) {
       waiting = { ...offered };
@@ -438,10 +455,7 @@ export function createSession(ports: SessionPorts): Session {
           change('resume', waiting.resume);
           return;
         }
-        attempt('resume', async () => {
-          await goOn();
-          if (resting === null) ports.openPanel(false);
-        });
+        attempt('resume', goOnAndFold);
       };
       if (!starting && project === null) offerAgain();
     },
@@ -489,12 +503,12 @@ export function createSession(ports: SessionPorts): Session {
       else switchOff();
     },
 
-    grew(grown) {
-      plan = grown;
-      loop.replan(grown);
-      if (resting === null || resting === 'core') return;
-      if (hidden) resting = 'hidden';
-      else attempt('resume', goOn);
+    grew: (grown) => captureMore(grown, goOn),
+
+    retake() {
+      if (plan === null) return;
+      captureMore(plan, goOnAndFold);
+      if (resting === null) ports.openPanel(false);
     },
   };
 }
