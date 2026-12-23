@@ -41,7 +41,7 @@ class Repo:
         return self
 
 
-class LayerRuleTest(unittest.TestCase):
+class LayerFixture(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.repo = Repo(Path(self._tmp.name)).contracts()
@@ -62,6 +62,8 @@ class LayerRuleTest(unittest.TestCase):
         self.assertTrue(any(substring in str(x) for x in v),
                         f"expected a violation mentioning {substring!r}, got: {[str(x) for x in v]}")
 
+
+class LayerRuleTest(LayerFixture):
     # -- the rule that motivated splitting the contracts in the first place ------------------
     def test_manager_including_another_manager_is_a_violation(self):
         self.repo.write("core/src/managers/panorama_build_manager.cpp",
@@ -123,22 +125,7 @@ class LayerRuleTest(unittest.TestCase):
                         '#include "sphanorama/resource_access/camera_access.h"\n')
         self.assertViolation(substring="camera_access")
 
-    # -- clients call managers only ----------------------------------------------------------
-    def test_client_including_an_engine_is_a_violation(self):
-        self.repo.write("bench/main.cpp", '#include "sphanorama/engines/pose_engine.h"\n')
-        self.assertViolation(substring="pose_engine")
-
-    def test_client_including_a_manager_is_fine(self):
-        self.repo.write("bench/main.cpp",
-                        '#include "sphanorama/managers/project_manager.h"\n')
-        self.assertClean()
-
-    def test_client_including_resource_access_is_a_violation(self):
-        self.repo.write("bench/main.cpp",
-                        '#include "sphanorama/resource_access/camera_access.h"\n')
-        self.assertViolation(substring="camera_access")
-
-    # -- the WASM bridge is a client -----------------------------------------------------------
+    # -- the WASM bridge is a client, and clients call managers only ---------------------------
     def test_the_bridge_may_call_managers(self):
         self.repo.write("bridge/facade.cpp",
                         '#include "sphanorama/managers/project_manager.h"\n')
@@ -149,6 +136,11 @@ class LayerRuleTest(unittest.TestCase):
         # doing so would put business logic in the one tree that cannot be tested natively.
         self.repo.write("bridge/facade.cpp", '#include "sphanorama/engines/pose_engine.h"\n')
         self.assertViolation(substring="pose_engine")
+
+    def test_the_bridge_may_not_call_resource_access(self):
+        self.repo.write("bridge/facade.cpp",
+                        '#include "sphanorama/resource_access/camera_access.h"\n')
+        self.assertViolation(substring="camera_access")
 
     def test_includes_resolve_through_the_bridge_root_too(self):
         # bridge/ is on the include path for the same reason core/src is, so a port including its
@@ -225,7 +217,7 @@ class LayerRuleTest(unittest.TestCase):
         for path in ("core/src/engines/pose_engine.cpp",
                      "core/src/managers/project_manager.cpp",
                      "core/src/resource_access/camera_access.cpp",
-                     "bench/main.cpp"):
+                     "bridge/facade.cpp"):
             self.repo.write(path, '#include "sphanorama/types.h"\n'
                                   '#include "sphanorama/utilities/logger.h"\n')
         self.assertClean()
@@ -273,15 +265,88 @@ class LayerRuleTest(unittest.TestCase):
         self.assertViolation(substring="does_not_exist")
 
 
-class ContractHeaderTest(unittest.TestCase):
+class EveryIncludeIsSeenTest(LayerFixture):
+    """The compiler accepts more spellings than the usual one, and so does an edge hidden in them."""
+
+    def test_an_angle_include_of_a_contract_is_judged(self):
+        self.repo.write("core/src/engines/pose_engine.cpp",
+                        "#include <sphanorama/managers/project_manager.h>\n")
+        self.assertViolation(substring="project_manager")
+
+    def test_an_angle_include_through_the_core_source_root_is_judged(self):
+        self.repo.write("core/src/managers/project_manager.h")
+        self.repo.write("core/src/engines/pose_engine.cpp",
+                        "#include <managers/project_manager.h>\n")
+        self.assertViolation(substring="project_manager")
+
+    def test_spaces_around_the_directive_change_nothing(self):
+        for line in ('#include"{}"', "#include<{}>", '#  include\t"{}"', '  # include "{}"'):
+            with self.subTest(line=line):
+                self.repo.write("core/src/engines/pose_engine.cpp",
+                                line.format("sphanorama/managers/project_manager.h") + "\n")
+                self.assertViolation(substring="project_manager")
+
+    def test_every_cpp_suffix_is_read(self):
+        for suffix in ("h", "hh", "hpp", "hxx", "inl", "ipp", "tpp", "inc", "c", "cc", "cpp", "cxx"):
+            with self.subTest(suffix=suffix):
+                path = self.repo.write(f"core/src/engines/pose_engine/detail.{suffix}",
+                                       '#include "sphanorama/managers/project_manager.h"\n')
+                self.assertViolation(substring=f"detail.{suffix}")
+                path.unlink()
+
+    def test_a_path_that_climbs_is_judged_by_where_it_lands(self):
+        self.repo.write("core/src/managers/capture_session_manager/detail.h")
+        self.repo.write("core/src/managers/project_manager/x.h")
+        self.repo.write("core/src/managers/project_manager.cpp",
+                        "#include <managers/project_manager/../capture_session_manager/detail.h>\n")
+        self.assertViolation(substring="capture_session_manager")
+
+    def test_the_line_reported_is_the_line_of_the_include(self):
+        self.repo.write("core/src/engines/pose_engine.cpp",
+                        '#include <cmath>\n\n\n#include "sphanorama/managers/project_manager.h"\n')
+        self.assertViolation(substring="pose_engine.cpp:4:")
+
+
+class NothingIsReachedThroughAnUnlayeredFileTest(LayerFixture):
+    """A file no rule reads would carry any edge at all, so layered code may not include one."""
+
+    def test_a_directory_of_the_core_that_is_no_layer(self):
+        self.repo.write("core/src/detail/shortcut.h",
+                        '#include "sphanorama/managers/project_manager.h"\n')
+        self.repo.write("core/src/engines/pose_engine.cpp", '#include "detail/shortcut.h"\n')
+        self.assertViolation(substring="shortcut.h")
+
+    def test_a_test_header(self):
+        self.repo.write("core/test/support/rig.h")
+        self.repo.write("core/src/engines/pose_engine.cpp",
+                        '#include "../../test/support/rig.h"\n')
+        self.assertViolation(substring="rig.h")
+
+    def test_a_bridge_test_header(self):
+        self.repo.write("bridge/test/rig.h")
+        self.repo.write("bridge/facade.cpp", '#include "test/rig.h"\n')
+        self.assertViolation(substring="rig.h")
+
+    def test_the_composition_root_from_the_core(self):
+        # It names every concrete type, so including it reaches every layer at once.
+        self.repo.write("bridge/runtime.h")
+        self.repo.write("core/src/engines/pose_engine.cpp", '#include "runtime.h"\n')
+        self.assertViolation(substring="runtime.h")
+
+    def test_the_composition_root_from_a_port(self):
+        self.repo.write("bridge/runtime.h")
+        self.repo.write("bridge/resource_access/camera_access/browser_camera.cpp",
+                        '#include "runtime.h"\n')
+        self.assertViolation(substring="runtime.h")
+
+    def test_the_bridge_itself_may_hold_the_runtime(self):
+        self.repo.write("bridge/runtime.h")
+        self.repo.write("bridge/module.cpp", '#include "runtime.h"\n')
+        self.assertClean()
+
+
+class ContractHeaderTest(LayerFixture):
     """Contract headers are subject to the same rules as the code implementing them."""
-
-    def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.repo = Repo(Path(self._tmp.name)).contracts()
-
-    def tearDown(self):
-        self._tmp.cleanup()
 
     def test_an_engine_contract_may_not_depend_on_a_manager_contract(self):
         self.repo.write("contracts/cpp/sphanorama/engines/pose_engine.h",

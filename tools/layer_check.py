@@ -19,10 +19,7 @@ from pathlib import Path
 CONTRACT_ROOT = Path("contracts/cpp")
 CONTRACT_PACKAGE = "sphanorama"
 
-# Quoted includes are resolved against the includer's directory first, then these, mirroring the
-# include path the build actually uses. Root-relative resolution is what makes an edge like an
-# engine including "managers/capture_session_manager.h" visible: without it the include simply
-# would not resolve, and the check would report the wrong problem.
+# The include path the build uses. A quoted include tries the includer's own directory first.
 INCLUDE_ROOTS = (CONTRACT_ROOT, Path("core/src"), Path("bridge"))
 
 # Directory name under contracts/cpp/sphanorama/ and core/src/ -> layer.
@@ -35,7 +32,6 @@ LAYER_DIRS = {
 
 # Source roots that are not layered by directory: everything under them is one layer.
 FLAT_ROOTS = {
-    "bench": "client",
     "bridge": "client",
     "shell/src/clients": "client",
 }
@@ -43,14 +39,13 @@ FLAT_ROOTS = {
 # Test trees are not layer-checked: a test may reach for whatever it needs to set up a scenario.
 EXCLUDED_PREFIXES = ("bridge/test",)
 
-# The composition root is exempt, and only it. Deciding which implementation each contract gets
-# means naming every concrete type, which is not a business dependency — every layer rule here is
-# about who may *call* whom. Listed as exact paths rather than a directory so the exemption
-# cannot quietly widen to the code around it. See ADR 0014.
+# Exempt, because choosing the implementation of each contract means naming every concrete type
+# (ADR 0014). Exact paths, so the exemption cannot widen to the code around it.
 COMPOSITION_ROOTS = ("bridge/runtime.h", "bridge/runtime.cpp")
 
-SOURCE_ROOTS = ("core/src", "contracts/cpp", "bench", "bridge", "shell/src")
-SOURCE_SUFFIXES = (".h", ".hpp", ".cpp", ".cc")
+SOURCE_ROOTS = ("core/src", "contracts/cpp", "bridge", "shell/src")
+SOURCE_SUFFIXES = (".h", ".hh", ".hpp", ".hxx", ".inl", ".ipp", ".tpp", ".inc",
+                   ".c", ".cc", ".cpp", ".cxx")
 
 # Which layers each layer may depend on. Same-layer edges are handled separately: they are legal
 # only when a component depends on itself.
@@ -77,7 +72,7 @@ ENGINE_RESOURCE_EXCEPTIONS = {"compute_device_access", "frame_store_access"}
 # any other port. It is the pixel bar in the same sense that utilities is the utility bar.
 RESOURCE_ACCESS_EXCEPTIONS = {"frame_store_access"}
 
-INCLUDE_RE = re.compile(r'^\s*#\s*include\s+"([^"]+)"', re.MULTILINE)
+INCLUDE_RE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*(?:"([^"]+)"|<([^>]+)>)', re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -146,19 +141,13 @@ def classify(rel: Path) -> Unit | None:
     return Unit(layer, Path(tail[1]).stem if len(tail) == 2 else tail[1])
 
 
-def resolve(include: str, includer: Path, root: Path) -> Path | None:
-    """Resolve an include to a repo-relative path, quoted-include rules: local dir, then roots."""
-    local = (includer.parent / include).resolve()
-    try:
-        rel = local.relative_to(root.resolve())
-    except ValueError:
-        rel = None
-    if rel is not None and (root / rel).is_file():
-        return rel
-    for include_root in INCLUDE_ROOTS:
-        candidate = include_root / include
-        if (root / candidate).is_file():
-            return candidate
+def resolve(include: str, includer: Path, root: Path, quoted: bool) -> Path | None:
+    """The repo-relative path an include names, or None for a file that is not in this repository."""
+    root = root.resolve()
+    for base in ((includer.parent,) if quoted else ()) + tuple(root / r for r in INCLUDE_ROOTS):
+        candidate = (base / include).resolve()
+        if candidate.is_file() and candidate.is_relative_to(root):
+            return candidate.relative_to(root)
     return None
 
 
@@ -179,21 +168,32 @@ def check(root: Path) -> list[Violation]:
                 continue
             text = path.read_text(errors="replace")
             for m in INCLUDE_RE.finditer(text):
-                include = m.group(1)
+                quoted = m.group(1) is not None
+                include = m.group(1) or m.group(2)
                 line = text.count("\n", 0, m.start()) + 1
-                target_path = resolve(include, path, root)
+                target_path = resolve(include, path, root, quoted)
                 if target_path is None:
-                    violations.append(Violation(
-                        rel.as_posix(), line, include, unit, None,
-                        "include does not resolve to a file in this repository"))
+                    if quoted:
+                        violations.append(Violation(
+                            rel.as_posix(), line, include, unit, None,
+                            "include does not resolve to a file in this repository"))
                     continue
                 target = classify(target_path)
                 if target is None:
+                    if not may_hold_the_composition_root(unit, target_path):
+                        violations.append(Violation(
+                            rel.as_posix(), line, include, unit, None,
+                            f"{unit.layer} may not include a file that is in no layer"))
                     continue
                 v = judge(unit, target, rel, line, include)
                 if v:
                     violations.append(v)
     return violations
+
+
+def may_hold_the_composition_root(source: Unit, target: Path) -> bool:
+    """The bridge's entry points own the runtime; from anywhere else it is a way into every layer."""
+    return source.layer == "client" and target.as_posix() in COMPOSITION_ROOTS
 
 
 def judge(source: Unit, target: Unit, rel: Path, line: int, include: str) -> Violation | None:
