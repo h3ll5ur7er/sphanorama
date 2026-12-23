@@ -18,14 +18,14 @@
 ## Decision
 
 1. **ORB's 500 features are spread over the frame,** a share to each cell of a grid.
-2. **A pair more than 15 degrees from the sensor is refused.** That is under half a cell, and over what a
-   sensor, a guessed lens and an arm's length usually add up to.
+2. **A pair more than 15 degrees from the sensor is refused.** That is under half a cell, and over what
+   sensor, guessed lens and arm's length usually add up to.
 3. **A match agrees within 0.35 degrees,** whatever the frame's size.
 4. **A pair counts for what its matches fix:** how many they are and how far they spread, up to five
    matches' worth, since a wrong lens puts every match out alike. Light pairs that alone join two parts are
-   made heavier, only to place the parts.
-5. **The solver leaves out a pair the others contradict,** judged by how far it is from a solve made without
-   it. At most one in ten goes, and `pairsLeftOut` counts them.
+   made heavier, only to place them.
+5. **The solver leaves out a pair the others contradict,** judged by how far it is from a solve without
+   it, and again under the lens fitted. At most one in ten goes, counted in `pairsLeftOut`.
 6. **A pair nothing checks stays.** So does a loop that does not say which is wrong.
 7. **The focal length fitted is a scale for this capture,** `focalScale`. It takes up the arm's length too,
    so a device keeps no lens.
@@ -40,5 +40,5 @@
 
 ## Rejected alternative
 
-**Leave out the pair the solve leaves worst.** A heavy wrong pair bends its neighbours instead. In the
+**Leave out the pair the solve leaves worst.** A heavy wrong pair bends its neighbours. In the
 furnished room that dropped five right pairs and left a frame 11 degrees out.

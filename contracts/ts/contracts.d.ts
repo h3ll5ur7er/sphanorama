@@ -673,9 +673,9 @@ export interface GlobalSolution {
   maxEdgeErrorDeg: number;
   edgesUsed: number;
   /**
-   * How many accepted pairs were left out because the others agree with each other and not with them
-   * (ADR 0095). Never one that is all that joins two pieces: nothing contradicts it, and without it
-   * the sphere would have a seam more.
+   * How many accepted pairs were left out because the others agree with each other and not with them,
+   * under the focal length this answer has (ADR 0095). Never one that is all that joins two pieces:
+   * nothing contradicts it, and without it the sphere would have a seam more.
    */
   pairsLeftOut: number;
   /**

@@ -985,9 +985,6 @@ struct FocalTrial {
   // scored pair's, and all of them pooled.
   std::vector<double> residualsDeg2;
   double residualDeg2 = std::numeric_limits<double>::infinity();
-  // The pairs as this scale reads them, and the solve they give.
-  std::vector<RelativeRotation> edges;
-  AveragedRotations averaged;
 };
 
 Intrinsics ScaledLens(const Intrinsics& initial, double scale) {
@@ -1006,6 +1003,30 @@ struct Shape {
            y <= static_cast<double>(height);
   }
 };
+
+// A pair's matches as directions under a lens, and the turn that takes those in its first frame nearest
+// to those in its second.
+struct MatchedDirections {
+  std::vector<Vec3> from, to;  // of the matches that have a direction in both
+  cv::Matx33d turn;
+  bool turned = false;  // false where they fix no turn
+};
+
+MatchedDirections DirectionsUnder(const Intrinsics& lens, const std::vector<PixelMatch>& matches,
+                                  const Shape& a, const Shape& b) {
+  const Intrinsics lensA = LensForFrame(lens, a.width, a.height);
+  const Intrinsics lensB = LensForFrame(lens, b.width, b.height);
+  MatchedDirections read;
+  for (const PixelMatch& match : matches) {
+    const UnprojectedDirection from = Unproject(lensA, Pixel{match.ax, match.ay});
+    const UnprojectedDirection to = Unproject(lensB, Pixel{match.bx, match.by});
+    if (!from.valid || !to.valid) continue;
+    read.from.push_back(from.direction);
+    read.to.push_back(to.direction);
+  }
+  read.turned = KabschRotation(read.from, read.to, &read.turn);
+  return read;
+}
 
 // An edge the focal search scores, with the matches it scores it on.
 struct ScoredEdge {
@@ -1027,19 +1048,9 @@ FocalTrial TryFocalScale(double scale, const Intrinsics& initial,
   double squares = 0.0;
   double freedoms = 0.0;
   for (const ScoredEdge& at : scored) {
-    const Intrinsics lensA = LensForFrame(lens, at.a.width, at.a.height);
-    const Intrinsics lensB = LensForFrame(lens, at.b.width, at.b.height);
-    std::vector<Vec3> from;
-    std::vector<Vec3> to;
-    for (const PixelMatch& match : at.matches) {
-      const UnprojectedDirection a = Unproject(lensA, Pixel{match.ax, match.ay});
-      const UnprojectedDirection b = Unproject(lensB, Pixel{match.bx, match.by});
-      if (!a.valid || !b.valid) return trial;
-      from.push_back(a.direction);
-      to.push_back(b.direction);
-    }
-    cv::Matx33d fitted;
-    if (!KabschRotation(from, to, &fitted)) return trial;
+    const MatchedDirections read = DirectionsUnder(lens, at.matches, at.a, at.b);
+    if (!read.turned || read.from.size() != at.matches.size()) return trial;
+    const auto& [from, to, fitted, turned] = read;
     edges[at.edge].rotation = FromMatrix(fitted);
     // Two coordinates a match, three spent on the rotation.
     cv::Matx33d information = cv::Matx33d::zeros();
@@ -1057,15 +1068,15 @@ FocalTrial TryFocalScale(double scale, const Intrinsics& initial,
     trial.spreads.push_back(information.inv());
   }
   trial.residualDeg2 = squares / freedoms;
-  trial.averaged = AverageRotations(edges, anchors, kPriorWeight);
-  if (!trial.averaged.valid) return trial;
+  const AveragedRotations averaged = AverageRotations(edges, anchors, kPriorWeight);
+  if (!averaged.valid) return trial;
   double sum = 0.0;
   double weights = 0.0;
   for (const ScoredEdge& at : scored) {
     const RelativeRotation& edge = edges[at.edge];
     const Quat solved =
-        Normalize(Multiply(Conjugate(trial.averaged.rotations[static_cast<size_t>(edge.to)]),
-                           trial.averaged.rotations[static_cast<size_t>(edge.from)]));
+        Normalize(Multiply(Conjugate(averaged.rotations[static_cast<size_t>(edge.to)]),
+                           averaged.rotations[static_cast<size_t>(edge.from)]));
     const double deg = AngleBetween(solved, edge.rotation) * 180.0 / std::numbers::pi;
     sum += edge.weight * deg * deg;
     weights += edge.weight;
@@ -1077,7 +1088,6 @@ FocalTrial TryFocalScale(double scale, const Intrinsics& initial,
     trial.errorsDeg.push_back(cv::Vec3d(off.x, off.y, off.z) * (perUnit * 180.0 / std::numbers::pi));
   }
   trial.costDeg2 = sum / weights;
-  trial.edges = std::move(edges);
   return trial;
 }
 
@@ -1288,26 +1298,18 @@ std::optional<Contradicted> MostContradicted(const std::vector<RelativeRotation>
   return found;
 }
 
-// The focal scale the pairs close best under, and the solve under it.
-struct FocalFit {
-  double scale = 1.0;
-  std::vector<RelativeRotation> edges;
-  AveragedRotations averaged;
-};
-
-// The focal scale, or none where the pairs do not say it precisely. A pair alone cannot: its pixels
-// fit as well within a few percent of the truth, where a ring fails to close by three degrees a
-// percent. So the search is over the solve and not over any pair (ADR 0066).
+// The focal scale the pairs close best under, or none where they do not say it precisely. A pair alone
+// cannot: its pixels fit as well within a few percent of the truth, where a ring fails to close by three
+// degrees a percent. So the search is over the solve and not over any pair (ADR 0066).
 //
 // Scored on the pairs whose frames the solve placed, and on the matches with a direction at the
 // shortest focal length searched, so every scale is scored on the same evidence. A pair left with
 // fewer than three has nothing to check its rotation against, and then there is no fit.
-std::optional<FocalFit> FitFocalScale(const Intrinsics& initial,
-                                      const std::vector<RelativeRotation>& edges,
-                                      const std::vector<const PairwiseResult*>& sources,
-                                      const std::vector<Shape>& shapes,
-                                      const std::vector<Quat>& anchors,
-                                      const AveragedRotations& averaged) {
+std::optional<double> FitFocalScale(const Intrinsics& initial,
+                                    const std::vector<RelativeRotation>& edges,
+                                    const std::vector<const PairwiseResult*>& sources,
+                                    const std::vector<Shape>& shapes, const std::vector<Quat>& anchors,
+                                    const AveragedRotations& averaged) {
   std::vector<bool> unplaced(anchors.size(), false);
   for (const int32_t i : averaged.unplaced) unplaced[static_cast<size_t>(i)] = true;
   // At the shortest, where a lens that folds loses the most.
@@ -1365,7 +1367,7 @@ std::optional<FocalFit> FitFocalScale(const Intrinsics& initial,
     }
   }
   const bool firstIsBest = f1.costDeg2 <= f2.costDeg2;
-  FocalTrial& best = firstIsBest ? f1 : f2;
+  const FocalTrial& best = firstIsBest ? f1 : f2;
   const double bestLog = firstIsBest ? x1 : x2;
   const double bestScale = std::exp(bestLog);
   const FocalTrial shorter = trial(bestLog - kPrecisionStep, initial);
@@ -1391,7 +1393,7 @@ std::optional<FocalFit> FitFocalScale(const Intrinsics& initial,
   const double unsure = std::hypot(FocalScaleSpread(best, shorter, longer, edges, scored),
                                    FocalScaleShift(best, misread, shorter, longer, edges, scored));
   if (!least || !(unsure <= kFocalPrecision)) return std::nullopt;
-  return FocalFit{bestScale, std::move(best.edges), std::move(best.averaged)};
+  return bestScale;
 }
 
 // The frames the priors name, by the number the solver knows each by: its place among the priors.
@@ -1506,6 +1508,18 @@ Result<BelievedPairs> ReadPairs(std::span<const PairwiseResult> pairs, const Pri
   return Ok(std::move(read));
 }
 
+// The pairs as a lens reads their matches. One whose matches fix no turn keeps the one it came with.
+BelievedPairs PairsUnder(const Intrinsics& lens, BelievedPairs pairs, const std::vector<Shape>& shapes) {
+  for (size_t e = 0; e < pairs.edges.size(); ++e) {
+    RelativeRotation& edge = pairs.edges[e];
+    const MatchedDirections read =
+        DirectionsUnder(lens, pairs.sources[e]->inlierMatches, shapes[static_cast<size_t>(edge.from)],
+                        shapes[static_cast<size_t>(edge.to)]);
+    if (read.turned) edge.rotation = FromMatrix(read.turn);
+  }
+  return pairs;
+}
+
 // The least that the pairs together hold any two paired frames by while the frames are placed, on the
 // scale of what one pair counts for.
 constexpr double kLeastHold = 1.0;
@@ -1542,14 +1556,13 @@ AveragedRotations SolvePairs(const std::vector<RelativeRotation>& edges,
 }
 
 // Leaves out the pairs the others contradict, and solves again without them. One at a time, because the
-// worst wrong pair bends what the others are judged against. Whether there were any.
+// worst wrong pair bends what the others are judged against.
 //
 // Where nothing says which of several is wrong, all of them stay. But one of those is set aside until the
 // rest are judged, since what the wrong one bends would hide the next.
-bool LeaveOutWrongPairs(const std::vector<Quat>& anchors, BelievedPairs* pairs,
+void LeaveOutWrongPairs(const std::vector<Quat>& anchors, BelievedPairs* pairs,
                         AveragedRotations* averaged) {
-  const size_t before = pairs->leftOut;
-  const size_t most = (pairs->edges.size() + pairs->leftOut) / kPairsToOneWrong;
+  const size_t most = pairs->edges.size() / kPairsToOneWrong;
   BelievedPairs setAside;
   while (averaged->valid && pairs->leftOut + setAside.edges.size() < most) {
     const std::optional<Contradicted> worst = MostContradicted(pairs->edges, *averaged);
@@ -1567,7 +1580,6 @@ bool LeaveOutWrongPairs(const std::vector<Quat>& anchors, BelievedPairs* pairs,
     pairs->Add(setAside.edges[i], setAside.sources[i]);
   }
   if (!setAside.edges.empty()) *averaged = SolvePairs(pairs->edges, anchors);
-  return pairs->leftOut > before;
 }
 
 // The solver's answer with each frame called by its name.
@@ -1629,8 +1641,8 @@ Result<GlobalSolution> FeatureRegistrationEngine::Solve(std::span<const Pairwise
   const Result<PriorFrames> read = ReadPriors(priors, initial);
   if (!read.ok()) return read.status;
   const PriorFrames& frames = read.value;
-  Result<BelievedPairs> believed = ReadPairs(pairs, frames, initial);
-  if (!believed.ok()) return believed.status;
+  const Result<BelievedPairs> accepted = ReadPairs(pairs, frames, initial);
+  if (!accepted.ok()) return accepted.status;
   // After the pairs, so that a malformed one is refused as such whatever the priors say. The remedy is
   // the sensor, where `RegistrationFailed` would send a caller back to the pixels.
   if (frames.used == 0) {
@@ -1639,29 +1651,37 @@ Result<GlobalSolution> FeatureRegistrationEngine::Solve(std::span<const Pairwise
                                "reconstruction faces");
   }
 
-  AveragedRotations averaged = SolvePairs(believed.value.edges, frames.anchors);
-  LeaveOutWrongPairs(frames.anchors, &believed.value, &averaged);
+  BelievedPairs believed = accepted.value;
+  AveragedRotations averaged = SolvePairs(believed.edges, frames.anchors);
+  LeaveOutWrongPairs(frames.anchors, &believed, &averaged);
+
+  // Every accepted pair is judged again under the lens fitted, and those left out before are too. Under a
+  // guess a few percent out, the right pairs of a capture that is not a whole sphere contradict each other
+  // by a degree, and a wrong pair can look like the rest. Where that changes which are believed, the fit is
+  // made once more.
+  std::optional<double> scale;
+  for (int round = 0; round < 2; ++round) {
+    const std::optional<double> fitted = FitFocalScale(initial, believed.edges, believed.sources,
+                                                       frames.shapes, frames.anchors, averaged);
+    if (!fitted) break;
+    scale = fitted;
+    const std::vector<const PairwiseResult*> fittedOn = std::move(believed.sources);
+    believed = PairsUnder(ScaledLens(initial, *scale), accepted.value, frames.shapes);
+    averaged = SolvePairs(believed.edges, frames.anchors);
+    LeaveOutWrongPairs(frames.anchors, &believed, &averaged);
+    if (std::is_permutation(fittedOn.begin(), fittedOn.end(), believed.sources.begin(),
+                            believed.sources.end())) {
+      break;
+    }
+  }
   // Everything the solver refuses is refused above with its reason.
   if (!averaged.valid) {
     return Err<GlobalSolution>(StatusCode::Internal, kComponent,
                                "the rotation solver refused input this engine had checked");
   }
 
-  // Twice at the most: a pair can look like the rest under a lens a tenth out and stand out under the
-  // one fitted, and the fit made with it is then made again without it.
-  std::optional<double> scale;
-  for (int round = 0; round < 2; ++round) {
-    std::optional<FocalFit> fit = FitFocalScale(initial, believed.value.edges, believed.value.sources,
-                                                frames.shapes, frames.anchors, averaged);
-    if (!fit) break;
-    scale = fit->scale;
-    believed.value.edges = std::move(fit->edges);
-    averaged = SolvePairs(believed.value.edges, frames.anchors);
-    if (!LeaveOutWrongPairs(frames.anchors, &believed.value, &averaged)) break;
-  }
-
   GlobalSolution solution = NameFrames(averaged, priors);
-  solution.pairsLeftOut = static_cast<int32_t>(believed.value.leftOut);
+  solution.pairsLeftOut = static_cast<int32_t>(believed.leftOut);
   solution.focalScale = scale.value_or(1.0);
   solution.intrinsics = scale ? ScaledLens(initial, *scale) : initial;
   return Ok(std::move(solution));
