@@ -19,7 +19,8 @@ for the sharp one, and was kept (`whole_capture_burst_test.cpp`). The phone's tu
 - **Sharpness** is divided by the brightness squared. A frame less than half as bright as the brightest is
   divided as if it were half, because its noise would pass for detail.
 - **Exposure** is the mean difference from all the others.
-- **Stillness** falls with the pose's turn rate, to a half at 0.27 rad/s.
+- **Stillness** falls with the pose's turn rate, to a half at 0.27 rad/s. A frame with no measured rate
+  counts as still as the rest are on average.
 
 `SelectionPolicy` holds these three weights. Those for motion blur, alignment, movers and pose accuracy
 go, because nothing read them.

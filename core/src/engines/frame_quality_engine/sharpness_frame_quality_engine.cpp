@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <utility>
 
 #include "utilities/pixel_format.h"
@@ -107,35 +108,51 @@ double ExposureAgreement(double totalDifference, size_t others) {
 }
 
 /**
- * Between 0 and 1: 1 for a phone held still, a half at `kSmearingTurnRadPerS`. A phone that measures
- * no rate reports zero with every frame, which favours none of them.
+ * The readings, with each one nobody took filled in as the average of the rest: such a frame then ranks
+ * by what is known about it, neither ahead for the gap nor behind.
  */
-double Stillness(const PoseSample& pose) {
-  const Vec3& rate = pose.angularVelocity;
+std::vector<double> FilledIn(const std::vector<std::optional<double>>& readings) {
+  double total = 0.0;
+  size_t taken = 0;
+  for (const std::optional<double>& reading : readings) {
+    if (!reading) continue;
+    total += *reading;
+    ++taken;
+  }
+  const double usual = taken > 0 ? total / static_cast<double>(taken) : 1.0;
+  std::vector<double> filled;
+  filled.reserve(readings.size());
+  for (const std::optional<double>& reading : readings) filled.push_back(reading.value_or(usual));
+  return filled;
+}
+
+/**
+ * Between 0 and 1: 1 for a phone held still, a half at `kSmearingTurnRadPerS`. The pose engine says a
+ * rate of exactly zero where none was measured, which no gyroscope in a hand reads.
+ */
+std::optional<double> Stillness(const Candidate& candidate) {
+  const Vec3& rate = candidate.pose.angularVelocity;
   const double turn = std::hypot(rate.x, rate.y, rate.z) / kSmearingTurnRadPerS;
+  if (turn == 0.0) return std::nullopt;
   return 1.0 / (1.0 + turn * turn);
 }
 
 /**
- * Each candidate's mean luma. One written down before brightness was measured holds a zero, and is
- * taken to be as bright as the rest are on average, so that a retake is judged beside it.
+ * The mean luma. A candidate written down before brightness was measured holds a zero beside its
+ * sharpness. A black frame's zero is a measurement, and it has no sharpness either.
  */
-std::vector<double> Brightness(std::span<const Candidate> candidates) {
-  double total = 0.0;
-  size_t measured = 0;
-  for (const Candidate& candidate : candidates) {
-    if (candidate.quality.meanLuma <= 0) continue;
-    total += candidate.quality.meanLuma;
-    ++measured;
-  }
-  const double usual = measured > 0 ? total / static_cast<double>(measured) : 1.0;
-  std::vector<double> brightness;
-  brightness.reserve(candidates.size());
-  for (const Candidate& candidate : candidates) {
-    const double meanLuma = candidate.quality.meanLuma;
-    brightness.push_back(meanLuma > 0 ? meanLuma : usual);
-  }
-  return brightness;
+std::optional<double> Brightness(const Candidate& candidate) {
+  const QualityScore& quality = candidate.quality;
+  if (quality.meanLuma <= 0.0 && quality.sharpness > 0.0) return std::nullopt;
+  return quality.meanLuma;
+}
+
+std::vector<double> Readings(std::span<const Candidate> candidates,
+                             std::optional<double> (*read)(const Candidate&)) {
+  std::vector<std::optional<double>> readings;
+  readings.reserve(candidates.size());
+  for (const Candidate& candidate : candidates) readings.push_back(read(candidate));
+  return FilledIn(readings);
 }
 
 }  // namespace
@@ -289,7 +306,8 @@ Result<std::vector<CandidateId>> SharpnessFrameQualityEngine::Rank(
     std::span<const Candidate> candidates, const SelectionPolicy& policy) {
   // Every reading is brought to between 0 and 1 before it is weighed. Sharpness runs into the
   // thousands on no scale of its own, so weighed as it comes it would let the units decide.
-  const std::vector<double> brightness = Brightness(candidates);
+  const std::vector<double> brightness = Readings(candidates, Brightness);
+  const std::vector<double> stillness = Readings(candidates, Stillness);
   double brightest = 0.0;
   for (const double meanLuma : brightness) brightest = std::max(brightest, meanLuma);
 
@@ -310,7 +328,7 @@ Result<std::vector<CandidateId>> SharpnessFrameQualityEngine::Rank(
     const double merit =
         policy.weightSharpness * (sharpest > 0.0 ? sharpness[at] / sharpest : 0.0) +
         policy.weightExposure * ExposureAgreement(difference, candidates.size() - 1) +
-        policy.weightStillness * Stillness(candidates[at].pose);
+        policy.weightStillness * stillness[at];
     order.emplace_back(merit, candidates[at].id.value);
   }
   // Best first, and equal merit falls back to the identity, so that the same candidates always make

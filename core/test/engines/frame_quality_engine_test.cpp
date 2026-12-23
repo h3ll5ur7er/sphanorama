@@ -483,13 +483,26 @@ TEST_F(FrameQuality, NeitherABrighterSmearNorADarkFramesNoiseIsDetail) {
 }
 
 TEST_F(FrameQuality, AFrameTakenWhileTurningRanksBelowOneHeldStill) {
-  EXPECT_EQ(Ranked({Scored(1, 700, 100, -0.5), Scored(2, 700, 100)}),
+  EXPECT_EQ(Ranked({Scored(1, 700, 100, -0.5), Scored(2, 700, 100, 0.01)}),
             (std::vector<uint64_t>{2, 1}));
 }
 
 TEST_F(FrameQuality, AHandsTremorDoesNotOutweighASharperFrame) {
-  EXPECT_EQ(Ranked({Scored(1, 700, 100), Scored(2, 770, 100, 0.05)}),
+  EXPECT_EQ(Ranked({Scored(1, 700, 100, 0.01), Scored(2, 770, 100, 0.05)}),
             (std::vector<uint64_t>{2, 1}));
+}
+
+TEST_F(FrameQuality, ATurnRateNobodyMeasuredIsTakenToBeUsual) {
+  // A reading can come without a rate in the middle of a burst. It does not say the phone was still.
+  EXPECT_EQ(Ranked({Scored(1, 580, 100), Scored(2, 770, 100, 0.3)}), (std::vector<uint64_t>{2, 1}));
+  EXPECT_EQ(Ranked({Scored(1, 700, 100, 0.01), Scored(2, 700, 100), Scored(3, 700, 100, 0.5)}),
+            (std::vector<uint64_t>{1, 2, 3}));
+}
+
+TEST_F(FrameQuality, ABlackFrameRanksBelowASmearedPhoto) {
+  EXPECT_EQ(Ranked({Scored(1, 0, 0), Scored(2, 40, 100, 0.27), Scored(3, 400, 100), Scored(4, 400, 100),
+                    Scored(5, 400, 100)}),
+            (std::vector<uint64_t>{3, 4, 5, 2, 1}));
 }
 
 TEST_F(FrameQuality, ABrightnessNobodyMeasuredIsTakenToBeUsual) {
@@ -521,7 +534,7 @@ TEST_F(FrameQuality, TiesBreakOnIdentitySoTheSameCandidatesBuildTheSameSphere) {
 
 TEST_F(FrameQuality, ThePolicyDecidesWhatBestMeans) {
   // One is the sharpest, one was held still, and one is nearest to the others in brightness.
-  const std::vector<Candidate> candidates{Scored(1, 4000, 200, 1.0), Scored(2, 100, 100),
+  const std::vector<Candidate> candidates{Scored(1, 4000, 200, 1.0), Scored(2, 100, 100, 0.01),
                                           Scored(3, 100, 110, 1.0)};
   SelectionPolicy nothing;
   nothing.weightSharpness = nothing.weightExposure = nothing.weightStillness = 0;
