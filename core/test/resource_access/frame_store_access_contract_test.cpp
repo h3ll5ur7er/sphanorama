@@ -102,6 +102,16 @@ TYPED_TEST(FrameStoreAccessContract, HasIsWhetherTheBytesCanBeReadBack) {
   EXPECT_FALSE(this->store->Has(stranger).value) << "never heard of";
 }
 
+TYPED_TEST(FrameStoreAccessContract, ATierThatCannotSayWhatItHoldsIsNotReadAsHavingLostIt) {
+  // "No" makes a resume give the cell up and capture it again, so a tier that cannot answer has to
+  // be told apart from one that has looked.
+  const FrameRef frame = this->Allocate();
+  this->sink.FailHas(true);
+  EXPECT_TRUE(this->store->Has(frame).value) << "in memory, so the tier is not asked";
+  ASSERT_TRUE(this->store->Demote(frame, Residency::Spilled).ok());
+  EXPECT_EQ(this->store->Has(frame).status.code, StatusCode::Unsupported);
+}
+
 TYPED_TEST(FrameStoreAccessContract, FaultingInIsRefusedWhenTheHeapHasNoRoomLeft) {
   // Spilling frees budget, and something else takes it. Promoting on Pin without re-checking the
   // ceiling is how a store that models mobile memory pressure quietly stops modelling it: the

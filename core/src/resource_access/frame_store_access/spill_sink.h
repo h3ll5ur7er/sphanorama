@@ -27,7 +27,8 @@ class ISpillSink {
   virtual ~ISpillSink() = default;
 
   // Takes a copy. The store frees its own buffer immediately afterwards, so a sink that merely
-  // borrowed the span would have spilled nothing.
+  // borrowed the span would have spilled nothing. A refused write leaves no part of it that `Has` or
+  // `Read` would take for a frame, and may have cost the frame's earlier copy.
   virtual Status Write(uint64_t frame, std::span<const uint8_t> bytes) = 0;
 
   // Fills `bytes` completely or fails. A short read is a failure rather than a partial frame:

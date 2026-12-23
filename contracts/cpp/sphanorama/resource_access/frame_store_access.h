@@ -46,8 +46,8 @@ class IFrameStoreAccess {
 
   // Whether this frame's bytes can be read back, asked without reading them: true for a frame in
   // memory, and for a spilled one whose whole copy the tier still has. False for one this store does
-  // not know. It is how a resumed capture finds the cells whose photos are gone, since `Adopt` cannot
-  // check. Fallible for the same reason `TierGeneration` is.
+  // not know. It is how a resumed capture finds the cells whose photos are gone, since `Adopt` does
+  // not check. Fallible for the same reason `TierGeneration` is.
   virtual Result<bool> Has(const FrameRef&) = 0;
 
   virtual Status Forget(const FrameRef&) = 0;

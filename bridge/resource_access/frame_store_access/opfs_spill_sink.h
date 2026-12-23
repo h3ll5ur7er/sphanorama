@@ -10,15 +10,14 @@ namespace sphanorama::bridge {
 // The browser's spill destination: an OPFS sync access handle the worker opened at startup and
 // holds for the session (ADR 0019, ADR 0020).
 //
-// It is five calls through to the page-side host and no state of its own. The file, the offsets
-// inside it and the free list all live on the JavaScript side, because the allocator is where the
+// Each call goes straight through to the page-side host, and it has no state of its own. The file, the
+// offsets inside it and the free list all live on the JavaScript side, because the allocator is where the
 // handle is — and because the store above has no business knowing a file is involved at all.
 //
 // A host that is not installed — a browser with no origin private file system, or one whose
-// handle failed to open — leaves every call failing with `Unsupported`. That is not the way a
-// frame store copes with having nowhere to spill: the composition root simply does not hand it a
-// sink in that case, and a store with no sink refuses to spill at all. These failures exist for
-// the narrower case where the host was there and went away.
+// handle failed to open — leaves every call failing. That is not the way a frame store copes with
+// having nowhere to spill: the composition root simply does not hand it a sink in that case, and a
+// store with no sink refuses to spill at all.
 class OpfsSpillSink final : public ISpillSink {
  public:
   Status Write(uint64_t frame, std::span<const uint8_t> bytes) override;

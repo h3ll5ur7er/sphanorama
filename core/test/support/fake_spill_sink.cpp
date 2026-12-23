@@ -31,6 +31,7 @@ Status FakeSpillSink::Read(uint64_t frame, std::span<uint8_t> bytes) {
 }
 
 Result<bool> FakeSpillSink::Has(uint64_t frame, int64_t size) {
+  if (fail_has_) return Err<bool>(StatusCode::Unsupported, kComponent, "this tier cannot say");
   const auto it = held_.find(frame);
   return Ok(it != held_.end() && static_cast<int64_t>(it->second.size()) == size);
 }

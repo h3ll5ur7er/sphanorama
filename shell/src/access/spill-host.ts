@@ -21,7 +21,7 @@ export interface SpillFile {
   write(bytes: Uint8Array, at: number): number;
   read(into: Uint8Array, at: number): number;
   truncate(size: number): void;
-  /** What `FileSystemSyncAccessHandle.getSize` reports. The index needs it; the frame file does not. */
+  /** What `FileSystemSyncAccessHandle.getSize` reports, which can be short of what an index says. */
   size(): number;
   close(): void;
 }
@@ -29,6 +29,11 @@ export interface SpillFile {
 export interface SpillHost {
   write(frame: number, bytes: Uint8Array): boolean;
   read(frame: number, into: Uint8Array): boolean;
+  /**
+   * Whether a whole copy of `size` bytes is here, asked without reading it. `null` is "cannot tell":
+   * the file will not answer, and a "no" would have a resume capture the cell again over it.
+   */
+  has(frame: number, size: number): boolean | null;
   drop(frame: number): boolean;
   /**
    * Empties the file, for a capture that is starting over rather than resuming.
@@ -325,6 +330,17 @@ export function createSpillHost(file: SpillFile, index?: SpillFile): SpillHost {
         return file.read(into, slot.offset) === into.length;
       } catch {
         return false;
+      }
+    },
+
+    has(frame, size) {
+      const slot = slots.get(frame);
+      if (slot === undefined || slot.length !== size) return false;
+      try {
+        // The index and the frames are written apart, so a slot can outlive bytes that never landed.
+        return slot.offset + slot.length <= file.size();
+      } catch {
+        return null;
       }
     },
 

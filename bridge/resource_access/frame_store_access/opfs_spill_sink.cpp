@@ -36,7 +36,8 @@ EM_JS(int32_t, host_spill_read, (double frame, uint8_t* into, int32_t size), {
 EM_JS(int32_t, host_spill_has, (double frame, double size), {
   // Asked for, since a page whose cached worker script is older than its .wasm lacks it.
   if (!Module.sphSpill || typeof Module.sphSpill.has !== 'function') return -1;
-  return Module.sphSpill.has(frame, size) ? 1 : 0;
+  const held = Module.sphSpill.has(frame, size);
+  return held === null ? -1 : held ? 1 : 0;
 });
 
 EM_JS(int32_t, host_spill_drop, (double frame), {

@@ -50,6 +50,8 @@ class FakeSpillSink final : public ISpillSink {
     fail_generations_ = fail;
     generation_refusal_ = code;
   }
+  // A host too old to have the question, which the browser's refuses the same way.
+  void FailHas(bool fail) { fail_has_ = fail; }
   // How many frames are still down here. `Holds` answers about one frame; a clear is about all of
   // them, and a test that only checked the frame it knew about could not tell a sink that dropped
   // everything from one that dropped the entry it was asked about last.
@@ -64,6 +66,7 @@ class FakeSpillSink final : public ISpillSink {
   std::string write_refusal_ = "no room to spill this frame";
   bool lose_on_failed_write_ = false;
   bool fail_reads_ = false;
+  bool fail_has_ = false;
   bool fail_drops_ = false;
   int clears_ = 0;
   bool fail_clears_ = false;

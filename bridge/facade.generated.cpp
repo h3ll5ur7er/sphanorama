@@ -66,7 +66,7 @@ constexpr int32_t kMethodCount = 26;
 
 extern "C" {
 
-SPH_EXPORT int32_t sph_contract_fingerprint() { return 1482062961; }
+SPH_EXPORT int32_t sph_contract_fingerprint() { return 1041688340; }
 
 SPH_EXPORT int32_t sph_facade_method_count() { return kMethodCount; }
 
