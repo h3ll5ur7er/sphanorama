@@ -93,8 +93,8 @@ class FrameQuality : public ::testing::Test {
     });
   }
 
-  double Sharpness(const FrameRef& frame, const NodeContext& context = {}) {
-    auto scored = engine.Score(frame, PoseSample{}, context);
+  double Sharpness(const FrameRef& frame) {
+    auto scored = engine.Score(frame);
     EXPECT_TRUE(scored.ok()) << scored.status.detail;
     return scored.value.sharpness;
   }
@@ -106,13 +106,11 @@ class FrameQuality : public ::testing::Test {
     });
   }
 
-  /** The frames as one burst, each scored on arrival beside those before it, as a capture does. */
+  /** The frames as one burst, each scored on arrival, as a capture does. */
   std::vector<Candidate> Burst(const std::vector<FrameRef>& frames) {
     std::vector<Candidate> burst;
     for (const FrameRef& frame : frames) {
-      NodeContext context;
-      context.siblings = burst;
-      const Result<QualityScore> scored = engine.Score(frame, PoseSample{}, context);
+      const Result<QualityScore> scored = engine.Score(frame);
       EXPECT_TRUE(scored.ok()) << scored.status.detail;
       Candidate candidate;
       candidate.id = CandidateId{burst.size() + 1};
@@ -218,7 +216,7 @@ TEST_F(FrameQuality, TheSameSceneScoresTheSameWhateverResolutionItArrivesAt) {
       }
     }
     EXPECT_TRUE(big.Release(allocated.value).ok());
-    const Result<QualityScore> scored = wide.Score(allocated.value, PoseSample{}, NodeContext{});
+    const Result<QualityScore> scored = wide.Score(allocated.value);
     EXPECT_TRUE(scored.ok()) << scored.status.detail;
     return scored.value.sharpness;
   };
@@ -245,7 +243,7 @@ TEST_F(FrameQuality, AFrameTooSmallToHoldALaplacianIsRefused) {
       return static_cast<uint8_t>(((x + y) % 2) == 0 ? 0 : 255);
     }, width, height);
 
-    const Result<QualityScore> scored = engine.Score(tiny, PoseSample{}, NodeContext{});
+    const Result<QualityScore> scored = engine.Score(tiny);
     ASSERT_FALSE(scored.ok()) << width << "x" << height
                               << ": not a photograph; scoring it reports an empty sum";
     EXPECT_EQ(scored.status.code, StatusCode::InvalidArgument)
@@ -265,48 +263,14 @@ TEST_F(FrameQuality, GreyFramesAreScoredWithoutNeedingColour) {
   }
   ASSERT_TRUE(store.Release(allocated.value).ok());
 
-  auto scored = engine.Score(allocated.value, PoseSample{}, NodeContext{});
+  auto scored = engine.Score(allocated.value);
   ASSERT_TRUE(scored.ok()) << scored.status.detail;
   EXPECT_GT(scored.value.sharpness, 0.0);
 }
 
-// ------------------------------------------------------------------ exposure agreement
-
-TEST_F(FrameQuality, AFrameWithNothingToDisagreeWithAgrees) {
-  EXPECT_DOUBLE_EQ(Burst({Checkerboard()}).back().quality.exposureAgreement, 1.0);
-}
-
-TEST_F(FrameQuality, FramesOfTheSameBrightnessAgree) {
-  EXPECT_DOUBLE_EQ(Burst({Flat(128), Flat(128)}).back().quality.exposureAgreement, 1.0);
-}
-
-TEST_F(FrameQuality, AgreementIsTheAverageOverEverySibling) {
-  const std::vector<Candidate> burst = Burst({Flat(100), Flat(130), Flat(160), Flat(100)});
-  EXPECT_DOUBLE_EQ(burst.back().quality.meanLuma, 100.0);
-  EXPECT_DOUBLE_EQ(burst.back().quality.exposureAgreement, 1.0 - 30.0 / 255.0);
-}
-
-TEST_F(FrameQuality, ASiblingIsNotReadAgain) {
-  // Its frame is gone from the store, so only its score can say how bright it was.
-  std::vector<Candidate> siblings = Burst({Flat(40)});
-  ASSERT_TRUE(store.Forget(siblings.front().frame).ok());
-  NodeContext context;
-  context.siblings = siblings;
-
-  const Result<QualityScore> scored = engine.Score(Flat(220), PoseSample{}, context);
-  ASSERT_TRUE(scored.ok()) << scored.status.detail;
-  EXPECT_DOUBLE_EQ(scored.value.exposureAgreement, 1.0 - 180.0 / 255.0);
-}
-
-TEST_F(FrameQuality, ASiblingWhoseBrightnessNobodyMeasuredIsNotCompared) {
-  // One written down before brightness was: zero there is not black.
-  const std::vector<Candidate> siblings{Scored(1, 900, 0)};
-  NodeContext context;
-  context.siblings = siblings;
-
-  const Result<QualityScore> scored = engine.Score(Flat(220), PoseSample{}, context);
-  ASSERT_TRUE(scored.ok()) << scored.status.detail;
-  EXPECT_DOUBLE_EQ(scored.value.exposureAgreement, 1.0);
+TEST_F(FrameQuality, TheBrightnessIsTheAverageOfThePicture) {
+  EXPECT_DOUBLE_EQ(engine.Score(Flat(100)).value.meanLuma, 100.0);
+  EXPECT_DOUBLE_EQ(engine.Score(Exposed(1)).value.meanLuma, 80.0);
 }
 
 TEST_F(FrameQuality, ABgraFrameIsReadInItsOwnChannelOrder) {

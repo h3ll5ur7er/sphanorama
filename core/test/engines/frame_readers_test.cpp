@@ -109,7 +109,7 @@ class Reader {
 
 class Scoring final : public Reader {
   Status Read(const FrameRef& handle) override {
-    return SharpnessFrameQualityEngine{store}.Score(handle, PoseSample{}, NodeContext{}).status;
+    return SharpnessFrameQualityEngine{store}.Score(handle).status;
   }
 };
 

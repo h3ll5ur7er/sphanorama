@@ -150,7 +150,6 @@ TEST_F(FrameStoreSpill, AnAdoptedFrameReadAndPutBackIsNotWrittenAgain) {
     ASSERT_TRUE(earlier.Release(frame).ok());
     ASSERT_TRUE(earlier.Demote(frame, Residency::Spilled).ok());
   }
-  ASSERT_EQ(frame.contentHash, 0u) << "the premise: a document carries no hash";
   sink.LoseCopyOnFailedWrite(true);
   sink.FailWrites(true);  // any write now would lose the only copy
   const int written = sink.Writes();

@@ -141,8 +141,6 @@ export interface FrameRef {
   height: number;
   stride: number;
   timestampNs: number;
-  /** Nothing fills this in: every frame, and every saved capture, carries zero. */
-  contentHash: bigint;
 }
 
 /**
@@ -241,16 +239,6 @@ export interface FoundGaps {
 export interface QualityScore {
   /** higher is better at one exposure; grows with the brightness */
   sharpness: number;
-  /** px of smear. Not measured, and 0 */
-  motionBlur: number;
-  /** with the cell's frames before this one, up to 1 */
-  exposureAgreement: number;
-  /** px, vs the cell's other candidates. Not measured, and 0 */
-  alignmentResidual: number;
-  /** from intra-cell disagreement. Not measured, and 0 */
-  moverPenalty: number;
-  /** not filled, and 0 */
-  aggregate: number;
   /** mean brightness, 0 to 255. 0 is also "not measured" */
   meanLuma: number;
 }
@@ -499,14 +487,6 @@ export interface SelectionPolicy {
   weightExposure: number;
   /** for how slowly the phone was turning */
   weightStillness: number;
-}
-
-export interface NodeContext {
-  targetOrientation: Quat;
-  /** the rest of this cell's burst */
-  siblings: Candidate[];
-  /** selected candidates of adjacent cells */
-  neighbours: Candidate[];
 }
 
 /**

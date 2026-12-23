@@ -173,7 +173,7 @@ class UnlocatablePlannerEngine final : public ICoveragePlannerEngine {
 // rank is not a captured cell.
 class UnrankableFrameQualityEngine final : public IFrameQualityEngine {
  public:
-  Result<QualityScore> Score(const FrameRef&, const PoseSample&, const NodeContext&) override {
+  Result<QualityScore> Score(const FrameRef&) override {
     return Ok(QualityScore{});
   }
   Result<std::vector<CandidateId>> Rank(std::span<const Candidate>,

@@ -28,7 +28,7 @@ constexpr int32_t kMeasureEdge = 256;
 // level, because in a dim room every frame is dark and the smeared one is still the bright one.
 constexpr double kDarkestShare = 0.5;
 
-// The turn that slides the picture by one of `Measure`'s pixels, a 256th of a phone's 66 degrees,
+// The turn that slides the picture by one of `Score`'s pixels, a 256th of a phone's 66 degrees,
 // while a shutter is open for 1/60 s. The exposure time is a guess, because the camera port does not
 // report one. What ADR 0066 takes for hand shake, 3 to 10 degrees a second, is below this.
 constexpr double kSmearingTurnRadPerS = 0.27;
@@ -107,8 +107,7 @@ std::vector<double> Readings(std::span<const Candidate> candidates,
 
 }  // namespace
 
-Result<SharpnessFrameQualityEngine::Measured> SharpnessFrameQualityEngine::Measure(
-    const FrameRef& frame) {
+Result<QualityScore> SharpnessFrameQualityEngine::Score(const FrameRef& frame) {
   SPH_TRY(const PinnedFrame pixels, PinnedFrame::Open(frames_, frame));
 
   // Box-averaged into a grid no larger than kMeasureEdge on its long side. Integer block sizes
@@ -121,8 +120,8 @@ Result<SharpnessFrameQualityEngine::Measured> SharpnessFrameQualityEngine::Measu
   if (cols < 3 || rows < 3) {
     // A Laplacian needs a neighbour on every side. A frame this small is not a photograph, and
     // reporting a sharpness for it would be reporting the value of an empty sum.
-    return Err<Measured>(StatusCode::InvalidArgument, kComponent,
-                         "frame is too small to measure sharpness");
+    return Err<QualityScore>(StatusCode::InvalidArgument, kComponent,
+                             "frame is too small to measure sharpness");
   }
 
   const size_t width = static_cast<size_t>(cols);
@@ -159,33 +158,13 @@ Result<SharpnessFrameQualityEngine::Measured> SharpnessFrameQualityEngine::Measu
     }
   }
 
-  Measured measured;
+  QualityScore score;
   const double mean = sum / static_cast<double>(count);
   // Clamped at zero: the algebraic form can go a hair negative on a perfectly flat frame through
   // floating-point cancellation alone, and a negative sharpness would sort below every real one
   // while meaning nothing.
-  measured.sharpness = std::max(0.0, sumSquares / static_cast<double>(count) - mean * mean);
-  measured.meanLuma = total / (static_cast<double>(cols) * static_cast<double>(rows));
-  return Ok(measured);
-}
-
-Result<QualityScore> SharpnessFrameQualityEngine::Score(const FrameRef& frame, const PoseSample&,
-                                                        const NodeContext& context) {
-  auto measured = Measure(frame);
-  if (!measured.ok()) return measured.status;
-
-  QualityScore score;
-  score.sharpness = measured.value.sharpness;
-  score.meanLuma = measured.value.meanLuma;
-
-  double difference = 0.0;
-  size_t compared = 0;
-  for (const Candidate& sibling : context.siblings) {
-    if (sibling.frame.id.value == frame.id.value || sibling.quality.meanLuma <= 0) continue;
-    difference += std::abs(score.meanLuma - sibling.quality.meanLuma);
-    ++compared;
-  }
-  score.exposureAgreement = ExposureAgreement(difference, compared);
+  score.sharpness = std::max(0.0, sumSquares / static_cast<double>(count) - mean * mean);
+  score.meanLuma = total / (static_cast<double>(cols) * static_cast<double>(rows));
   return Ok(score);
 }
 

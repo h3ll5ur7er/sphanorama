@@ -130,7 +130,7 @@ TEST_F(CaptureSession, DiscardedFramesAreReleasedFromTheStore) {
 // burst. What a trim reaches for needs a candidate that stays at the bottom.
 class NewestFirstQualityEngine final : public IFrameQualityEngine {
  public:
-  Result<QualityScore> Score(const FrameRef&, const PoseSample&, const NodeContext&) override {
+  Result<QualityScore> Score(const FrameRef&) override {
     return Ok(QualityScore{});
   }
 
@@ -156,7 +156,7 @@ class ForgetfulQualityEngine final : public IFrameQualityEngine {
  public:
   static constexpr size_t kUnnamed = 3;
 
-  Result<QualityScore> Score(const FrameRef&, const PoseSample&, const NodeContext&) override {
+  Result<QualityScore> Score(const FrameRef&) override {
     return Ok(QualityScore{});
   }
 

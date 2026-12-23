@@ -93,10 +93,11 @@ std::string EncodeSessionDocument(const SessionDocument& stored) {
         << ' ' << Digits(node.acceptanceConeDeg) << '\n';
   }
 
-  // Four places hold a zero that nothing reads: a flag and three scores no reader wanted. Kept, so
-  // that this build and the one before it can open each other's captures. The brightness has the
-  // place after the sharpness, which every earlier build wrote as zero: the blur it was for was
-  // never measured.
+  // Six places are kept and not read, so that this build and an earlier one can open each other's
+  // captures. Five hold a zero. The sixth, after the brightness, said how well the exposure agrees with
+  // the cell's other photos, and an earlier build ranks by it: a one for every photo prefers none. The
+  // brightness has the place after the sharpness, which every earlier build wrote as zero: the blur it
+  // was for was never measured.
   for (const Candidate& candidate : stored.candidates) {
     const FrameRef& frame = candidate.frame;
     const PoseSample& pose = candidate.pose;
@@ -105,14 +106,14 @@ std::string EncodeSessionDocument(const SessionDocument& stored) {
         << ' ' << frame.id.value << ' ' << frame.buffer.value
         << ' ' << static_cast<int>(frame.format)
         << ' ' << frame.width << ' ' << frame.height << ' ' << frame.stride
-        << ' ' << frame.timestampNs << ' ' << frame.contentHash
+        << ' ' << frame.timestampNs << " 0"
         << ' ' << pose.timestampNs
         << ' ' << Digits(pose.orientation.w) << ' ' << Digits(pose.orientation.x)
         << ' ' << Digits(pose.orientation.y) << ' ' << Digits(pose.orientation.z)
         << ' ' << Measurement(pose.angularVelocity.x) << ' ' << Measurement(pose.angularVelocity.y)
         << ' ' << Measurement(pose.angularVelocity.z) << ' ' << Digits(pose.confidence) << " 0"
         << ' ' << Measurement(quality.sharpness) << ' ' << Measurement(quality.meanLuma)
-        << ' ' << Measurement(quality.exposureAgreement) << " 0 0 0\n";
+        << " 1 0 0 0\n";
   }
   return out.str();
 }
@@ -193,8 +194,8 @@ bool DecodeSessionDocument(const std::string& text, SessionDocument& out) {
       }
       if (!ReadEnum(in, 7, candidate.frame.format)) return false;
       if (!(in >> candidate.frame.width >> candidate.frame.height >> candidate.frame.stride
-               >> candidate.frame.timestampNs >> candidate.frame.contentHash
-               >> candidate.pose.timestampNs)) {
+               >> candidate.frame.timestampNs)
+          || !Skip(in, 1) || !(in >> candidate.pose.timestampNs)) {
         return false;
       }
       Quat& orientation = candidate.pose.orientation;
@@ -203,8 +204,7 @@ bool DecodeSessionDocument(const std::string& text, SessionDocument& out) {
       if (!ReadDoubles(in, orientation.w, orientation.x, orientation.y, orientation.z)
           || !ReadMeasurements(in, rate.x, rate.y, rate.z)
           || !ReadDoubles(in, candidate.pose.confidence) || !Skip(in, 1)
-          || !ReadMeasurements(in, quality.sharpness, quality.meanLuma, quality.exposureAgreement)
-          || !Skip(in, 3)) {
+          || !ReadMeasurements(in, quality.sharpness, quality.meanLuma) || !Skip(in, 4)) {
         return false;
       }
       // Same rule as the session line above, and it matters more here: a candidate or frame under

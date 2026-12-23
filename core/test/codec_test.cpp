@@ -83,11 +83,11 @@ TEST(Codec, RoundTripsStrings) {
   EXPECT_EQ(RoundTrip(summary).title, "kitchen · 全景");
 }
 
-TEST(Codec, PreservesA64BitContentHash) {
-  // The build graph is keyed on this. Losing the low bits would silently reuse a stale stage.
-  FrameRef frame;
-  frame.contentHash = 0x0123456789ABCDEFull;
-  EXPECT_EQ(RoundTrip(frame).contentHash, 0x0123456789ABCDEFull);
+TEST(Codec, PreservesEveryBitOfACounter) {
+  // It says whether a capture has changed since it was judged, and the last bit is a photo more.
+  CaptureRevision revision;
+  revision.nextCandidate = 0x0123456789ABCDEFull;
+  EXPECT_EQ(RoundTrip(revision).nextCandidate, 0x0123456789ABCDEFull);
 }
 
 TEST(Codec, ATruncatedPayloadIsRejectedRatherThanPartiallyDecoded) {

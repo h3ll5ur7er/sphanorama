@@ -143,7 +143,7 @@ class AimablePoseEngine final : public IPoseEngine {
 // subject is not which frame is best.
 class CaptureOrderQualityEngine final : public IFrameQualityEngine {
  public:
-  Result<QualityScore> Score(const FrameRef&, const PoseSample&, const NodeContext&) override {
+  Result<QualityScore> Score(const FrameRef&) override {
     return Ok(QualityScore{});
   }
   Result<std::vector<CandidateId>> Rank(std::span<const Candidate> candidates,
@@ -200,7 +200,7 @@ class RefusingFramePreviewEngine final : public IFramePreviewEngine {
 // frames arrived in, so a manager that hands back capture order cannot pass by accident.
 class ReversedQualityEngine final : public IFrameQualityEngine {
  public:
-  Result<QualityScore> Score(const FrameRef&, const PoseSample&, const NodeContext&) override {
+  Result<QualityScore> Score(const FrameRef&) override {
     return Ok(QualityScore{});
   }
 
@@ -383,7 +383,7 @@ class CarelessCoveragePlannerEngine final : public ICoveragePlannerEngine {
 // A quality engine that refuses, so the manager's handling of that refusal can be tested.
 class RefusingFrameQualityEngine final : public IFrameQualityEngine {
  public:
-  Result<QualityScore> Score(const FrameRef&, const PoseSample&, const NodeContext&) override {
+  Result<QualityScore> Score(const FrameRef&) override {
     return Err<QualityScore>(StatusCode::Cancelled, "test", "cannot score");
   }
   Result<std::vector<CandidateId>> Rank(std::span<const Candidate>,

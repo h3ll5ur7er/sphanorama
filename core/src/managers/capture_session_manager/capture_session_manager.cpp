@@ -864,12 +864,7 @@ Result<CaptureSessionManager::BurstTick> CaptureSessionManager::AdvanceBurst(boo
   candidate.frame = frame.value;
   candidate.pose = session_->pose.pose;
 
-  // The cell as it stands and what this burst has taken so far.
-  std::vector<Candidate> siblings = session_->candidates[burst.node.value];
-  siblings.insert(siblings.end(), burst.pending.begin(), burst.pending.end());
-  NodeContext context;
-  context.siblings = siblings;
-  auto scored = quality_.Score(frame.value, session_->pose.pose, context);
+  auto scored = quality_.Score(frame.value);
   if (!scored.ok()) {
     // Not a default score: that is what a terrible frame gets, and the cell would then count as
     // covered by frames nothing judged.
