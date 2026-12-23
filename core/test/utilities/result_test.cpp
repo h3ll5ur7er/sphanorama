@@ -32,6 +32,18 @@ TEST(Result, AFailedStatusConvertsIntoAnyResultType) {
   EXPECT_EQ(r.status.code, StatusCode::Cancelled);
 }
 
+// A success is a claim about a value, so one nobody gave a value is a failure that says so.
+TEST(Result, WithoutAValueIsNotASuccess) {
+  Result<int> neverFilled;
+  EXPECT_FALSE(neverFilled.ok());
+  EXPECT_EQ(neverFilled.status.code, StatusCode::Internal);
+  EXPECT_FALSE(neverFilled.status.detail.empty());
+
+  const auto forgotten = []() -> Result<int> { return Status::Ok(); };
+  EXPECT_FALSE(forgotten().ok());
+  EXPECT_EQ(forgotten().status.code, StatusCode::Internal);
+}
+
 Result<double> DoubleIt() {
   SPH_TRY(auto v, Succeeds());
   return Ok(v * 2.0);
