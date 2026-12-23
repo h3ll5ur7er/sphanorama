@@ -9,7 +9,7 @@ import { createDocumentHost } from '../../shell/src/access/document-host';
 import { fakeDisk } from '../../shell/src/access/fake-files';
 import { toImuSample } from '../../shell/src/access/orientation';
 import { coreFrom, loadCoreRuntime } from '../../shell/src/bridge/core';
-import { callWithFiles } from '../../shell/src/bridge/stores';
+import { callWithStores, openStores } from '../../shell/src/bridge/stores';
 import { rotateInto } from '../../shell/src/clients/spherical';
 
 const WIDTH = 1280;
@@ -164,11 +164,17 @@ export async function takeSphere(factory, instantiate) {
   const clock = { ms: 1000 };
   performance.now = () => clock.ms;
 
-  const documents = await createDocumentHost({
-    loadAll: async () => ({}), put: async () => {}, remove: async () => {},
+  const saved = new Map();
+  const stores = await openStores({
+    files: () => openCaptureFiles({ directory: fakeDisk().directory() }),
+    documents: () => createDocumentHost({
+      loadAll: async () => Object.fromEntries(saved),
+      put: async (key, value) => { saved.set(key, value); },
+      remove: async (prefix) => {
+        for (const key of saved.keys()) if (key.startsWith(prefix)) saved.delete(key);
+      },
+    }),
   });
-  const files = await openCaptureFiles({ directory: fakeDisk().directory() });
-  files.recognise(documents);
   const host = createCaptureHost();
   host.setCamera({
     maxWidth: WIDTH, maxHeight: HEIGHT, maxBurstFps: 30, supportsTorch: false,
@@ -176,12 +182,12 @@ export async function takeSphere(factory, instantiate) {
   });
   host.setMotion('GyroAccel');
   const runtime = await loadCoreRuntime(() => factory({
-    sphHost: { ...documents, ...host }, sphSpill: files.sink, instantiateWasm: instantiate,
+    sphHost: { ...stores.documents, ...host }, sphSpill: stores.sink, instantiateWasm: instantiate,
   }));
   if (!runtime.sameContracts()) throw new Error('this core is older than the contracts: build it again');
   const core = coreFrom({
     ...runtime,
-    call: (method, args) => callWithFiles(files, method, args, () => runtime.call(method, args)),
+    call: (method, args) => callWithStores(stores, method, args, () => runtime.call(method, args)),
   });
 
   const project = answered(await core.project.create('a room'), 'a new project');
