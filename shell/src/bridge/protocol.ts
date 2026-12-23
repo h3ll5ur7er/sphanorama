@@ -52,11 +52,13 @@ export type ToWorker =
   /** Flat doubles, `MOTION_SAMPLE_DOUBLES` per sample, transferred rather than copied. */
   | { kind: 'imu'; doubles: Float64Array }
   /**
-   * The latest frame the page grabbed: RGBA8, tightly packed, transferred (ADR 0021).
-   *
-   * The dimensions travel with it because the bytes alone do not say the shape, and the worker
-   * side is what sizes the copy into the frame store from them. Megabytes per message, which is
-   * why it is a transfer and why the page only sends one when a burst can use it.
+   * What the camera shows, for the tick that follows and no other. As the browser's own frame, which the
+   * worker reads if the core asks for it (ADR 0099).
+   */
+  | { kind: 'video-frame'; frame: VideoFrame }
+  /**
+   * The same as pixels that the page read back, from a browser that cannot do that: RGBA8, tightly
+   * packed, transferred (ADR 0021).
    */
   | { kind: 'frame'; width: number; height: number; bytes: Uint8Array }
   /**
@@ -81,6 +83,8 @@ export type FromWorker =
     sameContracts: boolean;
     /** Why the document store would not load, if it would not (ADR 0078). Absent as above. */
     storageError?: string | null;
+    /** Whether this worker can read a `VideoFrame`. Absent as above, which is no. */
+    readsVideoFrames?: boolean;
   }
   | { kind: 'result'; seq: number; bytes: Uint8Array }
   | { kind: 'capabilities'; seq: number; value: RuntimeCapabilities }

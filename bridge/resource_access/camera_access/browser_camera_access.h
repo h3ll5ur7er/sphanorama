@@ -11,10 +11,9 @@ namespace sphanorama::bridge {
 // the core was asked to begin (ADR 0014) — so the manager can plan against a real lens.
 //
 // There is no burst verb left to not fit: CaptureSessionManager paces a burst over
-// PeekPreviewFrame, one frame per tick of the loop the page is already running (ADR 0018). What
-// remains is a single frame, and the page keeps that resident like everything else here: it
-// grabs one from the viewfinder and transfers the buffer to the worker, where this reads it
-// (ADR 0021).
+// PeekPreviewFrame, one frame per tick of the loop the page is already running (ADR 0018). The page
+// sends what the camera shows before each of them, and the worker's host reads it when this asks
+// (ADR 0099).
 //
 // It holds the frame store because a `FrameRef` is a handle into one and every implementation of
 // this contract needs somewhere to put a frame — the native fake included. That is a port

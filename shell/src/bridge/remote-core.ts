@@ -11,7 +11,7 @@
  */
 import { coreFrom, type CoreRuntime, type HostState, type RuntimeCapabilities, type SphanoramaCore }
   from './core';
-import type { GrabbedFrame } from '../access/preview-frame';
+import type { FrameTaker, GrabbedFrame } from '../access/preview-frame';
 import type { CameraOpening, FromWorker, LockReport, ToWorker } from './protocol';
 
 /**
@@ -36,20 +36,18 @@ export interface WorkerLike {
 }
 
 /** What the page pushes across, and the one thing the worker asks of it. */
-export interface RemoteCore extends CoreRuntime {
+export interface RemoteCore extends CoreRuntime, FrameTaker {
   setCamera(opened: CameraOpening | null): void;
   /** What the camera the page holds is doing now. Cannot open one; see `refreshCamera` in the host. */
   refreshCamera(opened: CameraOpening): void;
   setMotion(capability: string): void;
   pushMotion(doubles: Float64Array): void;
   /**
-   * Hands the latest grabbed frame to the worker, by transfer (ADR 0021).
-   *
-   * The buffer is detached here afterwards, which is why the grabber allocates a fresh one each
-   * time. Nothing waits: the core reads it from resident state on its next peek, the same trade
-   * every push here takes (ADR 0014).
+   * Hands the worker what the camera shows, for the tick asked for next. By transfer, so neither can be
+   * used here afterwards (ADR 0021, ADR 0099).
    */
   pushFrame(frame: GrabbedFrame): void;
+  pushVideoFrame(frame: VideoFrame): void;
   /**
    * Tells the worker which locks the camera actually settled on (ADR 0022).
    *
@@ -224,6 +222,8 @@ export async function connectCore(worker: WorkerLike, coreUrl: string): Promise<
     pushMotion: (doubles) => worker.postMessage({ kind: 'imu', doubles }, [doubles.buffer]),
     pushFrame: ({ width, height, bytes }) =>
       worker.postMessage({ kind: 'frame', width, height, bytes }, [bytes.buffer]),
+    pushVideoFrame: (frame) => worker.postMessage({ kind: 'video-frame', frame }, [frame]),
+    readsVideoFrames: () => booted.readsVideoFrames ?? false,
     setLocks: (held) => worker.postMessage({ kind: 'locks', held }),
     async flush(): Promise<string | null> {
       const answer = await ask({ kind: 'flush' });

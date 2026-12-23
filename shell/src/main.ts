@@ -10,7 +10,7 @@ import { createMotionSensorAccess } from './access/motion';
 import { createScreenWake } from './access/screen-wake';
 import { coreReadsThisPagesMotion, flattenImuSamples } from './access/capture-host';
 import {
-  canvasDrawTarget, createFrameGrabber, fitWithin, GRAB_MAX_EDGE,
+  canvasDrawTarget, createFrameSender, fitWithin, GRAB_MAX_EDGE,
 } from './access/preview-frame';
 import { createStorageRoom } from './access/storage-room';
 import { readStoredCapture } from './access/stored-capture';
@@ -101,9 +101,7 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore,
   const motion = createMotionSensorAccess(window);
   const storage = createStorageRoom(navigator.storage);
   const screen = createScreenWake((navigator as { wakeLock?: WakeLock }).wakeLock);
-  // Drawing the viewfinder and reading it back is the only way from a <video> to bytes that works
-  // in every browser (ADR 0021).
-  const grabFrame = createFrameGrabber(canvasDrawTarget(document.createElement('canvas')));
+  const sendPicture = createFrameSender(remote, canvasDrawTarget(document.createElement('canvas')));
   const locks = el('locks');
   const cameraState = el('camera-state');
   const motionState = el('motion-state');
@@ -112,7 +110,7 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore,
   const camera = createCameraHold(
     {
       ...device,
-      // The size the grabber stores, or a camera answers with the browser's default, a quarter of
+      // The size a frame is stored at, or a camera answers with the browser's default, a quarter of
       // the pixels. And 4:3, the sensor's own shape: 16:9 is that picture with its top and bottom
       // cut off, and needs a third more cells for the same sphere.
       open: () => device.open({
@@ -164,11 +162,9 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore,
     drain: () => motion.drain(),
     pushMotion: (samples) => remote.pushMotion(flattenImuSamples(samples.map(toImuSample))),
     pushFrame() {
-      // The viewfinder keeps the last picture of a camera that sends none. The core drops the burst for
-      // an empty frame, and would take that picture for a new one.
-      const grabbed = camera.muted()
-        ? { width: 0, height: 0, bytes: new Uint8Array() } : grabFrame(viewfinder);
-      if (grabbed !== null) remote.pushFrame(grabbed);
+      // The viewfinder keeps the last picture of a camera that sends none, and the core would take it for
+      // a new one. Without any it drops the burst.
+      if (!camera.muted()) sendPicture(viewfinder);
     },
     cameraTakenAway: () => camera.takenAway(),
     armer,

@@ -368,6 +368,29 @@ describe('pushing a frame', () => {
   });
 });
 
+describe('pushing a frame of the browser\'s own', () => {
+  it('hands it over by transfer, so that the camera waits for one owner', async () => {
+    const w = fakeWorker();
+    const { remote } = await w.boot();
+    const frame = {} as VideoFrame;
+    remote.pushVideoFrame(frame);
+    expect(w.sent.at(-1)).toEqual({ message: { kind: 'video-frame', frame }, transfer: [frame] });
+  });
+
+  it('is for a worker that said it can read one', async () => {
+    for (const [said, expected] of [[true, true], [false, false], [undefined, false]] as const) {
+      const w = fakeWorker();
+      const connecting = connectCore(w.worker, 'https://example.test/core.js');
+      await Promise.resolve();
+      w.reply({
+        kind: 'booted', seq: w.seqOf('boot'), methods: [], spill: true, sameContracts: true,
+        ...(said === undefined ? {} : { readsVideoFrames: said }),
+      });
+      expect((await connecting).remote.readsVideoFrames()).toBe(expected);
+    }
+  });
+});
+
 describe('a boot that fails', () => {
   it('terminates the worker, so its exclusive OPFS handle does not outlive the attempt', async () => {
     // The failure that makes this matter is a boot that gets far enough to open the spill handle

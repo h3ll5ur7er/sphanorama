@@ -29,7 +29,7 @@ export interface LoopPorts<Sample extends { orientation: Quat }> {
   /** What the sensor read since the last call, or why there is nothing. */
   drain(): Promise<Result<Sample[]>>;
   pushMotion(samples: Sample[]): void;
-  /** Hands the core the picture as it is now. Only while a burst can use one: it is megabytes. */
+  /** Hands the core the picture as it is now, for the next tick. Only while a burst can use one. */
   pushFrame(): void;
   cameraTakenAway(): boolean;
   armer: Pick<BurstArmer, 'arm' | 'state' | 'heard' | 'over'>;
