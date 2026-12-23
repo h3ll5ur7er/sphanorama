@@ -121,7 +121,8 @@ about this one.
 code moved. 0049 is not edited into agreement — that is the rule the banner itself exists to serve
 — so the pointer is added here instead: **the Jacobi sweep figures live in
 `core/src/utilities/quaternion_average.cpp`.** ADR 0049's decision is untouched by this move; only
-the address of its evidence changed.
+the address of its evidence changed. *(Since 0049 was shortened it has no banner, and its Status line
+names the new place.)*
 
 **A second copy of a published figure was created and then removed.** `rotation_scoring_test.cpp`
 still carried "five working sweeps" from before 0049's own re-measurement; it is corrected here
