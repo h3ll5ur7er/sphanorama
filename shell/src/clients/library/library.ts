@@ -41,7 +41,7 @@ export function describeCapture(capture: ProjectSummary, isOpen: boolean):
     return { line: 'made by another version of this app, and kept for it', canOpen: false };
   }
   if (capture.sessionInAnotherTier) {
-    return { line: 'its photos cannot be reached from this page', canOpen: false };
+    return { line: 'its photos are not on this phone any more', canOpen: false };
   }
   const { nodesTotal, nodesSatisfied } = capture;
   // A document from before captures kept their cells has none to count.

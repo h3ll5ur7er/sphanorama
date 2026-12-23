@@ -43,7 +43,8 @@ Frames are most of the memory, so one component decides where their bytes are: t
   file (ADR 0034).
 - **The page looks for room before a new capture.** It compares every photo of the plan, uncompressed, with
   what the browser says is left, and asks whether to start where that is less. It does not refuse, because
-  the browser's number is an estimate. It also asks the browser not to clear what is stored.
+  the browser's number is an estimate, and Chromium's does not go down as the app stores more (ADR 0104). It
+  also asks the browser not to clear what is stored.
 - **A browser without that kind of file still captures,** up to what fits in memory, but cannot build a
   panorama from it (ADR 0070). The native build is the same, with a fixed ceiling.
 

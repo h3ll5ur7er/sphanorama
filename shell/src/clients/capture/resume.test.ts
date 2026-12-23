@@ -41,43 +41,23 @@ describe('resumableProject', () => {
   });
 
   it('offers the newest capture rather than whichever the store listed first', () => {
-    // The spill tier holds one capture's frames: `Begin` empties it, so the newest session is the
-    // only one whose pixels are still down there (ADR 0034). Offering an older one would restore
-    // a coverage map whose frames the tier no longer has. The store's listing is insertion-
-    // ordered rather than sorted — `DocumentHost.projectIds` walks a Map — so the order it comes
-    // back in is not the order they were made in, and identity is what says which is newer.
+    // `DocumentHost.projectIds` walks a map, so the listing is in no order.
     expect(resumableProject([project(2, true), project(7, true), project(5, true)])).toBe(7);
   });
 
   it('is not hidden by a project made after it that was never captured into', () => {
-    // `project.create` alone writes no session document, so a project without one never emptied
-    // the tier and cannot be what is in it. Taking the newest project outright — rather than the
-    // newest *with a session* — would answer "nothing to resume" for a capture that is still
-    // there in full.
     expect(resumableProject([project(4, true), project(9, false)])).toBe(4);
   });
 
-  it('offers the newest capture this tier holds, not a newer one in another tab\'s', () => {
-    // A tab beside the one holding the resident tier captures into a tier of its own (ADR 0063),
-    // and its capture can have the larger id. `Resume` refuses that one, and a refusal for the tier
-    // keeps the offer up (ADR 0039), so offering it hid the capture this tier holds on every load
-    // (ADR 0083).
+  it('passes over a capture without photos here, which could not go on', () => {
     expect(resumableProject([project(4, true), elsewhere(9)])).toBe(4);
     expect(resumableProject([elsewhere(9), project(4, true), project(2, true)])).toBe(4);
-  });
-
-  it('offers nothing when every capture is in another tier', () => {
-    // A new capture here empties this tier, which holds none of them, so nothing is lost by it.
     expect(resumableProject([elsewhere(3), elsewhere(9)])).toBeNull();
   });
 
-  it('offers a capture this build cannot read only where no readable one in this tier is', () => {
-    // Offered, it is refused as `Unsupported` and the offer is withdrawn, leaving a new capture,
-    // which empties the tier a readable capture is in (ADR 0083). Offered alone, its refusal says
-    // it is kept for a build that can read it (ADR 0039).
+  it('passes over a capture this build cannot read, which it would only refuse', () => {
     expect(resumableProject([project(4, true), unreadable(9)])).toBe(4);
-    expect(resumableProject([unreadable(9), elsewhere(12)])).toBe(9);
-    expect(resumableProject([unreadable(3), unreadable(9)])).toBe(9);
+    expect(resumableProject([unreadable(9)])).toBeNull();
   });
 });
 
@@ -95,7 +75,7 @@ describe('describeResumeRefusal', () => {
     expect(said('Unsupported').message).toMatch(/another version of this app.*kept/i);
     expect(said('Busy').message).toMatch(/open in another tab.*close that tab/i);
     expect(said('NotFound').message).toMatch(/not on this phone any more/i);
-    expect(said('FailedPrecondition').message).toMatch(/photos.*cannot be reached.*other tab/i);
+    expect(said('FailedPrecondition').message).toMatch(/photos are not on this phone any more/i);
     for (const code of ['Unsupported', 'Busy', 'NotFound', 'FailedPrecondition'] as const) {
       expect(said(code).message).not.toMatch(/raw detail/);
     }
@@ -104,13 +84,13 @@ describe('describeResumeRefusal', () => {
   });
 
   it('keeps the offer up exactly where the sentence says to try again', () => {
-    // A document this build cannot read, a capture that was deleted, and a device that cannot tell
-    // where it points are the three that no press changes (ADR 0039, ADR 0044).
-    for (const code of ['Unsupported', 'NotFound', 'SensorUnavailable'] as const) {
+    // A document this build cannot read, a capture or its photos that were deleted, and a device that
+    // cannot tell where it points: no press changes those (ADR 0039, ADR 0044).
+    for (const code of ['Unsupported', 'NotFound', 'FailedPrecondition', 'SensorUnavailable'] as const) {
       expect(said(code).offerAgain).toBe(false);
       expect(said(code).message).not.toMatch(/try again/i);
     }
-    for (const code of ['Busy', 'FailedPrecondition', 'StorageQuotaExceeded', 'Internal'] as const) {
+    for (const code of ['Busy', 'StorageQuotaExceeded', 'Internal'] as const) {
       expect(said(code).offerAgain).toBe(true);
       expect(said(code).message).toMatch(/try again/i);
     }
@@ -165,17 +145,6 @@ describe('startOffer', () => {
     expect(fallback.message).toContain('reload');
     expect(fallback.message).not.toBe(NEW_ONLY);
 
-    // And where the only offer is a capture this build cannot read, which on a fallback page is
-    // the only kind that can be offered: it stays on offer, and the line still says a reload may
-    // find a capture this build can resume.
-    const unreadableOnly =
-      startOffer({ ok: true, value: [unreadable(2), elsewhere(5)] }, null, 'own');
-    expect(unreadableOnly.resume).toBe(2);
-    expect(unreadableOnly.message).toContain('may also be waiting');
-    // Naming the offer as well, and apart from the hint: the line says which presses are on offer,
-    // and the resume button is one of them.
-    expect(unreadableOnly.message.startsWith(RESUME_OR_NEW)).toBe(true);
-
     // On the resident tier a capture in another tier is a fallback tier's, which nobody will
     // ever hold again, so there is nothing to say about it.
     const resident = startOffer({ ok: true, value: waiting }, null, 'kept');
@@ -197,42 +166,19 @@ describe('startOffer', () => {
     expect(offer.message).toBe(NEW_ONLY);
   });
 
-  it('asks before a new capture erases a stored one, and only then', () => {
-    // A new capture empties the tier (ADR 0034), and nothing in the app makes another copy.
-    const over = (projects: ProjectSummary[]) =>
-      startOffer({ ok: true, value: projects }, null, 'kept').question;
-    expect(over([])).toBeNull();
-    expect(over([project(1, false)])).toBeNull();
-    // One in another tier is not what this page's new capture empties.
-    expect(over([elsewhere(3)])).toBeNull();
-    expect(over([project(3, true)])).toMatchObject({ go: 'Erase and start new', stay: 'Keep it' });
-    expect(over([project(3, true)])?.text).toMatch(/erases the last one/);
-    // One kept for a newer version is erased as surely as one this version can read.
-    expect(over([unreadable(3)])?.go).toBe('Erase and start new');
-  });
-
-  it('erases a capture with no photos without asking', () => {
-    const counted = (nodesSatisfied: number) => startOffer(
-      { ok: true, value: [{ ...project(3, true), nodesTotal: 38, nodesSatisfied }] }, null, 'kept');
-    expect(counted(0).question).toBeNull();
-    expect(counted(0).resume).toBe(3);
-    expect(counted(1).question?.go).toBe('Erase and start new');
-  });
-
-  it('asks when the page could not tell whether a capture is stored', () => {
+  it('asks nothing before a new capture whose photos are kept, whatever is stored', () => {
     const status = { code: 'Internal', component: 'ProjectManager', detail: 'refused' } as const;
     for (const offer of [
+      startOffer({ ok: true, value: [] }, null, 'kept'),
+      startOffer({ ok: true, value: [project(3, true), unreadable(4), elsewhere(5)] }, null, 'kept'),
       startOffer({ ok: false, status }, null, 'kept'),
-      startOffer({ ok: true, value: [] }, 'VersionError: the database is newer', 'kept'),
     ]) {
-      expect(offer.question?.go).toBe('Erase and start new');
-      expect(offer.question?.text).toMatch(/may be a capture/);
+      expect(offer.question).toBeNull();
     }
   });
 
-  it('says a capture on a tier of the page\'s own will be lost, and that it erases nothing', () => {
-    // A second tab, or one opened while the last was still closing (ADR 0063). Nothing stored is in
-    // the tier it empties, so what is at stake is the capture about to start.
+  it('says a capture on a tier of the page\'s own will be lost', () => {
+    // A second tab, or one opened while the last was still closing (ADR 0063).
     const status = { code: 'Internal', component: 'ProjectManager', detail: 'refused' } as const;
     for (const offer of [
       startOffer({ ok: true, value: [] }, null, 'own'),
@@ -241,7 +187,6 @@ describe('startOffer', () => {
     ]) {
       expect(offer.question).toMatchObject({ go: 'Start anyway', stay: 'Not now' });
       expect(offer.question?.text).toMatch(/lost/);
-      expect(offer.question?.text).not.toMatch(/erase/i);
     }
   });
 
@@ -259,21 +204,16 @@ describe('startOffer', () => {
       .toBe(NEW_ONLY);
   });
 
-  it('asks when nothing is being saved, on top of what a new capture erases', () => {
+  it('asks when nothing is being saved, on top of what there is to ask anyway', () => {
     const asked = askWhileNotSaving(null);
     expect(asked).toMatchObject({ go: 'Start anyway', stay: 'Not now' });
-    expect(asked.text).toMatch(/lost/);
-    const { question } = startOffer({ ok: true, value: [project(3, true)] }, null, 'kept');
-    const both = askWhileNotSaving(question);
-    expect(both).toMatchObject({ go: 'Erase and start new', stay: 'Keep it' });
-    expect(both.text).toMatch(/lost/);
-    expect(both.text).toMatch(/erases the last one/);
+    expect(asked.text).toMatch(/nothing is being saved/i);
+    const { question } = startOffer({ ok: true, value: [] }, null, 'none');
+    expect(askWhileNotSaving(question).text).toMatch(/nothing is being saved.*no place to keep photos/i);
   });
 
   it('does not read a listing that failed as one with nothing to resume', () => {
-    // A new capture empties the spill tier, so if a capture is waiting in it the press that the
-    // old line invited would erase it. The listing could not say, so the line says that instead
-    // of "continue" (ADR 0078).
+    // The line says that it could not tell, instead of "start a new capture" (ADR 0078).
     const status = {
       code: 'StorageQuotaExceeded', component: 'ProjectManager', detail: 'full',
     } as const;
@@ -296,7 +236,7 @@ describe('startOffer', () => {
     // And what a new capture would be, as well as what it would cost: nothing is written down.
     expect(offer.message).toContain('would not be saved');
     expect(offer.message).toContain('VersionError: the database is newer');
-    expect(offer.message).toContain('reload');
+    expect(offer.message).toMatch(/reload/i);
     expect(offer.message).not.toBe(NEW_ONLY);
   });
 });

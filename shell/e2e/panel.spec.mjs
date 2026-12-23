@@ -23,9 +23,17 @@ test('a page that saves nothing says so on the folded panel, and before it start
   await expect(toggle).toContainText('not saving');
   await toggle.click();
   await expect(toggle).toContainText('not saving');
-  await page.locator('#enable').click();
+  // The second tap of a double one, which lands where the button to go on has just appeared.
+  await page.evaluate(() => {
+    document.getElementById('enable').click();
+    document.getElementById('ask-go').click();
+  });
   await expectReadable(page.locator('#ask-text'));
   await expect(page.locator('#ask-text')).toContainText(/will be lost/);
+  await expect(page.locator('#ask-stay')).toBeFocused();
+  await expect(page.locator('#resume')).toBeHidden();
+  await expect(page.locator('#enable')).toBeHidden();
+  expect(await page.evaluate(() => document.querySelector('video').srcObject)).toBeNull();
 });
 
 test('the panel gets out of the picture while a capture is running', async ({ page, server }) => {

@@ -24,7 +24,7 @@ describe('what is said of a capture', () => {
     const cases: [Partial<ProjectSummary>, RegExp][] = [
       [{ hasSession: false }, /nothing captured/],
       [{ sessionUnreadable: true, nodesTotal: 0 }, /another version of this app/],
-      [{ sessionInAnotherTier: true }, /photos.*cannot be reached/],
+      [{ sessionInAnotherTier: true }, /photos.*not on this phone/],
     ];
     for (const [over, why] of cases) {
       const said = describeCapture(capture(1, over), false);

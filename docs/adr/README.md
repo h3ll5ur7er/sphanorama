@@ -91,12 +91,12 @@ The Status column says what became of a record after it was written.
 | [0075](0075-a-burst-frame-is-taken-only-on-its-cell.md) | A burst's frames are taken only on its cell, and a ring closes where it is widest | accepted; amended by 0076 and 0093 | A frame that falls due while aimed elsewhere drops the burst. |
 | [0076](0076-the-planner-checks-its-own-plan.md) | The planner checks its own plan | accepted; amended by 0077 | If any direction is left uncovered, the rings are laid closer and checked again. |
 | [0077](0077-a-capture-keeps-the-plan-it-was-begun-with.md) | A capture keeps the plan it was begun with | accepted; extended by 0086 | The plan's cells are saved, because a newer planner would lay others. |
-| [0078](0078-a-failed-read-is-not-an-absent-session.md) | A failed read is not an absent session | accepted; amended by 0079, extended by 0081 | A new capture could erase one the store merely failed to read. |
+| [0078](0078-a-failed-read-is-not-an-absent-session.md) | A failed read is not an absent session | accepted; amended by 0079 and 0104, extended by 0081 | A new capture could erase one the store merely failed to read. |
 | [0079](0079-the-page-says-whether-it-is-saving-now.md) | The page says whether it is saving now | accepted | A store that stops saving during a capture is reported at once. |
 | [0080](0080-a-tie-is-judged-with-a-measured-margin.md) | A tie is judged with a measured margin, and an echo is not evidence | accepted | Rounding tilts an exact tie, so near ties count as ties. |
 | [0081](0081-the-store-issues-project-ids.md) | The store issues project ids, from the clock | accepted; extended by 0083 | Two open tabs no longer give two captures the same number. |
 | [0082](0082-a-lens-is-read-as-each-frame-was-held.md) | A lens is read as each frame was held | accepted | A capture still builds if the phone was turned partway through. |
-| [0083](0083-the-offer-is-the-newest-capture-this-tier-holds.md) | The capture offered back is the newest one this page's tier holds | accepted; amended by 0094 | A capture whose frames are elsewhere is not offered. |
+| [0083](0083-the-offer-is-the-newest-capture-this-tier-holds.md) | The capture offered back is the newest one this page's tier holds | accepted; amended by 0094 and 0104 | A capture whose frames are elsewhere is not offered. |
 | [0084](0084-gaps-are-found-after-a-build-and-filled-by-new-cells.md) | Gaps are found after a build, and filled by new cells | accepted; amended by 0085, 0086 and 0089 | Only the solved rotations show where the sphere is open. |
 | [0085](0085-a-build-judges-its-gaps-in-a-step-of-its-own.md) | A build judges its gaps in a step of its own | accepted; amended by 0086 | The page says how much is open and how many frames would close it. |
 | [0086](0086-a-fill-appends-cells-to-the-live-session.md) | A fill appends cells to the live session's plan | accepted; amended by 0089 | Each gap becomes a cell to shoot, and no existing cell moves. |
@@ -112,3 +112,4 @@ The Status column says what became of a record after it was written.
 | [0096](0096-a-burst-is-ranked-as-a-whole.md) | A burst is ranked as a whole | accepted | Sharpness and exposure mean something only beside the other frames. |
 | [0101](0101-a-preview-pixel-is-the-mean-of-what-it-covers.md) | A preview pixel is the mean of what it covers | accepted; amends 0068 | One point of a finer frame keeps its noise and draws stripes that are not there. |
 | [0102](0102-the-norm-is-one-compiled-function.md) | The norm of a quaternion is one compiled function | accepted; amends 0062 | Every caller gets one rounding, without a slow routine in WebAssembly. |
+| [0104](0104-a-new-capture-asks-about-room-and-the-list-makes-it.md) | A new capture asks about room, and the list makes it | accepted; amends 0078 and 0083 | Captures stay until somebody deletes them, so a phone can be too full for the next. |

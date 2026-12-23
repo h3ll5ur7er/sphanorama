@@ -13,7 +13,7 @@ const OTHER = 7 as ProjectId;
 const PLAN = planOf(1, 2, 3);
 const ALL_ON = { camera: true, sensor: true, loop: true };
 const ALL_OFF = { camera: false, sensor: false, loop: false };
-const QUESTION = { text: 'This erases the last one.', go: 'Erase and start new', stay: 'Keep it' };
+const QUESTION = { text: 'This one will be lost.', go: 'Start anyway', stay: 'Not now' };
 
 function rig() {
   document.body.innerHTML = `
