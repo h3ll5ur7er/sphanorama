@@ -428,6 +428,10 @@ Result<CapturePlan> CaptureSessionManager::GetPlan() const {
 Result<CaptureGuidance> CaptureSessionManager::OnMotion() {
   if (auto status = RequireSession(); !status.ok()) return status;
 
+  if (session_->cameraStillLocked) {
+    session_->cameraStillLocked = !camera_.SetLocks(false, false, false).ok();
+  }
+
   std::array<ImuSample, kDrainBatch> pulled{};
   std::span<const ImuSample> batch;
   // A port that cannot be read has nothing new to say, which is an empty batch.
@@ -506,6 +510,7 @@ Result<CaptureGuidance> CaptureSessionManager::OnMotion() {
       dwell.heldNs = 0;
     }
   }
+  guidance.cameraStillLocked = session_->cameraStillLocked;
   return Ok(guidance);
 }
 
@@ -561,6 +566,7 @@ Status CaptureSessionManager::ArmBurst(NodeId node, const BurstSpec& burst) {
       !locked.ok()) {
     return locked;
   }
+  session_->cameraStillLocked = false;
 
   // Asked again, and after the locks: a camera whose exposure has just been pinned long is the one
   // that drops from 30 fps to 15, and a stale rate fills the burst with duplicates (ADR 0045). A
@@ -639,7 +645,9 @@ Status CaptureSessionManager::Disarm(bool rollBack) {
   Checkpoint();
 
   // Reported, since a viewfinder left locked is one the user cannot fix by pointing elsewhere.
-  return camera_.SetLocks(false, false, false);
+  const Status unlocked = camera_.SetLocks(false, false, false);
+  session_->cameraStillLocked = !unlocked.ok();
+  return unlocked;
 }
 
 Status CaptureSessionManager::Abandon(const Status& cause) {
@@ -693,7 +701,7 @@ Result<CaptureSessionManager::BurstTick> CaptureSessionManager::AdvanceBurst() {
   // The arm's conditions, asked of every frame (ADR 0075, ADR 0093). Answered rather than failed: a
   // failed tick reads on the page as guidance having stopped working.
   if (SensorIsSilent() || !OnArmedCell()) {
-    if (Status released = Disarm(true); !released.ok()) return released;
+    (void)Disarm(true);
     return Ok(BurstTick::Dropped);
   }
 
@@ -745,9 +753,8 @@ Result<CaptureSessionManager::BurstTick> CaptureSessionManager::AdvanceBurst() {
 
   Trim(cell, judged);
 
-  // The cell is captured even if this is refused, and the caller is told, since a camera left
-  // locked is not something to discover later.
-  if (auto unlocked = Disarm(false); !unlocked.ok()) return unlocked;
+  // The cell is captured whether or not the camera unlocks, which guidance says beside it.
+  (void)Disarm(false);
   return Ok(BurstTick::Filled);
 }
 

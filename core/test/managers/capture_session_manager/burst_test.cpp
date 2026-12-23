@@ -622,10 +622,7 @@ TEST_F(CaptureSession, ABurstWhoseCameraLeavesTheCellIsDroppedRatherThanFiledThe
   EXPECT_EQ(real.Candidates(session->home.id).value.size(), 3u);
 }
 
-TEST_F(CaptureSession, ADroppedBurstWhoseLocksAreRefusedFailsTheTickAndKeepsNothing) {
-  // The camera left locked wins over the edge, as it does on the tick a burst fills: a caller told
-  // only that the burst was dropped would have no reason to look at the locks. What the edge would
-  // have carried is still true, so a caller has nothing to undo either way.
+TEST_F(CaptureSession, ADroppedBurstSaysTheCameraIsStillLockedBesideWhyItWasDropped) {
   const auto session = BeginAimed(Parts());
   CaptureSessionManager& real = *session->manager;
   const int64_t before = store->Budget().value.heapUsedBytes;
@@ -640,16 +637,17 @@ TEST_F(CaptureSession, ADroppedBurstWhoseLocksAreRefusedFailsTheTickAndKeepsNoth
   camera->FailUnlock(true);
   clock.AdvanceMs(burst.intervalMs);
   const Result<CaptureGuidance> left = real.OnMotion();
-  EXPECT_FALSE(left.ok()) << "answered TooFast over a camera still locked";
-  EXPECT_NE(left.status.detail.find("lock"), std::string::npos) << left.status.detail;
+  ASSERT_TRUE(left.ok()) << left.status.detail;
+  EXPECT_EQ(left.value.action, GuidanceAction::TooFast);
+  EXPECT_TRUE(left.value.cameraStillLocked);
   EXPECT_TRUE(real.Candidates(session->home.id).value.empty());
   EXPECT_EQ(store->Budget().value.heapUsedBytes, before);
 
-  // Over all the same: the next tick is guidance, not another attempt at a burst that is gone.
   camera->FailUnlock(false);
   const Result<CaptureGuidance> after = real.OnMotion();
   ASSERT_TRUE(after.ok()) << after.status.detail;
   EXPECT_EQ(after.value.action, GuidanceAction::Seek);
+  EXPECT_FALSE(after.value.cameraStillLocked);
 }
 
 TEST_F(CaptureSession, ABurstWhoseCameraWandersInsideTheCellIsKept) {
@@ -839,9 +837,9 @@ TEST_F(CaptureSession, ATickWhosePoseFailsAlsoGivesTheLocksBack) {
   EXPECT_TRUE(manager.ArmBurst(node, burst).ok());
 }
 
-TEST_F(CaptureSession, AnUnlockThatFailsIsReportedRatherThanSwallowed) {
-  // The port is fallible — applyConstraints can reject — and a discarded result would report a
-  // captured cell while the camera stayed locked, with nothing left holding that knowledge.
+TEST_F(CaptureSession, ACellIsCapturedThoughTheCameraWillNotUnlock) {
+  // Two facts, and guidance says both: the cell is done, and the viewfinder is still held to its
+  // exposure. A failed tick could say only the second.
   Begin();
   BurstSpec burst;
   burst.frameCount = 2;
@@ -850,17 +848,36 @@ TEST_F(CaptureSession, AnUnlockThatFailsIsReportedRatherThanSwallowed) {
   clock.AdvanceMs(burst.settleMs);   // past the settle, so the tick below takes a frame
   camera->FailUnlock(true);
 
-  ASSERT_TRUE(manager->OnMotion().ok());
+  auto filling = manager->OnMotion();
+  ASSERT_TRUE(filling.ok()) << filling.status.detail;
+  EXPECT_FALSE(filling.value.cameraStillLocked) << "a burst in flight holds its locks on purpose";
   clock.AdvanceMs(burst.intervalMs);
   auto completing = manager->OnMotion();
-  EXPECT_EQ(completing.status.code, StatusCode::CameraUnavailable);
-
-  // The cell is captured all the same: the frames ranked, and throwing them away because the
-  // camera would not unlock would lose real evidence over a separate problem.
+  ASSERT_TRUE(completing.ok()) << completing.status.detail;
+  EXPECT_EQ(completing.value.action, GuidanceAction::CellDone);
+  EXPECT_TRUE(completing.value.cameraStillLocked);
   EXPECT_EQ(manager->Candidates(node).value.size(), 2u);
-  // And the burst is finished rather than stuck, so the next arm can try the locks again.
+
+  // Said for as long as it lasts, and over on the first tick the camera lets go.
+  EXPECT_TRUE(manager->OnMotion().value.cameraStillLocked);
+  ASSERT_TRUE(camera->ExposureLocked());
   camera->FailUnlock(false);
-  EXPECT_TRUE(manager->ArmBurst(node, burst).ok());
+  EXPECT_FALSE(manager->OnMotion().value.cameraStillLocked);
+  EXPECT_EQ(camera->Held(), FakeCameraAccess::Locks{});
+}
+
+TEST_F(CaptureSession, TheNextBurstTakesOverLocksTheCameraWouldNotGiveBack) {
+  Begin();
+  BurstSpec burst;
+  burst.frameCount = 1;
+  camera->FailUnlock(true);
+  ASSERT_TRUE(FireBurst(FirstNode(), burst).ok());
+  ASSERT_TRUE(manager->OnMotion().value.cameraStillLocked);
+
+  ASSERT_TRUE(manager->ArmBurst(FirstNode(), burst).ok());
+  camera->FailUnlock(false);
+  EXPECT_FALSE(manager->OnMotion().value.cameraStillLocked);
+  EXPECT_TRUE(camera->ExposureLocked()) << "the last burst's release took this one's locks";
 }
 
 TEST_F(CaptureSession, ATickThatFailsWhileTheUnlockAlsoFailsReportsBothRatherThanOne) {

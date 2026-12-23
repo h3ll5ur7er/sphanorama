@@ -77,6 +77,8 @@ class CaptureSessionManager final : public ICaptureSessionManager {
     CameraCapabilities camera;
     Dwell dwell;
     std::optional<Burst> burst;
+    // A finished burst's locks, which the camera would not give back yet.
+    bool cameraStillLocked = false;
   };
 
   Status RequireSession() const;
