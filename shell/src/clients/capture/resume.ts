@@ -1,14 +1,8 @@
 /**
  * Whether there is a capture to come back to, and what to say when there was and it refused.
  *
- * The page must not find this out by trying. `ICaptureSessionManager::Resume` reads its document
- * before it touches anything, so a failed probe is cheap — but a *successful* one opens the
- * camera and starts tracking, which is a resume nobody asked for. So the question is answered
- * from `ProjectManager::List`, which reports it as a fact about the project and hands back no
- * session (ADR 0036).
- *
- * The functions here are decisions rather than rendering, which is why they are testable
- * separately from the page that calls them.
+ * Answered from `ProjectManager::List` and not by trying: a resume that succeeds opens the camera and
+ * starts to track, and nobody asked for that (ADR 0036).
  */
 import type { ProjectId, ProjectSummary, Result, Status } from '../../../../contracts/ts/contracts';
 import type { Question } from '../question';
@@ -113,9 +107,8 @@ export function startOffer(listed: Result<ProjectSummary[]>, storageError: strin
   question: Question | null;
 } {
   const question = questionBeforeNew(photos);
-  // A store that would not load lists nothing and fails nothing: the worker's host starts empty and
-  // keeps the app running, so an empty listing is all the core can report. Said as a failed
-  // listing is, since a capture may be waiting on disk all the same.
+  // A store that would not load lists nothing and fails nothing, and a capture may be waiting on the disk
+  // all the same. So it is said as a listing that failed.
   if (storageError !== null) {
     return {
       resume: null,

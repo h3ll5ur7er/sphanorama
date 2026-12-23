@@ -1,9 +1,7 @@
 /**
- * The photos of one project in a file on the device, and the index that finds them again.
- *
- * The core's frame store decides when a frame leaves memory and when it comes back. This decides only
- * where its bytes are in the file (ADR 0020). It runs in the worker, because a frame is read back
- * inside a synchronous call and only a worker gets a file it can read that way (ADR 0019).
+ * The photos of one project in a file on the device, and the index that finds them again. The core's frame
+ * store says when a frame goes there and comes back, and this only where its bytes are (ADR 0020). It runs
+ * in the worker, because only a worker can read a file inside a synchronous call (ADR 0019).
  */
 
 /** The synchronous file underneath: `FileSystemSyncAccessHandle`, with its options object flattened. */
@@ -29,7 +27,10 @@ export interface SpillHost {
    */
   has(frame: number, size: number): boolean | null;
   drop(frame: number): boolean;
-  /** Forgets every frame and gives its room back. False leaves everything as it was. */
+  /**
+   * Forgets every frame, and gives their room back if the disk lets it. After a false they are all still
+   * here.
+   */
   clear(): boolean;
   /** Whether any photo is here. */
   holds(): boolean;
@@ -213,8 +214,8 @@ export function createSpillHost(frames: SpillFile, copies: [SpillFile, SpillFile
 
   const clear = (): boolean => {
     if (empty()) return true;
-    // First the index that names nothing: one that named the old photos in a file cut short would
-    // find the next ones under their names.
+    // First the index that names nothing. The other way round, a tab that ends in between leaves an index
+    // that names photos which are gone.
     if (!commit({ end: 0, slots: new Map(), free: [] })) return false;
     readable = true;
     try {

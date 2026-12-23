@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs';
 
 import {
   aimAtACell, captureOneCell, countCandidates, dist, expectReadable, openPage, reload, shootACell, startCapturing,
-  test, untilSaved,
+  test, untilBuilt, untilResumed, untilSaved, untilSaving,
 } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
@@ -175,7 +175,7 @@ test('another capture is opened from the list in place of the one that is runnin
     await expect(rows(page).nth(row).getByRole('button', { name: 'Open' })).toBeDisabled();
   }
   await page.evaluate(() => window.__openCamera());
-  await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+  await untilResumed(page);
   await expect(page.locator('#panel-toggle')).toBeFocused();
   await shootACell(page);
   expect(await countCandidates(page)).toBe(10);
@@ -186,11 +186,11 @@ test('another capture is opened from the list in place of the one that is runnin
   await expect(page.locator('#strip button')).toHaveCount(5, { timeout: 15000 });
   const unbuilt = await page.locator('#build-status').textContent();
   await page.locator('#build-button').click();
-  await expect(page.locator('#build-status')).toContainText('Building');
+  await expect(page.locator('#build-status')).toHaveAttribute('data-build', 'building');
 
   await rows(page).nth(0).getByRole('button', { name: 'Open' }).click();
-  await expect(page.locator('#panel-toggle')).toHaveText('details', { timeout: 15000 });
-  await expect(page.locator('#stage')).toContainText('resumed');
+  await expect(page.locator('#panel')).toHaveAttribute('data-open', 'false', { timeout: 15000 });
+  await untilResumed(page);
   // Each keeps its own photos, and nothing of the last one is left on the page.
   expect(await countCandidates(page)).toBe(5);
   await page.locator('#panel-toggle').click();
@@ -199,7 +199,7 @@ test('another capture is opened from the list in place of the one that is runnin
   await expect(page.locator('.cell[data-state="covered"]')).toHaveCount(1);
   await expect(page.locator('#build-status')).toHaveText(unbuilt);
   await page.locator('#build-button').click();
-  await expect(page.locator('#build-status')).toContainText('Built', { timeout: 30000 });
+  await untilBuilt(page);
   await expect(rows(page).nth(0)).toContainText(/open now, 1 of/);
   await expect(rows(page).nth(1)).toContainText(/^(?!open now).*2 of/);
 });
@@ -213,7 +213,7 @@ test('staying with photos that are not saved goes back to the button that was pr
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Storage.overrideQuotaForOrigin', { origin: new URL(server.appUrl).origin, quotaSize: 1 });
   await shootACell(page);
-  await expect(page.locator('#panel-toggle')).toContainText('not saving', { timeout: 15000 });
+  await untilSaving(page, false);
   await page.locator('#panel-toggle').click();
   const open = rows(page).nth(1).getByRole('button', { name: 'Open' });
   await open.click();
@@ -231,10 +231,11 @@ test('a phone that can start nothing keeps the keyboard on the page when its las
   });
   await reload(page);
   await page.locator('#enable').click();
-  await expect(page.locator('#stage')).toContainText('declined', { timeout: 15000 });
+  await expect(page.locator('#enable')).toBeHidden({ timeout: 15000 });
+  const why = await page.locator('#stage').textContent();
   await deleteRow(page, rows(page));
   await expect(page.locator('#library')).toBeHidden();
-  await expect(page.locator('#stage')).toContainText('declined');
+  await expect(page.locator('#stage')).toHaveText(why);
   await expect(page.locator('#panel-toggle')).toBeFocused();
 });
 

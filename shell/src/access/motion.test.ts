@@ -1,6 +1,4 @@
-// The motion adapter's job is to turn a hostile, inconsistent browser API into the contract the
-// core declares. What is worth testing is exactly that translation — never that DeviceOrientation
-// works, which would be testing the browser.
+// From a browser's unlike and uneven motion events to the one kind of sample that the core declares.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createMotionSensorAccess } from './motion';
@@ -45,12 +43,9 @@ function listenerFor(host: FakeWindow, type: string) {
 }
 
 /**
- * A stand-in for AbsoluteOrientationSensor with its readings under the test's control, apart from
- * the first one: that comes as soon as it is started, unless it is `silent`.
- *
- * The Generic Sensor API delivers by mutating the sensor and firing an event, which is unusual
- * enough that a fake shaped like the real thing is the only way to be sure the adapter reads it
- * at the right moment.
+ * A stand-in for `AbsoluteOrientationSensor` whose readings come when the test says, apart from the first
+ * one: that comes as soon as it is started, unless it is `silent`. The real one also changes its own
+ * `quaternion` and then fires an event.
  */
 function fakeSensor({ silent = false } = {}) {
   const listeners = new Map<string, () => void>();
@@ -119,8 +114,7 @@ describe('permission', () => {
   });
 
   it('maps a rejected permission call onto SensorPermissionDenied too', async () => {
-    // Safari rejects rather than resolving "denied" when the call is not user-initiated, and the
-    // capture client has to react the same way to both.
+    // Safari rejects, where others resolve "denied", when the call does not come from a press.
     const requestPermission = vi.fn().mockRejectedValue(new Error('not user initiated'));
     const access = createMotionSensorAccess(
       fakeWindow({ DeviceOrientationEvent: { requestPermission } }) as never);
@@ -424,8 +418,8 @@ describe('sample delivery', () => {
   });
 
   it('drops the oldest samples when the caller stops draining', async () => {
-    // The capture loop can stall behind a slow frame. An unbounded buffer would grow until the
-    // tab dies; stale orientation is worthless anyway, so the newest samples win.
+    // The capture loop can stall behind a slow frame. The oldest go, because an old orientation is worth
+    // nothing.
     for (let i = 0; i < 5000; i++) listener({ alpha: i, beta: 0, gamma: 0, timeStamp: i });
     const drained = await access.drain();
     if (drained.ok) {
@@ -450,10 +444,8 @@ describe('sample delivery', () => {
 
 describe('events the platform could not fill in', () => {
   it('drops an event whose angles the platform could not supply', async () => {
-    // DeviceOrientationEvent's angles are nullable, and a browser that cannot produce an attitude
-    // sends nulls rather than not firing. Coercing those to zero and marking the sample
-    // hasOrientation hands PoseEngine a fabricated attitude — level, facing north — with the
-    // confidence of a real measurement.
+    // A browser that cannot tell the attitude sends nulls. Taken for zeros, they would be a phone that is
+    // level and faces north, measured.
     const host = fakeWindow();
     const access = createMotionSensorAccess(host as never);
     await begin(access);
@@ -572,9 +564,8 @@ describe('starting twice', () => {
 
 describe('choosing a source', () => {
   it('prefers the quaternion sensor, so the primary pose is off the Euler singularity', () => {
-    // Camera at the horizon means the screen plane contains gravity, which is beta near ±90 —
-    // exactly where the Z-X'-Y'' triple stops having a unique decomposition and alpha and gamma
-    // start trading places between samples. A quaternion has no such pose.
+    // A camera that looks at the horizon has beta near ±90, where the Z-X'-Y'' triple has no single answer
+    // and alpha and gamma trade places between samples. A quaternion has no such pose.
     const { ctor, constructed } = fakeSensor();
     const host = fakeWindow({ AbsoluteOrientationSensor: ctor });
     const access = createMotionSensorAccess(host as never);
@@ -582,8 +573,7 @@ describe('choosing a source', () => {
       expect(started.ok).toBe(true);
       expect(access.source()).toBe('AbsoluteOrientationSensor');
       expect(constructed[0]).toEqual({ frequency: 60, referenceFrame: 'device' });
-      // And the event is not also subscribed: two sources at once would interleave two attitudes
-      // of differing latency into one buffer.
+      // Two sources at once would mix two attitudes of unlike age in one buffer.
       expect(host.addEventListener).not.toHaveBeenCalledWith(
         'deviceorientation', expect.any(Function));
     });
@@ -607,8 +597,8 @@ describe('choosing a source', () => {
   });
 
   it('falls back to the orientation event when the sensor fails to start', async () => {
-    // The sensor needs permissions the page may not have and hardware the device may not carry,
-    // and it reports both the same way: asynchronously, after start() has already returned.
+    // A permission that the page lacks and hardware that the phone lacks are both reported in this way:
+    // later, after `start()` has returned.
     const { sensor, ctor } = fakeSensor({ silent: true });
     const host = fakeWindow({ AbsoluteOrientationSensor: ctor });
     const access = createMotionSensorAccess(host as never);
@@ -623,8 +613,8 @@ describe('choosing a source', () => {
   });
 
   it('falls back when the sensor constructor throws outright', async () => {
-    // Constructing one is a SecurityError where the permissions policy forbids it, which is a
-    // throw rather than an event, and happens before there is a sensor to listen to.
+    // Where the permissions policy forbids it, the constructor throws, before there is a sensor to listen
+    // to.
     const ctor = function () { throw new Error('SecurityError'); } as unknown as new () => unknown;
     const host = fakeWindow({ AbsoluteOrientationSensor: ctor });
     const access = createMotionSensorAccess(host as never);
@@ -636,9 +626,8 @@ describe('choosing a source', () => {
   });
 
   it('falls back when the sensor refuses during start rather than afterwards', async () => {
-    // Chromium reports a missing gyroscope by firing error from inside start(), before the call
-    // returns — early enough that the adapter is still mid-way through installing the source it
-    // is about to abandon.
+    // Chromium reports a missing gyroscope from inside `start()`, while the adapter is still putting in the
+    // source that it is about to give up.
     const { sensor, ctor } = fakeSensor();
     sensor.start = function () { this.started = true; this.emitError(); };
     const host = fakeWindow({ AbsoluteOrientationSensor: ctor });
@@ -661,10 +650,8 @@ describe('choosing a source', () => {
     sensor.emitError();
 
     expect(access.source()).toBe('none');
-    // And it says which of the two failed. The fallback happens with no caller left to return to
-    // — start() returned ok long before — so drain is the only channel left, and a generic
-    // "sensor is not running" would leave the phone's screen unable to tell "this device has no
-    // orientation events" from "you declined the grant".
+    // `start()` returned long ago, so only `drain` can still say why: this device has no orientation
+    // events, or somebody said no.
     const drained = await access.drain();
     expect(drained.ok).toBe(false);
     if (!drained.ok) {
@@ -674,9 +661,7 @@ describe('choosing a source', () => {
   });
 
   it('stops blaming a dead sensor once the caller has stopped the session itself', async () => {
-    // A stop() is not a failure. Keeping the last one would have the readout of a session the
-    // user ended still accusing the hardware, which is the sort of thing a device report is
-    // built on.
+    // A `stop()` is no failure, and Diagnostics must not go on blaming the sensor for the last one.
     const { sensor, ctor } = fakeSensor();
     const host = fakeWindow({ AbsoluteOrientationSensor: ctor, DeviceOrientationEvent: undefined });
     const access = createMotionSensorAccess(host as never);
@@ -721,8 +706,7 @@ describe('which way up the page is', () => {
   }
 
   it('reads the screen angle at the moment of the sample, from either source', async () => {
-    // Not once at start: the user turns the phone mid-session, and a cached angle would leave the
-    // horizon a quarter turn out until the next capture.
+    // Read for every sample, because the phone is turned in the middle of a session.
     const screen = screenAt(0);
     const host = fakeWindow({ screen });
     const access = createMotionSensorAccess(host as never);
@@ -745,7 +729,6 @@ describe('which way up the page is', () => {
   });
 
   it('treats a platform with no Screen Orientation API as unrotated', async () => {
-    // Desktop Safari in a window, and every non-browser host the adapter is faked out in.
     const host = fakeWindow({ screen: undefined });
     const access = createMotionSensorAccess(host as never);
     await begin(access);
@@ -766,9 +749,8 @@ describe('rates, where the platform measures them', () => {
   const spinning = { alpha: 90, beta: 0, gamma: 0 };
 
   it('attaches a measured rate to the samples that follow it', async () => {
-    // Two event streams, one sample. The attitude decides when a sample exists and the most
-    // recent rate rides along with it, because that is the shape PoseEngine fuses: a prediction
-    // and a reading describing the same instant.
+    // Two kinds of event, one sample: an attitude makes one, and the newest rate goes with it, as the pose
+    // engine fuses them.
     const host = fakeWindow();
     const access = createMotionSensorAccess(host as never);
     await begin(access);
@@ -787,8 +769,8 @@ describe('rates, where the platform measures them', () => {
   });
 
   it('leaves a sample without rates when the platform fires an event with none', async () => {
-    // Desktop Chrome fires devicemotion with a null rotationRate. Carrying a zeroed rate as
-    // though it were measured is what makes a phone mid-swing read as perfectly still.
+    // Chrome on a desktop fires `devicemotion` with a null rotationRate. As a zero, a phone that is being
+    // swung would read as perfectly still.
     const host = fakeWindow();
     const access = createMotionSensorAccess(host as never);
     await begin(access);
@@ -804,8 +786,7 @@ describe('rates, where the platform measures them', () => {
   });
 
   it('drops a rate whose axes the platform could not all supply', async () => {
-    // Same rule the angles already follow: zero is a real rate and only null is unavailable, so a
-    // partial reading is not completed with zeros.
+    // Zero is a real rate and only null is none, so a reading in part is not filled up with zeros.
     const host = fakeWindow();
     const access = createMotionSensorAccess(host as never);
     await begin(access);
@@ -821,9 +802,7 @@ describe('rates, where the platform measures them', () => {
   });
 
   it('does not attach a rate that has gone stale', async () => {
-    // A rate from a second ago describes a motion that is over. Attaching it to a current
-    // attitude would have the engine correcting against a prediction made from history, and the
-    // staleness is invisible: both halves of the sample look equally like measurements.
+    // A rate from a second ago is of a motion that is over, and nothing in the sample would show it.
     const host = fakeWindow();
     const access = createMotionSensorAccess(host as never);
     await begin(access);
@@ -886,8 +865,8 @@ describe('rates, where the platform measures them', () => {
 
     const drained = await access.drain();
     const sample = (drained as { value: { angularVelocity?: { x: number; y: number } }[] }).value[0];
-    // 90 deg/s about the chassis' X, seen from a viewfinder itself turned 90 degrees: the axis of
-    // the picture it turns about is Y, not X.
+    // 90 deg/s about the case's X, seen from a viewfinder that is turned by 90 degrees, is about the
+    // picture's Y.
     expect(sample.angularVelocity).toBeDefined();
     expect(sample.angularVelocity?.x).toBeCloseTo(0, 6);
     expect(Math.abs(sample.angularVelocity?.y ?? 0)).toBeCloseTo(Math.PI / 2, 6);
@@ -924,9 +903,8 @@ describe('rates, where the platform measures them', () => {
   });
 
   it('forgets a rate when the platform stops reporting one', async () => {
-    // A device that reported rates and then reports a null rotationRate is saying it has stopped.
-    // Keeping the last one alive until the staleness window closes hands the engine a measurement
-    // the platform explicitly withdrew, marked as measured.
+    // A device that reported rates and then a null one has stopped. The last rate must not go on as
+    // measured until it is too old.
     const host = fakeWindow();
     const access = createMotionSensorAccess(host as never);
     await begin(access);
@@ -944,9 +922,8 @@ describe('rates, where the platform measures them', () => {
   });
 
   it('asks for both iOS grants inside the gesture that started the session', async () => {
-    // Safari requires each requestPermission to happen during transient user activation, and
-    // awaiting the first one spends it. Asking in sequence therefore works for orientation and is
-    // rejected for motion — on the one platform where the whole permission dance exists.
+    // Safari wants each `requestPermission` inside the press, and awaiting the first one ends that. Asked
+    // one after the other, the second would be refused.
     const order: string[] = [];
     let releaseOrientation: (value: string) => void = () => {};
     const orientationGate = vi.fn().mockImplementation(() => {
@@ -964,8 +941,7 @@ describe('rates, where the platform measures them', () => {
     const access = createMotionSensorAccess(host as never);
     const started = access.start(60);
 
-    // Both asked before either answer is in, which is what "inside the same activation" means.
-    // The order between them does not matter and is not pinned; the awaiting does.
+    // Both asked before either answer is in. In which order does not matter.
     await Promise.resolve();
     expect(order).toHaveLength(2);
     expect(motionGate).toHaveBeenCalled();
@@ -990,9 +966,7 @@ describe('rates, where the platform measures them', () => {
   });
 
   it('still asks for the motion grant iOS keeps separate from the orientation one', async () => {
-    // Two gates, and granting one says nothing about the other. A denied motion grant is not a
-    // failed start: the session runs on attitudes alone, which is what it did before rates
-    // existed.
+    // Two questions, and a no to motion is not a failed start: a session can run on attitudes alone.
     const motionGate = vi.fn().mockResolvedValue('denied');
     const host = fakeWindow({
       DeviceOrientationEvent: class { static requestPermission = vi.fn().mockResolvedValue('granted'); },

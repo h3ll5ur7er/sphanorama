@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 
 import {
   aimAtACell, countCandidates, dist, expectReadable, hold, openPage, shoot, startCapturing,
-  test, viewfinderIsLive,
+  test, untilCaptured, untilGuided, untilHeldOn, viewfinderIsLive,
 } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
@@ -35,11 +35,12 @@ test('holding a cell shoots it once, with nobody pressing anything', async ({ pa
       return {
         dwell: fill === null ? -1 : Number.parseFloat(fill.style.strokeDashoffset),
         line: document.getElementById('guidance').textContent,
+        action: document.getElementById('guidance').dataset.action,
       };
     });
     dwells.push(seen.dwell);
     lines.add(seen.line);
-    captured = /already captured/i.test(seen.line);
+    captured = seen.action === 'AlreadyCaptured';
   }
   expect(captured).toBe(true);
   // The ring told whoever holds the phone that it was coming: neither empty nor full.
@@ -106,7 +107,7 @@ test('a burst runs on a locked camera, paced by what the locks left it, and give
   const aimed = await aimAtACell(page);
   expect(await shoot(page, aimed)).toBe(true);
   expect(await rateInCore()).toBe(15);
-  await expect(page.locator('#guidance')).toContainText(/captured/, { timeout: 15000 });
+  await untilCaptured(page);
   expect(await countCandidates(page)).toBe(5);
 
   await page.locator('#panel-toggle').click();
@@ -129,12 +130,10 @@ test('a burst the phone turns away from keeps nothing, and the cell is still wan
   await page.waitForTimeout(300);
   // Seventeen degrees of aim at thirty degrees up, well outside the cell's cone.
   await hold(page, { ...aimed, alpha: aimed.alpha + 20 });
-  await expect(page.locator('#guidance')).toContainText(/moved while capturing/,
-    { timeout: 15000 });
+  await untilGuided(page, 'TooFast');
   await expectReadable(page.locator('#guidance'));
   expect(await candidatesIn(page, aimed.id)).toEqual([]);
 
   await hold(page, aimed);
-  await expect(page.locator('#guidance')).toContainText(`cell ${aimed.id} · hold still`,
-    { timeout: 15000 });
+  await untilHeldOn(page, aimed.id);
 });

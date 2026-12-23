@@ -1,9 +1,6 @@
 /**
- * Typed loader for the WASM core.
- *
- * The boundary is a C ABI over the shared heap (ADR 0012), and the module publishes both its
- * probe layout and its method table, so nothing here re-declares either. That is why this file
- * can be short: it marshals and wires, it decides nothing.
+ * Loads the core's WebAssembly module and types it (ADR 0012). The module names the fields of its probe and
+ * its methods itself, so neither is declared here.
  */
 import { createFacadeCall, type FacadeCall, type FacadeModule } from './facade';
 import {
@@ -20,11 +17,9 @@ export interface EmscriptenModule extends FacadeModule {
   _sph_probe_field_count(): number;
   _sph_probe_field_name(index: number): number;
   _sph_probe_runtime(concurrency: number, crossOriginIsolated: number, out: number): number;
-  /** Absent on every core from before the motion layout was named (ADR 0074). */
+  /** These three are absent from an older core, which a checkout can have. */
   _sph_motion_sample_layout?(): number;
-  /** Absent on every core from before it was asked. */
   _sph_contract_fingerprint?(): number;
-  /** Absent on every core from before it was asked. */
   _sph_photo_bytes_per_megapixel?(): number;
   _malloc(bytes: number): number;
   _free(pointer: number): void;
@@ -39,27 +34,21 @@ export interface RuntimeCapabilities {
   photoBytesPerMegapixel: number;
 }
 
-/**
- * State only the host knows. The core answers from the build it is in and cannot see whether the
- * page was served cross-origin isolated, so the caller supplies it.
- */
+/** What the core cannot see from inside the module. */
 export interface HostState {
   hardwareConcurrency: number;
   crossOriginIsolated: boolean;
 }
 
 /**
- * What a core offers before the typed proxies are put on it.
- *
- * Two things provide this and the client cannot tell them apart: the module itself, in the
- * context it was loaded in, and a stand-in that forwards to the worker holding one (ADR 0019).
- * Splitting it here is what stops the proxies being built twice, once per side.
+ * What a core offers before it is typed. In the worker the module offers it, and on the page a stand-in
+ * that forwards to the worker (ADR 0019).
  */
 export interface CoreRuntime {
   methods(): string[];
   /**
-   * The motion layout the core reads, or null from a core too old to say. Asked at boot so the
-   * page can refuse a core from another build before it asks for a camera (ADR 0074).
+   * The motion layout the core reads, or null from a core too old to say. The page asks before it opens a
+   * camera (ADR 0074).
    */
   motionSampleLayout(): number | null;
   /**
@@ -77,7 +66,7 @@ export interface SphanoramaCore extends CoreRuntime {
   panoramaBuild: ReturnType<typeof createPanoramaBuildManagerProxy>;
 }
 
-/** Puts the generated proxies on a runtime, wherever the module behind it happens to be. */
+/** Puts the generated proxies on a runtime, wherever its module is. */
 export function coreFrom(runtime: CoreRuntime): SphanoramaCore {
   return {
     ...runtime,
@@ -89,12 +78,7 @@ export function coreFrom(runtime: CoreRuntime): SphanoramaCore {
 
 export type ModuleFactory = () => Promise<EmscriptenModule>;
 
-/**
- * The core in this context: the module is here and every call is a direct one.
- *
- * `capabilities` is a promise even though nothing here awaits, because the interface it satisfies
- * has to hold for a core on the other side of a `postMessage` too.
- */
+/** The core with its module in this context, so that every call is a direct one. */
 export async function loadCoreRuntime(factory: ModuleFactory): Promise<CoreRuntime> {
   const module = await factory();
 
@@ -107,7 +91,6 @@ export async function loadCoreRuntime(factory: ModuleFactory): Promise<CoreRunti
   const fields = Array.from({ length: fieldCount }, (_unused, index) =>
     module.UTF8ToString(module._sph_probe_field_name(index)));
 
-  // One call path, shared by every proxy: names resolved once here, ids never seen by a client.
   const call = createFacadeCall(module);
   const methodNames = Array.from(
     { length: module._sph_facade_method_count() },
@@ -124,11 +107,8 @@ export async function loadCoreRuntime(factory: ModuleFactory): Promise<CoreRunti
 
     async capabilities(host: HostState): Promise<RuntimeCapabilities> {
       const pointer = module._malloc(fieldCount * 4);
-      // Checked before the try, exactly as the facade call path does. Zero means the allocation
-      // failed, and it is also a valid heap offset — so using it writes the capability fields
-      // over the start of linear memory, and the _free(0) in the finally then swallows the
-      // original failure. This is the second of the two malloc sites in this bundle; fixing one
-      // and not the other is how a class of bug survives being fixed.
+      // Zero is a failed allocation, and a valid address too: the fields would go over the start of the
+      // memory.
       if (pointer === 0) {
         throw new Error(`core could not allocate ${fieldCount * 4} bytes for its probe`);
       }
@@ -154,15 +134,12 @@ export async function loadCoreRuntime(factory: ModuleFactory): Promise<CoreRunti
           photoBytesPerMegapixel: module._sph_photo_bytes_per_megapixel?.() ?? 0,
         };
       } finally {
-        // Runs on the failure path too: the probe is called at startup and whenever capabilities
-        // change, so a leak here would be unbounded.
         module._free(pointer);
       }
     },
   };
 }
 
-/** The whole thing, for a module in this context. */
 export async function loadCore(factory: ModuleFactory): Promise<SphanoramaCore> {
   return coreFrom(await loadCoreRuntime(factory));
 }

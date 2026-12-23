@@ -13,12 +13,11 @@ html, body { height: 100%; margin: 0; background: var(--bg); color: var(--ink);
 #horizon { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 #horizon line, #horizon circle { stroke: var(--accent); stroke-width: 1.2; fill: none;
   vector-effect: non-scaling-stroke; opacity: .9; }
-/* The rotation centre is carried by the transform attribute the client writes,
-   `rotate(deg 50 50)`, and an SVG element's transform-origin defaults to 0 0. Naming one
-   here applies the centre a second time: the two compose into a rotation about (100,100),
-   the far corner of the viewBox, and the horizon sails across the viewfinder on an arc
-   instead of rolling in place. Stated rather than omitted because 50% 50% is the initial
-   value everywhere else in CSS, so the trap is invisible. */
+/*
+ * The client writes `rotate(deg 50 50)`, which has the centre in it. With one from here the two would add
+ * up to a turn about (100,100), and the horizon would sail across the viewfinder. Written down because 0 0
+ * is the default only in SVG.
+ */
 #horizon-group { transition: transform 80ms linear; transform-origin: 0 0; }
 /* The ring chases the aim, so it is animated; a jump per sensor sample would read as a fault. */
 #reticle { transition: r 120ms linear; opacity: .55; stroke-dasharray: 4 3; }
@@ -29,10 +28,7 @@ html, body { height: 100%; margin: 0; background: var(--bg); color: var(--ink);
 
 /*
  * The cells, in exactly the box the video is painted into, since each is placed as a fraction of the
- * camera's frame (ADR 0028). A cell the panel covers is covered.
- *
- * Positioned elements rather than shapes in #horizon: one SVG across the frame would either
- * letterbox the markers into the wrong place or stretch every ring into an ellipse.
+ * camera's frame (ADR 0028). Elements and not shapes in #horizon: see painter.ts.
  */
 #cell-layer { position: absolute; inset: 0; pointer-events: none; }
 .cell-ring { position: absolute; width: 26px; height: 26px; margin: -13px 0 0 -13px; }
@@ -56,12 +52,10 @@ html, body { height: 100%; margin: 0; background: var(--bg); color: var(--ink);
   stroke: var(--captured); opacity: .9; stroke-width: 2; }
 
 /*
- * The signpost to the cell to go to, on the side it is on. The client says where its centre belongs,
- * and it stops short of the top edge and of the folded panel, which would cover all of it on a phone
- * held sideways.
+ * The signpost to the cell to go to, on the side it is on. It stops short of the top edge and of the folded
+ * panel, which would cover it on a phone held sideways.
  *
- * No transition on the rotation: the bearing wraps at 360, and an animated one would go the long
- * way round there.
+ * No transition on the rotation: the bearing wraps at 360, and there an animation goes the long way round.
  */
 #target-arrow { position: absolute; display: grid; justify-items: center; gap: 2px;
   left: var(--x); top: clamp(44px + env(safe-area-inset-top), var(--y),

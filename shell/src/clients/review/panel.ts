@@ -1,10 +1,6 @@
 /**
- * The review panel's DOM: the coverage map, the candidate strip, and the click that overrides a
- * pick.
- *
- * It decides nothing: where a cell sits comes from `mapCoverage`, the strip's order from the core's
- * ranking, and a click is a `SetSelection` (UC-3). The core arrives as a few functions rather than
- * the facade, so the panel can be driven without a worker and can call nothing else.
+ * The review panel's elements: the coverage map, the strip of a cell's photos, and the press that picks
+ * one. The order in the strip is the core's ranking, and a press is a `SetSelection` (UC-3).
  */
 import type {
   Candidate, CandidateId, CapturePlan, CoverageState, FramePreview, NodeId,
@@ -22,16 +18,11 @@ export interface ReviewElements {
 }
 
 /**
- * The long edge the strip asks the core for. A thumbnail sits in a 4rem box, so 128 covers it on a
- * 2x screen, and what crosses is uncompressed RGBA: a whole cell at 128 is 384 KB where its frames
- * are 39 MB (ADR 0038). How large the picture *looks* is CSS.
+ * The long edge the strip asks the core for: a thumbnail is 4rem wide, and 128 covers that on a 2x screen.
+ * What crosses is uncompressed RGBA, 384 KB for a cell of eight and 39 MB at full size (ADR 0038).
  */
 export const PREVIEW_MAX_EDGE = 128;
 
-/**
- * What the facade hands back. A union rather than optional fields, so `answered.value` cannot be
- * touched on the failing branch.
- */
 type Answered<T> = { readonly ok: true; readonly value: T } | { readonly ok: false };
 
 /**
@@ -124,9 +115,8 @@ export function createReviewPanel(
   // Which open() call the strip belongs to. Every call crosses to the worker (ADR 0019), so two
   // quick taps are two answers in flight in no promised order, and only the newest may draw.
   let latest = 0;
-  // The open cell's previews, so that recording a pick does not read its pixels again: fetching a
-  // spilled cell of eight back costs around 350 ms of file work. Only what the strip is showing is
-  // kept, since the previews were reduced so that the page need not hold every frame.
+  // The open cell's previews, so that recording a pick does not read its photos from the disk again. Only
+  // of the cell in the strip: the page cannot hold those of every cell.
   let previewsFor: NodeId | null = null;
   const previews = new Map<CandidateId, FramePreview>();
   // How many picks are still in flight for each cell. The last to *land* refreshes the strip.

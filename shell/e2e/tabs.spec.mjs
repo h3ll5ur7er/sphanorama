@@ -2,8 +2,8 @@ import { expect } from '@playwright/test';
 import { existsSync } from 'node:fs';
 
 import {
-  captureOneCell, countCandidates, dist, lookAt, openPage, reload, shootACell, startCapturing, storedFiles,
-  test, untilSaved,
+  captureOneCell, countCandidates, dist, lookAt, loseTheCamera, openPage, reload, resume, shootACell,
+  startCapturing, storedFiles, test, untilResumed, untilSaved,
 } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
@@ -38,8 +38,7 @@ test('two tabs capture side by side, and each capture has its own photos', async
 
   const second = await context.newPage();
   await openPage(second, server);
-  await second.locator('#enable').click();
-  await expect(second.locator('#stage')).toContainText('capturing', { timeout: 15000 });
+  await startCapturing(second);
   await shootACell(second);
   await shootACell(second);
   await untilSaved(second);
@@ -54,8 +53,7 @@ test('two tabs capture side by side, and each capture has its own photos', async
   // The second is the newer, so it is the one offered; with that gone, the first is.
   await second.close();
   await reload(page);
-  await page.locator('#resume').click();
-  await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+  await resume(page);
   expect(await countCandidates(page)).toBe(10);
   await page.evaluate(async () => {
     const newest = Math.max(...(await window.sphanoramaCore.project.list()).value.map((one) => one.id));
@@ -65,8 +63,7 @@ test('two tabs capture side by side, and each capture has its own photos', async
   });
   await reload(page);
   expect(await lastProject(page)).toBe(first);
-  await page.locator('#resume').click();
-  await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+  await resume(page);
   expect(await countCandidates(page)).toBe(15);
 });
 
@@ -89,8 +86,7 @@ test('a capture that another tab has open is neither resumed nor deleted, and sa
   await untilSaved(page);
   expect(await countCandidates(page)).toBe(10);
   await page.close();
-  await second.locator('#resume').click();
-  await expect(second.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+  await resume(second);
   expect(await countCandidates(second)).toBe(10);
 });
 
@@ -108,11 +104,10 @@ test('a tab lists what another has captured since, and leaves it so when it open
   await lookAt(older);
   await expect(rows(older)).toContainText('2 of');
   await rows(older).getByRole('button', { name: 'Open' }).click();
-  await expect(older.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+  await untilResumed(older);
   expect(await countCandidates(older)).toBe(10);
   // Without a photo taken: leaving a capture saves it all the same.
-  await older.evaluate(() => document.querySelector('video').srcObject.getTracks()
-    .forEach((track) => track.dispatchEvent(new Event('ended'))));
+  await loseTheCamera(older);
   await startCapturing(older);
   await untilSaved(older);
   await reload(older);
@@ -128,14 +123,14 @@ test('a tab that opens a capture again has what another added to it meanwhile',
   const second = await context.newPage();
   await openPage(second, server);
   await rows(second).nth(1).getByRole('button', { name: 'Open' }).click();
-  await expect(second.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+  await untilResumed(second);
   await shootACell(second);
   await untilSaved(second);
   await second.close();
 
   await page.locator('#panel-toggle').click();
   await rows(page).nth(1).getByRole('button', { name: 'Open' }).click();
-  await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+  await untilResumed(page);
   expect(await countCandidates(page)).toBe(10);
 });
 
@@ -169,9 +164,10 @@ test('a reload waits for a worker that is slow to let go of the photos', async (
   await openPage(page, server);
   await page.locator('#resume').click();
   await page.waitForTimeout(1000);
-  await expect(page.locator('#stage')).not.toContainText('Could not resume');
+  // Still at it, where a refusal would offer another try.
+  await expect(page.locator('#resume')).toBeDisabled();
   await holder.letGo();
-  await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+  await untilResumed(page);
   expect(await countCandidates(page)).toBe(5);
 });
 

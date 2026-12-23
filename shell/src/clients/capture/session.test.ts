@@ -454,6 +454,40 @@ describe('what the page says when nothing is open', () => {
   });
 });
 
+describe('the state beside the line', () => {
+  const state = () => r.ui.stage.dataset.session;
+
+  it('goes with every line that says how far the capture is', async () => {
+    r.offer(STORED, null, 'What there is.', true);
+    expect(state()).toBe('none');
+    await r.press(r.ui.resume);
+    expect(state()).toBe('resumed');
+    r.session.ended('camera');
+    expect(state()).toBe('resting');
+    await r.press(r.ui.resume);
+    expect(state()).toBe('capturing');
+    r.session.ended('done');
+    await r.press(r.ui.start);
+    expect(state()).toBe('capturing');
+    r.world.resume = async () => refused('NotFound');
+    r.session.open(OTHER);
+    await settle();
+    expect(state()).toBe('none');
+  });
+
+  it('is still that of the capture where its line says more', async () => {
+    r.offer(null);
+    await r.press(r.ui.start);
+    r.world.end = async () => refused('StorageQuotaExceeded');
+    r.session.open(OTHER);
+    await settle();
+    expect(r.stage()).toMatch(/could not be saved/);
+    expect(state()).toBe('resumed');
+    r.session.tell('That capture was not deleted.');
+    expect(state()).toBe('resumed');
+  });
+});
+
 describe('picking a capture back up', () => {
   it('is offered beside a new one, and takes the stored project', async () => {
     let asked: ProjectId | null = null;

@@ -1,7 +1,7 @@
 import { expect } from '@playwright/test';
 import { existsSync } from 'node:fs';
 
-import { captureOneCell, dist, openPage, reload, test, untilReady } from './support.mjs';
+import { captureOneCell, dist, openPage, reload, test, untilReady, untilSaving } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
 
@@ -46,9 +46,9 @@ test('a save that failed is tried again without another write', async ({ page, s
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: 1 });
   await page.evaluate(() => window.sphanoramaCore.project.create('last one'));
-  await expect(page.locator('#core-caps')).toContainText('not saving', { timeout: 15000 });
+  await untilSaving(page, false);
   await cdp.send('Storage.overrideQuotaForOrigin', { origin });
-  await expect(page.locator('#core-caps')).not.toContainText('not saving', { timeout: 15000 });
+  await untilSaving(page, true);
 
   await reload(page);
   const titles = await page.evaluate(async () =>
@@ -61,8 +61,7 @@ test('an open page lets a newer version upgrade the database, and says it stoppe
   // The builds already on phones when the version moves are the ones that have to let go, so the
   // page that asks is a stand-in for one that does not exist yet.
   await openPage(page, server);
-  await expect(page.locator('#core-caps')).toContainText('SIMD');
-  await expect(page.locator('#core-caps')).not.toContainText('not saving');
+  await untilSaving(page, true);
 
   const newer = await context.newPage();
   await newer.goto(new URL('/not-the-app', server.appUrl).href);
@@ -73,7 +72,8 @@ test('an open page lets a newer version upgrade the database, and says it stoppe
     request.onsuccess = () => { request.result.close(); resolve('opened'); };
   }))).toBe('opened');
 
-  await expect(page.locator('#core-caps')).toContainText('not saving', { timeout: 15000 });
+  await untilSaving(page, false);
+  await expect(page.locator('#core-caps')).toContainText('not saving');
   await page.evaluate(() => window.sphanoramaCore.project.create('after'));
   expect(await page.evaluate(() => window.sphanoramaHost.flush())).toContain('another tab');
 });

@@ -10,7 +10,7 @@ import path from 'node:path';
 
 import {
   aimAtACell, countCandidates, dist, hold, openPage, shoot, shootACell, startCapturing,
-  test as phone, viewfinderIsLive,
+  test as phone, untilGuided, viewfinderIsLive,
 } from './support.mjs';
 
 const WIDTH = 1280;
@@ -163,7 +163,7 @@ test('only the pictures that the core takes are read, and every frame is closed'
   await viewfinderIsLive(page);
   expect(await shoot(page, aimed)).toBe(true);
   await hold(page, { ...aimed, alpha: aimed.alpha + 20 });
-  await expect(page.locator('#guidance')).toContainText(/moved while capturing/, { timeout: 15000 });
+  await untilGuided(page, 'TooFast');
   const after = await seenBy(worker);
   expect(after.frames).toBeGreaterThan(frames);
   expect(after.open).toBe(0);

@@ -1,6 +1,4 @@
-// The capture client presents; it does not decide. These tests pin the one judgement it is
-// allowed to make — turning a Result into words a person can act on — because "something went
-// wrong" is the difference between a user fixing their permissions and closing the tab.
+// What the core and the browser answer, in words that a person can act on.
 import { describe, expect, it } from 'vitest';
 
 import type { Result, Status, StatusCode } from '../../../../contracts/ts/contracts';
@@ -104,9 +102,8 @@ describe('formatCapabilities', () => {
   });
 
   it('says for the life of the page that nothing is being saved, and stays quiet otherwise', () => {
-    // A store that would not load keeps the app running from memory (ADR 0078). The stage line says
-    // so once, and the next stage write replaces it, so a capture started anyway would run to the
-    // end looking kept. This line is not rewritten during a capture.
+    // A store that would not load leaves the app running from memory (ADR 0078). The line at the top says
+    // so once, and a capture writes over it. This one it does not.
     const caps = {
       simd: true, threads: false, sharedMemory: false, hardwareConcurrency: 0, photoBytesPerMegapixel: 0,
     };
@@ -115,9 +112,8 @@ describe('formatCapabilities', () => {
   });
 
   it('says when there is nowhere to spill, and stays quiet when there is', () => {
-    // A capture with no spill tier is capped at what fits in RAM (ADR 0020). It will look like an
-    // arbitrary refusal partway through a sphere unless the reason is on screen before it
-    // happens — and it is a fact about the browser, so a bug report can carry it.
+    // Without files for its photos a capture ends at what fits in memory (ADR 0020). This is on the screen
+    // before that happens, and in a report of it.
     const capabilities = {
       simd: true, threads: false, sharedMemory: false, hardwareConcurrency: 0, photoBytesPerMegapixel: 0,
     };
@@ -129,7 +125,7 @@ describe('formatCapabilities', () => {
 describe('what the camera let the burst lock', () => {
   const none = { exposure: false, whiteBalance: false, focus: false };
   const all = { exposure: true, whiteBalance: true, focus: true };
-  // What `getCapabilities` said, which is a separate question from what the track then did.
+  // What `getCapabilities` said. What the track then did is another question.
   const listed = {
     exposure: ['continuous', 'manual'],
     whiteBalance: ['continuous', 'manual'],
@@ -142,19 +138,15 @@ describe('what the camera let the burst lock', () => {
   });
 
   it('says outright when the camera offers no manual modes at all', () => {
-    // The reading this line exists for. With nothing locked, exposure and focus are the camera's
-    // to move for the whole ~320 ms a burst spans — so a burst's frames can differ by more than
-    // the scene does, and the sharpness spread across a cell is the camera hunting rather than
-    // anything selection did. Without it that spread is unattributable.
+    // With nothing locked, the camera goes on focusing and metering during a burst, and its photos differ
+    // by more than the scene does.
     expect(describeLocks(none, ok(none), {
       exposure: ['continuous'], whiteBalance: ['continuous'], focus: ['continuous'],
     })).toMatch(/no manual modes/i);
   });
 
   it('separates a lock that was refused from one that was never asked for', () => {
-    // Different faults. A refused lock is a camera that advertised a manual mode and then did not
-    // take it, which is the case ADR 0022's read-back exists for; one never asked for is a camera
-    // that said up front it could not. Reporting both as "no focus lock" would hide the first.
+    // A lock that was refused and one that was never asked for are different faults (ADR 0022).
     const asked = { exposure: true, whiteBalance: false, focus: true };
     const got = { exposure: true, whiteBalance: false, focus: false };
 
@@ -165,9 +157,7 @@ describe('what the camera let the burst lock', () => {
   });
 
   it('names what the camera does offer when it refuses a lock', () => {
-    // Two rounds of guessing at one Pixel got us `exposure refused` and no way to tell whether
-    // the camera had a manual mode it would not take, or none to take. It listed one: this is
-    // the camera contradicting itself, which is the case ADR 0022's read-back exists for.
+    // A camera that lists a manual mode and does not take it contradicts itself (ADR 0022).
     const line = describeLocks({ exposure: true, whiteBalance: false, focus: false },
       ok(none), { ...unlisted, exposure: ['continuous', 'manual'] });
 
@@ -176,8 +166,7 @@ describe('what the camera let the burst lock', () => {
   });
 
   it('says a camera that lists only continuous has nothing to give', () => {
-    // The other reading of the same refusal, and the one that ends the search: nothing was
-    // withheld, there is no lock here to be had.
+    // Nothing was withheld: there is no lock here.
     const line = describeLocks({ exposure: true, whiteBalance: false, focus: false },
       ok(none), { ...unlisted, exposure: ['continuous'] });
 
@@ -187,12 +176,8 @@ describe('what the camera let the burst lock', () => {
   });
 
   it('does not pass off a browser that said nothing as a camera that offers nothing', () => {
-    // A browser that answered for none of the three. Real: these keys are optional and browsers
-    // fill the dictionary in as they like — Chromium's own fake device omits `whiteBalanceMode`
-    // while listing the other two, so a browser omitting all three is the same behaviour further
-    // along. Which browsers do that is not something this repo has measured, and the row does not
-    // need to know: what matters is that rendering silence as "offers continuous" would be
-    // inventing the evidence, which is the guess this whole change removes.
+    // A browser that said nothing of the three. The keys are optional: Chromium's fake camera leaves out
+    // `whiteBalanceMode`. "Offers continuous" would be made up.
     const line = describeLocks({ exposure: true, whiteBalance: false, focus: false },
       ok(none), unlisted);
 
@@ -202,8 +187,7 @@ describe('what the camera let the burst lock', () => {
   });
 
   it('leaves a lock that is holding to speak for itself', () => {
-    // The row is read at a glance between cells. What a held lock could have been is not a
-    // question anybody has while it holds.
+    // The row is read at a glance between cells.
     const line = describeLocks(all, ok({ exposure: true, whiteBalance: true, focus: false }),
       listed);
 
@@ -213,9 +197,7 @@ describe('what the camera let the burst lock', () => {
   });
 
   it('will not claim a camera has no manual modes when nothing was reported', () => {
-    // The same collapse one line down. With every lock absent and no lists to read, "this camera
-    // offers no manual modes" is a conclusion drawn from silence — and it is the sentence that
-    // sends the next reader off to bracket for a camera nobody ever asked.
+    // "This camera offers no manual modes" would be concluded from silence.
     const line = describeLocks(none, ok(none), unlisted);
 
     expect(line).not.toMatch(/offers no manual modes/i);
@@ -223,8 +205,7 @@ describe('what the camera let the burst lock', () => {
   });
 
   it('reports per control when the browser answered for some of them', () => {
-    // A browser that fills in one key and not another. Neither blanket sentence is true, so the
-    // row says which is which rather than picking whichever is closer.
+    // A browser can answer for one control and not for another.
     const line = describeLocks(none, ok(none),
       { exposure: ['continuous'], whiteBalance: null, focus: ['continuous'] });
 
@@ -233,18 +214,15 @@ describe('what the camera let the burst lock', () => {
   });
 
   it('says when the camera took a lock nothing asked it for', () => {
-    // Not hypothetical: `advanced` constraints are best-effort, and a camera is free to settle on
-    // manual for its own reasons. The burst is told what actually holds, so the line has to be
-    // the same truth and not a copy of the request.
+    // `advanced` constraints are best effort, and a camera can settle on manual by itself. The line says
+    // what holds, and not what was asked for.
     expect(describeLocks(none, ok({ exposure: true, whiteBalance: false, focus: false }), listed))
       .toContain('exposure');
   });
 
   it('does not blame the locks when asking about them is what failed', () => {
-    // `setLocks` fails outright when there is no camera to ask — a track pulled away mid-gesture,
-    // a stream that ended. Rendering that as all-false makes this row say the camera has no
-    // manual modes, which is the one sentence it exists to make trustworthy: it is the reading
-    // that sends the next person after bracketing in Phase 2, for a camera that was never asked.
+    // `setLocks` fails where there is no camera to ask. Shown as three locks that are off, it would say
+    // that this camera has none to give.
     const line = describeLocks(all, err('CameraUnavailable', 'CameraAccess', 'no camera open'),
       unlisted);
 
@@ -254,8 +232,7 @@ describe('what the camera let the burst lock', () => {
   });
 
   it('falls back to the code when the failure carried no words', () => {
-    // Every status has a code; detail is optional and empty for anything that failed without a
-    // sentence to offer. An empty tail would read as the row having nothing to say.
+    // A status can come without a detail, and an empty tail would read as nothing to say.
     expect(describeLocks(all, err('CameraUnavailable', 'CameraAccess'), unlisted))
       .toContain('CameraUnavailable');
   });

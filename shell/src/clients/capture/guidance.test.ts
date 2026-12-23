@@ -31,8 +31,7 @@ describe('reticleRadius', () => {
   });
 
   it('rests on the acceptance ring while the phone is aimed well enough', () => {
-    // Inside the cone the frame is acceptable, so the ring must stop moving: a reticle that
-    // keeps twitching invites the user to keep correcting an aim that is already good.
+    // Inside the cone the aim is good enough, and a ring that goes on moving asks for more.
     expect(reticleRadius(0, 4)).toBe(RETICLE_LOCKED_RADIUS);
     expect(reticleRadius(4, 4)).toBe(RETICLE_LOCKED_RADIUS);
   });
@@ -42,7 +41,7 @@ describe('reticleRadius', () => {
     const far = reticleRadius(30, 4);
     expect(near).toBeGreaterThan(RETICLE_LOCKED_RADIUS);
     expect(far).toBeGreaterThan(near);
-    // Bounded, or the ring leaves the viewBox and the user sees nothing at all when most lost.
+    // Bounded, or the ring leaves the picture when somebody is most lost.
     expect(reticleRadius(180, 4)).toBe(RETICLE_MAX_RADIUS);
   });
 
@@ -120,17 +119,14 @@ describe('unwrapDegrees', () => {
   });
 
   it('takes the short way round the seam instead of the long way back', () => {
-    // rollErrorDeg comes back in (-180, 180], so rolling the phone past the seam is a 358-degree
-    // step in the number and two degrees of movement in the hand. Handed to the SVG as-is, the
-    // horizon spins a full turn the wrong way inside the 80ms transition — which is a marker
-    // travelling across the screen, the same complaint the rotation centre caused.
+    // The roll is in (-180, 180], so a phone rolled two degrees past the seam steps by 358 in the number.
+    // Drawn as it is, the horizon would spin a full turn the wrong way.
     expect(unwrapDegrees(179, -179)).toBe(181);
     expect(unwrapDegrees(-179, 179)).toBe(-181);
   });
 
   it('keeps counting past a full turn rather than snapping back', () => {
-    // Continuity is the whole point: an angle that resets to zero every revolution would flick
-    // the horizon once per turn, which is exactly what this exists to prevent.
+    // An angle that went back to zero after each turn would flick the horizon.
     let shown = 0;
     for (const step of [90, 180, -90, 0, 90, 180, -90, 0]) shown = unwrapDegrees(shown, step);
     expect(shown).toBe(720);

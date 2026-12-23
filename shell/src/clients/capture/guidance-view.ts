@@ -13,7 +13,8 @@ import { createOverlayPainter } from './painter';
 import { whenNew } from './when-new';
 
 export interface GuidanceElements {
-  line: Element;
+  /** Its `data-action` and `data-cell` say what the core did, to whoever waits for that. Empty for any other line. */
+  line: HTMLElement;
   aimOff: Element;
   reticle: Element;
   horizon: Element;
@@ -74,12 +75,16 @@ export function createGuidanceView(ui: GuidanceElements, now: () => number): Gui
   // changes on every tick, so it has an element of its own.
   const writeLine = whenNew((line: string) => { ui.line.textContent = line; });
   const writeAimOff = whenNew((aimOff: string) => { ui.aimOff.textContent = aimOff; });
-  const write = (line: string, aimOff = '') => {
+  const markAction = whenNew((action: string) => { ui.line.dataset.action = action; });
+  const markCell = whenNew((cell: string) => { ui.line.dataset.cell = cell; });
+  const write = (line: string, aimOff = '', guidance: CaptureGuidance | null = null) => {
     writeLine(line);
     writeAimOff(aimOff);
+    markAction(guidance?.action ?? '');
+    markCell(String(guidance?.targetNode ?? ''));
   };
-  const hold = (line: string, aimOff = '') => {
-    write(line, aimOff);
+  const hold: typeof write = (...told) => {
+    write(...told);
     heldUntilMs = now() + HOLD_MS;
   };
 
@@ -103,8 +108,8 @@ export function createGuidanceView(ui: GuidanceElements, now: () => number): Gui
       tilt(horizonDeg.toFixed(1));
 
       const { line, aimOff } = describeGuidance(guidance, done, asked);
-      if (!STEADY.has(guidance.action) || guidance.cameraStillLocked) hold(line, aimOff);
-      else if (now() >= heldUntilMs) write(line, aimOff);
+      if (!STEADY.has(guidance.action) || guidance.cameraStillLocked) hold(line, aimOff, guidance);
+      else if (now() >= heldUntilMs) write(line, aimOff, guidance);
     },
 
     markers({ holding, ...sighted }) {

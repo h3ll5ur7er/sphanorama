@@ -42,6 +42,13 @@ import {
 const el = <T extends Element = HTMLElement>(id: string) =>
   document.getElementById(id) as unknown as T;
 
+/**
+ * What the browser tests call the app by, past its buttons. A test asks for it before the page loads
+ * (e2e/phone.mjs), so a person's page has nothing on `window`.
+ */
+const hasHooks = 'sphanoramaHooks' in window;
+const offerHooks = (hooks: Record<string, unknown>) => { if (hasHooks) Object.assign(window, hooks); };
+
 const stage = el('stage');
 /** Asked before a start, in place of its buttons. */
 const question = createQuestion({
@@ -68,6 +75,7 @@ function openPanel(open: boolean) {
   const folds = !open && panel.dataset.open === 'true';
   panel.dataset.open = String(open);
   panelToggle.setAttribute('aria-expanded', String(open));
+  panelToggle.dataset.saving = String(saving && photosKept);
   panelToggle.textContent = panelToggleLabel(open, saving && photosKept);
   // Everything else that can be pressed is in the panel.
   if (folds) panelToggle.focus();
@@ -287,8 +295,7 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore,
     ui: { stage, motion: motionState, start: el('enable'), resume: el('resume') },
   });
 
-  // For the browser tests, which drive a capture the way the loop does. The page reads none of it.
-  Object.assign(window as unknown as Record<string, unknown>, {
+  offerHooks({
     sphanoramaCameraCapabilities: () => device.capabilities(),
     sphanoramaCapture: () => loop.capture(),
   });
@@ -376,6 +383,7 @@ function wireBuild(core: SphanoramaCore, remote: RemoteCore, canFill: () => bool
       exporter.withdraw();
       await cancel();
       closing = false;
+      delete ui.status.dataset.build;
       ui.status.textContent = nothingBuilt;
       ui.progress.value = 0;
     },
@@ -433,6 +441,12 @@ function wireLibrary(core: SphanoramaCore, remote: RemoteCore, session: Session)
   };
 }
 
+/** Says why there is no core to work with, and marks which of the two it is for whoever waits to know. */
+function noCore(why: 'failed' | 'refused', line: string) {
+  stage.dataset.core = why;
+  stage.textContent = line;
+}
+
 async function main() {
   try {
     const { core, remote } = await startCore();
@@ -477,11 +491,7 @@ async function main() {
       showSaving(storageError === null && failing === null);
       session.savingChanged();
     });
-    // For the browser tests, which drive the boundary directly.
-    Object.assign(window as unknown as Record<string, unknown>, {
-      sphanoramaCore: core,
-      sphanoramaHost: { flush: () => remote.flush() },
-    });
+    offerHooks({ sphanoramaCore: core, sphanoramaHost: { flush: () => remote.flush() } });
 
     // Known from the boot, so nothing is asked of a core that this page would misread, and nothing
     // is offered: its own refusal would come after the camera was opened (ADR 0074).
@@ -501,11 +511,11 @@ async function main() {
       });
     } else {
       el('enable').hidden = true;
-      stage.textContent = CORE_FROM_ANOTHER_UPDATE;
+      noCore('refused', CORE_FROM_ANOTHER_UPDATE);
     }
   } catch (cause) {
     // The worker, the module inside it or the document store: the detail says which.
-    stage.textContent = 'The core failed to load.';
+    noCore('failed', 'The core failed to load.');
     // The row is the failure's now, and a later push about saving must not redraw it.
     shownCapabilities = null;
     coreCaps.textContent = String(cause);

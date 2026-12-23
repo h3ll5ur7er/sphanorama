@@ -3,8 +3,8 @@ import { existsSync } from 'node:fs';
 
 import { GRAB_MAX_EDGE } from '../src/access/preview-frame.ts';
 import {
-  aimAtACell, countCandidates, dist, openPage, shoot, shootACell, startCapturing, test,
-  viewfinderIsLive,
+  aimAtACell, countCandidates, dist, loseTheCamera, openPage, shoot, shootACell, startCapturing, test,
+  untilCameraOff, untilCapturing, viewfinderIsLive,
 } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
@@ -44,19 +44,14 @@ test('a camera taken away captures nothing more, and the same capture goes on wh
   await startCapturing(page);
   await aimAtACell(page);
   await viewfinderIsLive(page);
-  await page.evaluate(() => {
-    for (const track of document.querySelector('video').srcObject.getTracks()) {
-      track.dispatchEvent(new Event('ended'));
-    }
-  });
-  await expect(page.locator('#stage')).toContainText(/taken away/i, { timeout: 15000 });
+  await loseTheCamera(page);
   expect(await page.evaluate(() => window.sphanoramaCapture())).toBe(false);
   // Longer than a burst, which keeps its frames only at its end.
   await page.waitForTimeout(1000);
   expect(await countCandidates(page)).toBe(0);
 
   await page.getByRole('button', { name: 'Go on' }).click();
-  await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
+  await untilCapturing(page);
   await shootACell(page);
   expect(await countCandidates(page)).toBe(5);
 });
@@ -115,7 +110,7 @@ test('the camera is off while the page is out of sight, and the capture goes on 
     return window.__tracks.map((track) => track.readyState);
   }, state);
   expect(await show('hidden')).toEqual(['ended']);
-  await expect(page.locator('#camera-state')).toHaveText('off');
+  await untilCameraOff(page);
   await expect.poll(screenLocks).toBe(0);
   await show('visible');
   await expect.poll(screenLocks).toBe(1);
