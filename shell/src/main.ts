@@ -220,7 +220,7 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore,
     camera,
     loop,
     saving: () => saving,
-    photosKept: () => photosKept,
+    photos: () => (photosKept || !remote.canSpill() ? photoStorage(remote) : 'refused'),
     async shortOfRoom(plan) {
       // Zero from a camera that does not say how large its pictures are, which needs no room.
       const { maxWidth, maxHeight } = device.capabilities();

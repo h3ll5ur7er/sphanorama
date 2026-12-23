@@ -25,6 +25,9 @@ never refuses. No answer within a second counts as enough.
 **The question comes after the plan.** Only the core lays a plan, and only for a session. So the page begins
 one, and undoes it where it has to ask: nothing stays open or stored while the question waits.
 
+**What the open capture would lose is asked first.** On a full disk, or in a browser that gives the page no
+files, its photos are in memory only. Then that is the question, whatever there is to say about the new one.
+
 **The page asks the browser to keep what is stored,** with `persist()`, at the first press of a visit.
 
 ## Consequences

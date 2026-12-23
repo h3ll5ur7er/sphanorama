@@ -86,6 +86,13 @@ export async function untilSaved(page) {
   await page.evaluate(() => window.sphanoramaHost.flush());
 }
 
+/** Takes the camera away, as another app does. */
+export const loseTheCamera = (page) => page.evaluate(() => {
+  for (const track of document.querySelector('video').srcObject.getTracks()) {
+    track.dispatchEvent(new Event('ended'));
+  }
+});
+
 /** Every candidate the session holds, over all cells: whether a capture kept anything at all. */
 export async function countCandidates(page) {
   return page.evaluate(async () => {

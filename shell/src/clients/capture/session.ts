@@ -11,7 +11,7 @@ import type {
 import type { Asking, Question } from '../question';
 import type { CameraHold } from './camera-hold';
 import type { CaptureLoop, Ending } from './capture-loop';
-import { askWhileNotSaving, describeResumeRefusal } from './resume';
+import { askWhileNotSaving, describeResumeRefusal, type PhotoStorage } from './resume';
 import {
   describeCameraRefusal, describeFailure, describeMotionRefusal, NO_MOTION_SENSOR,
 } from './status';
@@ -23,6 +23,9 @@ export interface SessionElements {
   /** Also the way on in a capture that had to stop. */
   resume: HTMLButtonElement;
 }
+
+/** To files, or nowhere but this page's memory, or to files that a full disk refuses for now. */
+type Photos = PhotoStorage | 'refused';
 
 export interface SessionPorts {
   core: {
@@ -46,8 +49,8 @@ export interface SessionPorts {
   loop: Pick<CaptureLoop, 'start' | 'goOn' | 'stop' | 'replan' | 'saving'>;
   /** Whether this page's documents are being kept, which can stop at any time. */
   saving(): boolean;
-  /** Whether the photos taken so far are reaching the disk, which can fill up and be freed again. */
-  photosKept(): boolean;
+  /** Where the open capture's photos go now. */
+  photos(): Photos;
   /** What to ask before a new capture of this plan, where there is no room for all of it. */
   shortOfRoom(plan: CapturePlan): Promise<Question | null>;
   /** Asks the browser not to clear what is stored. */
@@ -104,11 +107,13 @@ const PLAN_SPEC: CapturePlanSpec = {
 };
 
 /** Asked before the session is left whose photos are in this page's memory and nowhere else. */
-const LEAVE_UNSAVED: Question = {
-  text: 'Not all photos of the open capture are saved, and the rest are lost if you leave it. Make '
-    + 'room on the phone first.',
-  go: 'Leave it anyway',
-  stay: 'Stay with it',
+const leaveUnsaved = (text: string): Question =>
+  ({ text, go: 'Leave it anyway', stay: 'Stay with it' });
+const LEAVE_UNSAVED: Partial<Record<Photos, Question>> = {
+  refused: leaveUnsaved('Not all photos of the open capture are saved, and the rest are lost if you '
+    + 'leave it. Make room on the phone first.'),
+  none: leaveUnsaved('This browser cannot keep photos, so those of the open capture are lost if you '
+    + 'leave it.'),
 };
 
 /** Said beside whatever came of leaving a session that could not write everything down. */
@@ -117,9 +122,13 @@ const LOST_SOME = 'Some photos of the last capture could not be saved.';
 const TRY_AGAIN = 'Try again';
 const GO_ON = 'Go on';
 const KEPT = 'What you captured is kept.';
-/** The page has to stay, because the photos that found no room are in its memory and nowhere else. */
-const NOT_KEPT = 'Not all of your photos are saved: make room on the phone, and leave this page open '
-  + 'until they are.';
+/** The page has to stay, because these photos are in its memory and nowhere else. */
+const NOT_KEPT: Partial<Record<Photos, string>> = {
+  refused: 'Not all of your photos are saved: make room on the phone, and leave this page open until '
+    + 'they are.',
+  none: 'This browser cannot keep your photos: leave this page open until you have built a preview and '
+    + 'saved it.',
+};
 /** What names the photos is not being written down, and a photo that nothing names is not found again. */
 const NOT_SAVING = 'The page is not saving right now: what you captured last may be lost when you '
   + 'close it.';
@@ -161,8 +170,8 @@ export function createSession(ports: SessionPorts): Session {
   /** Says why nothing is being captured, and then `kept`, or that not everything is. */
   const stageAtRest = (line: string, kept: string) => {
     atRest = () => {
-      const saved = ports.saving() ? kept : NOT_SAVING;
-      ui.stage.textContent = `${line} ${ports.photosKept() ? saved : NOT_KEPT}`;
+      ui.stage.textContent =
+        `${line} ${NOT_KEPT[ports.photos()] ?? (ports.saving() ? kept : NOT_SAVING)}`;
     };
     atRest();
   };
@@ -432,10 +441,10 @@ export function createSession(ports: SessionPorts): Session {
     ports.keepStorage();
   };
 
-  /** Says what a press would cost before it does it. */
+  /** Says what a press would cost before it does it, and first what it would cost the open capture. */
   const askFirst = (question: Question | null, from: HTMLElement | null, go: () => void) => {
     if (starting) return;
-    const asked = question ?? (ports.photosKept() ? null : LEAVE_UNSAVED);
+    const asked = (project !== null && LEAVE_UNSAVED[ports.photos()]) || question;
     if (asked === null) go();
     else ports.question.ask(asked, go, () => from?.focus());
   };
@@ -459,7 +468,8 @@ export function createSession(ports: SessionPorts): Session {
     offer(offered) {
       waiting = { ...offered };
       ui.start.onclick = () => askFirst(
-        ports.saving() ? waiting.question : askWhileNotSaving(waiting.question), ui.start,
+        ports.saving() ? waiting.question
+          : askWhileNotSaving(waiting.question, project !== null), ui.start,
         () => change('start', null));
       ui.resume.onclick = () => {
         if (project === null) {

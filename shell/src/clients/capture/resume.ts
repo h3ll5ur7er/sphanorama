@@ -86,10 +86,13 @@ function questionBeforeNew(photos: PhotoStorage): Question | null {
   };
 }
 
-/** The question while nothing is being saved, on top of what there is to ask anyway. */
-export function askWhileNotSaving(question: Question | null): Question {
-  const lost = 'Nothing is being saved on this page, so a new capture will be lost when it closes. '
-    + 'Reload first.';
+/**
+ * The question while nothing is being saved, on top of what there is to ask anyway. `isOpen` is whether
+ * a capture is, whose last photos a reload would lose.
+ */
+export function askWhileNotSaving(question: Question | null, isOpen: boolean): Question {
+  const lost = `Nothing is being saved on this page, so a new capture will be lost when it closes. ${
+    isOpen ? 'Do not reload it: the last photos of the open one may be lost too.' : 'Reload first.'}`;
   return question === null
     ? { text: lost, go: 'Start anyway', stay: 'Not now' }
     : { ...question, text: `${lost} ${question.text}` };

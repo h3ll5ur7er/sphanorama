@@ -3,8 +3,8 @@ import { expect } from '@playwright/test';
 import { existsSync } from 'node:fs';
 
 import {
-  aimAtACell, captureOneCell, countCandidates, dist, expectReadable, openPage, reload,
-  startCapturing, test,
+  aimAtACell, captureOneCell, countCandidates, dist, expectReadable, loseTheCamera, openPage, reload,
+  shootACell, startCapturing, test,
 } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
@@ -89,6 +89,30 @@ test('a capture this version cannot read is listed with the reason, and a new on
 
   await startCapturing(page);
   await aimAtACell(page);
+});
+
+test('a browser that keeps no photos asks before the open capture is given up',
+  async ({ page, server }) => {
+  await page.route('**/assets/worker-*.js', async (route) => {
+    const answer = await route.fetch();
+    await route.fulfill({
+      response: answer,
+      body: `navigator.storage.getDirectory = () => Promise.reject(new Error('none here'));\n${
+        await answer.text()}`,
+    });
+  });
+  await openPage(page, server);
+  await page.locator('#enable').click();
+  await expect(page.locator('#ask-text')).toContainText('no place to keep photos');
+  await page.locator('#ask-go').click();
+  await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
+  await shootACell(page);
+  await loseTheCamera(page);
+  await expect(page.locator('#stage')).toContainText('cannot keep your photos');
+  await page.locator('#enable').click();
+  await expect(page.locator('#ask-text')).toContainText('those of the open capture are lost');
+  await page.locator('#ask-stay').click();
+  expect(await countCandidates(page)).toBe(5);
 });
 
 test('a new capture says how much room is missing first, and starts all the same if told to',

@@ -466,7 +466,8 @@ list, and the first start has one button.
 
 Opening a capture ends the one that is open. The page lets the core write the last photos, cancels a build,
 calls `CaptureSessionManager.End`, and then resumes the other as UC-5 does. It asks first where the disk has
-refused some of the photos, because those are lost with the session.
+refused some of the photos or the browser keeps none, because those are lost with the session. A new capture
+in place of the open one asks the same, before anything about the new one.
 
 Deleting a capture asks first. An open one is ended before `ProjectManager.Delete`, because its next
 checkpoint would write its documents again.

@@ -41,7 +41,7 @@ function rig() {
     { show: () => {}, state: () => {}, locks: () => {} });
   const world = {
     saving: true,
-    photosKept: true,
+    photos: 'kept' as 'kept' | 'refused' | 'none',
     /** How many times the loop still says that it is writing photos. */
     unwritten: 0,
     /** What is asked where there is no room for a plan. */
@@ -104,7 +104,7 @@ function rig() {
       },
     },
     saving: () => world.saving,
-    photosKept: () => world.photosKept,
+    photos: () => world.photos,
     shortOfRoom: async (plan) => { seen.measured.push(plan); return world.short; },
     keepStorage: () => { seen.kept += 1; },
     began: (project) => { seen.began.push(project); },
@@ -402,6 +402,16 @@ describe('the question before a new capture', () => {
     expect(r.stage()).toMatch(/^capturing/);
   });
 
+  it('is about the new one alone where nothing is open', async () => {
+    r.world.photos = 'none';
+    r.session.offer({ resume: STORED, question: QUESTION });
+    await r.press(r.ui.start);
+    expect(r.ask.text.textContent).toBe(QUESTION.text);
+    r.session.open(OTHER);
+    await settle();
+    expect(r.session.current()).toBe(OTHER);
+  });
+
   it('is asked where nothing is being saved, even if nothing would be lost by starting', async () => {
     r.session.offer({ resume: null, question: null });
     r.world.saving = false;
@@ -482,20 +492,20 @@ describe('a capture that stops', () => {
   });
 
   it('does not call photos kept that found no room, and says so once they are', async () => {
-    r.world.photosKept = false;
+    r.world.photos = 'refused';
     for (const [why, saved] of [['camera', /taken away.*is kept/], ['done', /complete.*preview/]] as const) {
       r.session.ended(why);
       expect(r.stage()).toMatch(/not all of your photos are saved.*leave this page open/i);
       expect(r.stage()).not.toMatch(saved);
-      r.world.photosKept = true;
+      r.world.photos = 'kept';
       r.session.savingChanged();
       expect(r.stage()).toMatch(saved);
-      r.world.photosKept = false;
+      r.world.photos = 'refused';
       r.session.savingChanged();
       expect(r.stage()).not.toMatch(saved);
     }
     // Only the line about a capture at rest is about its photos.
-    r.world.photosKept = true;
+    r.world.photos = 'kept';
     r.session.grew(PLAN);
     await settle();
     r.session.savingChanged();
@@ -649,7 +659,7 @@ describe('changing to another capture', () => {
 
   it('asks first where photos of the open one are in memory only', async () => {
     await capturing();
-    r.world.photosKept = false;
+    r.world.photos = 'refused';
     r.session.ended('done');
     for (const leave of [() => r.session.open(OTHER), () => r.ui.start.click()]) {
       leave();
@@ -659,6 +669,45 @@ describe('changing to another capture', () => {
       await r.press(r.ask.stay);
       expect(r.session.current()).toBe(STORED);
     }
+  });
+
+  it('asks that before anything about the new one', async () => {
+    // Answered by a reload, "nothing is being saved" would lose the photos that are in memory.
+    await capturing();
+    r.session.offer({ resume: STORED, question: QUESTION });
+    r.world.photos = 'refused';
+    r.world.saving = false;
+    r.session.ended('done');
+    await r.press(r.ui.start);
+    expect(r.ask.text.textContent).toMatch(/not all photos of the open capture/i);
+    expect(r.ask.text.textContent).not.toMatch(/reload/i);
+  });
+
+  it('advises no reload where only the documents are not saved', async () => {
+    await capturing();
+    r.world.saving = false;
+    r.session.ended('done');
+    await r.press(r.ui.start);
+    expect(r.ask.text.textContent).toMatch(/nothing is being saved.*do not reload/i);
+  });
+
+  it('asks first, too, in a browser that keeps no photos, and never calls one kept', async () => {
+    await capturing();
+    r.world.photos = 'none';
+    r.session.offer({ resume: null, question: QUESTION });
+    for (const why of ['camera', 'done'] as const) {
+      r.session.ended(why);
+      expect(r.stage()).toMatch(/cannot keep your photos.*leave this page open/i);
+      expect(r.stage()).not.toMatch(/is kept|make room/i);
+      for (const leave of [() => r.session.open(OTHER), () => r.ui.start.click()]) {
+        leave();
+        await settle();
+        expect(r.ask.text.textContent).toMatch(/those of the open capture are lost/i);
+        await r.press(r.ask.stay);
+      }
+    }
+    expect(r.did).toEqual([]);
+    expect(r.session.current()).toBe(STORED);
   });
 
   it('puts up what there was before when it is refused, and none of it as another try', async () => {
