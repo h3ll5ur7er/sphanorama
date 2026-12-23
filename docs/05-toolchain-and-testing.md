@@ -43,7 +43,7 @@ each push to `main`, where the last job publishes the site if all the others pas
 
 | Part | What it runs |
 | --- | --- |
-| `rules` | **Layers:** `tools/layer_check.py` reads the C++ includes and the TypeScript imports and refuses an edge that [03 §3.3](03-architecture.md) forbids, or browser code in `core/`. **Generated files:** `tools/contract_gen.py --check` writes them again and compares. The tests of the tools themselves, because a checker that passes everything looks like a green light. The type check and the unit tests of the page |
+| `rules` | **Layers:** `tools/layer_check.py` reads the C++ includes and the TypeScript imports and refuses an edge that [03 §3.3](03-architecture.md) forbids, or browser code in `core/`. **Generated files:** `tools/contract_gen.py --check` writes them again and compares. The tests of the tools themselves, because a checker that passes everything looks like a green light. The type check, the layout of the code and Biome's linter ([ADR 0107](adr/0107-the-code-is-formatted-by-a-tool.md)), and the unit tests of the page |
 | `native` | Builds the core and runs all its tests, with the accuracy tests |
 | `asan` | The same tests under the address and undefined behaviour sanitizers |
 | `web` | Builds the core for WebAssembly and checks its size. Runs the contract suites over the browser's ports, measures accuracy again in that build and counts what a sphere costs it (5.7), under Node. Builds the app and runs the browser tests against it |

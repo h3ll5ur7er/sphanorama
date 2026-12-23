@@ -90,7 +90,7 @@ npx playwright test                                                             
 
 The browser tests run against `dist/`, so run `npm run build` first.
 
-Before you push, run `tools/gate.sh`. It runs what CI runs and ends with `GREEN` or `RED`. To
+Before you push, run `tools/format.sh`, which lays the code out, and `tools/gate.sh`. It runs what CI runs and ends with `GREEN` or `RED`. To
 run one part, name it: `tools/gate.sh rules`, `native`, `asan` or `web`.
 
 ## Release it
