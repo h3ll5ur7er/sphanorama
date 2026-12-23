@@ -721,6 +721,12 @@ export interface GlobalSolution {
   maxEdgeErrorDeg: number;
   edgesUsed: number;
   /**
+   * How many accepted pairs were left out because the others agree with each other and not with them
+   * (ADR 0095). Never one that is all that joins two pieces: nothing contradicts it, and without it
+   * the sphere would have a seam more.
+   */
+  pairsLeftOut: number;
+  /**
    * How many priors were anchored rotations, and so had a say in which way the answer faces. The
    * edge figures cannot tell a reconstruction twelve priors agreed on from one a single surviving
    * prior pinned; the second reads better on every other field.

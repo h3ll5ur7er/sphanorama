@@ -15,6 +15,7 @@
 #include <set>
 #include <numbers>
 #include <numeric>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -1397,6 +1398,8 @@ struct FocalTrial {
   // scored pair's, and all of them pooled.
   std::vector<double> residualsDeg2;
   double residualDeg2 = std::numeric_limits<double>::infinity();
+  // The pairs as this scale reads them, and the solve they give.
+  std::vector<RelativeRotation> edges;
   AveragedRotations averaged;
 };
 
@@ -1492,6 +1495,7 @@ FocalTrial TryFocalScale(double scale, const Intrinsics& initial,
     trial.errorsDeg.push_back(cv::Vec3d(off.x, off.y, off.z) * (perUnit * 180.0 / std::numbers::pi));
   }
   trial.costDeg2 = sum / weights;
+  trial.edges = std::move(edges);
   return trial;
 }
 
@@ -1585,6 +1589,225 @@ bool ClosesALoop(const std::vector<RelativeRotation>& edges, size_t frames) {
     parent[static_cast<size_t>(a)] = b;
   }
   return false;
+}
+
+// A pair this many degrees from what the others say of its two frames, and this many times further
+// than the middle one of them, is about something else. Both, because a lens or an arm that puts
+// every pair degrees out leaves one of them no wronger than the rest. Of a hundred errors of one kind
+// the largest is two and a half times the middle one.
+constexpr double kWrongPairDeg = 1.0;
+constexpr double kWrongPairTimes = 3.0;
+// At most one pair in this many is left out. Past that they are not the exception.
+constexpr size_t kPairsToOneWrong = 10;
+// Below this share of a pair's own weight, what the others say of its two frames is no check on it.
+constexpr double kChecked = 0.01;
+// The pairs of a loop no other pair crosses are all equally far from what the others say, so one of
+// them is wrong and nothing says which. A runner-up this close to the worst is one of those.
+constexpr double kAsLikelyAnother = 0.9;
+
+double DegreesFromSolved(const RelativeRotation& edge, const AveragedRotations& averaged) {
+  const Quat solved = Multiply(Conjugate(averaged.rotations[static_cast<size_t>(edge.to)]),
+                               averaged.rotations[static_cast<size_t>(edge.from)]);
+  return AngleBetween(Normalize(solved), edge.rotation) * 180.0 / std::numbers::pi;
+}
+
+/**
+ * The pair the others show to be wrong, as an index into `edges`, or none.
+ *
+ * Not the pair the solve leaves worst: a solve shares a wrong pair's error out, and a heavy one hands
+ * most of it to its lighter neighbours. A pair is judged by how far it would be from a solve made
+ * without it, which near a solution is what it is left over the share of the say the others have,
+ * read off the pairs as a network of springs. The one to leave out is the one whose loss takes most
+ * out of the error of the whole solve.
+ */
+std::optional<size_t> WrongPair(const std::vector<RelativeRotation>& edges,
+                                const AveragedRotations& averaged) {
+  const int frames = static_cast<int>(averaged.rotations.size());
+  cv::Mat_<double> stiffness(frames, frames, 0.0);
+  double heaviest = 0.0;
+  for (const RelativeRotation& edge : edges) {
+    stiffness(edge.from, edge.from) += edge.weight;
+    stiffness(edge.to, edge.to) += edge.weight;
+    stiffness(edge.from, edge.to) -= edge.weight;
+    stiffness(edge.to, edge.from) -= edge.weight;
+    heaviest = std::max(heaviest, edge.weight);
+  }
+  // Every frame held to the ground a millionth as hard, so the matrix has an inverse, and a pair that
+  // is all that joins two pieces has next to no say but its own and is never left out.
+  for (int i = 0; i < frames; ++i) stiffness(i, i) += 1e-6 * heaviest;
+  cv::Mat_<double> give;
+  if (edges.empty() || cv::invert(stiffness, give, cv::DECOMP_CHOLESKY) == 0.0) return std::nullopt;
+
+  std::vector<double> disagreements;
+  std::optional<size_t> worst;
+  double worstDeg = 0.0;
+  double relief = 0.0;
+  double runnerUp = 0.0;
+  for (size_t e = 0; e < edges.size(); ++e) {
+    const RelativeRotation& edge = edges[e];
+    const double between =
+        give(edge.from, edge.from) + give(edge.to, edge.to) - 2.0 * give(edge.from, edge.to);
+    const double othersShare = 1.0 - edge.weight * between;
+    if (othersShare < kChecked) continue;
+    const double leftDeg = DegreesFromSolved(edge, averaged);
+    const double apartDeg = leftDeg / othersShare;
+    disagreements.push_back(apartDeg);
+    const double relieved = edge.weight * leftDeg * apartDeg;
+    if (relieved > relief) {
+      runnerUp = relief;
+      relief = relieved;
+      worst = e;
+      worstDeg = apartDeg;
+    } else {
+      runnerUp = std::max(runnerUp, relieved);
+    }
+  }
+  if (!worst) return std::nullopt;
+  const auto middle = disagreements.begin() + static_cast<std::ptrdiff_t>(disagreements.size() / 2);
+  std::nth_element(disagreements.begin(), middle, disagreements.end());
+  const bool outOfLine = worstDeg > std::max(kWrongPairDeg, kWrongPairTimes * *middle);
+  if (!outOfLine || runnerUp > kAsLikelyAnother * relief) return std::nullopt;
+  return worst;
+}
+
+// Where the pairs put the focal length, and the solve under it.
+struct FocalFit {
+  // Zero, which is never a scale, where the pairs do not say precisely enough.
+  double scale = 0.0;
+  double spread = std::numeric_limits<double>::infinity();
+  double modelError = std::numeric_limits<double>::infinity();
+  std::vector<RelativeRotation> edges;
+  AveragedRotations averaged;
+};
+
+// The focal length, where a loop of pairs can see it (ADR 0066). A pair alone cannot: its pixel
+// residual is flat within a few percent of the truth, while a ring fails to close by about three
+// degrees a percent. So the search is over the solve, not over any pair.
+//
+// Scored only where the solve placed both frames — an edge inside a component nothing anchors is
+// left out of the solve, and so out of the fit — and only on the matches that have a direction, in
+// both frames, at the short end of the bracket, so every scale is scored on the same evidence. A
+// pair left with fewer than three is not refitted — Kabsch takes two, with nothing to check them
+// against — and then the lens is passed through: that is the answer for a pair built without
+// matches, and for one whose matches a folding lens loses within the range searched.
+FocalFit FitFocalLength(const Intrinsics& initial, const std::vector<RelativeRotation>& edges,
+                        const std::vector<const PairwiseResult*>& sources,
+                        const std::vector<Shape>& shapes, const std::vector<Quat>& anchors,
+                        const AveragedRotations& averaged) {
+  FocalFit fit;
+  std::vector<bool> unplaced(anchors.size(), false);
+  for (const int32_t i : averaged.unplaced) unplaced[static_cast<size_t>(i)] = true;
+  // Filtered at the low end, where a folding lens loses the most: a longer focal length brings
+  // every pixel nearer the centre. Not everywhere, though — under tangential distortion the pixels
+  // `Unproject` takes are not a star about the centre, and a match can lose its direction partway
+  // along — so the search below also refuses to answer if any trial could not be scored.
+  const Intrinsics lowest = ScaledLens(initial, kFocalScaleLow);
+  const auto directed = [&](const Shape& shape, float x, float y) {
+    return Unproject(LensForFrame(lowest, shape.width, shape.height), Pixel{x, y}).valid;
+  };
+  std::vector<ScoredEdge> scored;
+  std::vector<RelativeRotation> scoredEdges;
+  bool refittable = true;
+  for (size_t e = 0; e < edges.size(); ++e) {
+    if (unplaced[static_cast<size_t>(edges[e].from)] || unplaced[static_cast<size_t>(edges[e].to)]) {
+      continue;
+    }
+    ScoredEdge at{e, {}, shapes[static_cast<size_t>(edges[e].from)],
+                  shapes[static_cast<size_t>(edges[e].to)]};
+    for (const PixelMatch& match : sources[e]->inlierMatches) {
+      if (directed(at.a, match.ax, match.ay) && directed(at.b, match.bx, match.by)) {
+        at.matches.push_back(match);
+      }
+    }
+    if (at.matches.size() < 3) refittable = false;
+    scoredEdges.push_back(edges[e]);
+    scored.push_back(std::move(at));
+  }
+  if (refittable && ClosesALoop(scoredEdges, anchors.size())) {
+    // Every trial scored, or no answer: a scale whose trial fails is a window the golden section
+    // steps around and then settles at the edge of, and an end that fails costs infinity, which
+    // passes for a cost that rose. One such match of ninety put a fit 3.2% out (ADR 0066).
+    bool everyTrialScored = true;
+    const auto trial = [&](double logScale, const Intrinsics& under) {
+      FocalTrial scoredTrial = TryFocalScale(std::exp(logScale), under, edges, scored, anchors);
+      if (!std::isfinite(scoredTrial.costDeg2)) everyTrialScored = false;
+      return scoredTrial;
+    };
+    const double golden = (std::sqrt(5.0) - 1.0) / 2.0;
+    double lo = std::log(kFocalScaleLow);
+    double hi = std::log(kFocalScaleHigh);
+    double x1 = hi - golden * (hi - lo);
+    double x2 = lo + golden * (hi - lo);
+    FocalTrial f1 = trial(x1, initial);
+    FocalTrial f2 = trial(x2, initial);
+    while (hi - lo > kFocalScaleTolerance) {
+      if (f1.costDeg2 <= f2.costDeg2) {
+        hi = x2;
+        x2 = x1;
+        f2 = std::move(f1);
+        x1 = hi - golden * (hi - lo);
+        f1 = trial(x1, initial);
+      } else {
+        lo = x1;
+        x1 = x2;
+        f1 = std::move(f2);
+        x2 = lo + golden * (hi - lo);
+        f2 = trial(x2, initial);
+      }
+    }
+    const bool firstIsBest = f1.costDeg2 <= f2.costDeg2;
+    FocalTrial& best = firstIsBest ? f1 : f2;
+    const double bestLog = firstIsBest ? x1 : x2;
+    const double bestScale = std::exp(bestLog);
+    const FocalTrial shorter = trial(bestLog - kPrecisionStep, initial);
+    const FocalTrial longer = trial(bestLog + kPrecisionStep, initial);
+    // The lens misread at the frame's furthest corner, as a radial distortion it does not carry, at
+    // the corner's undistorted radius, which is the one the added k1 acts on — the largest of the
+    // four, since under tangential distortion the furthest in pixels is not always the furthest out.
+    // Outward, though either way reads the same shift to within a percent, and no scored match can
+    // lose its direction to it: each has one at seven tenths of this focal length, where it sits
+    // further out still. Of the corners that have a direction: a tangential lens can fold one and
+    // not the others. A lens that gives no corner a direction is not one this can misread, and is
+    // not fitted.
+    const Intrinsics found = ScaledLens(initial, bestScale);
+    double corner = 0.0;
+    for (const double x : {0.0, static_cast<double>(found.width)}) {
+      for (const double y : {0.0, static_cast<double>(found.height)}) {
+        const UnprojectedDirection at = Unproject(found, Pixel{x, y});
+        // Camera space looks down -Z.
+        if (at.valid) corner = std::max(corner, std::hypot(at.direction.x, at.direction.y) / -at.direction.z);
+      }
+    }
+    const bool cornerDirected = corner > 0.0;
+    FocalTrial misread;
+    if (cornerDirected) {
+      Intrinsics misreadLens = initial;
+      misreadLens.k1 += kLensModel / (corner * corner * corner);
+      misread = trial(bestLog, misreadLens);
+    }
+    // A least with the cost rising on both sides, not one at an end of the bracket with the cost
+    // past it lower still; and precise.
+    const bool least = shorter.costDeg2 > best.costDeg2 && longer.costDeg2 > best.costDeg2;
+    const double none = std::numeric_limits<double>::infinity();
+    const double spread =
+        everyTrialScored ? FocalScaleSpread(best, shorter, longer, edges, scored) : none;
+    const double shift = everyTrialScored && cornerDirected
+                             ? FocalScaleShift(best, misread, shorter, longer, edges, scored)
+                             : none;
+    // A least at an end of the bracket is no least, however sharply the cost falls toward it.
+    fit.spread = least ? spread : none;
+    fit.modelError = least ? shift : none;
+    // And surer than the lens it would replace: a lens kept from earlier captures can be surer than
+    // a weak loop's fit, and replacing it would trade a known lens for a worse one (ADR 0067).
+    const double sure = std::hypot(spread, shift);
+    const bool precise = least && sure <= kFocalPrecision;
+    if (precise) {
+      fit.scale = bestScale;
+      fit.edges = std::move(best.edges);
+      fit.averaged = std::move(best.averaged);
+    }
+  }
+  return fit;
 }
 
 }  // namespace
@@ -1738,6 +1961,23 @@ Result<GlobalSolution> FeatureRegistrationEngine::Solve(std::span<const Pairwise
   }
 
   AveragedRotations averaged = AverageRotations(edges, anchors, kPriorWeightPerInlier);
+  // Whether any pair was left out, with the solve made again without it. One at a time, because the
+  // worst wrong pair bends what the others are judged against.
+  const size_t mostLeftOut = edges.size() / kPairsToOneWrong;
+  size_t leftOut = 0;
+  const auto leaveOutWrongPairs = [&] {
+    const size_t before = leftOut;
+    while (averaged.valid && leftOut < mostLeftOut) {
+      const std::optional<size_t> wrong = WrongPair(edges, averaged);
+      if (!wrong) break;
+      edges.erase(edges.begin() + static_cast<std::ptrdiff_t>(*wrong));
+      sources.erase(sources.begin() + static_cast<std::ptrdiff_t>(*wrong));
+      averaged = AverageRotations(edges, anchors, kPriorWeightPerInlier);
+      ++leftOut;
+    }
+    return leftOut > before;
+  };
+  leaveOutWrongPairs();
   // Everything the solver refuses is refused above with its reason, so this is a refusal that list
   // did not anticipate — reported as ours rather than guessed at as one of the caller's.
   if (!averaged.valid) {
@@ -1748,136 +1988,33 @@ Result<GlobalSolution> FeatureRegistrationEngine::Solve(std::span<const Pairwise
   GlobalSolution solution;
   solution.intrinsics = initial;
 
-  // The focal length, where a loop of pairs can see it (ADR 0066). A pair alone cannot: its pixel
-  // residual is flat within a few percent of the truth, while a ring fails to close by about three
-  // degrees a percent. So the search is over the solve, not over any pair.
-  //
-  // Scored only where the solve placed both frames — an edge inside a component nothing anchors is
-  // left out of the solve, and so out of the fit — and only on the matches that have a direction, in
-  // both frames, at the short end of the bracket, so every scale is scored on the same evidence. A
-  // pair left with fewer than three is not refitted — Kabsch takes two, with nothing to check them
-  // against — and then the lens is passed through: that is the answer for a pair built without
-  // matches, and for one whose matches a folding lens loses within the range searched.
-  std::vector<bool> unplaced(anchors.size(), false);
-  for (const int32_t i : averaged.unplaced) unplaced[static_cast<size_t>(i)] = true;
-  // Filtered at the low end, where a folding lens loses the most: a longer focal length brings
-  // every pixel nearer the centre. Not everywhere, though — under tangential distortion the pixels
-  // `Unproject` takes are not a star about the centre, and a match can lose its direction partway
-  // along — so the search below also refuses to answer if any trial could not be scored.
-  const Intrinsics lowest = ScaledLens(initial, kFocalScaleLow);
-  const auto directed = [&](const Shape& shape, float x, float y) {
-    return Unproject(LensForFrame(lowest, shape.width, shape.height), Pixel{x, y}).valid;
-  };
-  std::vector<ScoredEdge> scored;
-  std::vector<RelativeRotation> scoredEdges;
-  bool refittable = true;
-  for (size_t e = 0; e < edges.size(); ++e) {
-    if (unplaced[static_cast<size_t>(edges[e].from)] || unplaced[static_cast<size_t>(edges[e].to)]) {
-      continue;
-    }
-    ScoredEdge at{e, {}, shapes[static_cast<size_t>(edges[e].from)],
-                  shapes[static_cast<size_t>(edges[e].to)]};
-    for (const PixelMatch& match : sources[e]->inlierMatches) {
-      if (directed(at.a, match.ax, match.ay) && directed(at.b, match.bx, match.by)) {
-        at.matches.push_back(match);
-      }
-    }
-    if (at.matches.size() < 3) refittable = false;
-    scoredEdges.push_back(edges[e]);
-    scored.push_back(std::move(at));
-  }
-  if (refittable && ClosesALoop(scoredEdges, anchors.size())) {
-    // Every trial scored, or no answer: a scale whose trial fails is a window the golden section
-    // steps around and then settles at the edge of, and an end that fails costs infinity, which
-    // passes for a cost that rose. One such match of ninety put a fit 3.2% out (ADR 0066).
-    bool everyTrialScored = true;
-    const auto trial = [&](double logScale, const Intrinsics& under) {
-      FocalTrial scoredTrial = TryFocalScale(std::exp(logScale), under, edges, scored, anchors);
-      if (!std::isfinite(scoredTrial.costDeg2)) everyTrialScored = false;
-      return scoredTrial;
-    };
-    const double golden = (std::sqrt(5.0) - 1.0) / 2.0;
-    double lo = std::log(kFocalScaleLow);
-    double hi = std::log(kFocalScaleHigh);
-    double x1 = hi - golden * (hi - lo);
-    double x2 = lo + golden * (hi - lo);
-    FocalTrial f1 = trial(x1, initial);
-    FocalTrial f2 = trial(x2, initial);
-    while (hi - lo > kFocalScaleTolerance) {
-      if (f1.costDeg2 <= f2.costDeg2) {
-        hi = x2;
-        x2 = x1;
-        f2 = std::move(f1);
-        x1 = hi - golden * (hi - lo);
-        f1 = trial(x1, initial);
-      } else {
-        lo = x1;
-        x1 = x2;
-        f1 = std::move(f2);
-        x2 = lo + golden * (hi - lo);
-        f2 = trial(x2, initial);
-      }
-    }
-    const bool firstIsBest = f1.costDeg2 <= f2.costDeg2;
-    FocalTrial& best = firstIsBest ? f1 : f2;
-    const double bestLog = firstIsBest ? x1 : x2;
-    const double bestScale = std::exp(bestLog);
-    const FocalTrial shorter = trial(bestLog - kPrecisionStep, initial);
-    const FocalTrial longer = trial(bestLog + kPrecisionStep, initial);
-    // The lens misread at the frame's furthest corner, as a radial distortion it does not carry, at
-    // the corner's undistorted radius, which is the one the added k1 acts on — the largest of the
-    // four, since under tangential distortion the furthest in pixels is not always the furthest out.
-    // Outward, though either way reads the same shift to within a percent, and no scored match can
-    // lose its direction to it: each has one at seven tenths of this focal length, where it sits
-    // further out still. Of the corners that have a direction: a tangential lens can fold one and
-    // not the others. A lens that gives no corner a direction is not one this can misread, and is
-    // not fitted.
-    const Intrinsics found = ScaledLens(initial, bestScale);
-    double corner = 0.0;
-    for (const double x : {0.0, static_cast<double>(found.width)}) {
-      for (const double y : {0.0, static_cast<double>(found.height)}) {
-        const UnprojectedDirection at = Unproject(found, Pixel{x, y});
-        // Camera space looks down -Z.
-        if (at.valid) corner = std::max(corner, std::hypot(at.direction.x, at.direction.y) / -at.direction.z);
-      }
-    }
-    const bool cornerDirected = corner > 0.0;
-    FocalTrial misread;
-    if (cornerDirected) {
-      Intrinsics misreadLens = initial;
-      misreadLens.k1 += kLensModel / (corner * corner * corner);
-      misread = trial(bestLog, misreadLens);
-    }
-    // A least with the cost rising on both sides, not one at an end of the bracket with the cost
-    // past it lower still; and precise.
-    const bool least = shorter.costDeg2 > best.costDeg2 && longer.costDeg2 > best.costDeg2;
-    const double none = std::numeric_limits<double>::infinity();
-    const double spread =
-        everyTrialScored ? FocalScaleSpread(best, shorter, longer, edges, scored) : none;
-    const double shift = everyTrialScored && cornerDirected
-                             ? FocalScaleShift(best, misread, shorter, longer, edges, scored)
-                             : none;
-    // A least at an end of the bracket is no least, however sharply the cost falls toward it.
-    solution.focalSpread = least ? spread : none;
-    solution.focalModelError = least ? shift : none;
+  // Twice at the most: a pair can look like the rest under a lens a tenth out and stand out under the
+  // one fitted, and the fit made with it is then made again without it.
+  for (int round = 0; round < 2; ++round) {
+    FocalFit fit = FitFocalLength(initial, edges, sources, shapes, anchors, averaged);
+    solution.focalSpread = fit.spread;
+    solution.focalModelError = fit.modelError;
+    if (fit.scale == 0.0) break;
     // And surer than the lens it would replace: a lens kept from earlier captures can be surer than
     // a weak loop's fit, and replacing it would trade a known lens for a worse one (ADR 0067).
-    const double sure = std::hypot(spread, shift);
-    const bool precise = least && sure <= kFocalPrecision;
-    if (precise) solution.focalScale = bestScale;
-    if (precise && sure < initial.focalUncertainty) {
-      averaged = std::move(best.averaged);
-      solution.intrinsics.fx *= bestScale;
-      solution.intrinsics.fy *= bestScale;
-      solution.intrinsics.estimated = true;
-      solution.intrinsics.focalUncertainty = sure;
-      solution.lensFitted = true;
-      solution.focalScale = 1.0;
+    const double sure = std::hypot(fit.spread, fit.modelError);
+    if (!(sure < initial.focalUncertainty)) {
+      solution.focalScale = fit.scale;
+      break;
     }
+    edges = std::move(fit.edges);
+    averaged = std::move(fit.averaged);
+    solution.intrinsics = ScaledLens(initial, fit.scale);
+    solution.intrinsics.estimated = true;
+    solution.intrinsics.focalUncertainty = sure;
+    solution.lensFitted = true;
+    solution.focalScale = 1.0;
+    if (!leaveOutWrongPairs()) break;
   }
   solution.medianEdgeErrorDeg = averaged.medianEdgeErrorDeg;
   solution.maxEdgeErrorDeg = averaged.maxEdgeErrorDeg;
   solution.edgesUsed = averaged.edgesUsed;
+  solution.pairsLeftOut = static_cast<int32_t>(leftOut);
   // The solver's count rather than ours: the one the answer was actually made from.
   solution.priorsUsed = averaged.anchorsUsed;
   solution.pieces = averaged.pieces;

@@ -202,22 +202,22 @@ TEST_F(WholeCapture, AFurnishedRoomAndThenOneWrongPairInIt) {
   const Outcome room = Solve("furnished room", capture, pairs);
   EXPECT_EQ(room.placed, 32u);
   EXPECT_EQ(room.pieces, 1);
-  EXPECT_LT(room.medianDeg, 0.11);
-  EXPECT_LT(room.maxDeg, 0.25);
+  EXPECT_LT(room.medianDeg, 0.1);
+  EXPECT_LT(room.maxDeg, 0.22);
   EXPECT_EQ(room.wrongPairs, 0);
   EXPECT_NEAR(room.focalScale, 1.0, 0.002);
 
   // The pair with most behind it, twelve degrees out: near enough to its prior that no gate tight
-  // enough to refuse it would let a sensor's own drift by. The solve shares the error round the
-  // sphere. Leaving out the pair that fits worst and solving again should give the figures above.
+  // enough to refuse it would let a sensor's own drift by. The pairs beside it agree with each other
+  // and not with it, so the solve leaves it out and the figures are the ones above.
   PairwiseResult& strongest = *std::max_element(
       pairs.begin(), pairs.end(),
       [](const PairwiseResult& a, const PairwiseResult& b) { return a.inliers < b.inliers; });
   strongest = Rolled(strongest, 12);
   const Outcome misled = Solve("furnished room, one pair wrong", capture, pairs);
   EXPECT_EQ(misled.wrongPairs, 1);
-  EXPECT_LT(misled.medianDeg, 0.5);
-  EXPECT_LT(misled.maxDeg, 6.0);
+  EXPECT_LT(misled.medianDeg, 0.1);
+  EXPECT_LT(misled.maxDeg, 0.22);
 }
 
 // The phone swings round the person holding it, not round its lens, so near things shift between two

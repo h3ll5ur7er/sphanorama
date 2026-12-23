@@ -111,6 +111,10 @@ class IRegistrationEngine {
   // — `GlobalSolution::pieces` says how many pieces there were. That is why a ring's closing pair is
   // worth having: a chain throws it away, and it is the measurement of how far the chain drifted.
   //
+  // **An accepted pair the others contradict is left out** and counted in
+  // `GlobalSolution::pairsLeftOut` (ADR 0095). A pair no other checks is kept, however far out: it may
+  // be all that joins two pieces, or be in a loop that does not close without saying where.
+  //
   // **Each prior names its frame**, and the priors are the frame set: a pair naming a frame with no
   // prior is refused rather than guessed at. Only accepted pairs are used — `accepted` is exactly
   // the question "should a global solve use this edge" (ADR 0056) — so what an unaccepted pair

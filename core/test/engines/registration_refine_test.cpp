@@ -261,6 +261,120 @@ TEST_F(Refine, APairCountsForItsInliers) {
   EXPECT_EQ(solved.value.priorsUsed, 1);
 }
 
+// A ring whose frames are each paired with the next and the one after, so every pair is crossed by
+// others and what one of them says can be checked against the rest.
+std::vector<PairwiseResult> CrossedRingPairs(const std::vector<Quat>& truth) {
+  std::vector<PairwiseResult> pairs = RingPairs(truth);
+  for (int i = 0; i < kFrames; ++i) pairs.push_back(Pair(i, (i + 2) % kFrames, truth));
+  return pairs;
+}
+
+PairwiseResult Turned(PairwiseResult pair, double degrees) {
+  pair.relativeRotation = Normalize(Multiply(AboutX(degrees), pair.relativeRotation));
+  return pair;
+}
+
+/**
+ * One wrong pair among many is found and left out, whichever it is and however heavy.
+ *
+ * Three times as heavy as the rest here, so the solve bends its neighbours further than itself and
+ * the pair left worst is one of the right ones.
+ */
+TEST_F(Refine, AWrongPairTheOthersContradictIsLeftOut) {
+  const std::vector<Quat> truth = Ring();
+  const std::vector<PairwiseResult> right = CrossedRingPairs(truth);
+  for (size_t wrong = 0; wrong < right.size(); ++wrong) {
+    std::vector<PairwiseResult> pairs = right;
+    pairs[wrong] = Turned(pairs[wrong], 12);
+    pairs[wrong].inliers = 300;
+    pairs[wrong].correspondences = 400;
+    const Result<GlobalSolution> solved = engine_.Refine(pairs, PriorsOut(truth), Lens());
+    ASSERT_TRUE(solved.ok()) << solved.status.detail;
+    EXPECT_EQ(solved.value.pairsLeftOut, 1) << wrong;
+    EXPECT_EQ(solved.value.edgesUsed, static_cast<int32_t>(right.size()) - 1) << wrong;
+    EXPECT_EQ(solved.value.pieces, 1) << wrong;
+    EXPECT_LT(test::ScoreRotations(solved.value.rotations, truth).maxDeg, 0.01) << wrong;
+  }
+}
+
+/** With nothing to contradict it a pair stays, however far from the sensor: without it is a seam. */
+TEST_F(Refine, AWrongPairNothingChecksIsKept) {
+  const std::vector<Quat> truth = Ring();
+  // The crossed ring, and three frames in a line off it.
+  std::vector<Quat> longer = truth;
+  for (int i = 1; i <= 3; ++i) longer.push_back(AboutX(25.0 * i));
+  std::vector<PairwiseResult> pairs = CrossedRingPairs(truth);
+  pairs.push_back(Pair(0, kFrames, longer));
+  pairs.push_back(Turned(Pair(kFrames, kFrames + 1, longer), 12));
+  pairs.push_back(Pair(kFrames + 1, kFrames + 2, longer));
+
+  const Result<GlobalSolution> solved = engine_.Refine(pairs, PriorsOut(longer), Lens());
+  ASSERT_TRUE(solved.ok()) << solved.status.detail;
+  EXPECT_EQ(solved.value.pairsLeftOut, 0);
+  EXPECT_EQ(solved.value.edgesUsed, static_cast<int32_t>(pairs.size()));
+  EXPECT_EQ(solved.value.pieces, 1);
+}
+
+/**
+ * A loop that does not close says one of its pairs is wrong and not which, so all of them stay.
+ *
+ * Leaving out a right one would hang the loop's frames off the wrong one with every error figure at
+ * zero; kept, the twelve degrees are shared by the three and show.
+ */
+TEST_F(Refine, ALoopNothingCrossesKeepsAllItsPairs) {
+  std::vector<Quat> truth = Ring();
+  std::vector<PairwiseResult> pairs = CrossedRingPairs(truth);
+  truth.push_back(AboutX(25));
+  truth.push_back(Normalize(Multiply(AboutY(20), AboutX(25))));
+  pairs.push_back(Pair(0, kFrames, truth));
+  pairs.push_back(Turned(Pair(kFrames, kFrames + 1, truth), 12));
+  pairs.push_back(Pair(kFrames + 1, 0, truth));
+
+  const Result<GlobalSolution> solved = engine_.Refine(pairs, PriorsOut(truth), Lens());
+  ASSERT_TRUE(solved.ok()) << solved.status.detail;
+  EXPECT_EQ(solved.value.pairsLeftOut, 0);
+  EXPECT_NEAR(solved.value.maxEdgeErrorDeg, 4.0, 0.1);
+}
+
+/** Pairs that are all as far out as each other are how this capture is, and none is left out. */
+TEST_F(Refine, PairsThatAreAllRoughAreAllKept) {
+  const std::vector<Quat> truth = Ring();
+  std::vector<PairwiseResult> pairs = CrossedRingPairs(truth);
+  for (size_t i = 0; i < pairs.size(); ++i) {
+    const double at = static_cast<double>(i);
+    pairs[i].relativeRotation = Normalize(Multiply(
+        FromAxisAngle(Vec3{std::sin(3 * at), std::cos(5 * at), std::sin(7 * at)}, 4.0 / kDegPerRad),
+        pairs[i].relativeRotation));
+  }
+  const Result<GlobalSolution> solved = engine_.Refine(pairs, PriorsOut(truth), Lens());
+  ASSERT_TRUE(solved.ok()) << solved.status.detail;
+  EXPECT_GT(solved.value.maxEdgeErrorDeg, 2.0) << "nothing here is out of line enough to ask about";
+  EXPECT_EQ(solved.value.pairsLeftOut, 0);
+}
+
+/** One pair in ten is the most that is left out: four of these forty-eight, though five are wrong. */
+TEST_F(Refine, NoMoreThanOnePairInTenIsLeftOut) {
+  const std::vector<Quat> truth = Ring();
+  std::vector<PairwiseResult> right = CrossedRingPairs(truth);
+  for (int i = 0; i < kFrames; ++i) {
+    right.push_back(Pair(i, (i + 3) % kFrames, truth));
+    right.push_back(Pair(i, (i + 4) % kFrames, truth));
+  }
+  // Each further out than the last, so there is always one that is plainly the worst.
+  const auto leftOutOf = [&](int wrong) {
+    std::vector<PairwiseResult> pairs = right;
+    for (int i = 0; i < wrong; ++i) {
+      const size_t at = static_cast<size_t>(i) * 7;
+      pairs[at] = Turned(pairs[at], 12 + 6 * i);
+    }
+    const Result<GlobalSolution> solved = engine_.Refine(pairs, PriorsOut(truth), Lens());
+    EXPECT_TRUE(solved.ok()) << solved.status.detail;
+    return solved.value.pairsLeftOut;
+  };
+  EXPECT_EQ(leftOutOf(4), 4);
+  EXPECT_EQ(leftOutOf(5), 4);
+}
+
 /**
  * What an unaccepted pair carries neither moves the answer nor refuses it.
  *
@@ -743,6 +857,32 @@ TEST_F(Refine, AFocalLengthOutIsFittedFromTheRing) {
     EXPECT_TRUE(solved.value.lensFitted) << scale;
     EXPECT_NEAR(solved.value.intrinsics.fx / lens.fx, 1.0, 3e-5) << scale;
   }
+}
+
+/**
+ * A wrong pair hides behind a wrong lens, which puts every pair out, and is found once the lens is
+ * fitted. The fit is then made again without it.
+ */
+TEST_F(Refine, AWrongPairIsFoundUnderTheFittedLens) {
+  const std::vector<Quat> truth = Ring();
+  std::vector<PairwiseResult> pairs;
+  for (int i = 0; i < kFrames; ++i) {
+    for (const int step : {1, 2}) {
+      // One tilted, as if its matches were of something a little way up.
+      const bool wrong = i == 0 && step == 2;
+      std::vector<Quat> seen = truth;
+      if (wrong) seen[2] = Normalize(Multiply(truth[2], AboutX(4)));
+      PairwiseResult pair = Matched(i, (i + step) % kFrames, seen, TrueLens());
+      // What the matches say of the turn under a lens a tenth short, more or less.
+      pair.relativeRotation = Normalize(Multiply(AboutY(-33.0 * step), AboutX(wrong ? -4 : 0)));
+      pairs.push_back(pair);
+    }
+  }
+  const Result<GlobalSolution> solved = engine_.Refine(pairs, PriorsOut(truth), Scaled(TrueLens(), 0.9));
+  ASSERT_TRUE(solved.ok()) << solved.status.detail;
+  EXPECT_EQ(solved.value.pairsLeftOut, 1);
+  EXPECT_NEAR(solved.value.intrinsics.fx, 500.0, 0.5);
+  EXPECT_LT(test::ScoreRotations(solved.value.rotations, truth).maxDeg, 0.02);
 }
 
 /**
