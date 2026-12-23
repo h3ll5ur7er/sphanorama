@@ -158,7 +158,7 @@ TYPED_TEST(ProjectStoreAccessContract, AnIssuedIdIsOneNoProjectHolds) {
 }
 
 TYPED_TEST(ProjectStoreAccessContract, IdsAscendInTheOrderTheyWereIssued) {
-  // How a page tells the newest capture, which is the only one whose frames the tier holds.
+  // How a page tells the newest capture, which is the one it offers to go on with.
   auto first = this->store->IssueProjectId();
   auto second = this->store->IssueProjectId();
   ASSERT_TRUE(first.ok());
