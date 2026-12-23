@@ -1112,17 +1112,20 @@ double PlainSumNorm(const Quat& q) {
   return std::sqrt(sum);
 }
 
+// The same norm with every step fused, which is the other way a sum of squares gets compiled.
+double FusedNorm(const Quat& q) {
+  return std::sqrt(std::fma(q.w, q.w, std::fma(q.x, q.x, std::fma(q.y, q.y, q.z * q.z))));
+}
+
 TEST_P(Extraction, APriorOnlyScaledFromAnotherGetsTheSameAnswer) {
   // **Scale is not evidence.** A prior the gate admits is a rotation at any scale, so it must seed
-  // the search exactly as its unit version does. `RotationMatrix` used to recompute the norm as a
-  // plain sum after the gate; once `Norm` fused by hand, the two disagreed on every build just below
-  // the ceiling, the plain sum overflowed, and the seed became exactly the identity — which, on two
-  // identical frames, is the answer the pixels want. A prior far outside the bound was then answered
-  // instead of refused.
+  // the search exactly as its unit version does. A norm worked out again after the gate, and rounded
+  // another way than `Norm`, overflows just below the ceiling where the gate's does not, and the seed
+  // becomes exactly the identity: on two identical frames, the answer the pixels want. A prior far
+  // outside the bound is then answered instead of refused.
   //
-  // The witness is searched for rather than hard-coded: a scale the gate admits and a plain sum
-  // reads as overflowing. It exists on every build, because the plain sum rounds once per step and
-  // the gate's norm does not.
+  // The witness is searched for rather than hard-coded: a scale the gate admits and one of the two
+  // ways of rounding the sum reads as overflowing. Which of them differs from `Norm` is the build's.
   std::mt19937_64 rng(0x5eed);
   std::normal_distribution<double> gauss(0.0, 1.0);
   Quat unit{};
@@ -1134,11 +1137,12 @@ TEST_P(Extraction, APriorOnlyScaledFromAnotherGetsTheSameAnswer) {
     for (int step = 0; step < 64; ++step) scale = std::nextafter(scale, 0.0);
     for (int step = 0; step < 128 && !found; ++step) {
       scaled = Quat{unit.w * scale, unit.x * scale, unit.y * scale, unit.z * scale};
-      found = IsUsableRotation(scaled) && !std::isfinite(PlainSumNorm(scaled));
+      found = IsUsableRotation(scaled) &&
+              !(std::isfinite(PlainSumNorm(scaled)) && std::isfinite(FusedNorm(scaled)));
       scale = std::nextafter(scale, std::numeric_limits<double>::infinity());
     }
   }
-  ASSERT_TRUE(found) << "no scale the gate admits made a plain sum of squares overflow";
+  ASSERT_TRUE(found) << "no scale the gate admits made another sum of squares overflow";
 
   FeatureRegistrationEngine engine = Engine();
   const Result<FeatureSet> a = engine.ExtractFeatures(Textured());
