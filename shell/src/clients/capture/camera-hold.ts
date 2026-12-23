@@ -58,8 +58,8 @@ export interface CameraHold {
   confirm(wanted: LockReport, held: HeldLocks): void;
   /** What the locks row says of the last burst. Record before `release`, which adds to it. */
   record(line: string): void;
-  /** Gives the locks back, after a burst or an arm that came to nothing. */
-  release(): void;
+  /** Gives the locks back, after a burst or an arm that came to nothing. Resolves once answered. */
+  release(): Promise<void>;
 }
 
 const NO_LOCKS: LockReport = { exposure: false, whiteBalance: false, focus: false };
@@ -145,11 +145,11 @@ export function createCameraHold(
 
     record,
 
-    release() {
+    async release() {
       core.setLocks(NO_LOCKS);
       // Taken now, because the camera can be closed, and the record dropped, before the write lands.
       const had = recorded;
-      void write(NO_LOCKS).then((answer) => screen.locks(describeRelease(had, answer)));
+      screen.locks(describeRelease(had, await write(NO_LOCKS)));
     },
   };
 }

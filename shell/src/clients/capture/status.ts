@@ -22,7 +22,7 @@ export const CORE_FROM_ANOTHER_UPDATE =
 
 const MESSAGES: Partial<Record<Status['code'], string>> = {
   SensorPermissionDenied:
-    'Camera or motion permission was declined. Allow access in your browser settings, then reload.',
+    'Camera permission was declined. Allow the camera in your browser settings, then try again.',
   // What a user without usable motion sees, and the only thing they see (ADR 0044). It has to
   // carry three things — that this is a requirement rather than a fault, what the requirement is,
   // and the one thing worth trying — because for an iPhone user who declined the motion prompt it
@@ -46,7 +46,7 @@ const MESSAGES: Partial<Record<Status['code'], string>> = {
     + 'to know where its photos belong.',
   CameraUnavailable:
     'No usable camera. Another tab of this app, or another app, may be holding it — '
-    + 'close them and reload. Otherwise this device has no camera facing that way.',
+    + 'close them and try again. Otherwise this device has no camera facing that way.',
   StorageQuotaExceeded:
     'This phone has no room left for this app. Free some space on it, then reload.',
   FrameStoreExhausted:
@@ -71,12 +71,24 @@ export function describeFailure(status: Status): string {
   return MESSAGES[status.code] ?? (status.detail || `${status.component} failed (${status.code}).`);
 }
 
-/**
- * A failed tick, for the line beside the circle. The code because it is short and the word the logs
- * use, and the detail because one code can cover opposite problems: a sphere too large for the
- * device, or a disk that would not take a frame (ADR 0023).
- */
+/** A failed tick, for the line beside the circle. The next one may do better, unless it is full. */
 export function describeGuidanceFailure(status: Status): string {
+  switch (status.code) {
+    case 'StorageQuotaExceeded':
+    case 'FrameStoreExhausted':
+      return describeFailure(status);
+    case 'CameraUnavailable':
+      return 'No picture came from the camera. Keep aiming to try again.';
+    default:
+      return 'Something went wrong. Keep aiming to try again.';
+  }
+}
+
+/**
+ * The same for someone reading Diagnostics. The detail too, because one code can cover opposite
+ * problems: a sphere too large for the device, or a disk that would not take a frame (ADR 0023).
+ */
+export function describeStatus(status: Status): string {
   return status.detail ? `${status.code} — ${status.detail}` : status.code;
 }
 

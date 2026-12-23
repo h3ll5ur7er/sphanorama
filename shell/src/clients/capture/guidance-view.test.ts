@@ -4,7 +4,7 @@ import { covering, guidance, LEVEL, planOf } from './fakes';
 import { createGuidanceView } from './guidance-view';
 
 const CONE = 4;
-const DONE = { cells: 2, of: 5 };
+const DONE = { nodesSatisfied: 2, nodesTotal: 5 };
 
 function rig() {
   document.body.innerHTML = `
@@ -90,6 +90,17 @@ describe('the line beside the circle', () => {
     r.wait(50);
     r.show({ action: 'Seek' });
     expect(r.line()).toMatch(/captured/);
+  });
+
+  it('leaves a note about the camera long enough to be read too', () => {
+    r.show({ action: 'Seek', cameraStillLocked: true });
+    expect(r.line()).toMatch(/still locked/);
+    r.wait(50);
+    r.show({ action: 'Seek' });
+    expect(r.line()).toMatch(/still locked/);
+    r.wait(1200);
+    r.show({ action: 'Seek' });
+    expect(r.line()).toBe('cell 1 · 2/5 done');
   });
 
   it('starts a new session with no line held over', () => {

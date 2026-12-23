@@ -38,7 +38,8 @@ export interface GuidanceView {
   say(line: string): void;
   /** Replaces whatever the line says, now. */
   write(line: string): void;
-  guide(guidance: CaptureGuidance, coneDeg: number, done: { cells: number; of: number }): void;
+  guide(guidance: CaptureGuidance, coneDeg: number,
+        done: Pick<CoverageState, 'nodesSatisfied' | 'nodesTotal'>): void;
   markers(sighted: Sighted): void;
   /** Takes down everything drawn relative to a pose, for when there is none. */
   clear(): void;
@@ -68,8 +69,8 @@ export function createGuidanceView(ui: GuidanceElements, now: () => number): Gui
     if (ui.line.textContent !== line) ui.line.textContent = line;
     ui.aimOff.textContent = aimOff;
   };
-  const say = (line: string) => {
-    write(line);
+  const hold = (line: string, aimOff = '') => {
+    write(line, aimOff);
     heldUntilMs = now() + HOLD_MS;
   };
 
@@ -78,7 +79,7 @@ export function createGuidanceView(ui: GuidanceElements, now: () => number): Gui
       heldUntilMs = 0;
       horizonDeg = 0;
     },
-    say,
+    say: (line) => hold(line),
     write: (line) => write(line),
 
     guide(guidance, coneDeg, done) {
@@ -91,15 +92,9 @@ export function createGuidanceView(ui: GuidanceElements, now: () => number): Gui
       horizonDeg = unwrapDegrees(horizonDeg, guidance.aimKnown ? -guidance.rollErrorDeg : 0);
       tilt(horizonDeg.toFixed(1));
 
-      const line = describeGuidance({ ...guidance, aimKnown: false }, {
-        nodesTotal: done.of, nodesSatisfied: done.cells, coveredSolidAngleFraction: 0, holes: [],
-        underOverlapped: [],
-      });
-      if (!STEADY.has(guidance.action)) say(line);
-      else if (now() >= heldUntilMs) {
-        write(line, guidance.action === 'Seek' && guidance.aimKnown
-          ? `${guidance.angularErrorDeg.toFixed(0)}° off` : '');
-      }
+      const { line, aimOff } = describeGuidance(guidance, done);
+      if (!STEADY.has(guidance.action) || guidance.cameraStillLocked) hold(line, aimOff);
+      else if (now() >= heldUntilMs) write(line, aimOff);
     },
 
     markers({ holding, ...sighted }) {

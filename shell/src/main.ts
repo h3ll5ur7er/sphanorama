@@ -119,6 +119,8 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore) {
       `${capability} · ${motion.source()}${lostReason ? ` · ${lostReason}` : ''}`;
   };
 
+  const callFailed = (reason: string) => { el('facade').textContent = `call failed: ${reason}`; };
+
   const view = createGuidanceView({
     line: el('guidance'), aimOff: el('aim-off'), reticle: el('reticle'),
     horizon: el('horizon-group'), cells: el('cell-layer'), arrow: el('target-arrow'),
@@ -130,6 +132,7 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore) {
     arm: (node, burst) => core.captureSession.armBurst(node, burst),
     coreGone: () => loop.coreGone(),
     say: (line) => view.say(line),
+    failed: callFailed,
   });
 
   let review: ReviewPanel | null = null;
@@ -147,6 +150,7 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore) {
     showAttitude: (attitude) => { orientation.textContent = describeAttitude(attitude); },
     showSensor,
     showCoverage: (plan, coverage) => review?.show(plan, coverage),
+    failed: callFailed,
     ended: (why) => session.ended(why),
     clock: {
       now: () => performance.now(),

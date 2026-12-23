@@ -10,7 +10,7 @@ import type {
 import type { BurstArmer } from './burst-armer';
 import { createCoverageRefresh, type CoverageRefresh } from './coverage-refresh';
 import type { GuidanceView } from './guidance-view';
-import { describeGuidanceFailure } from './status';
+import { describeGuidanceFailure, describeStatus } from './status';
 
 /** The page's clocks, so that a test can be the one that moves them. */
 export interface Clock {
@@ -38,6 +38,8 @@ export interface LoopPorts<Sample extends { orientation: Quat }> {
   showSensor(lostReason: string): void;
   /** Draws the coverage map. */
   showCoverage(plan: CapturePlan, coverage: CoverageState): void;
+  /** Notes for Diagnostics what the core answered to a tick that failed. */
+  failed(reason: string): void;
   /** The loop has stopped by itself. */
   ended(why: Ending): void;
   clock: Clock;
@@ -152,10 +154,10 @@ export function createCaptureLoop<Sample extends { orientation: Quat }>(
       run.unreached = 0;
       run.holding = guidance.heldFraction;
       run.target = guidance.targetNode;
-      armer.heard(guidance.action);
+      armer.heard(guidance);
       const cells = run.plan.nodes;
       const cone = cells.find((cell) => cell.id === run.target)?.acceptanceConeDeg ?? 0;
-      view.guide(guidance, cone, { cells: run.done, of: cells.length });
+      view.guide(guidance, cone, { nodesSatisfied: run.done, nodesTotal: cells.length });
       // Not before the map agrees: the answer that says so for the last cell can still be on its way.
       if (guidance.action === 'SphereDone' && run.covered !== null && run.done >= cells.length) {
         end('done');
@@ -183,7 +185,8 @@ export function createCaptureLoop<Sample extends { orientation: Quat }>(
     }
     run.aimed = false;
     view.clear();
-    view.write(`guidance failed: ${describeGuidanceFailure(guided.status)}`);
+    view.say(describeGuidanceFailure(guided.status));
+    ports.failed(describeStatus(guided.status));
     // The tick can have captured its cell before it failed, and no `CellDone` will say so.
     void run.coverage.refresh();
   };

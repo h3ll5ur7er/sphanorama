@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { BurstSpec, NodeId, Result } from '../../../../contracts/ts/contracts';
+import type { BurstSpec, CaptureGuidance, NodeId, Result } from '../../../../contracts/ts/contracts';
 import type { LockReport } from '../../bridge/protocol';
 import { createBurstArmer } from './burst-armer';
 import { createCameraHold } from './camera-hold';
-import { fakeDevice, held, LENS, ok, refused, settle } from './fakes';
+import { fakeDevice, guidance, held, LENS, ok, refused, settle } from './fakes';
 import { LOCK_WRITE_TIMEOUT_MS } from './lock-writes';
 
 const CELL = 7 as NodeId;
@@ -15,7 +15,7 @@ async function rig(lens = LENS) {
   const open = camera.device.open;
   camera.device.open = async () => ((await open()).ok ? ok(lens) : refused('Internal'));
   const seen = {
-    said: [] as string[], locks: '', gone: false,
+    said: [] as string[], failed: '', locks: '', gone: false,
     /** Everything the core was told, in order. */
     core: [] as string[],
     armed: [] as BurstSpec[],
@@ -38,6 +38,7 @@ async function rig(lens = LENS) {
     arm: (node, burst) => core.arm(node, burst),
     coreGone: () => seen.gone,
     say: (line) => { seen.said.push(line); },
+    failed: (reason) => { seen.failed = reason; },
   });
   return { ...camera, hold, core, armer, seen, last: () => seen.said[seen.said.length - 1] };
 }
@@ -81,28 +82,64 @@ describe('arming a burst', () => {
     expect(await first).toBe(true);
     // And not while it fills either.
     expect(await armer.arm(CELL)).toBe(false);
-    armer.heard('Firing');
+    armer.heard(guidance({ action: 'Firing' }));
     expect(await armer.arm(CELL)).toBe(false);
     expect(writes).toHaveLength(1);
-    armer.heard('CellDone');
+    armer.heard(guidance({ action: 'CellDone' }));
     expect(await armer.arm(CELL)).toBe(true);
   });
 
   it('keeps a burst that was just armed through a tick that was already on its way', async () => {
     const { armer } = await rig();
     await armer.arm(CELL);
-    armer.heard('Seek');
+    armer.heard(guidance({ action: 'Seek' }));
     expect(armer.state().armed).toBe(true);
-    armer.heard('Firing');
+    armer.heard(guidance({ action: 'Firing' }));
     expect(armer.state()).toMatchObject({ armed: false, firing: true });
   });
 
-  it('gives the locks back when the core refuses, and says why', async () => {
+  it('gives back the locks that the core could not, once at a time', async () => {
+    const { armer, device, writes } = await rig();
+    await armer.arm(CELL);
+    const real = device.setLocks;
+    const slow = held<void>();
+    device.setLocks = async (wanted) => { await slow.answer; return real(wanted); };
+    const stuck = guidance({ action: 'CellDone', cameraStillLocked: true });
+    armer.heard(stuck);
+    armer.heard(stuck);
+    await settle();
+    slow.give(undefined);
+    await settle();
+    expect(writes).toEqual([ALL, NONE]);
+    armer.heard(stuck);
+    await settle();
+    expect(writes).toEqual([ALL, NONE, NONE]);
+  });
+
+  it('leaves the locks alone that the next burst needs', async () => {
+    const { armer, core, writes } = await rig();
+    const stuck = (action: CaptureGuidance['action']) =>
+      armer.heard(guidance({ action, cameraStillLocked: true }));
+    const answer = held<Result<void>>();
+    core.arm = () => answer.answer;
+    const arming = armer.arm(CELL);
+    stuck('Seek');
+    await settle();
+    answer.give(ok(undefined));
+    await arming;
+    stuck('Seek');
+    stuck('Firing');
+    await settle();
+    expect(writes).toEqual([ALL]);
+  });
+
+  it('gives the locks back when the core refuses, and keeps why for Diagnostics', async () => {
     const { armer, core, seen, writes, last } = await rig();
     core.arm = async () => refused('FailedPrecondition', 'the camera is not aimed at that cell');
     expect(await armer.arm(CELL)).toBe(false);
     await settle();
-    expect(last()).toMatch(/not aimed at that cell/);
+    expect(last()).toMatch(/could not capture that cell.*try again/);
+    expect(seen.failed).toBe('FailedPrecondition — the camera is not aimed at that cell');
     expect(writes).toEqual([ALL, NONE]);
     expect(seen.core[seen.core.length - 1]).toBe('locks 0');
     expect(seen.locks).toBe('exposure · white balance · focus · released');
@@ -238,11 +275,12 @@ describe('an arm whose camera or core goes while it waits', () => {
     expect(last()).toMatch(/reload to go on/);
   });
 
-  it('says what the call threw while the core goes on, and can arm again', async () => {
-    const { arming, fail, armer, core, last } = await parkedInTheCore();
+  it('can arm again after a call that threw, while the core goes on', async () => {
+    const { arming, fail, armer, core, seen, last } = await parkedInTheCore();
     fail(new Error('core could not allocate 96 bytes'));
     expect(await arming).toBe(false);
-    expect(last()).toMatch(/could not allocate/);
+    expect(last()).toMatch(/could not capture that cell/);
+    expect(seen.failed).toMatch(/could not allocate/);
     core.arm = async () => ok(undefined);
     expect(await armer.arm(CELL)).toBe(true);
   });

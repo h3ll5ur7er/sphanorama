@@ -3,9 +3,9 @@
 // wrong" is the difference between a user fixing their permissions and closing the tab.
 import { describe, expect, it } from 'vitest';
 
-import type { Result, StatusCode } from '../../../../contracts/ts/contracts';
+import type { Result, Status, StatusCode } from '../../../../contracts/ts/contracts';
 import {
-  CORE_FROM_ANOTHER_UPDATE, describeFailure, describeGuidanceFailure, describeLocks,
+  CORE_FROM_ANOTHER_UPDATE, describeFailure, describeGuidanceFailure, describeLocks, describeStatus,
   formatCapabilities, panelToggleLabel,
 } from './status';
 
@@ -25,7 +25,7 @@ describe('describeFailure', () => {
 
   it('tells a user who declined the camera what to do about it', () => {
     const message = describeFailure({ code: 'SensorPermissionDenied', component: 'CameraAccess', detail: '' });
-    expect(message).toMatch(/permission/i);
+    expect(message).toMatch(/permission.*settings.*try again/i);
     expect(message).not.toMatch(/SensorPermissionDenied/);
   });
 
@@ -259,26 +259,24 @@ describe('what the camera let the burst lock', () => {
 });
 
 describe('a tick that failed', () => {
-  it('keeps the reason the component gave, not only the code', () => {
-    // An iPhone reported `FrameStoreExhausted` and nothing else, and the store had said which of
-    // two opposite problems it was: a sphere too large for the device, or a sink that refused a
-    // write. One means capture less and the other means free some disk.
-    expect(describeGuidanceFailure({
-      code: 'FrameStoreExhausted',
-      component: 'FrameStoreAccess',
-      detail: 'allocation would exceed the heap ceiling, and the spill sink last refused a frame',
-    })).toContain('spill sink last refused');
+  const failed = (code: Status['code'], detail = 'the raw detail'): Status =>
+    ({ code, component: 'X', detail });
+
+  it('says beside the circle what to do, in words', () => {
+    expect(describeGuidanceFailure(failed('CameraUnavailable'))).toMatch(/camera.*try again/i);
+    expect(describeGuidanceFailure(failed('FrameStoreExhausted'))).toMatch(/close other tabs/i);
+    expect(describeGuidanceFailure(failed('StorageQuotaExceeded'))).toMatch(/free some space/i);
+    for (const code of ['CameraUnavailable', 'FrameStoreExhausted', 'Internal'] as const) {
+      expect(describeGuidanceFailure(failed(code))).not.toMatch(/raw detail|[a-z][A-Z]/);
+    }
   });
 
-  it('still names the code, which is the part that is the same everywhere', () => {
-    expect(describeGuidanceFailure({
-      code: 'FrameStoreExhausted', component: 'FrameStoreAccess', detail: 'no room',
-    })).toContain('FrameStoreExhausted');
-  });
-
-  it('says just the code when there was nothing else to say', () => {
-    const line = describeGuidanceFailure({ code: 'Internal', component: 'X', detail: '' });
-    expect(line).toBe('Internal');
+  it('keeps the code and the reason for Diagnostics', () => {
+    // The store says in the reason which of two opposite problems it was: a sphere too large for
+    // the device, or a disk that would not take a frame.
+    expect(describeStatus(failed('FrameStoreExhausted', 'the spill sink last refused a frame')))
+      .toBe('FrameStoreExhausted — the spill sink last refused a frame');
+    expect(describeStatus(failed('Internal', ''))).toBe('Internal');
   });
 });
 

@@ -10,6 +10,7 @@ import type {
 } from '../../../../contracts/ts/contracts';
 import type { LockReport } from '../../bridge/protocol';
 import type { CameraHold, HeldLocks } from './camera-hold';
+import { describeStatus } from './status';
 
 export interface ArmerPorts {
   camera: Pick<CameraHold,
@@ -19,6 +20,8 @@ export interface ArmerPorts {
   coreGone(): boolean;
   /** Shows a line long enough to be read. */
   say(line: string): void;
+  /** Notes for Diagnostics what the core or the camera answered. */
+  failed(reason: string): void;
 }
 
 export interface BurstState {
@@ -34,8 +37,8 @@ export interface BurstArmer {
   /** Whether a burst was armed. Every way it can fail ends as `false` and a line on the screen. */
   arm(node: NodeId): Promise<boolean>;
   state(): Readonly<BurstState>;
-  /** What a tick said of the burst. */
-  heard(action: CaptureGuidance['action']): void;
+  /** What a tick said of the burst, and of the locks of the last one. */
+  heard(guidance: Pick<CaptureGuidance, 'action' | 'cameraStillLocked'>): void;
   /** The core has no burst any more. */
   over(): void;
 }
@@ -47,6 +50,7 @@ const LOCK_WORDS: [keyof LockReport, string][] = [
 export function createBurstArmer(ports: ArmerPorts): BurstArmer {
   const { camera, say } = ports;
   const now: BurstState = { arming: false, armed: false, firing: false };
+  let releasing = false;
 
   /**
    * Why an arm on this camera must not go ahead, or null when it may: the most telling reason first,
@@ -80,9 +84,14 @@ export function createBurstArmer(ports: ArmerPorts): BurstArmer {
    */
   const giveUp = (line: string, row?: string): false => {
     if (row !== undefined) camera.record(row);
-    camera.release();
+    void camera.release();
     say(line);
     return false;
+  };
+
+  const refused = (reason: string): false => {
+    ports.failed(reason);
+    return giveUp('could not capture that cell — keep the circle on it to try again');
   };
 
   const armOnce = async (node: NodeId, on: MediaStream | null): Promise<boolean> => {
@@ -115,16 +124,12 @@ export function createBurstArmer(ports: ArmerPorts): BurstArmer {
     } catch (cause) {
       const gone = cannotArm(on);
       return gone !== null ? giveUp(gone.say, gone.row)
-        : giveUp(`arming failed: ${cause instanceof Error ? cause.message : String(cause)}`);
+        : refused(cause instanceof Error ? cause.message : String(cause));
     }
     // The core has the burst, and no tick is coming that would finish it or release its locks.
     const lost = cannotArm(on);
     if (lost !== null) return giveUp(lost.say);
-    if (!answer.ok) {
-      // The detail too: one code covers a burst already in flight and a camera off the cell, and
-      // only the second is something the person holding the phone can do anything about.
-      return giveUp(`arming failed: ${answer.status.code} — ${answer.status.detail}`);
-    }
+    if (!answer.ok) return refused(describeStatus(answer.status));
     now.armed = true;
     const got = held;
     const missing = LOCK_WORDS.filter(([key]) => wanted[key] && !(got.ok && got.value[key]));
@@ -156,10 +161,15 @@ export function createBurstArmer(ports: ArmerPorts): BurstArmer {
       }
     },
     state: () => now,
-    heard(action) {
+    heard({ action, cameraStillLocked }) {
       now.firing = action === 'Firing';
       // `Seek` can be the answer to a tick that was on its way before the burst was armed.
       if (action !== 'Seek') now.armed = false;
+      // The core could not give the last burst's locks back. Not while another one needs them, and
+      // once at a time, because this comes on every tick.
+      if (!cameraStillLocked || releasing || now.arming || now.armed || now.firing) return;
+      releasing = true;
+      void camera.release().finally(() => { releasing = false; });
     },
     over() {
       now.armed = false;

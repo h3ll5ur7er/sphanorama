@@ -20,7 +20,7 @@ function rig() {
     line: '', cleared: 0, sensor: '', ended: [] as Ending[],
     map: null as { plan: CapturePlan; coverage: CoverageState } | null,
     markers: null as { coverage: CoverageState; targetNode: NodeId } | null,
-    progress: null as { cells: number; of: number } | null,
+    progress: null as { nodesSatisfied: number; nodesTotal: number } | null, failed: '',
     armedAt: [] as NodeId[],
   };
   const state: BurstState = { arming: false, armed: false, firing: false };
@@ -51,7 +51,7 @@ function rig() {
     armer: {
       arm: async (node) => { seen.armedAt.push(node); return true; },
       state: () => state,
-      heard: (action) => { state.firing = action === 'Firing'; state.armed = false; },
+      heard: ({ action }) => { state.firing = action === 'Firing'; state.armed = false; },
       over: () => { state.firing = false; state.armed = false; },
     },
     view: {
@@ -65,6 +65,7 @@ function rig() {
     showAttitude: () => {},
     showSensor: (lost) => { seen.sensor = lost; },
     showCoverage: (plan, coverage) => { seen.map = { plan, coverage }; },
+    failed: (reason) => { seen.failed = reason; },
     ended: (why) => { seen.ended.push(why); },
     clock,
   });
@@ -172,7 +173,7 @@ describe('starting again', () => {
     await sample();
     await sample();
     expect(clock.waiting()).toBe(1);
-    expect(seen.progress?.of).toBe(3);
+    expect(seen.progress?.nodesTotal).toBe(3);
   });
 
   it('drops what the old loop was still waiting for', async () => {
@@ -227,7 +228,7 @@ describe('stopping and going on', () => {
     loop.goOn();
     loop.goOn();
     await sample();
-    expect(seen.progress).toEqual({ cells: 1, of: 2 });
+    expect(seen.progress).toEqual({ nodesSatisfied: 1, nodesTotal: 2 });
     expect(seen.markers).not.toBeNull();
     expect(clock.waiting()).toBe(1);
   });
@@ -270,7 +271,7 @@ describe('coverage', () => {
     seen.markers = null;
     await sample();
     expect(seen.markers).toBeNull();
-    expect(seen.progress).toEqual({ cells: 2, of: 3 });
+    expect(seen.progress).toEqual({ nodesSatisfied: 2, nodesTotal: 3 });
     expect(loop.canFill()).toBe(false);
     answer.give(ok(covering(grown, 1, 2)));
     await clock.paint();
@@ -295,7 +296,8 @@ describe('a tick that fails', () => {
     await sample();
     world.onMotion = async () => refused('FailedPrecondition', 'no session');
     await sample();
-    expect(seen.line).toMatch(/guidance failed/);
+    expect(seen.line).toBe('Something went wrong. Keep aiming to try again.');
+    expect(seen.failed).toBe('FailedPrecondition — no session');
     expect(seen.markers).toBeNull();
     says('HoldStill');
     await sample();
@@ -308,7 +310,8 @@ describe('a tick that fails', () => {
     loop.start(PLAN);
     world.onMotion = throws;
     await sample();
-    expect(seen.line).toMatch(/could not allocate/);
+    expect(seen.line).toMatch(/something went wrong/i);
+    expect(seen.failed).toMatch(/could not allocate/);
     says('Seek');
     await sample();
     expect(seen.line).toBe('Seek');
