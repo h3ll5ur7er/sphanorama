@@ -25,9 +25,10 @@ class IPanoramaBuildManager {
   //   Unsupported         a document this build cannot read; a cubemap, a tier above `Preview` or a
   //                       `ghostAware` build, which are not built yet
   //   InvalidArgument     an output narrower than two pixels
-  //   FailedPrecondition  a capture with nothing in it, none of whose poses was measured, whose photos
-  //                       this page does not hold, or whose frames are not one size either way round;
-  //                       a field of view that is not a lens; a pick newer than the document
+  //   InsufficientCoverage  a capture with nothing in it
+  //   FailedPrecondition  a capture none of whose poses was measured, whose photos this page does not
+  //                       hold, or whose frames are not one size either way round; a field of view that
+  //                       is not a lens; a pick newer than the document
   //   Internal            a recorded pick that is not a candidate at all
   //
   // Otherwise the store's own status, whole, where it could not read a document or say where a frame

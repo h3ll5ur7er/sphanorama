@@ -45,6 +45,7 @@ describe('describeCameraRefusal', () => {
     expect(describeCameraRefusal(refusal('SensorPermissionDenied')))
       .toMatch(/permission.*settings.*try again/i);
     expect(describeCameraRefusal(refusal('CameraUnavailable'))).toMatch(/no camera facing that way/i);
+    expect(describeCameraRefusal(refusal('CameraUnavailable'))).not.toMatch(/another/i);
     expect(describeCameraRefusal(refusal('Busy'))).toMatch(/is using the camera.*try again/i);
     expect(describeCameraRefusal(refusal('Unsupported'))).toMatch(/https/i);
     expect(describeCameraRefusal(refusal('Internal'))).toBe(describeFailure(refusal('Internal')));

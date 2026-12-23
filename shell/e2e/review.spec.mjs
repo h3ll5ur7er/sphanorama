@@ -10,12 +10,12 @@ import {
 test.skip(!existsSync(dist), 'run: npm run build');
 
 test('a pick survives the tab that made it', async ({ page }) => {
-  // A fallback from the resident spill tier is what refuses the resume below, so a failure carries
-  // the worker's own account of the tier it got (ADR 0063). Listened for on the page, which is
-  // where Playwright delivers a dedicated worker's console.
-  const spillNotes = [];
+  // Files that will not open are what refuses the resume below, so a failure carries the worker's own
+  // account of them (ADR 0097). Listened for on the page, which is where Playwright delivers a
+  // dedicated worker's console.
+  const fileNotes = [];
   page.on('console', (message) => {
-    if (message.text().includes('spill')) spillNotes.push(message.text());
+    if (message.text().startsWith('sphanorama files:')) fileNotes.push(message.text());
   });
   // The only place a real document, a real reload and a real strip meet: a pick kept in the page
   // alone would be lost on a reload, and the strip would then disagree with the build.
@@ -56,7 +56,7 @@ test('a pick survives the tab that made it', async ({ page }) => {
     await page.reload();
     await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
     await page.locator('#resume').click();
-    await expect(page.locator('#stage'), `spill notes: ${spillNotes.join(' | ') || 'none'}`)
+    await expect(page.locator('#stage'), `file notes: ${fileNotes.join(' | ') || 'none'}`)
       .toContainText('resumed', { timeout: 15000 });
 
     await openTheStrip();

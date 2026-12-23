@@ -66,7 +66,7 @@ Result<BuildId> PanoramaBuildManager::Start(ProjectId project, const BuildSpec& 
     cells[candidate.node.value].push_back(&candidate);
   }
   if (cells.empty()) {
-    return Err<BuildId>(StatusCode::FailedPrecondition, kComponent, "nothing has been captured");
+    return Err<BuildId>(StatusCode::InsufficientCoverage, kComponent, "nothing has been captured");
   }
 
   Build build;

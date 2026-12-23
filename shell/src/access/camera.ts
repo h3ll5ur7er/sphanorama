@@ -153,8 +153,9 @@ function statusFor(name: string) {
       return 'SensorPermissionDenied' as const;
     case 'NotFoundError':
     case 'OverconstrainedError':
-    case 'NotReadableError':   // the camera exists but another app holds it
       return 'CameraUnavailable' as const;
+    case 'NotReadableError':   // the camera exists but another app holds it
+      return 'Busy' as const;
     default:
       return 'Internal' as const;
   }

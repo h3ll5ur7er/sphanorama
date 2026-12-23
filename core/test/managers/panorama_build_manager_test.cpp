@@ -506,7 +506,7 @@ TEST_F(PanoramaBuildManagerTest, StartRefusesADocumentItCannotRead) {
 
 TEST_F(PanoramaBuildManagerTest, StartRefusesACaptureWithNothingInIt) {
   WriteDocument();
-  EXPECT_EQ(manager_.Start(kProject, BuildSpec{}).status.code, StatusCode::FailedPrecondition);
+  EXPECT_EQ(manager_.Start(kProject, BuildSpec{}).status.code, StatusCode::InsufficientCoverage);
 }
 
 TEST_F(PanoramaBuildManagerTest, StartRefusesACaptureWhoseFramesTheStoreNoLongerHolds) {

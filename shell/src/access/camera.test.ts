@@ -228,10 +228,10 @@ describe('opening the camera', () => {
     if (!result.ok) expect(result.status.code).toBe('CameraUnavailable');
   });
 
-  it('maps a camera held by another app onto CameraUnavailable', async () => {
+  it('says that a camera held by another app is busy, since closing that app frees it', async () => {
     const camera = createCameraAccess(fakeMedia({ error: { name: 'NotReadableError' } }) as never);
     const result = await camera.open({ preferRearCamera: true });
-    if (!result.ok) expect(result.status.code).toBe('CameraUnavailable');
+    expect(!result.ok && result.status.code).toBe('Busy');
   });
 
   it('keeps the underlying error text for diagnosis', async () => {

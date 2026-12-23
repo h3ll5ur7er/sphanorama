@@ -108,7 +108,7 @@ main:has(#panel[data-open='true']) #guidance-line { bottom: max(50% + 11vmin, 62
 h1 { margin: 0; font-size: 1rem; letter-spacing: .02em; }
 #stage { margin: 0; color: var(--accent); font-weight: 500; }
 #intro, #ask-text { margin: 0; }
-/* Far enough apart that reaching for one does not press the other: one of them can erase. */
+/* Far enough apart that reaching for one does not press the other. */
 #offers, #ask { display: flex; flex-wrap: wrap; gap: 20px 32px; }
 #ask-text { flex-basis: 100%; }
 #offers[hidden], #ask[hidden] { display: none; }

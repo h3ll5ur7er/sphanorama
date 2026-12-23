@@ -68,8 +68,7 @@ export function describeCameraRefusal(status: Status): string {
       return 'Camera permission was declined. Allow the camera in your browser settings, then try '
         + 'again.';
     case 'CameraUnavailable':
-      return 'No usable camera. Another tab of this app, or another app, may be holding it: close '
-        + 'them and try again. Otherwise this device has no camera facing that way.';
+      return 'This device has no camera facing that way.';
     case 'Busy':
       return 'Another tab or another app is using the camera. Close it, then try again.';
     case 'Unsupported':
