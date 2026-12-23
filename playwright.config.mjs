@@ -36,6 +36,10 @@ export default defineConfig({
   reporter: process.env.CI ? 'list' : 'line',
   use: {
     headless: true,
+    // The full browser, as `bfcache.spec.mjs` already needs, rather than the cut-down headless one.
+    channel: 'chromium',
+    // What a phone's owner answers when Chrome asks for the motion sensors. Headless refuses.
+    permissions: ['accelerometer', 'gyroscope'],
     launchOptions: {
       // A camera that always exists, so the enable path is exercised rather than skipped.
       args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
