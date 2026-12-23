@@ -12,7 +12,7 @@
     },
     {
       "name": "native-release",
-      "displayName": "Native release \u2014 what the bench measures",
+      "displayName": "Native release \u2014 for timing something by hand",
       "binaryDir": "${sourceDir}/build/native-release",
       "generator": "Ninja",
       "cacheVariables": {
@@ -32,15 +32,16 @@
     },
     {
       "name": "wasm-release",
-      "displayName": "WASM, single-threaded \u2014 the build GitHub Pages can serve",
+      "displayName": "WASM \u2014 the build that ships",
+      "description": "Release, which CMake compiles at -O3. -Oz makes our own engines 22% smaller gzipped, scores a burst more than three times slower and draws a preview almost twice as slowly, and the download is paid once.",
       "binaryDir": "${sourceDir}/build/wasm-release",
       "generator": "Ninja",
       "toolchainFile": "$env{EMSDK}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "SPHANORAMA_BUILD_TESTS": "OFF",
-        "CMAKE_CXX_FLAGS": "-msimd128 -Oz -flto",
-        "CMAKE_C_FLAGS": "-msimd128 -Oz -flto"
+        "CMAKE_CXX_FLAGS": "-msimd128 -flto",
+        "CMAKE_C_FLAGS": "-msimd128 -flto"
       }
     },
     {
