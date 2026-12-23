@@ -97,6 +97,13 @@ Intrinsics LensForFrame(const Intrinsics& lens, int32_t width, int32_t height);
 double HorizontalFovDeg(const Intrinsics& lens);
 double VerticalFovDeg(const Intrinsics& lens);
 
+// The farthest from straight ahead that any point of the frame looks, in radians: a direction farther
+// off than this has no image in it, which costs a caller one dot product to know instead of a
+// `Project`. A quarter turn, which rules out nothing in front of the lens, where that is not known: an
+// unusable lens, one with a corner no direction lands on, and one with tangential distortion, whose
+// farthest point need not be a corner.
+double WidestAngleRad(const Intrinsics& lens);
+
 // Named for the answer rather than the act, because `Projection` is taken: in types.h it is the
 // *output* projection a panorama is rendered into, Equirectangular or Cubemap. Two unrelated
 // meanings of one word, and the contract had it first.

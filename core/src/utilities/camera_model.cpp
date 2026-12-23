@@ -1,5 +1,6 @@
 #include "utilities/camera_model.h"
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 
@@ -335,6 +336,20 @@ double VerticalFovDeg(const Intrinsics& lens) {
       Unproject(lens, Pixel{lens.cx, static_cast<double>(lens.height)});
   if (!top.valid || !bottom.valid) return 0.0;
   return AngleBetweenDirections(top.direction, bottom.direction) * kRadToDeg;
+}
+
+double WidestAngleRad(const Intrinsics& lens) {
+  constexpr double kQuarterTurn = std::numbers::pi / 2.0;
+  if (lens.p1 != 0.0 || lens.p2 != 0.0) return kQuarterTurn;
+  const double w = lens.width;
+  const double h = lens.height;
+  double widest = 0.0;
+  for (const Pixel& corner : {Pixel{0.0, 0.0}, Pixel{w, 0.0}, Pixel{0.0, h}, Pixel{w, h}}) {
+    const UnprojectedDirection ray = Unproject(lens, corner);
+    if (!ray.valid) return kQuarterTurn;
+    widest = std::max(widest, AngleBetweenDirections(ray.direction, Vec3{0.0, 0.0, -1.0}));
+  }
+  return widest;
 }
 
 ProjectedPixel Project(const Intrinsics& lens, const Vec3& cameraSpace) {

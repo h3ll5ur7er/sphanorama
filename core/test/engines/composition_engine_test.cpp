@@ -335,6 +335,39 @@ TEST_F(NearestCentreComposition, AFrameCoversUpToItsEdgeAndNoFurther) {
   }
 }
 
+// Skipping the frames that face away from a pixel must not skip one that sees it. Asked of each way a
+// lens can be, since the corner of the frame is what a careless bound loses first, and a barrel's
+// looks farther off than its focal length says.
+TEST_F(NearestCentreComposition, AFrameCoversEverythingItsLensSeesAndNothingElse) {
+  Intrinsics barrel = lens;
+  barrel.k1 = -0.2;
+  Intrinsics pincushion = lens;
+  pincushion.k1 = 0.2;
+  Intrinsics tangential = lens;
+  tangential.p1 = 0.05;
+  tangential.p2 = -0.05;
+  const Quat turned = Multiply(FromAzimuthElevation(-30.0, 35.0),
+                               FromAxisAngle(Vec3{0.0, 0.0, 1.0}, 0.4));
+  Look(turned, Rgb{10, 20, 30});
+  for (const Intrinsics& through : {lens, barrel, pincushion, tangential}) {
+    solution.intrinsics = through;
+    const Preview preview = Render(512);
+    int32_t covered = 0;
+    for (int32_t y = 0; y < preview.height; ++y) {
+      for (int32_t x = 0; x < preview.width; ++x) {
+        const Vec3 world = *EquirectDirection(Pixel{x + 0.5, y + 0.5}, 512, 256);
+        const ProjectedPixel at = Project(through, Rotate(Conjugate(turned), world));
+        const bool seen = at.valid && at.pixel.x >= 0.0 && at.pixel.x <= kWidth &&
+                          at.pixel.y >= 0.0 && at.pixel.y <= kHeight;
+        ASSERT_EQ(preview.At(x, y)[3], seen ? 255 : 0)
+            << x << " " << y << " k1=" << through.k1 << " p1=" << through.p1;
+        covered += seen ? 1 : 0;
+      }
+    }
+    EXPECT_GT(covered, 1000) << "the premise: the frame covers something";
+  }
+}
+
 // Turned a quarter to the left, the frame lands a quarter of the way across: `FromAzimuthElevation`
 // turns toward -X, and longitude increases toward +X.
 TEST_F(NearestCentreComposition, ARotationMovesWhereTheFrameLands) {

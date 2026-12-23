@@ -94,6 +94,40 @@ class Borrowed {
   std::string name_;
 };
 
+// One frame as the preview asks about it for every pixel: how squarely it looks a way, and where
+// that way lands in it. Its rotation is kept as the camera's axes in the world, so that turning a
+// direction into the camera is three dot products.
+class View {
+ public:
+  View(const Quat& rotation, const Intrinsics& lens)
+      : lens_(lens),
+        right_(Rotate(rotation, Vec3{1.0, 0.0, 0.0})),
+        up_(Rotate(rotation, Vec3{0.0, 1.0, 0.0})),
+        forward_(Rotate(rotation, Vec3{0.0, 0.0, -1.0})),
+        leastFacing_(std::cos(WidestAngleRad(lens)) - kRounding) {}
+  // The cosine of the angle between the way the frame looks and `direction`, a unit vector.
+  double Facing(const Vec3& direction) const { return Dot(forward_, direction); }
+  // Whether a direction faced so might land in the frame: most of a sphere's frames face away from
+  // any one direction, and this spares projecting through them.
+  bool MightSee(double facing) const { return facing >= leastFacing_; }
+  std::optional<Pixel> Landing(const Vec3& direction) const {
+    const ProjectedPixel at = Project(
+        lens_, Vec3{Dot(right_, direction), Dot(up_, direction), -Dot(forward_, direction)});
+    if (!at.valid || at.pixel.x < 0.0 || at.pixel.y < 0.0 || at.pixel.x > lens_.width ||
+        at.pixel.y > lens_.height) {
+      return std::nullopt;
+    }
+    return at.pixel;
+  }
+
+ private:
+  // More than the cosines' rounding, so that a direction landing on the very corner is asked about.
+  static constexpr double kRounding = 1e-9;
+  Intrinsics lens_;
+  Vec3 right_, up_, forward_;
+  double leastFacing_;
+};
+
 // Bilinear, between pixel centres, clamped at the frame's edge: a direction the lens puts between
 // the edge and the outermost centre takes the outermost pixel rather than a blend with nothing.
 std::array<double, 3> Sample(std::span<const uint8_t> bytes, const FrameRef& frame, const Pixel& at) {
@@ -142,7 +176,8 @@ Result<FrameRef> NearestCentreCompositionEngine::RenderPreview(const GlobalSolut
   }
   // Each frame through the lens as it was held: a frame the other way round is the same lens
   // turned a quarter (`LensForFrame`).
-  std::vector<Intrinsics> lenses(count);
+  std::vector<View> views;
+  views.reserve(count);
   for (size_t i = 0; i < count; ++i) {
     if (!(frames[i].id == solution.frames[i])) {
       return Err<FrameRef>(StatusCode::InvalidArgument, kComponent,
@@ -154,8 +189,8 @@ Result<FrameRef> NearestCentreCompositionEngine::RenderPreview(const GlobalSolut
     if (frames[i].format != PixelFormat::RGBA8) {
       return Err<FrameRef>(StatusCode::Unsupported, kComponent, "a frame is not RGBA8");
     }
-    lenses[i] = LensForFrame(lens, frames[i].width, frames[i].height);
-    if (!IsUsableLens(lenses[i])) {
+    const Intrinsics held = LensForFrame(lens, frames[i].width, frames[i].height);
+    if (!IsUsableLens(held)) {
       return Err<FrameRef>(StatusCode::InvalidArgument, kComponent,
                            "a frame is another size than the lens, turned or not");
     }
@@ -164,6 +199,7 @@ Result<FrameRef> NearestCentreCompositionEngine::RenderPreview(const GlobalSolut
       return Err<FrameRef>(StatusCode::InvalidArgument, kComponent,
                            "a frame's stride is shorter than its row");
     }
+    views.emplace_back(solution.rotations[i], held);
   }
   const int32_t width = maxWidth & ~1;
   const int32_t height = width / 2;
@@ -210,23 +246,7 @@ Result<FrameRef> NearestCentreCompositionEngine::RenderPreview(const GlobalSolut
 
   // Which frame colours each pixel is a question of geometry alone, so it is answered for the
   // whole preview before any frame is pinned.
-  std::vector<Vec3> axes(count);
-  std::vector<Quat> toCamera(count);
-  for (size_t i = 0; i < count; ++i) {
-    axes[i] = Rotate(solution.rotations[i], Vec3{0.0, 0.0, -1.0});
-    toCamera[i] = Conjugate(solution.rotations[i]);
-  }
-  auto directionAt = [&](int32_t x, int32_t y) {
-    return EquirectDirection(Pixel{x + 0.5, y + 0.5}, width, height);
-  };
-  auto landing = [&](size_t i, const Vec3& direction) -> std::optional<Pixel> {
-    const ProjectedPixel projected = Project(lenses[i], Rotate(toCamera[i], direction));
-    if (!projected.valid || projected.pixel.x < 0.0 || projected.pixel.y < 0.0 ||
-        projected.pixel.x > lenses[i].width || projected.pixel.y > lenses[i].height) {
-      return std::nullopt;
-    }
-    return projected.pixel;
-  };
+  const EquirectGrid grid{width, height};
   // The index is kept in the answer's own bytes until the pixel is painted — red and green hold
   // the frame, alpha 0 says not yet painted — so nothing that grows with the preview is held
   // outside the store.
@@ -237,20 +257,29 @@ Result<FrameRef> NearestCentreCompositionEngine::RenderPreview(const GlobalSolut
   auto indexAt = [&](const uint8_t* pixel) {
     return static_cast<uint16_t>(pixel[0] | (pixel[1] << 8));
   };
-  std::vector<bool> chosenAnywhere(count, false);
+  // The rows a frame colours, so that painting it need not look through the others.
+  struct Rows {
+    int32_t first = 0;
+    int32_t last = -1;
+  };
+  std::vector<Rows> rows(count);
   for (int32_t y = 0; y < height; ++y) {
     for (int32_t x = 0; x < width; ++x) {
       uint16_t chosen = kNoFrame;
-      if (const std::optional<Vec3> direction = directionAt(x, y); direction.has_value()) {
-        double squarest = -std::numeric_limits<double>::infinity();
-        for (size_t i = 0; i < count; ++i) {
-          const double facing = Dot(axes[i], *direction);
-          if (facing <= squarest || !landing(i, *direction).has_value()) continue;
-          squarest = facing;
-          chosen = static_cast<uint16_t>(i);
-        }
+      const Vec3 direction = grid.At(x, y);
+      double squarest = -std::numeric_limits<double>::infinity();
+      for (size_t i = 0; i < count; ++i) {
+        const double facing = views[i].Facing(direction);
+        if (facing <= squarest || !views[i].MightSee(facing)) continue;
+        if (!views[i].Landing(direction).has_value()) continue;
+        squarest = facing;
+        chosen = static_cast<uint16_t>(i);
       }
-      if (chosen != kNoFrame) chosenAnywhere[chosen] = true;
+      if (chosen != kNoFrame) {
+        Rows& coloured = rows[chosen];
+        if (coloured.last < 0) coloured.first = y;
+        coloured.last = y;
+      }
       uint8_t* pixel = pixelAt(x, y);
       pixel[0] = static_cast<uint8_t>(chosen & 0xFF);
       pixel[1] = static_cast<uint8_t>(chosen >> 8);
@@ -258,7 +287,7 @@ Result<FrameRef> NearestCentreCompositionEngine::RenderPreview(const GlobalSolut
   }
 
   for (size_t i = 0; i < count; ++i) {
-    if (!chosenAnywhere[i]) continue;
+    if (rows[i].last < 0) continue;
     const FrameRef& frame = frames[i];
     Borrowed borrowed(frames_, frame, i);
     if (!borrowed.before().ok()) {
@@ -275,12 +304,12 @@ Result<FrameRef> NearestCentreCompositionEngine::RenderPreview(const GlobalSolut
       if (Status given = borrowed.GiveBack(); !given.ok()) detail += "; and " + given.detail;
       return abandon(StatusCode::InvalidArgument, std::move(detail), true);
     }
-    for (int32_t y = 0; y < height; ++y) {
+    for (int32_t y = rows[i].first; y <= rows[i].last; ++y) {
       for (int32_t x = 0; x < width; ++x) {
         uint8_t* pixel = pixelAt(x, y);
         if (pixel[3] != 0 || indexAt(pixel) != i) continue;
-        // Chosen above only where it lands, so both are answers here.
-        const std::optional<Pixel> at = landing(i, *directionAt(x, y));
+        // Chosen above only where it lands, so this is an answer here.
+        const std::optional<Pixel> at = views[i].Landing(grid.At(x, y));
         const std::array<double, 3> rgb = Sample(pinned.value, frame, *at);
         for (size_t c = 0; c < 3; ++c) {
           pixel[c] = static_cast<uint8_t>(std::round(rgb[c]));

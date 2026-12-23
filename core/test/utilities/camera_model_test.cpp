@@ -225,6 +225,51 @@ TEST(HorizontalFovDeg, AnOffCentreLensSeesLessThanACentredOneOfTheSameFocalLengt
   EXPECT_GT(right.pixel.x, 900.0);
 }
 
+// A caller skips a frame on this answer, so a direction it rules out that the frame does see is a
+// hole in a picture. Walked along the whole border, since the corner is farthest only for some lenses.
+TEST(WidestAngleRad, NoPartOfTheFrameLooksFartherOffAndOneCornerLooksThatFar) {
+  Intrinsics barrel = Phone();
+  barrel.k1 = -0.2;
+  barrel.k2 = 0.05;
+  Intrinsics pincushion = Phone();
+  pincushion.k1 = 0.15;
+  Intrinsics decentred = Phone();
+  decentred.cx = 300.0;
+  for (const Intrinsics& lens : {Phone(), barrel, pincushion, decentred}) {
+    double farthest = 0.0;
+    constexpr int kAlong = 200;
+    for (int i = 0; i <= kAlong; ++i) {
+      const double x = lens.width * static_cast<double>(i) / kAlong;
+      const double y = lens.height * static_cast<double>(i) / kAlong;
+      for (const Pixel& at : {Pixel{x, 0.0}, Pixel{x, lens.height * 1.0}, Pixel{0.0, y},
+                              Pixel{lens.width * 1.0, y}}) {
+        const UnprojectedDirection ray = Unproject(lens, at);
+        ASSERT_TRUE(ray.valid) << at.x << " " << at.y;
+        farthest = std::max(farthest, std::acos(-ray.direction.z));
+      }
+    }
+    EXPECT_NEAR(WidestAngleRad(lens), farthest, 1e-12) << "k1=" << lens.k1 << " cx=" << lens.cx;
+  }
+}
+
+// Where the corner does not settle it, nothing in front of the lens is ruled out.
+TEST(WidestAngleRad, IsAQuarterTurnWhereTheFarthestPointIsNotKnown) {
+  constexpr double kQuarterTurn = std::numbers::pi / 2.0;
+  Intrinsics tangential = Phone();
+  tangential.p1 = 0.001;
+  EXPECT_EQ(WidestAngleRad(tangential), kQuarterTurn);
+  tangential.p1 = 0.0;
+  tangential.p2 = 0.001;
+  EXPECT_EQ(WidestAngleRad(tangential), kQuarterTurn);
+
+  Intrinsics folded = Phone();
+  folded.k1 = -0.5;
+  ASSERT_FALSE(Unproject(folded, Pixel{0.0, 0.0}).valid) << "the premise: no direction lands there";
+  EXPECT_EQ(WidestAngleRad(folded), kQuarterTurn);
+
+  EXPECT_EQ(WidestAngleRad(Intrinsics{}), kQuarterTurn);
+}
+
 // ------------------------------------------------------------------ which way is up
 
 TEST(Project, TheForwardAxisLandsOnTheOpticalCentre) {
