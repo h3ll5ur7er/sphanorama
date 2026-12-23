@@ -121,6 +121,19 @@ html, body { height: 100%; margin: 0; background: var(--bg); color: var(--ink);
 }
 
 /*
+ * What to do next, above the circle and growing upwards from it, so that a long message never covers
+ * it. `vmin` because the circle is drawn to the shorter side. On a background of its own, since what
+ * is behind it is whatever the camera sees.
+ */
+#guidance-line { position: absolute; left: 50%; bottom: calc(50% + 11vmin);
+  transform: translateX(-50%); width: max-content; max-width: calc(100% - 36px);
+  display: grid; justify-items: center; gap: 4px; text-align: center; font-weight: 600; }
+#guidance-line p { margin: 0; padding: 4px 12px; border-radius: 3px; background: var(--bg); }
+#guidance { font-size: 1.05rem; }
+/* Still in the page while empty, since a live region that appears with its text is not read out. */
+#guidance-line p:empty { padding: 0; }
+
+/*
  * Capped, because it grows past the height of a phone, and the part that grows scrolls inside it.
  * Solid, because the text has to be read over whatever the camera sees.
  */

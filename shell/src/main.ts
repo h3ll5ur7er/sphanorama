@@ -78,6 +78,15 @@ const cameraState = el('camera-state');
 const motionState = el('motion-state');
 const orientationOut = el('orientation');
 const guidanceOut = el('guidance');
+const aimOffOut = el('aim-off');
+/**
+ * Writes the line beside the circle, and the angle in its own element. A line that has not changed
+ * is not written again: it is a live region, and a screen reader may read out any write to it.
+ */
+function guide(line: string, aimOff = '') {
+  if (guidanceOut.textContent !== line) guidanceOut.textContent = line;
+  aimOffOut.textContent = aimOff;
+}
 const locksOut = el('locks');
 const facadeOut = el('facade');
 // Written once, at load, and never touched again: it describes the bundle rather than the session,
@@ -945,7 +954,7 @@ function pump(core: SphanoramaCore, plan: CapturePlan | null, motionRunning: boo
   // (ADR 0031) that has been announced for one frame since it was written.
   let guidanceHeldUntilMs = 0;
   const sayForAWhile = (text: string) => {
-    guidanceOut.textContent = text;
+    guide(text);
     // Long enough to read a short line, short enough not to sit over a reticle the user is
     // actively aiming with: at four seconds the aiming line was measured gone for 3.8 s while the
     // target moved through three cells, which trades one unreadable message for another.
@@ -1331,7 +1340,7 @@ function pump(core: SphanoramaCore, plan: CapturePlan | null, motionRunning: boo
       loopStopped = true;
       guidanceFailed = true;
       clearWhatIsNoLongerTrue();
-      guidanceOut.textContent = 'the camera was taken away';
+      guide('the camera was taken away');
       stage.textContent = 'the camera was taken away — reload to start again';
       // The map, last and unconditionally. This branch's comment has claimed since it was written
       // that "the sibling branch calls it *for* the map", and that sibling is the guidance-failure
@@ -1510,7 +1519,9 @@ function pump(core: SphanoramaCore, plan: CapturePlan | null, motionRunning: boo
         // not.
         const routine = guidance.action === 'Seek' || guidance.action === 'HoldStill'
           || guidance.action === 'AlreadyCaptured' || guidance.action === 'Firing';
-        const line = describeGuidance(guidance, {
+        // The line leaves the angle out where the aim is unknown, so it is asked for that way: the
+        // angle is shown beside it, outside the live region.
+        const line = describeGuidance({ ...guidance, aimKnown: false }, {
           nodesTotal: nodesTotal(), nodesSatisfied, coveredSolidAngleFraction: 0, holes: [],
           underOverlapped: [],
         });
@@ -1523,7 +1534,8 @@ function pump(core: SphanoramaCore, plan: CapturePlan | null, motionRunning: boo
           // accident, and making the loop reliable took the accident away.
           sayForAWhile(line);
         } else if (performance.now() >= guidanceHeldUntilMs) {
-          guidanceOut.textContent = line;
+          guide(line, guidance.action === 'Seek' && guidance.aimKnown
+            ? `${guidance.angularErrorDeg.toFixed(0)}° off` : '');
         }
         // A cell finishing is the one thing that moves coverage, so it is the one thing that
         // redraws the map — and it is also where `nodesSatisfied` starts being a real number
@@ -1585,7 +1597,7 @@ function pump(core: SphanoramaCore, plan: CapturePlan | null, motionRunning: boo
             // anything. Removed rather than pointed at another element: there is nothing left
             // whose disabling would mean "you cannot capture now".
             clearWhatIsNoLongerTrue();
-            guidanceOut.textContent = 'the core stopped answering';
+            guide('the core stopped answering');
             stage.textContent = 'the core stopped answering — reload to start again';
             return;
           }
@@ -1608,7 +1620,7 @@ function pump(core: SphanoramaCore, plan: CapturePlan | null, motionRunning: boo
         // reticle closed and `.locked` under "guidance failed". Not a flicker either: a refusal the
         // manager *answers* resets `unreachedTicks` every time, so it can stand indefinitely.
         clearWhatIsNoLongerTrue();
-        guidanceOut.textContent = `guidance failed: ${describeGuidanceFailure(guided.status)}`;
+        guide(`guidance failed: ${describeGuidanceFailure(guided.status)}`);
         // Coverage is re-read even though the tick failed, because a tick can fail *after* the
         // burst it was advancing has already committed: `AdvanceBurst` banks the cell and then
         // releases the locks, and a track that refuses to drop them turns the whole call into a

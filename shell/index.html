@@ -32,10 +32,8 @@
       </g>
     </svg>
 
-    <!-- The planned cells, where they fall in the picture. Positions come from the plan the core
-         built and the attitude it reported; this layer only holds them. `aria-hidden` because the
-         guidance line already says the same thing in words, and a screen reader announcing a
-         moving ring per cell would drown it. -->
+    <!-- The planned cells, where they fall in the picture. Hidden from screen readers, which would
+         announce every ring that moves; the guidance line says what to do in words. -->
     <div id="cell-layer" aria-hidden="true"></div>
     <!-- The way to the cell being aimed at, when it is not in the picture: which way to turn, and
          how far. The distance is the half that was missing — a cell 20 degrees away and one 160
@@ -43,6 +41,14 @@
     <div id="target-arrow" aria-hidden="true" hidden>
       <svg viewBox="0 0 24 24"><path d="M12 3 L18 15 L12 12 L6 15 Z"></path></svg>
       <span class="arrow-away"></span>
+    </div>
+
+    <!-- What to do next, beside the circle and outside the panel, which folds away during a
+         capture. The angle is a separate element because it changes on every tick, and the live
+         region would read each change out. -->
+    <div id="guidance-line">
+      <p id="aim-off" aria-hidden="true"></p>
+      <p id="guidance" aria-live="polite"></p>
     </div>
 
     <section id="panel">
@@ -95,7 +101,6 @@
           <dt>locks</dt><dd id="locks">—</dd>
           <dt>motion</dt><dd id="motion-state">—</dd>
           <dt>orientation</dt><dd id="orientation" aria-hidden="true">—</dd>
-          <dt>guidance</dt><dd id="guidance" aria-hidden="true">—</dd>
           <dt>facade</dt><dd id="facade">—</dd>
           <dt>build</dt><dd id="build">—</dd>
         </dl>

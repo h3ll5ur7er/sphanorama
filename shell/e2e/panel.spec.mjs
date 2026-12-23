@@ -136,7 +136,7 @@ const contrastOverWhite = (locator) => locator.evaluate((element) => {
   return (light + 0.05) / (dark + 0.05);
 });
 
-test('the panel can be read against a bright sky, and the panel can be closed',
+test('the panel and the guidance can be read against a bright sky, and the panel can be closed',
   async ({ page }) => {
   const server = await serve();
   try {
@@ -154,7 +154,7 @@ test('the panel can be read against a bright sky, and the panel can be closed',
       expect(await contrastOverWhite(page.locator(selector).first()), selector)
         .toBeGreaterThanOrEqual(4.5);
     };
-    for (const selector of ['#stage', '#panel-toggle']) {
+    for (const selector of ['#guidance', '#aim-off', '#stage', '#panel-toggle']) {
       await readable(selector);
     }
     await page.locator('#panel-toggle').click();
