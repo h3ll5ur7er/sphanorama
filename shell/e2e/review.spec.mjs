@@ -63,7 +63,7 @@ test('a pick survives the tab that made it', async ({ page }) => {
   }
 });
 
-test('the review strip shows the frames, not just their scores', async ({ page }) => {
+test('the review strip shows the photos themselves', async ({ page }) => {
   // The pixel path outward, end to end (ADR 0038): the store's bytes reduced by the preview engine,
   // encoded, carried back across the worker, and drawn onto a canvas by the review client.
   const server = await serve();

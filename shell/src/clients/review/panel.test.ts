@@ -309,8 +309,9 @@ describe('opening a cell', () => {
                       (c) => (c as HTMLElement).dataset.preview)).toEqual(['ready', 'ready']);
     // Asked for at the size the strip draws, not at whatever the frame happens to be.
     expect(previewCalls.map((call) => call.maxEdge)).toEqual([PREVIEW_MAX_EDGE, PREVIEW_MAX_EDGE]);
-    // And the numbers are still there: the picture is beside the scores, not instead of them.
-    expect(ui.strip.querySelector('button')!.textContent).toContain('sharpness');
+    // Which one the build takes, and not how the core came to it.
+    expect(Array.from(ui.strip.querySelectorAll('button'), (button) => button.textContent))
+      .toEqual(['#10 · best', '#11']);
   });
 
   it('leaves a row readable when its frame has gone', async () => {
@@ -921,13 +922,32 @@ describe('keeping the keyboard where it was', () => {
     expect(ui.map.querySelectorAll('.cell')).toHaveLength(3);
   });
 
-  it('starts from an empty map, since the last session drew on the same one', () => {
-    const { core } = deferredCore();
-    const { paint } = recordingPainter();
+  it('leaves nothing for the next session, whatever answers after it is over', async () => {
+    const {
+      core, answer, recorded, holdPreviews, releasePreview, candidateCalls,
+    } = deferredCore();
+    const { paint, painted } = recordingPainter();
     const ui = mounted();
-    createReviewPanel(ui, core, paint).show(plan, coverage);
-    createReviewPanel(ui, core, paint).show(plan, coverage);
-    expect(ui.map.querySelectorAll('.cell')).toHaveLength(2);
+    const panel = createReviewPanel(ui, core, paint);
+    panel.show(plan, coverage);
+    const asked = ui.stripHeading.textContent;
+    expect(asked).toMatch(/pick a cell/i);
+    holdPreviews();
+    const opening = panel.open(1 as NodeId);
+    answer(1, twoOf(10));
+    await settle();
+    ui.strip.querySelector('button')!.click();
+
+    panel.close();
+    releasePreview(10);
+    await recorded();
+    await opening;
+    await settle();
+    expect(ui.panel.dataset.active).toBe('false');
+    expect(ui.map.childElementCount + ui.strip.childElementCount).toBe(0);
+    expect(ui.stripHeading.textContent).toBe(asked);
+    expect(painted).toEqual([]);
+    expect(candidateCalls).toEqual([1]);
   });
 
   it('stays on the photo that was picked', async () => {

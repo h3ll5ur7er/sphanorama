@@ -193,6 +193,7 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore) {
     saving: () => saving,
     photosKept: () => photosKept,
     began(project) {
+      review?.close();
       review = createReviewPanel(
         {
           panel: el('review'), map: el('coverage-map'), stripHeading: el('strip-heading'),

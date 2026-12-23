@@ -387,10 +387,9 @@ something moved through them, and rebuilding only what changed, are not built
 
 ### UC-3 · Pick a different frame from the burst by hand
 
-The Review Client shows a cell's candidates ranked best-first, each with its scores and with the
-frame itself — `CaptureSessionManager.CandidatePreview` reduces one to something a canvas can take,
-because the scores alone cannot answer whether the thing the user wanted is even in the picture
-(ADR 0038). Choosing one is `ProjectManager.SetSelection(project, node, candidate)`, and the next
+The Review Client shows a cell's candidates ranked best-first, each as a picture, with the ranking's
+own pick called "best". `CaptureSessionManager.CandidatePreview` reduces a frame to something a canvas
+can take, because no score says whether the thing the user wanted is even in the picture (ADR 0038). Choosing one is `ProjectManager.SetSelection(project, node, candidate)`, and the next
 build uses it.
 
 ### UC-4 · No motion sensors (a laptop, or permission denied)
