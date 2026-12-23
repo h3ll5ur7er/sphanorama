@@ -15,7 +15,8 @@ took its policy from its own response, and GitHub Pages sends none.
 
 **The build puts the core in a directory named by a hash of its files** and writes that name into the page.
 The service worker copies a file named by its content from the cache before, or from the browser's own. It
-fetches everything else anew, the page at each launch.
+fetches everything else anew, the page at each launch. If that takes more than three seconds, the app opens
+with the cached page, whose files are cached beside it.
 
 **The page starts the worker from a blob that imports it.** Such a worker takes over the policy of the page
 that made it.

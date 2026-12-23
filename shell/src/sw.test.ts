@@ -1,8 +1,8 @@
 // @vitest-environment node
-// The service worker's install, run against fakes. It is a classic script with placeholders that
+// The service worker, run against fakes. It is a classic script with placeholders that
 // `tools/build_sw.mjs` fills, so it is filled the same way here and evaluated with a stand-in
 // `self` rather than imported.
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import script from '../public/sw.js?raw';
 
 const PAGE = 'https://example.test/index.html';
@@ -19,23 +19,30 @@ interface Installing {
   fill: () => void;
 }
 
-/** Runs install with one file of each kind to cache. `kept` is what an earlier deploy's cache has. */
-async function installing({ kept = [] as string[] } = {}): Promise<Installing> {
+/** Runs the script with one file of each kind to cache, and answers what it does at each event. */
+function handlersWith(fakeCaches: unknown, fakeFetch: unknown = undefined) {
   const source = script
     .replace('__BUILD_ID__', 'test')
     .replace('__NAMED_BY_CONTENT__', JSON.stringify([CORE]))
     .replace('__SAME_NAME__', JSON.stringify([PAGE]));
   const handlers = new Map<string, (event: unknown) => void>();
-  const requests: Request[] = [];
-  const copied: string[] = [];
-  let fill = () => {};
-  const filled = new Promise<void>((resolve) => { fill = resolve; });
   const fakeSelf = {
     addEventListener: (type: string, handler: (event: unknown) => void) => {
       handlers.set(type, handler);
     },
     skipWaiting: () => {},
+    location: new URL(PAGE),
   };
+  new Function('self', 'caches', 'fetch', source)(fakeSelf, fakeCaches, fakeFetch);
+  return handlers;
+}
+
+/** Runs install. `kept` is what an earlier deploy's cache has. */
+async function installing({ kept = [] as string[] } = {}): Promise<Installing> {
+  const requests: Request[] = [];
+  const copied: string[] = [];
+  let fill = () => {};
+  const filled = new Promise<void>((resolve) => { fill = resolve; });
   const fakeCaches = {
     match: async (url: string) => (kept.includes(url) ? new Response(url) : undefined),
     open: async () => ({
@@ -44,9 +51,8 @@ async function installing({ kept = [] as string[] } = {}): Promise<Installing> {
       put: async (url: string) => { copied.push(url); },
     }),
   };
-  new Function('self', 'caches', source)(fakeSelf, fakeCaches);
   let settled = false;
-  handlers.get('install')?.({
+  handlersWith(fakeCaches).get('install')?.({
     waitUntil: (p: Promise<unknown>) => { void p.finally(() => { settled = true; }); },
   });
   // Long enough for the caches to answer and the requests to be made.
@@ -83,5 +89,58 @@ describe('the service worker install', () => {
     install.fill();
     for (let i = 0; i < 10; i += 1) await Promise.resolve();
     expect(install.settled()).toBe(true);
+  });
+});
+
+describe('opening the app', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  /** What the app is opened with, or null while it still waits. `network` is what the network does. */
+  function opening(network: Promise<Response>, { cached = true } = {}) {
+    const answer: { page: string | null; failed: unknown } = { page: null, failed: null };
+    handlersWith(
+      { open: async () => ({ match: async () => (cached ? new Response('cached') : undefined) }) },
+      () => network,
+    ).get('fetch')?.({
+      request: { method: 'GET', url: PAGE, mode: 'navigate' },
+      respondWith: (response: Promise<Response>) => {
+        response.then(async (page) => { answer.page = await page.text(); },
+          (cause: unknown) => { answer.failed = cause; });
+      },
+    });
+    return answer;
+  }
+  const never = new Promise<Response>(() => {});
+
+  it('shows what the network has, and what is cached where it has nothing', async () => {
+    const online = opening(Promise.resolve(new Response('new')));
+    const offline = opening(Promise.reject(new Error('no network')));
+    await vi.advanceTimersByTimeAsync(0);
+    expect([online.page, offline.page]).toEqual(['new', 'cached']);
+  });
+
+  it('does not wait long for a signal too weak to answer', async () => {
+    const weak = opening(never);
+    await vi.advanceTimersByTimeAsync(2900);
+    expect(weak.page).toBeNull();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(weak.page).toBe('cached');
+  });
+
+  it('waits for as long as it takes where nothing is cached', async () => {
+    let answer = (_: Response) => {};
+    const weak = opening(new Promise((resolve) => { answer = resolve; }), { cached: false });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(weak).toEqual({ page: null, failed: null });
+    answer(new Response('new'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(weak.page).toBe('new');
+  });
+
+  it('says that there is no network where nothing is cached', async () => {
+    const offline = opening(Promise.reject(new Error('no network')), { cached: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(String(offline.failed)).toContain('no network');
   });
 });

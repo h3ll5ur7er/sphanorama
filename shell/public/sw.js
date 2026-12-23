@@ -14,6 +14,9 @@ const SAME_NAME = __SAME_NAME__;
 // "all caches except mine" would take out someone else's app.
 const CACHE_PREFIX = 'sphanorama-shell-';
 
+// How long somebody who opens the app waits for a signal too weak to answer, where the cache could.
+const LAUNCH_MS = 3000;
+
 self.addEventListener('install', (event) => {
   // The page that is open has loaded all it needs, so nothing is waited for: a phone's tab may stay open
   // for weeks (ADR 0100).
@@ -57,13 +60,11 @@ self.addEventListener('fetch', (event) => {
     // would keep one for ten minutes. Not stored, because the cache holds one whole build: a newer page
     // in it would name a core that it lacks, and the app would not open offline.
     if (request.mode === 'navigate') {
-      try {
-        return await fetch(request, { cache: 'no-cache' });
-      } catch (cause) {
-        const cached = await cache.match(request) ?? await cache.match('index.html');
-        if (cached) return cached;
-        throw cause;
-      }
+      const cached = await cache.match(request) ?? await cache.match('index.html');
+      const fresh = fetch(request, { cache: 'no-cache' });
+      if (!cached) return fresh;
+      const late = new Promise((resolve) => { setTimeout(resolve, LAUNCH_MS, cached); });
+      return Promise.race([fresh.catch(() => cached), late]);
     }
 
     const cached = await cache.match(request);
