@@ -5,6 +5,7 @@
 #include <sstream>
 #include <string>
 #include <tuple>
+#include <vector>
 
 namespace sphanorama {
 namespace {
@@ -298,6 +299,55 @@ TEST_F(ResumedSession, BringsBackTheCandidatesAndTheBytesBehindThem) {
   ASSERT_TRUE(pinned.ok()) << pinned.status.detail;
   EXPECT_EQ(pinned.value.size(), static_cast<size_t>(frame.stride) * frame.height);
   EXPECT_TRUE(second_store->Release(frame).ok());
+}
+
+TEST_F(ResumedSession, AResumedCaptureIsSavedWithEveryCandidateItCameBackWith) {
+  // A resume that restores everything can still write a document that names none of it, and the
+  // photographs are then lost at the resume after that one. So the comparison is across two.
+  struct Kept {
+    uint64_t node, candidate, frame;
+    std::vector<uint8_t> bytes;
+    bool operator==(const Kept&) const = default;
+  };
+  const auto everything = [](CaptureSessionManager& manager, IFrameStoreAccess& store) {
+    std::vector<Kept> kept;
+    for (const CoverageNode& node : manager.GetPlan().value.nodes) {
+      for (const Candidate& candidate : manager.Candidates(node.id).value) {
+        auto pinned = store.Pin(candidate.frame);
+        EXPECT_TRUE(pinned.ok()) << candidate.id.value << ": " << pinned.status.detail;
+        kept.push_back({candidate.node.value, candidate.id.value, candidate.frame.id.value,
+                        {pinned.value.begin(), pinned.value.end()}});
+        EXPECT_TRUE(store.Release(candidate.frame).ok());
+      }
+    }
+    return kept;
+  };
+
+  std::vector<Kept> captured;
+  {
+    auto first_store = NewStore();
+    FakeCameraAccess first_camera(first_store);
+    CaptureSessionManager first(planner, pose, quality, preview, first_camera, *sensor,
+                                *first_store, *projects, clock);
+    ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
+    ASSERT_TRUE(
+        FireBurstOn(first, clock, first.GetPlan().value.nodes.front().id, BurstSpec{}).ok());
+    captured = everything(first, *first_store);
+    ASSERT_TRUE(first.End().ok());
+  }
+  ASSERT_EQ(captured.size(), 5u);
+  ASSERT_NE(captured.front().bytes, captured.back().bytes) << "the frames cannot be told apart";
+
+  for (const char* time : {"once", "twice"}) {
+    SCOPED_TRACE(std::string("resumed ") + time);
+    auto next_store = NewStore();
+    FakeCameraAccess next_camera(next_store);
+    CaptureSessionManager next(planner, pose, quality, preview, next_camera, *sensor, *next_store,
+                               *projects, clock);
+    ASSERT_TRUE(next.Resume(kProject).ok());
+    EXPECT_TRUE(everything(next, *next_store) == captured);
+    ASSERT_TRUE(next.End().ok());
+  }
 }
 
 TEST_F(ResumedSession, ComesBackFromASessionThatWasNeverEnded) {
