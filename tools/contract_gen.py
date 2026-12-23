@@ -21,8 +21,10 @@ from pathlib import Path
 BOUNDARY_MARKER = "@boundary"
 FACADE_MARKER = "@facade"
 
-# A marker begins its comment line: a sentence about one is not one.
-MARKER_LINE_RE = re.compile(r"\s*(?:@boundary|@facade)\b")
+# A marker begins its comment line, in any of the comment styles. Anywhere else it is refused, because
+# whichever way it was read, an interface would cross or not cross without a word.
+MARKER_LINE_RE = re.compile(r"[/!]?\s*(?:@boundary|@facade)\b")
+STRAY_MARKER_RE = re.compile(r"@(?:boundary|facade)\b")
 
 # The scalar subset. Anything else is a hard error rather than a guess.
 SCALARS = {
@@ -254,7 +256,12 @@ def _parse(text: str, at: _Place) -> Module:
 
         doc_match = DOC_RE.match(line)
         if doc_match:
-            pending.append(doc_match.group(1))
+            comment = doc_match.group(1)
+            if STRAY_MARKER_RE.search(comment) and not MARKER_LINE_RE.match(comment):
+                raise ContractSyntaxError(
+                    f"{comment!r}: a marker begins its comment line. To write about one, leave out "
+                    f"the @")
+            pending.append(comment)
             i += 1
             continue
 
@@ -550,10 +557,11 @@ def _parse_params(params: str, context: str, at: _Place) -> list[Param]:
                 f"{context}: parameter {piece!r} has no name — an unnamed parameter cannot be "
                 f"mirrored, and a guessed name would document nothing")
         name, cpp = m.group(2), m.group(1).strip()
-        if cpp.endswith("&") and not re.search(r"^const\b|\bconst\s*&$", cpp):
+        writable_reference = cpp.endswith("&") and not re.search(r"^const\b|\bconst\s*&$", cpp)
+        if writable_reference or re.search(r"\bspan<(?!\s*const\b)", cpp):
             raise ContractSyntaxError(
-                f"{context}: parameter {name} is a reference the method can write through, and "
-                f"arguments cross one way: take it by const reference and return what is written")
+                f"{context}: the method can write through parameter {name}, and arguments cross one "
+                f"way: take it as const and return what is written")
         out.append(Param(name, map_type(cpp, f"{context} parameter {name}"), cpp, str(at)))
     return out
 

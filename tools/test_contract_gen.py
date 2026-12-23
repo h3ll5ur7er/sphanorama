@@ -213,7 +213,8 @@ class InterfaceTest(unittest.TestCase):
             return ("// @boundary\nclass ICaptureSessionManager {\n public:\n"
                     f"  virtual Status Begin({parameter}) = 0;\n}};\n")
         for parameter in ("CapturePlanSpec& spec", "std::vector<NodeId>& cells",
-                          "std::span<const Sample>& samples", "CapturePlanSpec&& spec"):
+                          "std::span<const Sample>& samples", "CapturePlanSpec&& spec",
+                          "std::span<uint8_t> into"):
             with self.subTest(parameter=parameter), \
                     self.assertRaises(contract_gen.ContractSyntaxError) as refused:
                 parse(interface(parameter))
@@ -235,12 +236,21 @@ class InterfaceTest(unittest.TestCase):
                     self.assertRaises(contract_gen.ContractSyntaxError):
                 parse(declaration)
 
-    def test_a_sentence_about_the_marker_is_not_the_marker(self):
-        ts = emit("// Not marked @boundary: this one moves bytes.\nclass IFrameStoreAccess {\n"
-                  " public:\n  virtual Status Drop(FrameId frame) = 0;\n};\n"
-                  "// What a @facade method returns.\nstruct Answer { double value = 0; };\n")
-        self.assertNotIn("FrameStoreAccess", ts)
-        self.assertIn("/** What a @facade method returns. */", ts)
+    def test_every_comment_style_can_carry_a_marker(self):
+        for slashes in ("//", "///", "//!"):
+            with self.subTest(slashes=slashes):
+                self.assertIn("ProjectManager", emit(
+                    f"{slashes} @boundary @facade\nclass IProjectManager {{\n public:\n"
+                    "  virtual Status Delete(ProjectId project) = 0;\n};\n"))
+
+    def test_a_marker_inside_a_sentence_is_refused_not_guessed_at(self):
+        # Either reading would be silent: the interface crosses unasked, or does not cross.
+        for comment in ("// V3, things. @boundary @facade", "// Not marked @boundary: it moves bytes."):
+            with self.subTest(comment=comment), \
+                    self.assertRaises(contract_gen.ContractSyntaxError) as refused:
+                parse(comment + "\nclass IThing {\n public:\n"
+                      "  virtual Status Drop(FrameId frame) = 0;\n};\n")
+            self.assertIn("begins its comment line", str(refused.exception))
 
     def test_trailing_const_on_a_method_is_accepted(self):
         ts = emit("// @boundary\nclass ICaptureSessionManager {\n public:\n"

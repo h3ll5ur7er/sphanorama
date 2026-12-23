@@ -438,9 +438,18 @@ class PageTest(unittest.TestCase):
                      "const c = await import(/* @vite-ignore */ '../../access/camera');",
                      "type C = import('../../access/camera').Camera;",
                      "new Worker(new URL('../../access/camera.ts', import.meta.url));",
-                     "import a from './status'; import b from '../../access/camera';"):
+                     "import a from './status'; import b from '../../access/camera';",
+                     "import {\n  a, // the page's half; not all\n} from '../../access/camera';",
+                     "/* why */ import { a } from '../../access/camera';",
+                     "const c = await import(\n  // the page's\n  '../../access/camera');",
+                     "import c = require('../../access/camera');",
+                     "const u = 'https://a.b'; import c from '../../access/camera';"):
             with self.subTest(body=body):
                 self.assertRefused(self.CLIENT, body, "camera")
+
+    def test_an_import_in_a_comment_is_not_one(self):
+        self.assertEqual(self.judged(self.CLIENT, "/** As `import('./gone')` would. */\n"
+                                                  "// import '../../access/camera';"), [])
 
     def test_a_client_may_import_what_it_needs(self):
         self.assertEqual(self.judged(

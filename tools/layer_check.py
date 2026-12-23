@@ -76,7 +76,10 @@ FRAME_STORE = "frame_store_access"
 INCLUDE_RE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*(?:"([^"]+)"|<([^>]+)>)', re.MULTILINE)
 IMPORT_RE = re.compile(
     r"""(?:(?:^|;)[ \t]*(?:import|export)\b[^'"`;]*?\bfrom|(?:^|;)[ \t]*import"""
-    r"""|\bimport\s*\(|\bnew\s+URL\s*\()\s*(?:/\*.*?\*/\s*)?['"`]([^'"`]+)['"`]""", re.MULTILINE)
+    r"""|\b(?:import|require)\s*\(|\bnew\s+URL\s*\()\s*['"`]([^'"`]+)['"`]""", re.MULTILINE)
+# A string is matched so that the `//` of an address in it is not taken for a comment.
+COMMENT_RE = re.compile(
+    r"""('(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`)|//[^\n]*|/\*.*?\*/""", re.DOTALL)
 
 # Everything but bridge/. A comment counts: "on Emscripten we do X" is the core reasoning about a
 # platform it is not supposed to know.
@@ -173,6 +176,8 @@ def edges(path: Path, root: Path) -> Iterator[tuple[int, str, Path | None]]:
             if quoted or target:
                 yield text.count("\n", 0, m.start()) + 1, m[1] or m[2], target
     else:
+        # An apostrophe in a comment would end an import early. Blanked, so that lines keep their number.
+        text = COMMENT_RE.sub(lambda m: m[1] or re.sub(r"[^\n]", " ", m[0]), text)
         for m in IMPORT_RE.finditer(text):
             if m[1].startswith("."):
                 yield (text.count("\n", 0, m.start(1)) + 1, m[1],
