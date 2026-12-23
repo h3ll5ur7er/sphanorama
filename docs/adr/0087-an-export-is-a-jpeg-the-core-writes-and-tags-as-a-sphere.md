@@ -1,6 +1,6 @@
 # 0087 — An export is a JPEG the core writes and tags as a sphere
 
-**Status:** accepted; the first of two steps. This one writes the file; the next gives the browser a
+**Status:** accepted; both of its two steps are built. This one writes the file; the next gives the browser a
 port to hand it to and the page a button. Amends [0002](0002-cpp-wasm-core-ts-shell.md), whose list
 of TypeScript adapters named the image codec; amended by
 [0089](0089-contracts-declare-only-what-is-called.md), which removed the codec's `Decode`, and by

@@ -245,7 +245,7 @@ test('a manager failure crosses the boundary as a status, not a crash', async ({
 // Serves the core behind a factory that hands it a document host which throws when a document's
 // text is `poison`: an exception out of a port, which the shipped hosts are written never to raise.
 async function serveAHostThatThrows(page, poison, alsoInTheWorker = '') {
-  await page.route('**/core/sphanorama-core.js', (route) => route.fulfill({
+  await page.route('**/core/*/sphanorama-core.js', (route) => route.fulfill({
     contentType: 'text/javascript',
     body: `import create from './sphanorama-core.js?shipped';
       ${alsoInTheWorker}
@@ -285,7 +285,7 @@ test('an exception out of a port ends the core, and keeps what it had written', 
     expect(said[2], 'the module was entered again').toBe(said[1]);
     await expect(page.locator('#core-caps')).toContainText('not saving');
 
-    await page.unroute('**/core/sphanorama-core.js');
+    await page.unroute('**/core/*/sphanorama-core.js');
     await page.reload();
     await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
     const titles = await page.evaluate(async () =>

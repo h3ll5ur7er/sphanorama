@@ -59,13 +59,12 @@ export interface CoreRuntime {
   methods(): string[];
   /**
    * The motion layout the core reads, or null from a core too old to say. Asked at boot so the
-   * page can refuse a core from another deploy before it asks for a camera (ADR 0074).
+   * page can refuse a core from another build before it asks for a camera (ADR 0074).
    */
   motionSampleLayout(): number | null;
   /**
-   * Whether the core was generated from the contracts this page was. The two are cached separately, so
-   * after a deploy they can differ once, and then nothing may be called: each would misread the other
-   * (ADR 0092).
+   * Whether the core was generated from the contracts this page was. In a checkout the two can come from
+   * different ones, and then nothing may be called: each would misread the other (ADR 0092).
    */
   sameContracts(): boolean;
   capabilities(host: HostState): Promise<RuntimeCapabilities>;

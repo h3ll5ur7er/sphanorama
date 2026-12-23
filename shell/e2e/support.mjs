@@ -112,6 +112,23 @@ export async function countCandidates(page) {
   });
 }
 
+/**
+ * Runs `script` in the core's worker before anything of the app does, at every load until another one is
+ * given. The page starts that worker from a blob, so this puts the script in front of what goes into it.
+ */
+export const beforeTheWorker = (page, script) => page.addInitScript((first) => {
+  if (window.firstInTheWorker === undefined) {
+    const Real = Blob;
+    window.Blob = class extends Real {
+      constructor(parts, options) {
+        const isScript = options?.type?.startsWith('text/javascript');
+        super(isScript ? [window.firstInTheWorker, ';\n', ...parts] : parts, options);
+      }
+    };
+  }
+  window.firstInTheWorker = first;
+}, script);
+
 /** Every file the app keeps on the device, with its size. */
 export async function storedFiles(page) {
   return page.evaluate(async () => {

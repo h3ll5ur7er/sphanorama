@@ -21,7 +21,7 @@ wrong place.
 | V6 | **What makes a frame "the best of the burst"** — sharpness metric, how still the phone was, exposure agreement, user override | Algorithm research; this is the feature most likely to be tuned | `FrameQualityEngine` |
 | V7 | **How frames are aligned** — ORB/AKAZE/SIFT, matcher, RANSAC model (homography vs pure rotation), sensor-prior weighting, global refinement | Algorithm research, speed/quality tiers | `RegistrationEngine` |
 | V8 | **How pixels become one image** — exposure compensation, seam finding, ghost masking, blend (feather/multiband), projection (equirect/cubemap), resampling | Algorithm research and output format | `CompositionEngine` |
-| V9 | **Where camera frames come from** — a canvas over `getUserMedia` today; `ImageCapture`, WebCodecs `VideoFrame` or files instead | Browser API churn, headless testing | `ICameraAccess` |
+| V9 | **Where camera frames come from** — the `VideoFrame` of a `<video>` over `getUserMedia` today, or a canvas where a browser has none; `ImageCapture` or files instead | Browser API churn, headless testing | `ICameraAccess` |
 | V10 | **Where motion data comes from** — `DeviceOrientation`, `DeviceMotion`, Generic Sensor API, replayed log, none | Browser/OS, permissions | `IMotionSensorAccess` |
 | V11 | **Where pixel bytes live** — the WebAssembly heap or a file on the device (OPFS) today; compressed, or on the GPU | Memory pressure, device class | `IFrameStoreAccess` |
 | V12 | **Where project metadata is persisted** — IndexedDB, OPFS, in-memory (tests) | Platform quota behaviour | `IProjectStoreAccess` |

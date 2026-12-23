@@ -81,6 +81,12 @@ export const TITLE = 'title';
 
 const DRAWN_BITS = 20;
 
+/** When a project's id was issued, or null for one from before they were made of the time. */
+export function issuedAt(project: number): Date | null {
+  const seconds = Math.floor(project / 2 ** DRAWN_BITS);
+  return seconds > 0 ? new Date(seconds * 1000) : null;
+}
+
 function drawLowBits(): number {
   const bits = new Uint32Array(1);
   crypto.getRandomValues(bits);

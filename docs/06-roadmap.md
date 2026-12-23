@@ -13,17 +13,18 @@ On a phone, in the deployed app:
 - **Continuing after a reload** or after the browser was closed. The phone keeps every capture until you
   delete it, in a list that also opens the older ones (ADR 0104).
 - **Looking at a cell's photos,** picking another one than the app did, or taking the cell again (ADR 0106).
-- **A preview panorama,** 2048 pixels wide, that you can save as an image. The build also says how much of
-  the sphere is still open, and adds cells for what is missing (ADR 0086).
+- **A preview panorama,** 2048 pixels wide, that you can share or save as a file tagged as a photo sphere
+  (ADR 0087). The build also says how much of the sphere is still open, and adds cells for what is missing
+  (ADR 0086).
 
 A Pixel 9 Pro XL has captured full spheres. An iPhone has opened the app and has not captured one. The
 preview shows seams, and some rooms still go wrong in it: almost empty ones, and small ones, because the
-phone swings around you ([how much](#how-accurate-it-is)). The core can write the panorama as a file that viewers recognise as a sphere
-(ADR 0087), but the page cannot hand it over yet.
+phone swings around you ([how much](#how-accurate-it-is)). Saving the file has been
+tried in a desktop browser only, and sharing it only against a stand-in for a phone's share sheet.
 
 ## What is next
 
-1. **The repairs in [FIX-PLAN.md](../FIX-PLAN.md):** sharing the panorama, speed.
+1. **The repairs in [FIX-PLAN.md](../FIX-PLAN.md):** the last sweep.
 2. **A full-size panorama** (phase 2): even exposure, seams, blending, larger photos. *Done when* a real capture
    exports a file that Google Photos and a VR viewer open as a sphere, and the time a build takes is
    recorded for each kind of phone.
@@ -76,8 +77,8 @@ Only written down here:
   know whether the camera has one, as it does for exposure and focus.
 - **A sensor that reports turning but never a direction.** The session starts, nothing is ever captured, and
   nobody says why (ADR 0044). The page as it is cannot send such samples.
-- **The core's URL does not change between deploys.** The first launch after a deploy can pair the new page
-  with the old core. The page notices and asks for a reload (ADR 0092), which it should not have to.
+- **How an iPhone gets the app.** That the worker with the photos can send nothing away, that the app opens with
+  no network, and that the core is downloaded once are tested in Chromium only (ADR 0100).
 - **A phone turned during a capture.** Its photos build and the markers stay on their cells, but the plan is
   still laid for how it was held at the start, so the photos overlap less (ADR 0082).
 - **Numbers that come from one phone, or from none:** the 150 ms a camera gets to settle after a lock

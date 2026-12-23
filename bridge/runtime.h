@@ -17,6 +17,7 @@
 #include "utilities/clock.h"
 #if defined(__EMSCRIPTEN__)
 #include "resource_access/camera_access/browser_camera_access.h"
+#include "resource_access/export_access/browser_export_access.h"
 #include "resource_access/frame_store_access/opfs_spill_sink.h"
 #include "resource_access/motion_sensor_access/browser_motion_sensor_access.h"
 #include "resource_access/project_store_access/browser_project_store_access.h"
@@ -72,9 +73,9 @@ class Runtime {
   // the operating system killing the tab, so the ceiling has to sit below that and above what a
   // burst needs.
   //
-  // **Natively it is still stated**, and that is not an oversight. The bench runs on a desktop
-  // where the failure mode does not exist, and 512 MB is chosen to be generous enough not to
-  // spill during a normal run and small enough that the spill path is still reached by a test.
+  // **Natively it is stated.** The native tests run on a desktop, where the failure mode does not
+  // exist, and 512 MB is generous enough not to spill in most of them and small enough that a test
+  // can still reach the spill path.
 #if defined(__EMSCRIPTEN__)
   static int64_t BrowserHeapCeilingBytes();
   static uint64_t FirstFrame();
@@ -134,11 +135,14 @@ class Runtime {
                                          motion_, frames_, projects_, clock_};
   PanoramaBuildManager panorama_build_{registration_, composition_, planner_, frames_,
                                        projects_};
-  // An export is written by a codec inside the core, the same in every build, and handed to the
-  // page by the null port until the browser's lands: refused, rather than written nowhere
-  // (ADR 0087).
+  // An export is written by a codec inside the core, the same in every build, because the browser's
+  // encoders answer too late for a call that cannot wait (ADR 0087).
   StbImageCodecAccess codec_{frames_};
+#if defined(__EMSCRIPTEN__)
+  BrowserExportAccess exporter_;
+#else
   NullExportAccess exporter_;
+#endif
   ProjectManager project_{projects_, frames_, codec_, exporter_};
 };
 

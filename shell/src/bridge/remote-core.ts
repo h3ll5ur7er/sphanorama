@@ -11,7 +11,8 @@
  */
 import { coreFrom, type CoreRuntime, type HostState, type RuntimeCapabilities, type SphanoramaCore }
   from './core';
-import type { GrabbedFrame } from '../access/preview-frame';
+import type { ExportedFile } from '../access/export-host';
+import type { FrameTaker, GrabbedFrame } from '../access/preview-frame';
 import type { CameraOpening, FromWorker, LockReport, ToWorker } from './protocol';
 
 /**
@@ -36,20 +37,18 @@ export interface WorkerLike {
 }
 
 /** What the page pushes across, and the one thing the worker asks of it. */
-export interface RemoteCore extends CoreRuntime {
+export interface RemoteCore extends CoreRuntime, FrameTaker {
   setCamera(opened: CameraOpening | null): void;
   /** What the camera the page holds is doing now. Cannot open one; see `refreshCamera` in the host. */
   refreshCamera(opened: CameraOpening): void;
   setMotion(capability: string): void;
   pushMotion(doubles: Float64Array): void;
   /**
-   * Hands the latest grabbed frame to the worker, by transfer (ADR 0021).
-   *
-   * The buffer is detached here afterwards, which is why the grabber allocates a fresh one each
-   * time. Nothing waits: the core reads it from resident state on its next peek, the same trade
-   * every push here takes (ADR 0014).
+   * Hands the worker what the camera shows, for the tick asked for next. By transfer, so neither can be
+   * used here afterwards (ADR 0021, ADR 0099).
    */
   pushFrame(frame: GrabbedFrame): void;
+  pushVideoFrame(frame: VideoFrame): void;
   /**
    * Tells the worker which locks the camera actually settled on (ADR 0022).
    *
@@ -57,6 +56,7 @@ export interface RemoteCore extends CoreRuntime {
    * there is nothing to wait for, the core looks when it next needs to know.
    */
   setLocks(held: LockReport): void;
+  setCanShare(can: boolean): void;
   flush(): Promise<string | null>;
   /** Fires when `ICameraAccess::Close` reached the host: only the page can stop a MediaStream. */
   onCloseCamera(handler: () => void): void;
@@ -68,6 +68,8 @@ export interface RemoteCore extends CoreRuntime {
   onPersistChange(handler: (failing: string | null) => void): void;
   /** Fires when the core wants the locks back: only the page can apply constraints to a track. */
   onReleaseLocks(handler: () => void): void;
+  /** Fires with each file the core exports, before the call that asked for it is answered. */
+  onFile(handler: (file: ExportedFile) => void): void;
   /**
    * Whether the browser gives the worker files for photos. Without them a capture is capped at what
    * fits in memory and is lost when the page closes, which a person has to hear before starting one
@@ -91,10 +93,12 @@ export async function connectCore(worker: WorkerLike, coreUrl: string): Promise<
   const pending = new Map<number, { resolve: (m: FromWorker) => void; reject: (e: Error) => void }>();
   let closeCamera: () => void = () => {};
   let releaseLocks: () => void = () => {};
+  let takeFile: (file: ExportedFile) => void = () => {};
   let persistChange: (failing: string | null) => void = () => {};
   // The latest pushed, so a handler registered after a push still hears it: the host announces
   // only changes, so a push nobody heard is never sent again.
   let persisting: string | null = null;
+  let readsVideoFrames = false;
   let seq = 0;
   // Set once the worker has failed, and never cleared: a worker that could not load its script is
   // not going to load it later, and a call made after that has to fail immediately rather than
@@ -138,6 +142,14 @@ export async function connectCore(worker: WorkerLike, coreUrl: string): Promise<
     }
     if (message.kind === 'releaseLocks') {
       releaseLocks();
+      return;
+    }
+    if (message.kind === 'unreadableFrame') {
+      readsVideoFrames = false;
+      return;
+    }
+    if (message.kind === 'file') {
+      takeFile(message.file);
       return;
     }
     if (message.kind === 'persisting') {
@@ -187,6 +199,7 @@ export async function connectCore(worker: WorkerLike, coreUrl: string): Promise<
     throw new Error('the worker answered boot with something else');
   }
   const methodNames = booted.methods;
+  readsVideoFrames = booted.readsVideoFrames ?? false;
 
   const motionSampleLayout = booted.motionSampleLayout ?? null;
   const sameContracts = booted.sameContracts;
@@ -224,7 +237,10 @@ export async function connectCore(worker: WorkerLike, coreUrl: string): Promise<
     pushMotion: (doubles) => worker.postMessage({ kind: 'imu', doubles }, [doubles.buffer]),
     pushFrame: ({ width, height, bytes }) =>
       worker.postMessage({ kind: 'frame', width, height, bytes }, [bytes.buffer]),
+    pushVideoFrame: (frame) => worker.postMessage({ kind: 'video-frame', frame }, [frame]),
+    readsVideoFrames: () => readsVideoFrames,
     setLocks: (held) => worker.postMessage({ kind: 'locks', held }),
+    setCanShare: (can) => worker.postMessage({ kind: 'can-share', can }),
     async flush(): Promise<string | null> {
       const answer = await ask({ kind: 'flush' });
       if (answer.kind !== 'flushed') {
@@ -241,6 +257,9 @@ export async function connectCore(worker: WorkerLike, coreUrl: string): Promise<
     },
     onReleaseLocks(handler: () => void) {
       releaseLocks = handler;
+    },
+    onFile(handler: (file: ExportedFile) => void) {
+      takeFile = handler;
     },
     canSpill: () => booted.spill,
     storageError: () => booted.storageError ?? null,

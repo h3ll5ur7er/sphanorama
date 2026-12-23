@@ -27,8 +27,8 @@ const NO_LOCKS: LockState = { exposure: false, whiteBalance: false, focus: false
 
 /**
  * How many doubles one ImuSample occupies on the way to the core. Not the generated codec, which is the
- * facade's. Each side names its layout to the other and refuses a mismatch, because the page and the
- * core are fetched and cached separately.
+ * facade's. Each side names its layout to the other and refuses a mismatch, because in a checkout the page
+ * and the core can come from different builds.
  */
 export const MOTION_SAMPLE_DOUBLES = 18;
 
@@ -78,12 +78,19 @@ export interface CaptureHost {
   releaseCameraLocks(): void;
 
   /**
-   * The latest frame the page grabbed, or null before the first one: `ICameraAccess::PeekPreviewFrame`
-   * is synchronous and has nothing to wait with (ADR 0021).
+   * What the camera shows, or null without a picture: `ICameraAccess::PeekPreviewFrame` is synchronous
+   * and has nothing to wait with (ADR 0021). A frame of the browser's own is read here, when the core
+   * asks, because that is most of what a picture costs and the core takes few of them (ADR 0099).
    */
   previewFrame(): GrabbedFrame | null;
-  /** Replaces the last one. A queue would hand a burst frames from before the phone was aimed. */
+  /** Each replaces the last one. A queue would hand a burst frames from before the phone was aimed. */
   setPreviewFrame(frame: GrabbedFrame): void;
+  setVideoFrame(frame: VideoFrame): void;
+  /**
+   * The tick that the picture was for is over. One that was kept would pass for a new one later, and
+   * holds a buffer that the camera wants back.
+   */
+  dropPreviewFrame(): void;
 
   /**
    * "None" to a core that reads another layout, or names none. It then refuses `Begin` as it does without
@@ -171,11 +178,17 @@ export interface CaptureHostOptions {
   onCloseCamera?: () => void;
   /** Puts the camera's locks back. Absent where nobody holds a track. */
   onReleaseCameraLocks?: () => void;
+  /** Reads a frame of the browser's own. Absent where none is sent. */
+  readVideoFrame?: ((frame: VideoFrame) => GrabbedFrame) | null;
+  /** That one could not be read. The page has another way to send a picture. */
+  onUnreadableFrame?: () => void;
 }
 
 export function createCaptureHost(options: CaptureHostOptions = {}): CaptureHost {
   let camera: CameraCapabilities | null = null;
   let preview: GrabbedFrame | null = null;
+  /** One that nobody has read yet. Whoever empties this closes it. */
+  let unread: VideoFrame | null = null;
   let locks: LockState = NO_LOCKS;
   let motion = 'None';
   // Doubles, which is what both the page's push and the core's drain are.
@@ -187,8 +200,20 @@ export function createCaptureHost(options: CaptureHostOptions = {}): CaptureHost
    */
   function forgetCamera() {
     camera = null;
-    preview = null;
+    dropPreviewFrame();
     locks = NO_LOCKS;
+  }
+
+  function dropPreviewFrame() {
+    preview = null;
+    unread?.close();
+    unread = null;
+  }
+
+  function setPreviewFrame(frame: GrabbedFrame) {
+    dropPreviewFrame();
+    // The core sizes its copy from width and height, so a shorter buffer would have it read past the end.
+    if (frame.bytes.length === frame.width * frame.height * 4) preview = frame;
   }
 
   return {
@@ -237,12 +262,27 @@ export function createCaptureHost(options: CaptureHostOptions = {}): CaptureHost
       options.onCloseCamera?.();
     },
 
-    previewFrame: () => preview,
-
-    setPreviewFrame(frame: GrabbedFrame) {
-      // The core sizes its copy from width and height, so a shorter buffer would have it read past the end.
-      preview = frame.bytes.length === frame.width * frame.height * 4 ? frame : null;
+    previewFrame() {
+      if (unread !== null) {
+        try {
+          // Closes it too, and only after the pixels are out of it.
+          setPreviewFrame(options.readVideoFrame!(unread));
+        } catch (cause) {
+          // Thrown on, it would end the core (ADR 0091). Without a picture the core drops the burst.
+          console.error('sphanorama worker: a camera frame could not be read', cause);
+          dropPreviewFrame();
+          options.onUnreadableFrame?.();
+        }
+      }
+      return preview;
     },
+
+    setPreviewFrame,
+    setVideoFrame(frame: VideoFrame) {
+      dropPreviewFrame();
+      unread = frame;
+    },
+    dropPreviewFrame,
 
     motionCapability: (layout?: number) => (layout === MOTION_SAMPLE_LAYOUT ? motion : 'None'),
     setMotion(capability: string) {

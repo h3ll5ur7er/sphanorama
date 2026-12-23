@@ -24,6 +24,7 @@ Result<bool> FakeExportAccess::CanShare() {
 Status FakeExportAccess::Share(std::string_view filename, std::string_view mimeType,
                                std::span<const uint8_t> bytes) {
   if (refusal_ != StatusCode::Ok) return Fail(refusal_, kComponent, "this export refuses");
+  if (filename.empty()) return Fail(StatusCode::InvalidArgument, kComponent, "filename is empty");
   if (!can_share_) {
     return Fail(StatusCode::Unsupported, kComponent, "no share target on this platform");
   }

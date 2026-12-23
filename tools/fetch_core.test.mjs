@@ -20,7 +20,11 @@ beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'fetch-core-'));
   await mkdir(join(root, 'tools'));
   await cp(script, join(root, 'tools/fetch_core.mjs'));
-  served = { '/app/core/sphanorama-core.js': 'glue', '/app/core/sphanorama-core.wasm': 'module' };
+  served = {
+    '/app/': '<link rel="modulepreload" id="core-module" href="/app/core/0123abcd/sphanorama-core.js">',
+    '/app/core/0123abcd/sphanorama-core.js': 'glue',
+    '/app/core/0123abcd/sphanorama-core.wasm': 'module',
+  };
   server = createServer((request, response) => {
     const body = served[request.url];
     response.writeHead(body === undefined ? 404 : 200).end(body);
@@ -47,10 +51,16 @@ describe('fetching the deployed core', () => {
   });
 
   it('writes neither half when one is missing from the site', async () => {
-    delete served['/app/core/sphanorama-core.wasm'];
+    delete served['/app/core/0123abcd/sphanorama-core.wasm'];
 
     await expect(fetchCore()).rejects.toThrow(/sphanorama-core\.wasm.*404/s);
     await expect(stat(bridge('sphanorama-core.js'))).rejects.toThrow(/ENOENT/);
+  });
+
+  it('says so when the page names no core', async () => {
+    served['/app/'] = '<title>Something else</title>';
+
+    await expect(fetchCore()).rejects.toThrow(/names no core/);
   });
 
   // Ninja would take the newer file for its own output and never link the local sources again.
