@@ -43,7 +43,7 @@ each push to `main`, where the last job publishes the site if all the others pas
 | `rules` | **Layers:** `tools/layer_check.py` reads the C++ includes and the TypeScript imports and refuses an edge that [03 §3.3](03-architecture.md) forbids, or browser code in `core/`. **Generated files:** `tools/contract_gen.py --check` writes them again and compares. The tests of the tools themselves, because a checker that passes everything looks like a green light. The type check and the unit tests of the page |
 | `native` | Builds the core and runs all its tests, with the accuracy tests |
 | `asan` | The same tests under the address and undefined behaviour sanitizers |
-| `web` | Builds the core for WebAssembly and checks its size. Runs the contract suites over the browser's ports and measures accuracy again in that build, under Node. Builds the app and runs the browser tests against it |
+| `web` | Builds the core for WebAssembly and checks its size. Runs the contract suites over the browser's ports, measures accuracy again in that build and counts what a sphere costs it (5.7), under Node. Builds the app and runs the browser tests against it |
 
 The accuracy tests need `uv` to make their pictures. Where it is missing they skip, except in the gate,
 where they fail. The gate uses `ccache` if you have it, so that OpenCV is compiled only once.
@@ -60,7 +60,8 @@ where they fail. The gate uses `ccache` if you have it, so that OpenCV is compil
 | The page's logic | Vitest: what is shown, what is said, what happens when a call fails. Never pixels |
 | The app | Playwright, against the built bundle in headless Chromium, with Chromium's fake camera and a phone held still (`shell/e2e/phone.mjs`), which the test turns with motion events |
 
-Not covered: a real phone. Nothing here says how fast a build is on one, or how much memory it takes.
+Not covered: a real phone. Nothing here says how many seconds a build takes on one, or how much memory. What
+it costs in work is 5.7.
 
 ## 5.5 How accuracy is measured
 
@@ -112,3 +113,21 @@ A `candidate` line of the session says what a photo is: its third number is the 
 the pixel format in memory, where 1 is RGBA8, and the three after that are the width, the height and the bytes
 of a row there.
 A frame that the session names and the archive lacks is one that the disk had no room for.
+
+## 5.7 What building a sphere costs
+
+`tools/sphere_cost.mjs` fails when a build does more work than before. It runs the core that ships, under Node:
+takes a sphere of 38 cells in a drawn room (`bridge/test/sphere.mjs`), builds it one `Poll` at a time and counts
+the instructions of each stage. It also counts those of the longest `Poll`, since the guide on the page stands
+still for that long. It takes less than half a minute.
+
+- **Why not milliseconds.** In twenty runs on a machine that others were using, the seconds of one stage
+  differed by half. The count was the same every time, to the last instruction. So a limit can be a twentieth above
+  it and still never fail for nothing.
+- **What it cannot see.** An instruction that waits for the one before it, or for memory, counts no more than one
+  that does not. A hash that took a photo a byte at a time made the first stage 16% slower and its count 5%
+  higher. The page's own code is not counted either. The tool prints the seconds beside the counts: compare them
+  on one quiet machine before and after a change meant to make something faster.
+- **When it fails,** or the size does: make the change cheaper, or raise the limit in the same commit and say in
+  its message what the work or the bytes buy. A change that makes a stage much cheaper lowers its limit, or the
+  next slowdown fits into the room it leaves.
