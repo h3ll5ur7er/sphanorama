@@ -106,6 +106,7 @@ export function createCoverageRefresh<S>(ports: CoverageRefreshPorts<S>): Covera
     }
 
     stale = false;
+    lastRetried = false;
     ports.accept(state);
 
     // The refresh asked for while this one was out, issued now that it is not. Not throttled by

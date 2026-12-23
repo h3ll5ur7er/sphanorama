@@ -216,6 +216,23 @@ describe('the coverage refresh', () => {
     }
   });
 
+  it('gives each stop its retry, where the loop went on in between', async () => {
+    vi.useFakeTimers();
+    try {
+      const core = heldReads();
+      const coverage = refresher(core, [], { stopped: () => true });
+      for (const asks of [2, 4]) {
+        void coverage.refresh();
+        await core.answer(null);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(core.asks).toBe(asks);
+        await core.answer(1);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('does not let a deferred ask spend a second retry on a stopped loop', async () => {
     // The latch says "one retry", and a deferred ask made it two. If something asked while the
     // read that then *failed* was out, `askedAgain` survived the refusal — so the latched retry
