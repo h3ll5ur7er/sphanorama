@@ -150,6 +150,8 @@ CameraCapabilities ReadCapabilities() {
 
 }  // namespace
 
+bool BrowserCameraAccess::IsOpen() const { return opened_ && host_camera_open() != 0; }
+
 Result<CameraCapabilities> BrowserCameraAccess::Open(const CameraOpenSpec&) {
   // The page opens the camera; this reports what it got. Asking the core to open one would mean
   // blocking a synchronous call on a permission prompt.
@@ -157,13 +159,14 @@ Result<CameraCapabilities> BrowserCameraAccess::Open(const CameraOpenSpec&) {
     return Err<CameraCapabilities>(StatusCode::CameraUnavailable, kComponent,
                                    "the page has not opened a camera yet");
   }
+  opened_ = true;
   return Ok(ReadCapabilities());
 }
 
 // The same read, without the acquisition semantics. `ArmBurst` calls it after applying the locks,
 // because a lock write is what most often changes the answer (ADR 0045).
 Result<CameraCapabilities> BrowserCameraAccess::Capabilities() {
-  if (host_camera_open() == 0) {
+  if (!IsOpen()) {
     return Err<CameraCapabilities>(StatusCode::FailedPrecondition, kComponent,
                                    "no camera open");
   }
@@ -171,7 +174,7 @@ Result<CameraCapabilities> BrowserCameraAccess::Capabilities() {
 }
 
 Status BrowserCameraAccess::StartPreview() {
-  if (host_camera_open() == 0) {
+  if (!IsOpen()) {
     return Fail(StatusCode::FailedPrecondition, kComponent, "no camera open");
   }
   previewing_ = true;
@@ -184,7 +187,7 @@ Status BrowserCameraAccess::StopPreview() {
 }
 
 Result<FrameRef> BrowserCameraAccess::PeekPreviewFrame() {
-  if (host_camera_open() == 0 || !previewing_) {
+  if (!IsOpen() || !previewing_) {
     return Err<FrameRef>(StatusCode::FailedPrecondition, kComponent, "preview is not running");
   }
 
@@ -228,13 +231,8 @@ Result<FrameRef> BrowserCameraAccess::PeekPreviewFrame() {
   return allocated;
 }
 
-
 Status BrowserCameraAccess::SetLocks(bool exposure, bool whiteBalance, bool focus) {
-  if (host_camera_open() == 0) {
-    // FailedPrecondition rather than CameraUnavailable, which is what it used to say: the
-    // contract suite holds every other implementation to this answer for locking before opening,
-    // and a port that disagrees with the suite it is not run against is a port that will surprise
-    // the first caller to switch between them.
+  if (!IsOpen()) {
     return Fail(StatusCode::FailedPrecondition, kComponent, "camera is not open");
   }
 
@@ -271,6 +269,7 @@ Status BrowserCameraAccess::SetLocks(bool exposure, bool whiteBalance, bool focu
 }
 
 Status BrowserCameraAccess::Close() {
+  opened_ = false;
   previewing_ = false;
   // Reporting success while the camera kept running let CaptureSessionManager::End return Ok
   // with the indicator still lit — which a user reads, correctly, as the app still watching them.
