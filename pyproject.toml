@@ -28,5 +28,5 @@ package = false
 [dependency-groups]
 datasets = [
     "numpy>=2.4.6",
-    "pillow>=12.3.0",
+    "pillow>=13.0.0",
 ]
