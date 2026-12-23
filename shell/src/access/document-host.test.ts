@@ -1,9 +1,5 @@
-// The document host is the page half of the project-store port.
-//
-// The core's contract is synchronous and IndexedDB is not, so the host keeps every document
-// resident and persists behind it (ADR 0014). What is worth testing is exactly that seam: reads
-// and writes are immediate, persistence is eventual, and a failure to persist must not corrupt
-// what the core can see.
+// The seam between a synchronous core and an asynchronous disk (ADR 0014): reads and writes are
+// immediate, saving follows, and a failure to save must not corrupt what the core can see.
 import { describe, expect, it, vi } from 'vitest';
 
 import { createDocumentHost, type DocumentStore } from './document-host';
@@ -43,8 +39,7 @@ function fakeStore(initial: Record<string, string> = {}) {
 
 describe('hydration', () => {
   it('makes persisted documents visible synchronously once hydrated', async () => {
-    // The core reads through a synchronous call; anything not resident by then is invisible to
-    // it, so hydration has to finish before the core is handed the host.
+    // The core reads through a synchronous call, so it cannot see what is not resident by then.
     const host = await createDocumentHost(fakeStore({ '7/title': 'kitchen' }));
     expect(host.read(7, 'title')).toBe('kitchen');
   });
@@ -74,9 +69,8 @@ describe('hydration', () => {
   });
 
   it('never writes over a store it could not load', async () => {
-    // What it could not load may still be there: a capture whose documents are on disk and that
-    // this host, starting empty, cannot see, and knows nothing about. Kept resident instead, which
-    // is what "runs without remembering" means (ADR 0078).
+    // What it could not load may still be there: a capture this host, starting empty, cannot see
+    // (ADR 0078).
     let writes = 0;
     let removals = 0;
     const unreadable: DocumentStore = {
@@ -153,8 +147,6 @@ describe('persistence', () => {
   });
 
   it('does not make the core wait for the disk', async () => {
-    // write() is called from inside a synchronous C++ call. If it awaited anything, the core
-    // would be blocked on storage in the middle of a capture.
     const store = fakeStore();
     const host = await createDocumentHost(store);
     host.write(5, 'title', 'garden');
@@ -164,8 +156,8 @@ describe('persistence', () => {
   });
 
   it('keeps serving reads when persistence fails', async () => {
-    // Out of quota is common on phones. Losing durability is bad; losing the session in progress
-    // is worse, so the resident copy stands and the failure is reported separately.
+    // Out of quota is common on phones, and losing the session in progress is worse than not saving
+    // it, so the resident copy stands and the failure is reported separately.
     const store = fakeStore();
     store.failNextWrite();
     const host = await createDocumentHost(store);
@@ -176,8 +168,7 @@ describe('persistence', () => {
   });
 
   it('coalesces repeated writes to the same document', async () => {
-    // A capture session rewrites its state constantly; persisting every intermediate value would
-    // spend the storage budget on values nobody will ever read.
+    // One call into the core can write a document more than once, and only the last is worth a put.
     const store = fakeStore();
     const host = await createDocumentHost(store);
     host.write(7, 'state', 'one');
@@ -359,8 +350,7 @@ describe('a save that failed', () => {
 
 describe('whether it is saving now', () => {
   it('says when persisting starts failing and when it recovers, and only then', async () => {
-    // "Is this being kept now", not "did anything ever fail": the page shows it for the life of
-    // the page, so a store that fills mid-session is said, and so is its recovery (ADR 0079).
+    // "Is this being kept now", not "did anything ever fail" (ADR 0079).
     const store = fakeStore();
     const host = await createDocumentHost(store);
     const heard: Array<string | null> = [];
@@ -378,8 +368,7 @@ describe('whether it is saving now', () => {
     expect(heard[0]).toContain('quota exceeded');
     expect(host.persistFailing()).toContain('quota exceeded');
 
-    // And failing again is not news: a sustained outage is one change, not a flicker of
-    // "saving" between each refused persist.
+    // Failing again is not news: an outage is one change, not a flicker between refusals.
     store.failNextWrite();
     host.write(1, 'title', 'refused again');
     await host.flush();
@@ -394,16 +383,14 @@ describe('whether it is saving now', () => {
   });
 
   it('is not failing for a store that would not load, since it never tries', async () => {
-    // A failed load is the boot's to say, through `loadError`; nothing is attempted after it, so
-    // there is no persist to fail and nothing to hear.
+    // A failed load is said through `loadError`, and nothing is attempted after it.
     let lose: (reason: string) => void = () => {};
     const host = await createDocumentHost({
       loadAll: async () => { throw new Error('no storage'); },
       // Refusing too, so that a host which did try would be heard failing.
       put: async () => { throw new Error('no storage'); },
       remove: async () => { throw new Error('no storage'); },
-      // And losing its database after, which a store whose open succeeded and whose read then
-      // failed can still do: the load is what was said, and nothing more is heard.
+      // And losing its database after, which a store that opened and then would not read can do.
       onLost: (listener) => { lose = listener; },
     });
     const heard: Array<string | null> = [];
@@ -418,9 +405,7 @@ describe('whether it is saving now', () => {
 
 describe('a store that loses its database', () => {
   it('says it is not saving at once, without waiting for a write to find out', async () => {
-    // A clear of the site's data closes the database under the page, and what was on disk goes
-    // with it. Nothing may be written for a while after, a capture being reviewed writes nothing,
-    // so the persist that would have found out is not coming (ADR 0079).
+    // A capture being reviewed writes nothing, so no save is coming to find out (ADR 0079).
     let lose: (reason: string) => void = () => {};
     const host = await createDocumentHost({
       loadAll: async () => ({ '1/title': 'kept' }),
@@ -434,8 +419,7 @@ describe('a store that loses its database', () => {
     lose('the database was closed');
     expect(heard).toEqual(['the database was closed']);
     expect(host.persistFailing()).toBe('the database was closed');
-    // And it stays lost: a persist that goes through after it was put somewhere that is not
-    // where the documents were, or nowhere at all, and does not say "saving" again.
+    // And it stays lost, though a later save goes through: the documents before it are gone.
     host.write(1, 'title', 'after');
     await host.flush();
     expect(host.persistFailing()).toBe('the database was closed');
@@ -456,8 +440,7 @@ describe('a store that loses its database', () => {
   });
 
   it('gives the loss as the reason, not the failures it causes', async () => {
-    // Every persist after a loss fails against the closed database, with an error that says less
-    // than the loss did about why.
+    // Every save after a loss fails with an error that says less than the loss did about why.
     let lose: (reason: string) => void = () => {};
     let closed = false;
     const host = await createDocumentHost({
@@ -477,8 +460,7 @@ describe('a store that loses its database', () => {
   });
 
   it('still drains a flush whose persists go through', async () => {
-    // The flush stops at a persist that failed, which is not what a loss is: work queued during a
-    // persist that went through is still taken.
+    // A flush stops at a save that failed, which is not what a loss is.
     const rows = new Map<string, string>();
     let lose: (reason: string) => void = () => {};
     let host: Awaited<ReturnType<typeof createDocumentHost>> | null = null;
@@ -504,11 +486,8 @@ describe('a store that loses its database', () => {
 
 describe('a flush', () => {
   it('drains writes that arrive during a persist that went through', async () => {
-    // The core keeps running while a persist awaits the store, so a flush can find as much queued
-    // after a persist as it carried. Only a failed persist is a reason to stop, since a flush
-    // that returned with work queued is answered "durable" (ADR 0079).
-    // After a failure it recovered from, too: the stop is on whether this persist went through,
-    // which neither a failure before it nor `persistFailing()` after a loss can say.
+    // A flush that returned with work still queued would be answered "durable" (ADR 0079). Checked
+    // after a failure it recovered from too, which must not be mistaken for one now.
     const rows = new Map<string, string>();
     let host: Awaited<ReturnType<typeof createDocumentHost>> | null = null;
     let failNext = true;
@@ -541,8 +520,6 @@ describe('a flush', () => {
 
 describe('a listener that throws', () => {
   it('does not cost the writes that failed, nor the persists after it', async () => {
-    // Listeners are the page's business; durability is the host's. One that throws must not turn
-    // a failed persist into a lost one.
     const store = fakeStore();
     const host = await createDocumentHost(store);
     host.onPersistChange(() => { throw new Error('listener broke'); });
@@ -563,9 +540,7 @@ describe('a listener that throws', () => {
 
 describe('a project removed while its persist is failing', () => {
   it('is not written back by the retry', async () => {
-    // The retry puts back what failed unless something newer is queued for the key, and a removal
-    // is the other thing that can happen since: put back, the next persist removed the project and
-    // then wrote its title again, so a deleted project came back on disk with nothing but a title.
+    // Otherwise a deleted project comes back on disk with nothing but a title.
     let release: () => void = () => {};
     const gate = new Promise<void>((resolve) => { release = resolve; });
     let entered: () => void = () => {};
@@ -603,9 +578,7 @@ describe('a project removed while its persist is failing', () => {
 
 describe('durability under failure and concurrency', () => {
   it('keeps failed writes pending so a later flush can retry them', async () => {
-    // Pending work was cleared before the write was attempted and never put back, so one
-    // transient quota error meant the resident state could never become durable again — the
-    // caller has no way to know which documents to rewrite.
+    // The caller has no way to know which documents to write again.
     let failing = true;
     const written = new Map<string, string>();
     const store: DocumentStore = {
@@ -629,8 +602,6 @@ describe('durability under failure and concurrency', () => {
   });
 
   it('does not let a retry undo a newer value', async () => {
-    // The retry carries the value that failed. If a newer write landed in the meantime, putting
-    // the old one back must not overwrite it.
     let failing = true;
     const written = new Map<string, string>();
     const store: DocumentStore = {
@@ -700,16 +671,13 @@ describe('durability under failure and concurrency', () => {
 });
 
 describe('issuing a project id', () => {
-  // A tab's documents are a copy taken when it loaded, so the ids it can see say nothing about what
-  // another tab has written since. The id is taken from the clock instead, with random low bits,
-  // and kept above everything this host has held (ADR 0081).
+  // The ids a tab can see are those it loaded, not what another tab has written since, so an id is
+  // taken from the clock, with random low bits (ADR 0081).
   const SECOND = 1000;
 
   it('issues a tab that loaded earlier an id above one another tab issued since', async () => {
-    // The overwrite this exists to close: both tabs load the same documents, the second captures,
-    // and the first, which cannot see that, creates a project of its own. One past the highest
-    // id either could see is the same id in both. The draws are equal, so the clock is what
-    // separates them.
+    // One past the highest id either could see is the same id in both, and the second capture would
+    // overwrite the first. The draws are equal, so the clock is what separates them.
     const store = fakeStore({ '1/title': 'old' });
     let clock = 1_000 * SECOND;
     const options = { now: () => clock, draw: () => 7 };
@@ -731,9 +699,8 @@ describe('issuing a project id', () => {
   });
 
   it('keeps tabs apart by the draw when an id they hold is ahead of the clock', async () => {
-    // A project created while the device's clock ran ahead, or before it stepped back, leaves an
-    // id above what the clock now gives. Both tabs loaded it, so one past it is the same id in
-    // both, which is the overwrite again; the draw has to survive the floor.
+    // Left by a project created before the clock stepped back. Both tabs loaded it, so one past it
+    // is the same id in both.
     const ahead = 2_000 * SECOND * 2 ** 20;
     const store = fakeStore({ [`${ahead}/title`]: 'from a fast clock' });
     const first = await createDocumentHost(store, { now: () => 1_000 * SECOND, draw: () => 1 });
@@ -768,8 +735,7 @@ describe('issuing a project id', () => {
   });
 
   it('is above every id it loaded, written or removed, and never zero', async () => {
-    // A clock at the epoch and a draw of zero would issue zero, which is every id's "unset". Ids an
-    // older build counted out from 1 are below any the clock gives, and still held above here.
+    // Zero is every id's "unset".
     const host = await createDocumentHost(fakeStore({ '3/title': 'counted' }),
       { now: () => 0, draw: () => 0 });
     expect(host.issueProjectId()).toBeGreaterThan(3);
@@ -791,8 +757,8 @@ describe('issuing a project id', () => {
   });
 
   it('issues only an id a double holds exactly, and refuses when there is none', async () => {
-    // A clock centuries out is a broken device, and its projects still need ids: issued above the
-    // highest held instead. Past 2^53, two ids are one number, which is the overwrite again.
+    // A clock centuries out still needs ids, issued above the highest held. Past 2^53 two ids are
+    // one number.
     const broken = await createDocumentHost(fakeStore({ '5/title': 'a' }),
       { now: () => 2 ** 60, draw: () => 0 });
     expect(broken.issueProjectId()).toBe(2 ** 20);

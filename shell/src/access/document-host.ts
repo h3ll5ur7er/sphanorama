@@ -1,18 +1,10 @@
 /**
- * The page half of the project-store port.
+ * The page half of the project-store port. The core's store contract is synchronous and IndexedDB
+ * is not, so every document is resident in memory and saved behind the write (ADR 0014). One that
+ * cannot be saved still stands in memory: losing the session in progress would be worse.
  *
- * The core's IProjectStoreAccess contract is synchronous; IndexedDB is not. Rather than make the
- * contract async — which would push V12's volatility upward into every manager that touches
- * storage — the host keeps every document resident in memory and persists behind it (ADR 0014).
- *
- * So: reads and writes are immediate and never block the core, and durability follows shortly
- * after. A write that fails to persist still stands in memory, because losing durability is bad
- * and losing the session in progress is worse.
- *
- * A store that would not load is never written to. What it holds may still be there, and a host
- * that starts empty cannot see it (ADR 0078). Project ids no longer restart at 1 against an empty
- * listing (ADR 0081), so a new capture's documents would land beside those rather than over them;
- * the guard is kept rather than revisited, since this host knows nothing of what that store holds.
+ * A store that would not load is never written to: what it holds may still be there, unseen
+ * (ADR 0078).
  */
 
 /** The persistence side, kept separate so the resident model can be tested without a database. */
@@ -22,7 +14,7 @@ export interface DocumentStore {
   remove(prefix: string): Promise<void>;
   /**
    * Hears the store lose its database after loading it, as a clear of the site's data does. A
-   * persist would find out too, but none may come for as long as nothing is written (ADR 0079).
+   * save would find out too, but nothing may be written for a long while (ADR 0079).
    */
   onLost?(listener: (reason: string) => void): void;
 }
@@ -35,25 +27,25 @@ export interface DocumentHost {
   /**
    * An id for a new project, or null when there is none a double holds exactly. Creates nothing.
    *
-   * Taken from the clock rather than counted from what is resident, because what is resident is
-   * what this page loaded: another tab may have written one past the highest id in it since
-   * (ADR 0081). Seconds since the epoch over twenty random bits, so tabs issuing in the same
-   * second are apart by the draw, and always above every id this host has held, drawn in the next
-   * second above it where the clock is behind, so a page's ids ascend however its clock moves.
+   * Seconds since the epoch over twenty random bits, not one past the highest resident: another
+   * tab may have written that one since this page loaded. Always above every id this host has held,
+   * so a page's ids ascend however its clock moves (ADR 0081).
    */
   issueProjectId(): number | null;
-  /** Awaits everything pending. The client calls this when the page is hidden or unloaded. */
+  /**
+   * Tries now to save everything waiting, once: whether it went through is `persistFailing()`. The
+   * page asks for it when it is hidden or unloaded.
+   */
   flush(): Promise<void>;
   /**
-   * Why the store would not load, if it would not: the host then holds nothing it was given and
-   * persists nothing, so an empty listing says nothing about what is on disk (ADR 0078).
+   * Why the store would not load, if it would not. An empty listing then says nothing about what
+   * is on disk (ADR 0078).
    */
   loadError(): string | null;
   /**
-   * Why persisting is failing now, or null when the last persist went through. It clears on
-   * recovery: it answers "is this being kept", which the page says for the life of the page
-   * (ADR 0079). A store that lost its database never recovers, so
-   * that loss is kept whatever persists after it. Null after a failed load, which persists nothing.
+   * Why something is not being saved now, or null once everything is. It clears on recovery, but
+   * not after the store lost its database, which it does not get back (ADR 0079). Null after a
+   * failed load, which saves nothing.
    */
   persistFailing(): string | null;
   /** Called with `persistFailing()` each time it changes. */
@@ -97,22 +89,21 @@ export async function createDocumentHost(
   const now = options.now ?? Date.now;
   const draw = options.draw ?? drawLowBits;
   const resident = new Map<string, string>();
-  // Boxed, so one written again while it is being put is told from the one that was, whatever it says.
+  // Boxed, so a value written while another is being put is told from it even when they are equal.
   const pending = new Map<string, { value: string }>();
   const removed = new Set<number>();
   let loadError: string | null = null;
   // The highest id issued, loaded or written, removed or not: what an issued id must be above.
   let highest = 0;
   let failing: string | null = null;
-  // Kept for good once heard: the database the documents were in is gone, so a persist that goes
-  // through after it, even one with nothing in it, says nothing about them (ADR 0079).
+  // Kept for good once heard: the documents already saved went with the database, so nothing that
+  // succeeds after it means they are safe (ADR 0079).
   let lost: string | null = null;
   const listeners: Array<(failing: string | null) => void> = [];
   function setFailing(now: string | null): void {
     if (now === failing) return;
     failing = now;
-    // A listener is the page's business and durability is this host's: one that throws is
-    // reported and does not unwind the persist that told it.
+    // One that throws must not unwind the save that told it.
     for (const listener of listeners) {
       try {
         listener(now);
@@ -131,8 +122,8 @@ export async function createDocumentHost(
       highest = Math.max(highest, projectOf(key) ?? 0);
     }
   } catch (cause) {
-    // Private browsing, blocked storage, a corrupt database: the app runs, it just does not
-    // remember anything. Refusing to start would be a worse trade.
+    // Private browsing, blocked storage, a corrupt database: running without remembering beats not
+    // running.
     loadError = String(cause);
   }
   if (loadError === null) {
@@ -200,8 +191,7 @@ export async function createDocumentHost(
     },
 
     write(project: number, key: string, value: string): void {
-      // Called from inside a synchronous C++ call. Nothing here may await, or the core would be
-      // blocked on storage in the middle of a capture.
+      // Called from inside a synchronous C++ call, so nothing here may wait for the disk.
       const full = documentKey(project, key);
       resident.set(full, value);
       highest = Math.max(highest, projectOf(full) ?? 0);
@@ -233,9 +223,8 @@ export async function createDocumentHost(
     issueProjectId(): number | null {
       const drawn = draw();
       const timed = Math.floor(now() / 1000) * 2 ** DRAWN_BITS + drawn;
-      // Where an id held is ahead of the clock, or the clock gives no id a double holds, the next
-      // second's ids above it, still drawn: every tab that loaded it holds the same one, and one
-      // past it is the same id in all of them. Past the last second, one past it, undrawn.
+      // For an id held that is ahead of the clock, or a clock no id can come from: the next second
+      // above it, still drawn, because one past it is the same id in every tab that loaded it.
       const above = (Math.floor(highest / 2 ** DRAWN_BITS) + 1) * 2 ** DRAWN_BITS + drawn;
       let id = Number.isSafeInteger(timed) && timed > highest ? timed : above;
       if (id > Number.MAX_SAFE_INTEGER) id = highest + 1;
