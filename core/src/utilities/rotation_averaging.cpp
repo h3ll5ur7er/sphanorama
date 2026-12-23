@@ -17,30 +17,24 @@ constexpr double kDegPerRad = 180.0 / std::numbers::pi;
 
 // The largest move of a frame, in degrees, below which a sweep counts as having changed nothing.
 //
-// Far under what a build can show, and a trade: each decade tighter costs about a fifth more sweeps
-// on a ring of twelve and doubles them on a weakly anchored ring of two hundred.
-//
-// **The answer is where the solver stopped, not the fixed point it was heading for.** At the fixed
-// point the worst frame of the closing-edge fixture is 2.9e-6 degrees out, where this returns 2.8e-5.
-// So 2.8e-5 is this constant showing through, and not the solver's precision.
+// Far under what a build can show. What a sweep leaves is a small part of what it found, so the answer is
+// nearer to where it comes to rest than this. Two decades tighter, rounding alone keeps a frame on light
+// edges moving.
 constexpr double kSettledDeg = 1e-5;
 
 // How many sweeps the solver is allowed before it reports that it did not settle.
 //
-// Sweeps to settle, over a closed ring with exact edges and anchors three degrees out, by the weight of
-// an anchor beside an edge's 1 (* = out of budget):
+// Edges that agree settle in two to four, over a closed ring of 2 to 200 frames, with anchors three
+// degrees out that weigh from 1e-9 to 10 beside an edge's 1. What takes more is edges that contradict
+// each other. Over a thousand graphs of 32 frames on edges that weigh from a thousandth to one, by how
+// far out an edge can be:
 //
-//     frames   1e-6     1e-4     1e-3     0.01     0.03      0.1        1       10
-//          2      2        3        3        4        4        5        7        6
-//          3      8        8        8        8        8        8        7        5
-//         12     48       48       47       46       43       36       15        6
-//         60    527      523      486      295      166       73       15        6
-//         90    859      842      725      327      167       71       15        6
-//        200     *        *        *       403      189       77       16        6
+//     degrees out     mean    most
+//              15        5       6
+//              60       11      25
+//             any       99    1000, by one of them
 //
-// What is left to settle is the shape, and the slowest bend of a ring relaxes as the square of its
-// length. A sphere has more edges a frame than a ring, so its paths are shorter. A ring of 200 frames
-// weighed lightly is past this, which is why `converged` is reported and not promised.
+// So this is out of reach of a capture, and stops what is no capture at all.
 constexpr int kMaxSweeps = 1000;
 
 // The separation under which an average is a tie, for a frame's own and for a piece's gauge alike.
@@ -293,6 +287,97 @@ std::optional<double> TurnPiecesToAnchors(const Graph& graph,
   return largestMoveDeg;
 }
 
+// The weights as the equations that turning every frame at once has to satisfy, factored: Cholesky's
+// lower triangle, row by row. No sweep changes a weight, so once a solve is enough. Empty where the
+// weights are too far apart for a double to add them up.
+std::vector<double> FactorWeights(const Graph& graph, const Estimate& at,
+                                  const std::vector<std::vector<int32_t>>& pieces) {
+  const size_t n = At(graph.frames);
+  std::vector<double> lower(n * n, 0.0);
+  const auto entry = [&](size_t row, size_t column) -> double& { return lower[row * n + column]; };
+  for (size_t k = 0; k < graph.edges.size(); ++k) {
+    const size_t from = At(graph.edges[k].from);
+    const size_t to = At(graph.edges[k].to);
+    if (graph.believed[k] == 0 || at.placed[from] == 0) continue;
+    entry(from, from) += graph.edges[k].weight;
+    entry(to, to) += graph.edges[k].weight;
+    entry(std::max(from, to), std::min(from, to)) -= graph.edges[k].weight;
+  }
+  for (size_t i = 0; i < n; ++i) {
+    if (graph.anchors[i]) entry(i, i) += graph.anchorWeight;
+    if (at.placed[i] == 0) entry(i, i) = 1.0;
+  }
+  // Where no anchor holds a piece one of its frames is held, or the piece could turn as a whole.
+  if (!(graph.anchorWeight > 0.0)) {
+    for (const std::vector<int32_t>& piece : pieces) entry(At(piece.front()), At(piece.front())) += 1.0;
+  }
+  for (size_t row = 0; row < n; ++row) {
+    for (size_t column = 0; column <= row; ++column) {
+      double left = entry(row, column);
+      for (size_t k = 0; k < column; ++k) left -= entry(row, k) * entry(column, k);
+      if (row == column && !(left > 0.0)) return {};
+      entry(row, column) = row == column ? std::sqrt(left) : left / entry(column, column);
+    }
+  }
+  return lower;
+}
+
+std::vector<double> SolveFactored(const std::vector<double>& lower, std::vector<double> v) {
+  const size_t n = v.size();
+  for (size_t row = 0; row < n; ++row) {
+    for (size_t k = 0; k < row; ++k) v[row] -= lower[row * n + k] * v[k];
+    v[row] /= lower[row * n + row];
+  }
+  for (size_t row = n; row-- > 0;) {
+    for (size_t k = row + 1; k < n; ++k) v[row] -= lower[k * n + row] * v[k];
+    v[row] /= lower[row * n + row];
+  }
+  return v;
+}
+
+// Turns all the frames at once to where the edges and anchors pulling on them balance, taking the pulls
+// to change in proportion to the turns. The largest turn, in degrees.
+//
+// The averages move a frame only as far as its neighbours let it. So two parts that light edges join
+// swing toward each other by less a sweep than the stopping rule notices, and a long ring bends as
+// slowly. Nothing is slow here. A pull is the sine of its angle, as it is in the averages, so both come
+// to rest in the same place.
+double TurnTogether(const Graph& graph, const std::vector<double>& lower, Estimate* at) {
+  if (lower.empty()) return 0.0;
+  const size_t n = At(graph.frames);
+  std::vector<double> x(n, 0.0), y(n, 0.0), z(n, 0.0);
+  const auto pull = [&](size_t i, double weight, const Quat& turn) {
+    const double scale = 2.0 * weight * turn.w;
+    x[i] += scale * turn.x;
+    y[i] += scale * turn.y;
+    z[i] += scale * turn.z;
+  };
+  for (size_t k = 0; k < graph.edges.size(); ++k) {
+    const size_t from = At(graph.edges[k].from);
+    const size_t to = At(graph.edges[k].to);
+    if (graph.believed[k] == 0 || at->placed[from] == 0) continue;
+    const Quat turn = Multiply(Multiply(at->rotations[to], graph.measured[k]),
+                               Conjugate(at->rotations[from]));
+    pull(from, graph.edges[k].weight, turn);
+    pull(to, graph.edges[k].weight, Conjugate(turn));
+  }
+  for (size_t i = 0; i < n; ++i) {
+    if (!graph.anchors[i]) continue;
+    pull(i, graph.anchorWeight, Multiply(*graph.anchors[i], Conjugate(at->rotations[i])));
+  }
+  x = SolveFactored(lower, std::move(x));
+  y = SolveFactored(lower, std::move(y));
+  z = SolveFactored(lower, std::move(z));
+
+  double largestMoveDeg = 0.0;
+  for (size_t i = 0; i < n; ++i) {
+    const Quat turn = Normalize(Quat{1.0, 0.5 * x[i], 0.5 * y[i], 0.5 * z[i]});
+    at->rotations[i] = Normalize(Multiply(turn, at->rotations[i]));
+    largestMoveDeg = std::max(largestMoveDeg, AngleBetween(Quat{}, turn) * kDegPerRad);
+  }
+  return largestMoveDeg;
+}
+
 // How far the answer leaves each edge it used.
 void MeasureEdges(const Graph& graph, const Estimate& at, AveragedRotations* out) {
   std::vector<double> errors;
@@ -347,6 +432,7 @@ AveragedRotations AverageRotations(std::span<const RelativeRotation> edges,
   Estimate at = PlaceFromAnchors(*graph);
   const std::vector<std::vector<int32_t>> pieces = Pieces(*graph, at);
   const std::vector<std::vector<char>> echo = Echoes(*graph, at);
+  const std::vector<double> lower = FactorWeights(*graph, at, pieces);
   while (out.sweeps < kMaxSweeps && !out.converged) {
     const std::optional<double> moved = AverageFrames(*graph, echo, &at);
     if (!moved) return AveragedRotations{};
@@ -357,6 +443,7 @@ AveragedRotations AverageRotations(std::span<const RelativeRotation> edges,
       if (!turned) return AveragedRotations{};
       largestMoveDeg = std::max(largestMoveDeg, *turned);
     }
+    largestMoveDeg = std::max(largestMoveDeg, TurnTogether(*graph, lower, &at));
     ++out.sweeps;
     out.converged = largestMoveDeg < kSettledDeg;
   }

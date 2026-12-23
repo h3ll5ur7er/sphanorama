@@ -260,9 +260,9 @@ TEST_P(Accuracy, TheRingSolvedWithItsClosingPairIsWithinTheStatedBound) {
   EXPECT_LT(test::FacingAwayFromThePriorsDeg(dataset.value.frames, score),
             test::kSolvedRingFacingBoundDeg);
 
-  // Today's run, median, mean and worst: ORB 0.0420/0.0635/0.1685, AKAZE 0.0333/0.0346/0.0681, SIFT
-  // 0.0112/0.0122/0.0304. Written also in `docs/06-roadmap.md`. ORB's worst frame is one draw of several:
-  // over this ring and six more rendered from the same hall at other headings it runs from 0.084 to 0.169.
+  // Today's run, median, mean and worst: ORB 0.0418/0.0627/0.1678, AKAZE 0.0327/0.0344/0.0681, SIFT
+  // 0.0109/0.0120/0.0300. Written also in `docs/06-roadmap.md`. ORB's worst frame is one draw of several:
+  // over this ring and six more rendered from the same hall at other headings it runs from 0.084 to 0.168.
   // One pair after another ORB's median is 0.098, so the median's bound fails a solve that has lost the
   // closing pair.
   EXPECT_LT(score.medianDeg, test::kSolvedRingMedianBoundDeg);
@@ -333,15 +333,15 @@ void SolveTurnedRing(FeatureDetector detector, size_t first, size_t step, const 
 
 // Every pair between frames held a quarter turn apart, sharing 28 degrees of the world where the
 // unturned ring's share 36. The half pixel between OpenCV's keypoints and the camera model costs these
-// pairs more than any other (ADR 0061, ADR 0082). Today's run, median and worst: ORB 0.1036/0.1753,
-// AKAZE 0.0708/0.0890, SIFT 0.0294/0.0523. Bounds at about one and a half times each.
+// pairs more than any other (ADR 0061, ADR 0082). Today's run, median and worst: ORB 0.1039/0.1749,
+// AKAZE 0.0696/0.0874, SIFT 0.0296/0.0512. Bounds at about one and a half times each.
 TEST_P(Accuracy, ARingTakenWithThePhoneTurnedEveryOtherFrameSolvesAsTheUnturnedOneDoes) {
   constexpr TurnedBound kBounds[] = {{0.16, 0.27}, {0.10, 0.13}, {0.045, 0.08}};
   SolveTurnedRing(GetParam(), 1, 2, "turned", kBounds);
 }
 
 // No pair across a quarter turn, and neighbours sharing 20 degrees, less than the ring above. Today's run,
-// median and worst: ORB 0.0664/0.1397, AKAZE 0.0562/0.0706, SIFT 0.0370/0.0472. Better than the ring above
+// median and worst: ORB 0.0654/0.1397, AKAZE 0.0562/0.0719, SIFT 0.0372/0.0458. Better than the ring above
 // for ORB and AKAZE on less of the world, which is what registering across a quarter turn costs those two
 // (ADR 0082). Bounds at about one and a half times each, except AKAZE's, which are below the ring above's
 // figures so that this is held.
@@ -405,8 +405,8 @@ TEST_P(Accuracy, AFocalLengthOutIsFittedFromTheRing) {
                  solved.value.medianEdgeErrorDeg);
     EXPECT_NE(solved.value.focalScale, 1.0) << scale;
     // Today's run, the furthest of the four scales: the focal length out by 0.055% (ORB) and 0.012% (AKAZE
-    // and SIFT), medians 0.069, 0.035 and 0.017, worst frames 0.216, 0.069 and 0.034, and edge medians
-    // 0.043, 0.007 and 0.005. Per detector, because a bound that lets ORB by would let by a fit of the
+    // and SIFT), medians 0.068, 0.034 and 0.016, worst frames 0.216, 0.069 and 0.033, and edge medians
+    // 0.043, 0.007 and 0.004. Per detector, because a bound that lets ORB by would let by a fit of the
     // other two that had gone wrong.
     struct Bound {
       double focal, median, max, edge;

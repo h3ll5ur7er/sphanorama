@@ -75,8 +75,10 @@ class IRegistrationEngine {
   // worth having: a chain throws it away, and it is the measurement of how far the chain drifted.
   //
   // **An accepted pair the others contradict is left out** and counted in
-  // `GlobalSolution::pairsLeftOut` (ADR 0095). A pair no other checks is kept, however far out: it may
-  // be all that joins two pieces, or be in a loop that does not close without saying where.
+  // `GlobalSolution::pairsLeftOut` (ADR 0095). Where a focal length is fitted, that is judged under it,
+  // since under a lens a few percent out right pairs contradict each other too. A pair no other checks is
+  // kept, however far out: it may be all that joins two pieces, or be in a loop that does not close
+  // without saying where.
   //
   // **Each prior names its frame**, and the priors are the frame set: a pair naming a frame with no
   // prior is refused rather than guessed at. Only accepted pairs are used — `accepted` is exactly
