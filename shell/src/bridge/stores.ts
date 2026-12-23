@@ -38,8 +38,8 @@ export async function openStores(open: StoreOpeners = BROWSER): Promise<Stores> 
     canHaveFiles = !(cause instanceof NoCaptureFiles);
     console.warn('sphanorama worker: no files for photos —', String(cause));
   }
-  // The files first: a file found there whose project no document names is one nobody can reach, and
-  // another tab writes a project down before it makes its files.
+  // The files first: another tab gives a project its title before it makes the files, so one whose files are
+  // found here and whose title is not is left over, or its title is still to be saved there.
   const documents = await open.documents();
   files?.recognise(documents);
   const sink = files?.sink ?? (canHaveFiles ? sinkWithoutAnswers(documents.madeHere) : null);

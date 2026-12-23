@@ -40,11 +40,13 @@ there, says why not when it is opened, and is not deleted: the photos would stay
 **A photo whose bytes do not match their hash is lost.** Only reading it finds that out: `Resume` would have to
 read the whole capture.
 
-**The pair an earlier version left becomes its capture's own files** when that capture is opened.
+**The pair an earlier version left becomes its capture's own files** when that capture is opened. One whose
+index cannot be read is deleted.
 
 ## Consequences
 
-- Photos stay until somebody deletes the project.
+- Photos stay until somebody deletes the project. What is left of one without a title, which nothing lists,
+  goes at the next start of the app, unless a tab has its files open.
 - Two tabs can capture at once. They meet only on one capture.
 - Storing a 1280 × 960 photo takes a tick about 9 ms instead of 5, in Chromium on a desktop.
 - A browser that gives the page no files can build what it has just captured, and loses it when the tab

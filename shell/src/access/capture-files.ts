@@ -10,7 +10,7 @@
  * stands for the capture's documents too, which have none. So they are read again once it is won, and it
  * is kept until they are saved.
  */
-import type { DocumentHost } from './document-host';
+import { TITLE, type DocumentHost } from './document-host';
 import { createSpillHost, writeFirstIndex, type SpillFile, type SpillHost } from './spill-host';
 import { within } from './within';
 
@@ -27,7 +27,7 @@ export interface SpillSink extends Pick<SpillHost, 'read' | 'has' | 'drop'> {
 }
 
 export type Documents =
-  Pick<DocumentHost, 'projectIds' | 'read' | 'loadError' | 'refresh' | 'saved'>;
+  Pick<DocumentHost, 'projectIds' | 'read' | 'loadError' | 'refresh' | 'saved' | 'remove'>;
 
 export interface CaptureFiles {
   sink: SpillSink;
@@ -201,7 +201,10 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
     return answered(name, handle.createSyncAccessHandle().catch(orHeld), letGo);
   };
 
-  /** All of `names` or none, waiting for whoever has them open. */
+  /**
+   * All of `names` or none, waiting for whoever has them open. One that is to be made is made again
+   * where it goes before it is locked: a tab that starts may take it for left over.
+   */
   const lockAll = async (names: string[], create: boolean): Promise<SyncAccessHandle[]> => {
     const got: SyncAccessHandle[] = [];
     try {
@@ -209,7 +212,7 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
         try {
           got.push(await lock(names[got.length], create));
         } catch (cause) {
-          if (!(cause instanceof Held) || attempt >= ATTEMPTS) throw cause;
+          if (!(cause instanceof Held || (create && isMissing(cause))) || attempt >= ATTEMPTS) throw cause;
           attempt += 1;
           await sleep(DELAY_MS);
         }
@@ -277,12 +280,14 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
   let old: number | null = null;
   // While it is, any capture that names a pair and has no photos of its own may be the one these are of.
   let oldIsSilent = false;
-  if (names.includes(OLD_PHOTOS) && names.includes(OLD_INDEX)) {
+  if (names.includes(OLD_PHOTOS)) {
     try {
       old = await readOld();
     } catch (cause) {
-      oldIsSilent = true;
-      console.warn('sphanorama files: the photos of an earlier version could not be read —', String(cause));
+      oldIsSilent = !isMissing(cause);
+      if (oldIsSilent) {
+        console.warn('sphanorama files: the photos of an earlier version could not be read —', String(cause));
+      }
     }
   }
   /** The number of the pair each of those captures names. */
@@ -390,6 +395,29 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
     return got;
   };
 
+  /**
+   * Deletes what is left of a project without a title, which nothing lists or opens. Another tab may be
+   * making one, with the title still to be saved there. That one has the photos' file open.
+   */
+  const sweep = async (project: number): Promise<void> => {
+    let photos: SyncAccessHandle | null = null;
+    try {
+      photos = await lock(filesOf(project)[0], false);
+    } catch (cause) {
+      if (!isMissing(cause)) return;
+    }
+    let isOne = true;
+    try {
+      await documents.refresh(project);
+      isOne = documents.read(project, TITLE) !== undefined;
+    } catch {
+      // Not known, so it stays.
+    }
+    if (!isOne) documents.remove(project);
+    if (photos) letGo(photos);
+    if (!isOne) await unlink(filesOf(project));
+  };
+
   /** Closes what the core did not take, and deletes what is deleted or was never used. */
   const tidy = ({ project, host, unlink: isGone }: Ready): void => {
     if (host) letGoOf(project, host, isGone || host.empty());
@@ -444,22 +472,25 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
 
     recognise(found) {
       documents = found;
+      const isRead = documents.loadError() === null;
+      const known = documents.projectIds();
+      const pair = [OLD_PHOTOS, OLD_INDEX].filter((name) => names.includes(name));
       // Nobody can reach these. One that is open, in a tab on the version that made it, refuses.
-      const pairIsThere = names.includes(OLD_PHOTOS);
-      const gone = names.filter((name) => name.startsWith(OLD_PREFIX)
-        && !(pairIsThere && (name === OLD_PHOTOS || name === OLD_INDEX))).map((name) => [name]);
-      // What the store did not load may still be there, and with it the project of any file here.
-      if (documents.loadError() === null) {
-        const known = new Set(documents.projectIds());
-        for (const project of projects) if (!known.has(project)) gone.push(filesOf(project));
-        for (const project of known) {
-          const token = Number(/^tier (\d+)$/m.exec(documents.read(project, 'session') ?? '')?.[1] ?? 0);
-          const own = hasPhotos.get(project);
-          if (token !== 0 && (own === undefined || own === false)) namesOld.set(project, token);
-        }
-        sayWhoseOldIs();
-      }
+      const gone = names.filter((name) => name.startsWith(OLD_PREFIX) && !pair.includes(name))
+        .map((name) => [name]);
+      if (isRead && old === null && !oldIsSilent) gone.push(pair);
       for (const files of gone) void unlink(files);
+      // What the store did not load may still be there, and with it the project of any file here.
+      if (!isRead) return;
+      for (const project of new Set([...projects, ...known])) {
+        if (documents.read(project, TITLE) === undefined) void sweep(project);
+      }
+      for (const project of known) {
+        const token = Number(/^tier (\d+)$/m.exec(documents.read(project, 'session') ?? '')?.[1] ?? 0);
+        const own = hasPhotos.get(project);
+        if (token !== 0 && (own === undefined || own === false)) namesOld.set(project, token);
+      }
+      sayWhoseOldIs();
     },
 
     look: () => inTurn(async () => {

@@ -43,6 +43,7 @@ Frames are most of the memory, so one component decides where their bytes are: t
 - **The spill file survives a reload,** with an index beside it that says where each frame is (ADR 0030).
   Each project has its own, which stays until the project is deleted. One tab at a time has a project's file
   open, and the worker opens it before it hands the core a `Begin`, a `Resume` or a `Delete` (ADR 0097).
+  When the app starts it deletes what is left of projects without a title, which nothing lists.
 - **The page looks for room before a new capture.** It compares every photo of the plan, at the size the core
   says it stores one, with what the browser says is left, and asks whether to start where that is less. It
   does not refuse, because the browser's number is an estimate, and Chromium's does not go down as the app
