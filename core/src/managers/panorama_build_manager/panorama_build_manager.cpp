@@ -35,6 +35,10 @@ Result<BuildId> PanoramaBuildManager::Start(ProjectId project, const BuildSpec& 
   if (spec.projection != Projection::Equirectangular) {
     return Err<BuildId>(StatusCode::Unsupported, kComponent, "only an equirectangular panorama");
   }
+  if (spec.tier != QualityTier::Preview || spec.ghostAware) {
+    return Err<BuildId>(StatusCode::Unsupported, kComponent,
+                        "only a preview can be built, with whatever moved left in it");
+  }
   if (spec.outputWidth < 2) {
     return Err<BuildId>(StatusCode::InvalidArgument, kComponent,
                         "a panorama narrower than two pixels has no pixel to draw");

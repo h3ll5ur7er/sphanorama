@@ -35,8 +35,9 @@ class IPanoramaBuildManager {
   // an earlier build's `SetSelection` or an edited store can leave; `Internal` for a recorded pick
   // that is not a candidate at all; the store's own status, whole, where it could not read the
   // title, the document or a pick, say which tier it holds, or say where a frame is — none of which
-  // says the thing is absent; `Unsupported` for a cubemap and `InvalidArgument` for an output
-  // narrower than two. Starting after a build has finished releases the finished one's panorama,
+  // says the thing is absent; `Unsupported` for a cubemap, a tier above `Preview` or a
+  // `ghostAware` build, which are not built yet, and `InvalidArgument` for an output narrower than
+  // two. Starting after a build has finished releases the finished one's panorama,
   // and if the store will not, this refuses with the store's status and the finished build stands.
   virtual Result<BuildId> Start(ProjectId project, const BuildSpec& spec) = 0;
 

@@ -11,11 +11,13 @@ namespace sphanorama {
 enum class Projection : uint8_t { Equirectangular, Cubemap };
 enum class QualityTier : uint8_t { Preview, Standard, Maximum };
 
+// Only a preview that leaves movers alone can be built, so that is the default, and `Start` refuses
+// the rest.
 struct BuildSpec {
-  QualityTier tier = QualityTier::Standard;
+  QualityTier tier = QualityTier::Preview;
   Projection projection = Projection::Equirectangular;
   int32_t outputWidth = 8192;
-  bool ghostAware = true;
+  bool ghostAware = false;
 };
 
 enum class BuildStage : uint8_t {

@@ -675,6 +675,23 @@ TEST_F(PanoramaBuildManagerTest, StartRefusesACubemapAndAnOutputTooNarrowToDraw)
   EXPECT_TRUE(manager_.Start(kProject, narrow).ok());
 }
 
+// Built as a preview instead, it would be handed over as the full-size picture that was asked for.
+TEST_F(PanoramaBuildManagerTest, StartRefusesABuildBetterThanItCanMake) {
+  CaptureRing(3);
+  for (const QualityTier tier : {QualityTier::Standard, QualityTier::Maximum}) {
+    BuildSpec better;
+    better.tier = tier;
+    EXPECT_EQ(manager_.Start(kProject, better).status.code, StatusCode::Unsupported);
+  }
+  BuildSpec withoutGhosts;
+  withoutGhosts.ghostAware = true;
+  EXPECT_EQ(manager_.Start(kProject, withoutGhosts).status.code, StatusCode::Unsupported);
+  BuildSpec preview;
+  preview.tier = QualityTier::Preview;
+  preview.ghostAware = false;
+  EXPECT_TRUE(manager_.Start(kProject, preview).ok());
+}
+
 TEST_F(PanoramaBuildManagerTest, StartRefusesWhileABuildIsRunning) {
   CaptureRing(3);
   auto first = manager_.Start(kProject, BuildSpec{});
