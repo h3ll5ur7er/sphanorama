@@ -254,3 +254,17 @@ test('a capture that will not be saved is asked about, and the panel says so whi
     await server.close();
   }
 });
+
+test('a layer that lets presses through still counts as painted over', async ({ page }) => {
+  // The rings, the horizon and the arrow are such layers, and `expectReadable` is what says that
+  // none of them covers the text.
+  const server = await serve();
+  try {
+    await open(page, server);
+    await expectReadable(page.locator('#enable'));
+    await page.evaluate(() => { document.getElementById('cell-layer').style.zIndex = '1'; });
+    await expect(expectReadable(page.locator('#enable'))).rejects.toThrow(/"covered": true/);
+  } finally {
+    await server.close();
+  }
+});

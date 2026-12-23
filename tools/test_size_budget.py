@@ -115,6 +115,18 @@ class CommandLineTest(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("nothing was measured", r.stderr)
 
+    def test_an_oversized_artifact_fails_the_command(self):
+        # The exit status is all that CI reads.
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "tools").mkdir()
+            (Path(tmp) / size_budget.BUDGET_FILE).write_text('[small]\n"core.wasm" = 1000\n')
+            make_artifact(Path(tmp), "core.wasm", 5000)
+            command = [sys.executable, str(self.script()), "--root", tmp,
+                       "--profile", "small", "--build-dir", tmp]
+            self.assertEqual(subprocess.run(command, capture_output=True).returncode, 1)
+            make_artifact(Path(tmp), "core.wasm", 500)
+            self.assertEqual(subprocess.run(command, capture_output=True).returncode, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

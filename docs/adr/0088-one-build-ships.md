@@ -28,9 +28,10 @@ and did not wait: a `main` that failed its native tests was published anyway.
 ## Consequences
 
 - A red job on `main` leaves the last good site up.
-- Runs on `main` wait for each other, so an older commit cannot replace a newer one. Of several
-  waiting, only the newest runs.
-- There is no deploy button. Running the workflow again on `main` deploys again.
+- Runs on `main` wait for each other, so they deploy in order. Of several waiting, only the newest
+  runs. A re-run of an older one checks first whether `main` has moved on, and then deploys nothing.
+- To deploy again, press "Run workflow" on `main`. "Re-run all jobs" fails at the last step, because
+  the run then holds two bundles.
 - A native build that fuses multiply-adds, such as one for ARM, is no longer tested.
 - `capabilities()` still answers that there are no threads, and the page still shows it.
 
