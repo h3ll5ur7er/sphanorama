@@ -6,8 +6,10 @@
 #include <array>
 #include <numbers>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "utilities/quaternion.h"
 #include "utilities/saved_capture.h"
@@ -97,6 +99,8 @@ constexpr int64_t kSaveRetryNs = 5'000'000'000;
 
 // A frame's worth of samples at sensor rate, with room to spare.
 constexpr size_t kDrainBatch = 64;
+// Twice what the page keeps for a core that is busy, so only a port that never runs dry gets this far.
+constexpr size_t kMostReadingsATick = 1024;
 
 // A camera that is gone took its locks with it, and says that there is none to unlock.
 Status Unlock(ICameraAccess& camera) {
@@ -402,6 +406,11 @@ Status CaptureSessionManager::WriteSessionDocument() const {
   stored.spec = session_->plan.spec;
   stored.nodes = session_->plan.nodes;
   stored.candidates = AllCandidates();
+  const Backlog& backlog = session_->backlog;
+  if (!backlog.refused.empty()) {
+    stored.candidates.insert(stored.candidates.end(), backlog.displaced.begin(),
+                             backlog.displaced.end());
+  }
   return projects_.WriteDocument(session_->project, kSessionDocumentKey,
                                  EncodeSessionDocument(stored));
 }
@@ -415,6 +424,10 @@ Status CaptureSessionManager::Save() {
   if (!written.ok()) {
     backlog.retryNs = clock_.MonotonicNs() + kSaveRetryNs;
     return written;
+  }
+  if (backlog.refused.empty()) {
+    for (const Candidate& candidate : backlog.displaced) backlog.dropped.push_back(candidate.frame);
+    backlog.displaced.clear();
   }
   for (const FrameRef& frame : std::exchange(backlog.dropped, {})) Forget(frame);
   return written;
@@ -431,6 +444,7 @@ void CaptureSessionManager::SaveSome() {
     // The next one follows on the next tick for as long as the tier takes them.
     if (Spill(backlog.refused.front()).ok()) {
       backlog.refused.pop_front();
+      if (backlog.refused.empty() && !backlog.displaced.empty()) backlog.document = true;
     } else {
       backlog.retryNs = clock_.MonotonicNs() + kSaveRetryNs;
     }
@@ -460,9 +474,16 @@ Status CaptureSessionManager::SaveTheLast() {
     }
   }
   for (auto& [node, cell] : session_->candidates) {
-    std::erase_if(cell, [&](const Candidate& candidate) {
+    const size_t gone = std::erase_if(cell, [&](const Candidate& candidate) {
       return std::any_of(lost.begin(), lost.end(),
                          [&](const FrameRef& frame) { return frame.id == candidate.frame.id; });
+    });
+    // What the lost ones displaced takes its place back.
+    if (gone == 0) continue;
+    std::erase_if(backlog.displaced, [&](const Candidate& candidate) {
+      if (candidate.node.value != node) return false;
+      cell.push_back(candidate);
+      return true;
     });
   }
   const Status written = Save();
@@ -509,13 +530,20 @@ Result<CaptureGuidance> CaptureSessionManager::OnMotion() {
     session_->cameraStillLocked = !Unlock(camera_).ok();
   }
 
-  std::array<ImuSample, kDrainBatch> pulled{};
-  std::span<const ImuSample> batch;
-  // A port that cannot be read has nothing new to say, which is an empty batch.
-  if (auto drained = sensor_.Drain(std::span<ImuSample>(pulled)); drained.ok()) {
+  // To the last one waiting: a tick after a stall finds hundreds, and with newer ones left behind the
+  // pose would be an old one.
+  std::vector<ImuSample> batch;
+  bool caughtUp = false;
+  while (!caughtUp && batch.size() < kMostReadingsATick) {
+    std::array<ImuSample, kDrainBatch> pulled{};
+    const auto drained = sensor_.Drain(std::span<ImuSample>(pulled));
+    // A port that cannot be read has nothing new to say.
+    if (!drained.ok()) break;
     // A count taken on faith would read past the array.
-    const int64_t count = std::clamp<int64_t>(drained.value, 0, kDrainBatch);
-    batch = std::span<const ImuSample>(pulled.data(), static_cast<size_t>(count));
+    const auto count = static_cast<size_t>(std::clamp<int64_t>(drained.value, 0, kDrainBatch));
+    const auto fresh = std::span<const ImuSample>(pulled).first(count);
+    batch.insert(batch.end(), fresh.begin(), fresh.end());
+    caughtUp = count < kDrainBatch;
   }
 
   // Every failure from here on goes through `Abandon`: a client may stop ticking once calls fail,
@@ -527,13 +555,12 @@ Result<CaptureGuidance> CaptureSessionManager::OnMotion() {
     int64_t last = session_->pose.pose.timestampNs;
     for (const ImuSample& reading : batch) {
       interrupted = interrupted || reading.timestampNs - last > kLongestSilenceNs;
-      last = reading.timestampNs;
+      last = std::max(last, reading.timestampNs);
     }
     auto advanced = pose_.Integrate(session_->pose, batch);
     if (!advanced.ok()) return Abandon(advanced.status);
     session_->pose = advanced.value;
-    // A full batch may leave newer readings behind it, and then the pose is an old one.
-    if (batch.size() < kDrainBatch) session_->lastSampleNs = clock_.MonotonicNs();
+    if (caughtUp) session_->lastSampleNs = clock_.MonotonicNs();
   }
 
   // Asked every tick rather than cached, so guidance cannot aim at a cell a burst has just
@@ -782,13 +809,19 @@ void CaptureSessionManager::Trim(std::vector<Candidate>& cell, size_t judged) {
       continue;
     }
     // Forgotten rather than cooled, or the cell would be bounded and the disk not. One from an
-    // earlier burst is named by the document on disk, so it waits for the next.
+    // earlier burst is named by the document on disk, so it waits for the next, and one that is safe
+    // there waits for what displaced it to be safe too.
+    const auto same = [&](const FrameRef& frame) { return frame.id == candidate.frame.id; };
     const std::vector<Candidate>& pending = session_->burst->pending;
+    Backlog& backlog = session_->backlog;
     if (std::any_of(pending.begin(), pending.end(),
                     [&](const Candidate& taken) { return taken.id == candidate.id; })) {
       Forget(candidate.frame);
+    } else if (std::any_of(backlog.frames.begin(), backlog.frames.end(), same)
+               || std::any_of(backlog.refused.begin(), backlog.refused.end(), same)) {
+      backlog.dropped.push_back(candidate.frame);
     } else {
-      session_->backlog.dropped.push_back(candidate.frame);
+      backlog.displaced.push_back(candidate);
     }
   }
   cell.swap(kept);
@@ -954,14 +987,22 @@ Status CaptureSessionManager::RequestRetake(NodeId node, bool replace) {
   // The document first: one that still named these frames after they were forgotten would bring the
   // cell back as captured, with nothing to build it from.
   auto cell = session_->candidates.extract(node.value);
+  std::vector<Candidate>& displaced = session_->backlog.displaced;
   std::vector<FrameRef>& dropped = session_->backlog.dropped;
   const size_t before = dropped.size();
+  const std::vector<Candidate> displacedBefore = displaced;
   if (cell) {
     for (const Candidate& candidate : cell.mapped()) dropped.push_back(candidate.frame);
   }
+  std::erase_if(displaced, [&](const Candidate& candidate) {
+    if (candidate.node.value != node.value) return false;
+    dropped.push_back(candidate.frame);
+    return true;
+  });
   const Status written = Save();
   if (!written.ok()) {
     dropped.resize(before);
+    displaced = displacedBefore;
     if (cell) session_->candidates.insert(std::move(cell));
   }
   return written;

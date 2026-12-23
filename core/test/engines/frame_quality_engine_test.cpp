@@ -502,10 +502,17 @@ TEST_F(FrameQuality, ATurnRateNobodyMeasuredIsTakenToBeUsual) {
             (std::vector<uint64_t>{1, 2, 3}));
 }
 
-TEST_F(FrameQuality, ABlackFrameRanksBelowASmearedPhoto) {
-  EXPECT_EQ(Ranked({Scored(1, 0, 0), Scored(2, 40, 100, 0.27), Scored(3, 400, 100), Scored(4, 400, 100),
-                    Scored(5, 400, 100)}),
-            (std::vector<uint64_t>{3, 4, 5, 2, 1}));
+TEST_F(FrameQuality, ABlackFrameRanksLast) {
+  // However still the phone was held for it, and however much another photo is smeared.
+  for (const double smear : {0.2, 0.27, 0.5, 5.0}) {
+    EXPECT_EQ(Ranked({Scored(1, 0, 0, 0.01), Scored(2, 40, 100, smear), Scored(3, 400, 100, 0.01),
+                      Scored(4, 400, 100, 0.01), Scored(5, 400, 100, 0.01)}),
+              (std::vector<uint64_t>{3, 4, 5, 2, 1}))
+        << "smeared at " << smear << " rad/s";
+  }
+  // Beside photos written down before brightness was measured there is none to go by.
+  EXPECT_EQ(Ranked({Scored(1, 0, 0), Scored(2, 100, 0), Scored(3, 900, 0)}),
+            (std::vector<uint64_t>{3, 2, 1}));
 }
 
 TEST_F(FrameQuality, ABrightnessNobodyMeasuredIsTakenToBeUsual) {

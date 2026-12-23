@@ -139,6 +139,48 @@ TEST_F(Matching, ASensorTwelveDegreesOutLosesToThePixels) {
   EXPECT_TRUE(pair.value.accepted);
 }
 
+// Fifteen degrees from the sensor is as far as the pixels may turn a pair, with nothing at all against
+// them: under half a cell, where a lookalike is, and over what an ordinary sensor is out.
+TEST_F(Matching, ThePixelsMayTurnAPairFifteenDegreesFromTheSensor) {
+  for (const Vec3& axis : {Vec3{1, 0, 0}, Vec3{0, 1, 0}, Vec3{0, 0, 1}}) {
+    a_.clear();
+    b_.clear();
+    Agree(kStep, 40, kPhone);
+    const Result<PairwiseResult> within =
+        Estimate(Normalize(Multiply(kStep, Turn(axis, 14))), kPhone);
+    ASSERT_TRUE(within.ok()) << within.status.detail;
+    EXPECT_TRUE(within.value.accepted);
+    EXPECT_LT(DegreesApart(within.value.relativeRotation, kStep), 0.1);
+    const Result<PairwiseResult> past = Estimate(Normalize(Multiply(kStep, Turn(axis, 16))), kPhone);
+    EXPECT_EQ(past.status.code, StatusCode::RegistrationFailed);
+  }
+}
+
+// A pair the pixels put just past the bound is refused. Two noisy matches can put it just inside, a
+// degree and more from where all of them do.
+TEST_F(Matching, APairJustPastTheBoundIsRefusedAndNotBentToIt) {
+  for (uint32_t seed = 1; seed <= 40; ++seed) {
+    const double around = 2 * std::numbers::pi * seed / 40;
+    const Vec3 axis{std::cos(around), std::sin(around), 0};
+    for (const double degrees : {14.9, 15.1, 15.5}) {
+      draws_.seed(seed);
+      a_.clear();
+      b_.clear();
+      Agree(kStep, 80, kPhone, 0.1);
+      Mismatch(20, kPhone);
+      const Result<PairwiseResult> pair =
+          Estimate(Normalize(Multiply(kStep, Turn(axis, degrees))), kPhone);
+      if (degrees > 15) {
+        EXPECT_EQ(pair.status.code, StatusCode::RegistrationFailed) << seed << " at " << degrees;
+        continue;
+      }
+      ASSERT_TRUE(pair.ok()) << pair.status.detail;
+      EXPECT_TRUE(pair.value.accepted);
+      EXPECT_LT(DegreesApart(pair.value.relativeRotation, kStep), 0.1) << seed;
+    }
+  }
+}
+
 // The answer is the least-squares fit to the matches it says agree, and not what the search happened on:
 // what each of them would still turn it by comes to nothing in all.
 TEST_F(Matching, TheAnswerIsTheFitToEveryMatchThatAgrees) {

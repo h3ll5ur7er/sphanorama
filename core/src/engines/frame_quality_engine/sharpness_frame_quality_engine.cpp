@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <tuple>
 #include <utility>
 
 #include "utilities/pixel_format.h"
@@ -138,13 +139,17 @@ std::optional<double> Stillness(const Candidate& candidate) {
 }
 
 /**
- * The mean luma. A candidate written down before brightness was measured holds a zero beside its
- * sharpness. A black frame's zero is a measurement, and it has no sharpness either.
+ * The mean luma. A candidate written down before brightness was measured holds a zero, and so does a
+ * black frame, whose darkness says nothing about how bright the others ought to be.
  */
 std::optional<double> Brightness(const Candidate& candidate) {
-  const QualityScore& quality = candidate.quality;
-  if (quality.meanLuma <= 0.0 && quality.sharpness > 0.0) return std::nullopt;
-  return quality.meanLuma;
+  if (candidate.quality.meanLuma <= 0.0) return std::nullopt;
+  return candidate.quality.meanLuma;
+}
+
+/** Nothing is in it: no light and no detail. */
+bool IsBlack(const Candidate& candidate) {
+  return candidate.quality.meanLuma <= 0.0 && candidate.quality.sharpness <= 0.0;
 }
 
 std::vector<double> Readings(std::span<const Candidate> candidates,
@@ -320,7 +325,8 @@ Result<std::vector<CandidateId>> SharpnessFrameQualityEngine::Rank(
     sharpest = std::max(sharpest, sharpness.back());
   }
 
-  std::vector<std::pair<double, uint64_t>> order;
+  // A black frame comes last however it was held, so that is no share of its merit.
+  std::vector<std::tuple<bool, double, uint64_t>> order;
   order.reserve(candidates.size());
   for (size_t at = 0; at < candidates.size(); ++at) {
     double difference = 0.0;
@@ -329,18 +335,15 @@ Result<std::vector<CandidateId>> SharpnessFrameQualityEngine::Rank(
         policy.weightSharpness * (sharpest > 0.0 ? sharpness[at] / sharpest : 0.0) +
         policy.weightExposure * ExposureAgreement(difference, candidates.size() - 1) +
         policy.weightStillness * stillness[at];
-    order.emplace_back(merit, candidates[at].id.value);
+    order.emplace_back(IsBlack(candidates[at]), -merit, candidates[at].id.value);
   }
   // Best first, and equal merit falls back to the identity, so that the same candidates always make
   // the same choice.
-  std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) {
-    if (a.first != b.first) return a.first > b.first;
-    return a.second < b.second;
-  });
+  std::sort(order.begin(), order.end());
 
   std::vector<CandidateId> ranked;
   ranked.reserve(order.size());
-  for (const auto& [merit, id] : order) ranked.push_back(CandidateId{id});
+  for (const auto& [black, badness, id] : order) ranked.push_back(CandidateId{id});
   return Ok(std::move(ranked));
 }
 

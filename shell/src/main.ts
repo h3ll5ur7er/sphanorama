@@ -161,7 +161,7 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore,
   let review: ReviewPanel | null = null;
   const loop: CaptureLoop = createCaptureLoop({
     core: core.captureSession,
-    drain: () => motion.drain(32),
+    drain: () => motion.drain(),
     pushMotion: (samples) => remote.pushMotion(flattenImuSamples(samples.map(toImuSample))),
     pushFrame() {
       // The viewfinder keeps the last picture of a camera that sends none. The core drops the burst for
@@ -180,7 +180,7 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore,
       if (kept === photosKept) return;
       photosKept = kept;
       openPanel(panel.dataset.open === 'true');
-      session.photosKeptChanged();
+      session.savingChanged();
     },
     keepScreenOn: (on) => screen.keepOn(on),
     failed: callFailed,
@@ -419,7 +419,10 @@ async function main() {
     showSaving(storageError === null);
     // A store that loaded can stop saving in the middle of a capture, and one that did not load
     // never starts (ADR 0079).
-    remote.onPersistChange((failing) => showSaving(storageError === null && failing === null));
+    remote.onPersistChange((failing) => {
+      showSaving(storageError === null && failing === null);
+      session.savingChanged();
+    });
     // For the browser tests, which drive the boundary directly.
     Object.assign(window as unknown as Record<string, unknown>, {
       sphanoramaCore: core,

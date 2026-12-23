@@ -60,7 +60,8 @@ export interface MotionSensorAccess {
    * `start` comes first. Call it inside the press: the questions are asked before it first waits.
    */
   start(requestedHz: number): Promise<Result<void>>;
-  drain(max: number): Promise<Result<OrientationSample[]>>;
+  /** Hands over every reading there is. What stayed behind would be newer than what the core knows. */
+  drain(): Promise<Result<OrientationSample[]>>;
   stop(): Promise<Result<void>>;
 }
 
@@ -354,14 +355,14 @@ export function createMotionSensorAccess(host: MotionWindow): MotionSensorAccess
       return started;
     },
 
-    async drain(max: number) {
+    async drain() {
       if (live === 'none') {
         return lost
           ? err(lost.code, lost.component, lost.detail)
           : err('FailedPrecondition', COMPONENT, 'sensor is not running');
       }
-      const taken = buffered.slice(0, Math.max(0, max));
-      buffered = buffered.slice(taken.length);
+      const taken = buffered;
+      buffered = [];
       return ok(taken);
     },
 

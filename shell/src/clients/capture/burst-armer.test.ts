@@ -213,6 +213,23 @@ describe('an arm whose camera or core goes while it waits', () => {
     return { ...made, arming, ...answer };
   };
 
+  it('arms on the next camera after two arms that the old one never answered', async () => {
+    const { armer, device, hold, track, seen } = await rig();
+    const setLocks = device.setLocks;
+    device.setLocks = () => new Promise(() => {});
+    void armer.arm(CELL);
+    await vi.advanceTimersByTimeAsync(LOCK_WRITE_TIMEOUT_MS);
+    void armer.arm(CELL);
+    await settle();
+    track().lose();
+    device.setLocks = setLocks;
+    await hold.open();
+    await vi.advanceTimersByTimeAsync(3 * LOCK_WRITE_TIMEOUT_MS);
+    expect(armer.state().arming).toBe(false);
+    expect(await armer.arm(CELL)).toBe(true);
+    expect(seen.armed).toHaveLength(1);
+  });
+
   it('arms nothing over a camera taken away while it was asked for its locks', async () => {
     const { arming, answer, track, seen, last } = await parkedOnTheLocks();
     track().lose();

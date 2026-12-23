@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -371,6 +372,104 @@ TEST_F(SavingCapture, AnEndOffersWhatTheDiskHadRefusedOnceMore) {
   EXPECT_TRUE(saving->End().ok());
   EXPECT_EQ(sink.HeldCount(), 5u);
   EXPECT_EQ(FramesOnDisk(*projects).size(), 5u);
+}
+
+TEST_F(SavingCapture, APhotoIsKeptUntilTheOnesThatDisplacedItAreOnTheDisk) {
+  ReversedQualityEngine newestFirst;
+  CaptureSessionManager capture = Manager({.planner = &rings, .quality = &newestFirst,
+                                           .camera = lens.get(), .frames = tiered.get()});
+  ASSERT_TRUE(capture.Begin(kProject, Spec()).ok());
+  const NodeId first = AimedNode(capture);
+  ASSERT_TRUE(FireBurstOn(capture, clock, first, BurstSpec{}).ok());
+  ASSERT_EQ(Idle(capture, 6).saveState, SaveState::Saved);
+  const std::vector<FrameRef> safe = FramesOnDisk(*projects);
+  sink.FailWrites(true);
+  FillWithoutSaving(capture, first);
+  ASSERT_EQ(Idle(capture, 6).saveState, SaveState::NotSaving);
+  // What a page would find that is loaded now.
+  std::set<uint64_t> named;
+  for (const FrameRef& frame : FramesOnDisk(*projects)) named.insert(frame.id.value);
+  for (const FrameRef& frame : safe) {
+    EXPECT_TRUE(sink.Holds(frame.id.value)) << frame.id.value;
+    EXPECT_TRUE(named.contains(frame.id.value)) << frame.id.value;
+  }
+
+  sink.FailWrites(false);
+  CaptureGuidance guided;
+  for (int tick = 0; tick < 20; ++tick) {
+    clock.AdvanceMs(1000);
+    guided = Idle(capture);
+  }
+  EXPECT_EQ(guided.saveState, SaveState::Saved);
+  EXPECT_EQ(FramesOnDisk(*projects).size(), 8u);
+  EXPECT_EQ(sink.HeldCount(), 8u);
+}
+
+TEST_F(SavingCapture, ACellRetakenAgainAndAgainOnAFullDiskHoldsNoMoreThanItsEight) {
+  // A photo that never reached the disk is not kept for having been displaced.
+  ReversedQualityEngine newestFirst;
+  CaptureSessionManager capture = Manager({.planner = &rings, .quality = &newestFirst,
+                                           .camera = lens.get(), .frames = tiered.get()});
+  ASSERT_TRUE(capture.Begin(kProject, Spec()).ok());
+  sink.FailWrites(true);
+  const NodeId first = AimedNode(capture);
+  for (int burst = 0; burst < 4; ++burst) FillWithoutSaving(capture, first);
+  ASSERT_EQ(Idle(capture, 6).saveState, SaveState::NotSaving);
+  const FrameRef photo = capture.Candidates(first).value.front().frame;
+  EXPECT_EQ(tiered->Budget().value.heapUsedBytes, int64_t{8} * photo.stride * photo.height);
+}
+
+TEST_F(SavingCapture, ACellReplacedOnAFullDiskLeavesNoneOfItsPhotosBehind) {
+  ReversedQualityEngine newestFirst;
+  CaptureSessionManager capture = Manager({.planner = &rings, .quality = &newestFirst,
+                                           .camera = lens.get(), .frames = tiered.get()});
+  ASSERT_TRUE(capture.Begin(kProject, Spec()).ok());
+  const NodeId first = AimedNode(capture);
+  ASSERT_TRUE(FireBurstOn(capture, clock, first, BurstSpec{}).ok());
+  ASSERT_EQ(Idle(capture, 6).saveState, SaveState::Saved);
+  sink.FailWrites(true);
+  FillWithoutSaving(capture, first);
+  ASSERT_EQ(Idle(capture, 6).saveState, SaveState::NotSaving);
+
+  // One that cannot be written down changes nothing, now or at the next document.
+  const size_t named = FramesOnDisk(*projects).size();
+  projects->RefuseWritesOf(kSessionDocumentKey);
+  ASSERT_FALSE(capture.RequestRetake(first, /*replace=*/true).ok());
+  projects->RefuseWritesOf("");
+  clock.AdvanceMs(10'000);
+  Idle(capture);
+  EXPECT_EQ(FramesOnDisk(*projects).size(), named);
+
+  ASSERT_TRUE(capture.RequestRetake(first, /*replace=*/true).ok());
+  EXPECT_TRUE(FramesOnDisk(*projects).empty());
+  EXPECT_EQ(sink.HeldCount(), 0u);
+}
+
+TEST_F(SavingCapture, AnEndThatLosesARetakeBringsBackThePhotosItDisplaced) {
+  ReversedQualityEngine newestFirst;
+  CaptureSessionManager capture = Manager({.planner = &rings, .quality = &newestFirst,
+                                           .camera = lens.get(), .frames = tiered.get()});
+  for (const int retakes : {1, 2}) {
+    SCOPED_TRACE(retakes);
+    ASSERT_TRUE(capture.Begin(kProject, Spec()).ok());
+    const NodeId first = AimedNode(capture);
+    ASSERT_TRUE(FireBurstOn(capture, clock, first, BurstSpec{}).ok());
+    ASSERT_EQ(Idle(capture, 6).saveState, SaveState::Saved);
+    const std::vector<FrameRef> safe = FramesOnDisk(*projects);
+    sink.FailWrites(true);
+    for (int retake = 0; retake < retakes; ++retake) FillWithoutSaving(capture, first);
+    EXPECT_FALSE(capture.End().ok());
+    sink.FailWrites(false);
+    EXPECT_EQ(tiered->Budget().value.heapUsedBytes, 0);
+    ASSERT_TRUE(capture.Resume(kProject).ok());
+    std::set<uint64_t> kept;
+    for (const Candidate& candidate : capture.Candidates(first).value) {
+      kept.insert(candidate.frame.id.value);
+    }
+    for (const FrameRef& frame : safe) EXPECT_TRUE(kept.contains(frame.id.value));
+    EXPECT_EQ(kept.size(), 5u);
+    ASSERT_TRUE(capture.End().ok());
+  }
 }
 
 TEST_F(SavingCapture, AnEndOnAFullDiskSaysSoAndKeepsWhatWasSaved) {

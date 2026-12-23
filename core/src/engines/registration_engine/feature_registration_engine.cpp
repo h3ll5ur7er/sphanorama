@@ -725,7 +725,13 @@ Result<PairwiseResult> FitRotation(const std::vector<Vec3>& from, const std::vec
       inTo.push_back(to[at]);
     }
     cv::Matx33d refined;
-    if (!KabschRotation(inFrom, inTo, &refined) || !withinBound(refined)) break;
+    if (!KabschRotation(inFrom, inTo, &refined)) break;
+    // The pixels put the pair past the bound. What the search found is inside it only by the noise of the
+    // two matches it was drawn from, and would answer with a turn that nothing says.
+    if (!withinBound(refined)) {
+      return Err<PairwiseResult>(StatusCode::RegistrationFailed, kComponent,
+                                 "the matches that agree turn the pair too far from its prior");
+    }
     countInliers(refined, &candidate);
     if (candidate.size() < kMinimumCorrespondences) break;
     best = refined;
@@ -904,8 +910,9 @@ Result<PairwiseResult> FeatureRegistrationEngine::EstimatePairwise(const Feature
   }
 }
 
-// What a prior counts for, where a pair counts for up to five. It is there to say which way the whole
-// answer faces and must not bend its shape, which it begins to do at a hundredth.
+// What a prior counts for, where the pairs hold any two frames they join by one at the least. It is there
+// to say which way the whole answer faces and must not bend its shape, which it begins to do at a
+// hundredth.
 constexpr double kPriorWeight = 1e-3;
 
 namespace {
@@ -953,7 +960,9 @@ constexpr double kMostAPairCounts = 5.0;
 double WhatAPairCounts(const PairwiseResult& pair, const Intrinsics& lensB) {
   double fixed = static_cast<double>(pair.inliers);
   if (!pair.inlierMatches.empty()) {
-    cv::Matx33d information = cv::Matx33d::zeros();
+    // A trace of every axis to begin with. Matches all in one place fix nothing of the turn about it, and
+    // without the trace rounding would decide what the inverse is, or its sign.
+    cv::Matx33d information = 1e-6 * cv::Matx33d::eye();
     for (const PixelMatch& match : pair.inlierMatches) {
       const UnprojectedDirection at = Unproject(lensB, Pixel{match.bx, match.by});
       if (!at.valid) continue;
@@ -1122,25 +1131,71 @@ double FocalScaleShift(const FocalTrial& best, const FocalTrial& misread, const 
   return std::abs(pull) / signal;
 }
 
+// Which frames the pairs seen so far join.
+class Joined {
+ public:
+  explicit Joined(size_t frames) : parent_(frames) {
+    for (size_t i = 0; i < frames; ++i) parent_[i] = static_cast<int32_t>(i);
+  }
+
+  // The frame that stands for all of those joined to this one.
+  int32_t Root(int32_t i) const {
+    while (parent_[static_cast<size_t>(i)] != i) i = parent_[static_cast<size_t>(i)];
+    return i;
+  }
+
+  // Whether the pair joins two frames that nothing had joined.
+  bool Join(const RelativeRotation& edge) {
+    const int32_t from = Root(edge.from);
+    const int32_t to = Root(edge.to);
+    parent_[static_cast<size_t>(from)] = to;
+    return from != to;
+  }
+
+ private:
+  std::vector<int32_t> parent_;
+};
+
 // Whether the pairs close a loop, counting two between the same frames once. On an open chain the
 // priors' pull alone gives the cost a least, and it sits where their errors put it.
 bool ClosesALoop(const std::vector<RelativeRotation>& edges, size_t frames) {
-  std::vector<int32_t> parent(frames);
-  for (size_t i = 0; i < frames; ++i) parent[i] = static_cast<int32_t>(i);
-  const auto root = [&](int32_t i) {
-    while (parent[static_cast<size_t>(i)] != i) i = parent[static_cast<size_t>(i)];
-    return i;
-  };
+  Joined joined(frames);
   std::set<std::pair<int32_t, int32_t>> seen;
   for (const RelativeRotation& edge : edges) {
-    const auto key = std::minmax(edge.from, edge.to);
-    if (!seen.insert(key).second) continue;
-    const int32_t a = root(edge.from);
-    const int32_t b = root(edge.to);
-    if (a == b) return true;
-    parent[static_cast<size_t>(a)] = b;
+    if (!seen.insert(std::minmax(edge.from, edge.to)).second) continue;
+    if (!joined.Join(edge)) return true;
   }
   return false;
+}
+
+// The pairs as a network of springs, each as stiff as its pair weighs: entry `(i, j)` is how far frame
+// `i` moves when frame `j` is pulled. Empty where the springs have no such answer.
+//
+// One frame of each piece is held, or the whole piece would move. Which one makes no difference between
+// two frames of the same piece, and nothing here joins one piece to another.
+cv::Mat_<double> Give(const std::vector<RelativeRotation>& edges, size_t frames) {
+  cv::Mat_<double> stiffness(static_cast<int>(frames), static_cast<int>(frames), 0.0);
+  Joined joined(frames);
+  for (const RelativeRotation& edge : edges) {
+    stiffness(edge.from, edge.from) += edge.weight;
+    stiffness(edge.to, edge.to) += edge.weight;
+    stiffness(edge.from, edge.to) -= edge.weight;
+    stiffness(edge.to, edge.from) -= edge.weight;
+    joined.Join(edge);
+  }
+  for (int i = 0; i < stiffness.rows; ++i) {
+    if (joined.Root(i) == i) stiffness(i, i) += 1.0;
+  }
+  cv::Mat_<double> give;
+  if (cv::invert(stiffness, give, cv::DECOMP_CHOLESKY) == 0.0) return {};
+  return give;
+}
+
+// How far the frames of `one` part when those of `other` are pulled apart.
+double Parted(const cv::Mat_<double>& give, const RelativeRotation& one,
+              const RelativeRotation& other) {
+  return give(one.from, other.from) - give(one.from, other.to) - give(one.to, other.from) +
+         give(one.to, other.to);
 }
 
 // A pair this many degrees from what the others say of its two frames, and this many times further
@@ -1153,8 +1208,9 @@ constexpr double kWrongPairTimes = 3.0;
 constexpr size_t kPairsToOneWrong = 10;
 // Below this share of a pair's own weight, what the others say of its two frames is no check on it.
 constexpr double kChecked = 0.01;
-// The pairs of a loop no other pair crosses are all equally far from what the others say, so one of
-// them is wrong and nothing says which. A runner-up this close to the worst is one of those.
+// The share of what one wrong pair does to all the others that another pair could be the cause of as
+// well. In a loop no other pair crosses it is all of it, between any two, and nothing says which is
+// wrong. Past this share the two are taken to be such a pair.
 constexpr double kAsLikelyAnother = 0.9;
 
 double DegreesFromSolved(const RelativeRotation& edge, const AveragedRotations& averaged) {
@@ -1163,63 +1219,65 @@ double DegreesFromSolved(const RelativeRotation& edge, const AveragedRotations& 
   return AngleBetween(Normalize(solved), edge.rotation) * 180.0 / std::numbers::pi;
 }
 
+// A pair the others contradict, as an index among the edges, and whether another could as well be the one
+// that is wrong.
+struct Contradicted {
+  size_t edge = 0;
+  bool orAnother = false;
+};
+
 /**
- * The pair the others show to be wrong, as an index into `edges`, or none.
+ * The pair the others contradict most, or none.
  *
  * Not the pair the solve leaves worst: a solve shares a wrong pair's error out, and a heavy one hands
  * most of it to its lighter neighbours. A pair is judged by how far it would be from a solve made
- * without it, which near a solution is what it is left over the share of the say the others have,
- * read off the pairs as a network of springs. The one to leave out is the one whose loss takes most
- * out of the error of the whole solve.
+ * without it, which near a solution is what it is left over the share of the say the others have.
+ * They have none where it is all that joins two pieces. The one to leave out is the one whose loss
+ * takes most out of the error of the whole solve.
  */
-std::optional<size_t> WrongPair(const std::vector<RelativeRotation>& edges,
-                                const AveragedRotations& averaged) {
-  const int frames = static_cast<int>(averaged.rotations.size());
-  cv::Mat_<double> stiffness(frames, frames, 0.0);
-  double heaviest = 0.0;
-  for (const RelativeRotation& edge : edges) {
-    stiffness(edge.from, edge.from) += edge.weight;
-    stiffness(edge.to, edge.to) += edge.weight;
-    stiffness(edge.from, edge.to) -= edge.weight;
-    stiffness(edge.to, edge.from) -= edge.weight;
-    heaviest = std::max(heaviest, edge.weight);
-  }
-  // Every frame held to the ground a millionth as hard, so the matrix has an inverse, and a pair that
-  // is all that joins two pieces has next to no say but its own and is never left out.
-  for (int i = 0; i < frames; ++i) stiffness(i, i) += 1e-6 * heaviest;
-  cv::Mat_<double> give;
-  if (edges.empty() || cv::invert(stiffness, give, cv::DECOMP_CHOLESKY) == 0.0) return std::nullopt;
+std::optional<Contradicted> MostContradicted(const std::vector<RelativeRotation>& edges,
+                                             const AveragedRotations& averaged) {
+  const cv::Mat_<double> give = Give(edges, averaged.rotations.size());
+  if (give.empty()) return std::nullopt;
+  std::vector<bool> unplaced(averaged.rotations.size(), false);
+  for (const int32_t i : averaged.unplaced) unplaced[static_cast<size_t>(i)] = true;
 
   std::vector<double> disagreements;
+  std::vector<double> othersShare(edges.size(), 0.0);  // zero where they are no check
   std::optional<size_t> worst;
   double worstDeg = 0.0;
   double relief = 0.0;
-  double runnerUp = 0.0;
   for (size_t e = 0; e < edges.size(); ++e) {
     const RelativeRotation& edge = edges[e];
-    const double between =
-        give(edge.from, edge.from) + give(edge.to, edge.to) - 2.0 * give(edge.from, edge.to);
-    const double othersShare = 1.0 - edge.weight * between;
-    if (othersShare < kChecked) continue;
+    // One end answers for both, since the pair joins them.
+    if (unplaced[static_cast<size_t>(edge.from)]) continue;
+    const double share = 1.0 - edge.weight * Parted(give, edge, edge);
+    if (share < kChecked) continue;
+    othersShare[e] = share;
     const double leftDeg = DegreesFromSolved(edge, averaged);
-    const double apartDeg = leftDeg / othersShare;
+    const double apartDeg = leftDeg / share;
     disagreements.push_back(apartDeg);
     const double relieved = edge.weight * leftDeg * apartDeg;
     if (relieved > relief) {
-      runnerUp = relief;
       relief = relieved;
       worst = e;
       worstDeg = apartDeg;
-    } else {
-      runnerUp = std::max(runnerUp, relieved);
     }
   }
   if (!worst) return std::nullopt;
   const auto middle = disagreements.begin() + static_cast<std::ptrdiff_t>(disagreements.size() / 2);
   std::nth_element(disagreements.begin(), middle, disagreements.end());
-  const bool outOfLine = worstDeg > std::max(kWrongPairDeg, kWrongPairTimes * *middle);
-  if (!outOfLine || runnerUp > kAsLikelyAnother * relief) return std::nullopt;
-  return worst;
+  if (worstDeg <= std::max(kWrongPairDeg, kWrongPairTimes * *middle)) return std::nullopt;
+
+  Contradicted found{*worst, false};
+  for (size_t e = 0; e < edges.size(); ++e) {
+    if (e == *worst || othersShare[e] == 0.0) continue;
+    const double parted = Parted(give, edges[e], edges[*worst]);
+    const double alike = edges[e].weight * edges[*worst].weight * parted * parted /
+                         (othersShare[e] * othersShare[*worst]);
+    if (alike > kAsLikelyAnother) found.orAnother = true;
+  }
+  return found;
 }
 
 // The focal scale the pairs close best under, and the solve under it.
@@ -1394,9 +1452,24 @@ std::optional<std::string_view> AcceptedPairDefect(const PairwiseResult& pair, c
 
 // The accepted pairs that are still believed.
 struct BelievedPairs {
-  std::vector<RelativeRotation> edges;
-  std::vector<const PairwiseResult*> sources;  // parallel to `edges`
+  std::vector<RelativeRotation> edges;  // each weighing what the solve gives it
+  // Both parallel to `edges`: what each was read from, and what its own matches make it count for.
+  std::vector<const PairwiseResult*> sources;
+  std::vector<double> counts;
   size_t leftOut = 0;
+
+  void Add(const RelativeRotation& edge, const PairwiseResult* source, double count) {
+    edges.push_back(edge);
+    sources.push_back(source);
+    counts.push_back(count);
+  }
+
+  void Remove(size_t at) {
+    const auto place = static_cast<std::ptrdiff_t>(at);
+    edges.erase(edges.begin() + place);
+    sources.erase(sources.begin() + place);
+    counts.erase(counts.begin() + place);
+  }
 };
 
 Result<BelievedPairs> ReadPairs(std::span<const PairwiseResult> pairs, const PriorFrames& frames,
@@ -1423,28 +1496,58 @@ Result<BelievedPairs> ReadPairs(std::span<const PairwiseResult> pairs, const Pri
       return Err<BelievedPairs>(StatusCode::InvalidArgument, kComponent,
                                 "an accepted pair " + std::string(*defect));
     }
-    read.sources.push_back(&pair);
-    read.edges.push_back(
-        RelativeRotation{from->second, to->second, pair.relativeRotation,
-                         WhatAPairCounts(pair, LensForFrame(initial, b.width, b.height))});
+    const double count = WhatAPairCounts(pair, LensForFrame(initial, b.width, b.height));
+    read.Add(RelativeRotation{from->second, to->second, pair.relativeRotation, count}, &pair, count);
   }
   return Ok(std::move(read));
 }
 
+// The least that the pairs together hold any two paired frames by, on the scale of what one pair counts for.
+constexpr double kLeastHold = 1.0;
+
+// Solves for the frames. Each pair weighs what it counts for, or more where that would leave its two
+// frames loose.
+//
+// A few light pairs that alone join two parts turn them by so little a sweep that the solver runs out of
+// sweeps with the parts still where the sensor had them. Nothing else says how the parts lie, so all that
+// matters is what such pairs weigh beside each other, and one factor makes them all heavier.
+AveragedRotations SolvePairs(const std::vector<Quat>& anchors, BelievedPairs* pairs) {
+  for (size_t e = 0; e < pairs->edges.size(); ++e) pairs->edges[e].weight = pairs->counts[e];
+  const cv::Mat_<double> give = Give(pairs->edges, anchors.size());
+  if (!give.empty()) {
+    for (RelativeRotation& edge : pairs->edges) {
+      edge.weight *= std::max(1.0, kLeastHold * Parted(give, edge, edge));
+    }
+  }
+  return AverageRotations(pairs->edges, anchors, kPriorWeight);
+}
+
 // Leaves out the pairs the others contradict, and solves again without them. One at a time, because the
 // worst wrong pair bends what the others are judged against. Whether there were any.
+//
+// Where nothing says which of several is wrong, all of them stay. But one of those is set aside until the
+// rest are judged, since what the wrong one bends would hide the next.
 bool LeaveOutWrongPairs(const std::vector<Quat>& anchors, BelievedPairs* pairs,
                         AveragedRotations* averaged) {
   const size_t before = pairs->leftOut;
   const size_t most = (pairs->edges.size() + pairs->leftOut) / kPairsToOneWrong;
-  while (averaged->valid && pairs->leftOut < most) {
-    const std::optional<size_t> wrong = WrongPair(pairs->edges, *averaged);
-    if (!wrong) break;
-    pairs->edges.erase(pairs->edges.begin() + static_cast<std::ptrdiff_t>(*wrong));
-    pairs->sources.erase(pairs->sources.begin() + static_cast<std::ptrdiff_t>(*wrong));
-    *averaged = AverageRotations(pairs->edges, anchors, kPriorWeight);
-    ++pairs->leftOut;
+  BelievedPairs setAside;
+  while (averaged->valid && pairs->leftOut + setAside.edges.size() < most) {
+    const std::optional<Contradicted> worst = MostContradicted(pairs->edges, *averaged);
+    if (!worst) break;
+    const size_t at = worst->edge;
+    if (worst->orAnother) {
+      setAside.Add(pairs->edges[at], pairs->sources[at], pairs->counts[at]);
+    } else {
+      ++pairs->leftOut;
+    }
+    pairs->Remove(at);
+    *averaged = SolvePairs(anchors, pairs);
   }
+  for (size_t i = 0; i < setAside.edges.size(); ++i) {
+    pairs->Add(setAside.edges[i], setAside.sources[i], setAside.counts[i]);
+  }
+  if (!setAside.edges.empty()) *averaged = SolvePairs(anchors, pairs);
   return pairs->leftOut > before;
 }
 
@@ -1517,7 +1620,7 @@ Result<GlobalSolution> FeatureRegistrationEngine::Solve(std::span<const Pairwise
                                "reconstruction faces");
   }
 
-  AveragedRotations averaged = AverageRotations(believed.value.edges, frames.anchors, kPriorWeight);
+  AveragedRotations averaged = SolvePairs(frames.anchors, &believed.value);
   LeaveOutWrongPairs(frames.anchors, &believed.value, &averaged);
   // Everything the solver refuses is refused above with its reason.
   if (!averaged.valid) {

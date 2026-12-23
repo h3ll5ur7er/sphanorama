@@ -22,6 +22,8 @@ for the sharp one, and was kept (`whole_capture_burst_test.cpp`). The phone's tu
 - **Stillness** falls with the pose's turn rate, to a half at 0.27 rad/s. A frame with no measured rate
   counts as still as the rest are on average.
 
+A frame with neither light nor detail in it comes last, whatever these say.
+
 `SelectionPolicy` holds these three weights. Those for motion blur, alignment, movers and pose accuracy
 go, because nothing read them.
 

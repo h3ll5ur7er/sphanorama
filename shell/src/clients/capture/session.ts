@@ -85,8 +85,8 @@ export interface Session {
   release(project: ProjectId): Promise<boolean>;
   /** The loop ended by itself. */
   ended(why: Ending): void;
-  /** The photos began to reach the disk, or stopped. */
-  photosKeptChanged(): void;
+  /** The photos or the documents began to reach the disk, or stopped. */
+  savingChanged(): void;
   /** The page went out of sight, or came back. */
   seen(visible: boolean): void;
   /** The plan has new cells, so there is something to capture again. */
@@ -120,6 +120,9 @@ const KEPT = 'What you captured is kept.';
 /** The page has to stay, because the photos that found no room are in its memory and nowhere else. */
 const NOT_KEPT = 'Not all of your photos are saved: make room on the phone, and leave this page open '
   + 'until they are.';
+/** What names the photos is not being written down, and a photo that nothing names is not found again. */
+const NOT_SAVING = 'The page is not saving right now: what you captured last may be lost when you '
+  + 'close it.';
 
 /** Why there is not both a sensor and a camera. */
 interface Missing {
@@ -149,15 +152,18 @@ export function createSession(ports: SessionPorts): Session {
   /** The page went out of sight during a start, which stops the sensor that start is waiting for. */
   let leftWhileStarting = false;
 
-  /** Says again what is said of a capture at rest, which changes with its photos. */
+  /** Says again what is said of a capture at rest, which changes with what reaches the disk. */
   let atRest = () => {};
   const stage = (line: string) => {
     atRest = () => {};
     ui.stage.textContent = line;
   };
-  /** Says why nothing is being captured, and then `kept`, or that some of the photos are not. */
+  /** Says why nothing is being captured, and then `kept`, or that not everything is. */
   const stageAtRest = (line: string, kept: string) => {
-    atRest = () => { ui.stage.textContent = `${line} ${ports.photosKept() ? kept : NOT_KEPT}`; };
+    atRest = () => {
+      const saved = ports.saving() ? kept : NOT_SAVING;
+      ui.stage.textContent = `${line} ${ports.photosKept() ? saved : NOT_KEPT}`;
+    };
     atRest();
   };
 
@@ -493,7 +499,7 @@ export function createSession(ports: SessionPorts): Session {
       ports.openPanel(true);
     },
 
-    photosKeptChanged: () => atRest(),
+    savingChanged: () => atRest(),
 
     seen(visible) {
       hidden = !visible;

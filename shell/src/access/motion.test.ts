@@ -35,7 +35,7 @@ function fakeWindow(overrides: Partial<FakeWindow> = {}, { silent = false } = {}
 /** Starts, and leaves the buffer as empty as a test expects to find it. */
 async function begin(access: ReturnType<typeof createMotionSensorAccess>) {
   const started = await access.start(60);
-  await access.drain(512);
+  await access.drain();
   return started;
 }
 
@@ -181,7 +181,7 @@ describe('waiting for the first reading', () => {
     // And the deadline goes with the wait: a session that is running is not stopped by it.
     await vi.advanceTimersByTimeAsync(pastTheDeadline);
     expect(access.source()).toBe('DeviceOrientation');
-    const drained = await access.drain(8);
+    const drained = await access.drain();
     expect(drained.ok && drained.value.map((sample) => sample.timestampNs)).toEqual([5_000_000]);
   });
 
@@ -395,7 +395,7 @@ describe('sample delivery', () => {
   it('buffers samples until drained', async () => {
     listener({ alpha: 10, beta: 0, gamma: 0, timeStamp: 1 });
     listener({ alpha: 20, beta: 0, gamma: 0, timeStamp: 2 });
-    const drained = await access.drain(8);
+    const drained = await access.drain();
     expect(drained.ok).toBe(true);
     if (drained.ok) expect(drained.value.length).toBe(2);
   });
@@ -406,28 +406,28 @@ describe('sample delivery', () => {
     listener({ alpha: 20, beta: 0, gamma: 0, timeStamp: 2 });
 
     await access.start(60);
-    const drained = await access.drain(8);
+    const drained = await access.drain();
     expect(drained.ok && drained.value.map((sample) => sample.timestampNs)).toEqual([0]);
   });
 
   it('drain consumes rather than repeats', async () => {
     listener({ alpha: 10, beta: 0, gamma: 0, timeStamp: 1 });
-    await access.drain(8);
-    const second = await access.drain(8);
+    await access.drain();
+    const second = await access.drain();
     if (second.ok) expect(second.value.length).toBe(0);
   });
 
-  it('never returns more than the caller asked for', async () => {
-    for (let i = 0; i < 10; i++) listener({ alpha: i, beta: 0, gamma: 0, timeStamp: i });
-    const drained = await access.drain(3);
-    if (drained.ok) expect(drained.value.length).toBe(3);
+  it('hands over all that came during a stall', async () => {
+    for (let i = 0; i < 300; i++) listener({ alpha: i, beta: 0, gamma: 0, timeStamp: i });
+    const drained = await access.drain();
+    expect(drained.ok && drained.value.length).toBe(300);
   });
 
   it('drops the oldest samples when the caller stops draining', async () => {
     // The capture loop can stall behind a slow frame. An unbounded buffer would grow until the
     // tab dies; stale orientation is worthless anyway, so the newest samples win.
     for (let i = 0; i < 5000; i++) listener({ alpha: i, beta: 0, gamma: 0, timeStamp: i });
-    const drained = await access.drain(10_000);
+    const drained = await access.drain();
     if (drained.ok) {
       expect(drained.value.length).toBeLessThan(5000);
       expect(drained.value.at(-1)!.orientation)
@@ -442,7 +442,7 @@ describe('sample delivery', () => {
 
   it('refuses to drain before start', async () => {
     const fresh = createMotionSensorAccess(fakeWindow() as never);
-    const result = await fresh.drain(4);
+    const result = await fresh.drain();
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.status.code).toBe('FailedPrecondition');
   });
@@ -459,7 +459,7 @@ describe('events the platform could not fill in', () => {
     await begin(access);
     listenerFor(host, 'deviceorientation')!({ timeStamp: 1, alpha: null, beta: null, gamma: null } as unknown as Event);
 
-    const drained = await access.drain(8);
+    const drained = await access.drain();
     expect(drained.ok && drained.value).toEqual([]);
   });
 
@@ -468,7 +468,7 @@ describe('events the platform could not fill in', () => {
     const access = createMotionSensorAccess(host as never);
     await begin(access);
     listenerFor(host, 'deviceorientation')!({ timeStamp: 1, alpha: 10, beta: null, gamma: 30 } as unknown as Event);
-    const drained = await access.drain(8);
+    const drained = await access.drain();
     expect(drained.ok && drained.value).toEqual([]);
   });
 
@@ -478,7 +478,7 @@ describe('events the platform could not fill in', () => {
     const access = createMotionSensorAccess(host as never);
     await begin(access);
     listenerFor(host, 'deviceorientation')!({ timeStamp: 1, alpha: 0, beta: 0, gamma: 0 } as unknown as Event);
-    const drained = await access.drain(8);
+    const drained = await access.drain();
     expect(drained.ok && drained.value).toHaveLength(1);
   });
 });
@@ -548,7 +548,7 @@ describe('starting twice', () => {
     first.sensor.emitReading(landscapeReading, 4);
     second.sensor.emitReading(landscapeReading, 9);
 
-    const drained = await motion.drain(8);
+    const drained = await motion.drain();
     expect(drained.ok && drained.value, 'a sensor nobody is reading got a sample into the stream')
       .toHaveLength(1);
     if (drained.ok) expect(drained.value[0].timestampNs).toBe(9_000_000);
@@ -595,7 +595,7 @@ describe('choosing a source', () => {
     await begin(access);
     sensor.emitReading(landscapeReading, 4);
 
-    const drained = await access.drain(8);
+    const drained = await access.drain();
     expect(drained.ok && drained.value).toHaveLength(1);
     if (drained.ok) {
       expect(drained.value[0].timestampNs).toBe(4_000_000);
@@ -665,7 +665,7 @@ describe('choosing a source', () => {
     // — start() returned ok long before — so drain is the only channel left, and a generic
     // "sensor is not running" would leave the phone's screen unable to tell "this device has no
     // orientation events" from "you declined the grant".
-    const drained = await access.drain(8);
+    const drained = await access.drain();
     expect(drained.ok).toBe(false);
     if (!drained.ok) {
       expect(drained.status.code).toBe('SensorUnavailable');
@@ -685,7 +685,7 @@ describe('choosing a source', () => {
 
     await access.stop();
 
-    const drained = await access.drain(8);
+    const drained = await access.drain();
     expect(drained.ok).toBe(false);
     if (!drained.ok) expect(drained.status.code).toBe('FailedPrecondition');
   });
@@ -733,7 +733,7 @@ describe('which way up the page is', () => {
     screen.orientation.angle = 90;
     listener({ alpha: 90, beta: 0, gamma: -90, timeStamp: 2 });
 
-    const drained = await access.drain(8);
+    const drained = await access.drain();
     expect(drained.ok && drained.value).toHaveLength(2);
     if (!drained.ok) return;
     expect(drained.value[0].orientation)
@@ -752,7 +752,7 @@ describe('which way up the page is', () => {
     const listener = listenerFor(host, 'deviceorientation')!;
     listener({ alpha: 90, beta: 0, gamma: -90, timeStamp: 1 });
 
-    const drained = await access.drain(8);
+    const drained = await access.drain();
     expect(drained.ok).toBe(true);
     if (drained.ok) {
       expect(drained.value[0].orientation)
@@ -778,7 +778,7 @@ describe('rates, where the platform measures them', () => {
     listenerFor(host, 'deviceorientation')?.(
       { timeStamp: 2, alpha: 0, beta: 0, gamma: 0 } as unknown as Event);
 
-    const drained = await access.drain(8);
+    const drained = await access.drain();
     expect(drained.ok && drained.value).toHaveLength(1);
     const sample = (drained as { value: { angularVelocity?: unknown }[] }).value[0];
     // 90 deg/s about the device's Z, in radians, in the viewfinder's frame.
@@ -798,7 +798,7 @@ describe('rates, where the platform measures them', () => {
     listenerFor(host, 'deviceorientation')?.(
       { timeStamp: 2, alpha: 0, beta: 0, gamma: 0 } as unknown as Event);
 
-    const drained = await access.drain(8);
+    const drained = await access.drain();
     const sample = (drained as { value: { angularVelocity?: unknown }[] }).value[0];
     expect(sample.angularVelocity).toBeUndefined();
   });
@@ -815,7 +815,7 @@ describe('rates, where the platform measures them', () => {
     listenerFor(host, 'deviceorientation')?.(
       { timeStamp: 2, alpha: 0, beta: 0, gamma: 0 } as unknown as Event);
 
-    const drained = await access.drain(8);
+    const drained = await access.drain();
     const sample = (drained as { value: { angularVelocity?: unknown }[] }).value[0];
     expect(sample.angularVelocity).toBeUndefined();
   });
@@ -833,7 +833,7 @@ describe('rates, where the platform measures them', () => {
     listenerFor(host, 'deviceorientation')?.(
       { timeStamp: 5_000, alpha: 0, beta: 0, gamma: 0 } as unknown as Event);
 
-    const drained = await access.drain(8);
+    const drained = await access.drain();
     const sample = (drained as { value: { angularVelocity?: unknown }[] }).value[0];
     expect(sample.angularVelocity).toBeUndefined();
   });
@@ -849,7 +849,7 @@ describe('rates, where the platform measures them', () => {
     listenerFor(host, 'deviceorientation')?.(
       { timeStamp: 0, alpha: 0, beta: 0, gamma: 0 } as unknown as Event);
 
-    const drained = await access.drain(8);
+    const drained = await access.drain();
     const sample = (drained as { value: { angularVelocity?: unknown }[] }).value[0];
     expect(sample.angularVelocity).toBeUndefined();
   });
@@ -865,7 +865,7 @@ describe('rates, where the platform measures them', () => {
     listenerFor(host, 'deviceorientation')?.(
       { timeStamp: 0, alpha: 0, beta: 0, gamma: 0 } as unknown as Event);
 
-    const drained = await access.drain(8);
+    const drained = await access.drain();
     const sample = (drained as { value: { angularVelocity?: unknown }[] }).value[0];
     expect(sample.angularVelocity).toBeDefined();
   });
@@ -884,7 +884,7 @@ describe('rates, where the platform measures them', () => {
     listenerFor(host, 'deviceorientation')?.(
       { timeStamp: 2, alpha: 0, beta: 0, gamma: 0 } as unknown as Event);
 
-    const drained = await access.drain(8);
+    const drained = await access.drain();
     const sample = (drained as { value: { angularVelocity?: { x: number; y: number } }[] }).value[0];
     // 90 deg/s about the chassis' X, seen from a viewfinder itself turned 90 degrees: the axis of
     // the picture it turns about is Y, not X.
@@ -914,7 +914,7 @@ describe('rates, where the platform measures them', () => {
     motion?.({ timeStamp: 3, rotationRate: { alpha: 0, beta: 90, gamma: 0 } } as unknown as Event);
     sensor.emitReading(landscapeReading, 4);
 
-    const drained = await access.drain(8);
+    const drained = await access.drain();
     expect(drained.ok).toBe(true);
     if (!drained.ok) return;
     expect(drained.value.map((sample) => sample.screenAngleDeg)).toEqual([0, 90]);
@@ -938,7 +938,7 @@ describe('rates, where the platform measures them', () => {
     listenerFor(host, 'deviceorientation')?.(
       { timeStamp: 3, alpha: 0, beta: 0, gamma: 0 } as unknown as Event);
 
-    const drained = await access.drain(8);
+    const drained = await access.drain();
     const sample = (drained as { value: { angularVelocity?: unknown }[] }).value[0];
     expect(sample.angularVelocity).toBeUndefined();
   });

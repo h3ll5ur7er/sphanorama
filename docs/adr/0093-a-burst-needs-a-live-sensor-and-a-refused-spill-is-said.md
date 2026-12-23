@@ -24,11 +24,13 @@ because a phone lying still can fall silent, and must not be told that it moved.
 killed at any moment leaves a capture that resumes:
 
 - the document names no photo that has not been offered to the disk;
-- a photo is deleted only once no document names it. A retake that cannot be written down is refused and
-  keeps its photos.
+- a photo that reached the disk is deleted only once no document names it. A retake that cannot be written
+  down is refused and keeps its photos. One that adds to a full cell pushes the worst photos out of it: the
+  document goes on naming those until the new ones are on the disk.
 
 The tick that says `SphereDone`, one that fails, `End` and a retake write everything at once. `End` also
-offers what the disk had refused once more, and gives up what it refuses again: that cell is open on a resume.
+offers what the disk had refused once more, and gives up what it refuses again: that cell has its older
+photos back, or is open on a resume.
 
 **Guidance says how saving goes:** `Saved`, `Saving` or `NotSaving`. A refused write is tried again every
 five seconds.

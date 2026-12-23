@@ -688,7 +688,7 @@ export interface GlobalSolution {
   priorsUsed: number;
   /**
    * How many pieces the accepted pairs join the placed frames into. The pairs place frames within a
-   * piece, the priors pulling on them only at a weight far below a pair's; only the priors place
+   * piece, the priors pulling on them far more weakly than the pairs hold them; only the priors place
    * one piece against another, so above one the answer has seams that rest on the priors' degrees
    * rather than the pixels' hundredths — and nothing else here says so.
    * A frame placed on its prior alone is a piece of one.

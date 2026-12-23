@@ -164,13 +164,13 @@ TEST(SessionDocument, GivesADoubleBackBitForBit) {
   ExpectSame(read, written);
 }
 
-// What a build before this one wrote, with a value in every place: four of them are read by
-// nothing, and the one after the sharpness was a blur no build measured. That is where the
-// brightness goes, so an older photo reads as zero, which is "nobody measured it".
+// What a build before this one wrote, with a value in every place: the camera's size and four in each
+// photo are read by nothing, and the one after the sharpness was a blur no build measured. That is
+// where the brightness goes, so an older photo reads as zero, which is "nobody measured it".
 TEST(SessionDocument, ReadsAnEarlierBuildsDocument) {
-  const std::string older = Replaced(
-      Replaced(kText, " 0.75 0 1145.5 117.25 0.625 0 0 0\n", " 0.75 1 1145.5 0 0.625 4.5 5.5 6.5\n"),
-      " 0 0 1145.5 117.25 0.625 0 0 0\n", " 0 1 1145.5 0 0.625 nan inf -inf\n");
+  std::string older = Replaced(kText, "lens 0 0\n", "lens 4000 3000\n");
+  older = Replaced(older, " 0.75 0 1145.5 117.25 0.625 0 0 0\n", " 0.75 1 1145.5 0 0.625 4.5 5.5 6.5\n");
+  older = Replaced(older, " 0 0 1145.5 117.25 0.625 0 0 0\n", " 0 1 1145.5 0 0.625 nan inf -inf\n");
   SessionDocument read;
   ASSERT_TRUE(DecodeSessionDocument(older, read));
   SessionDocument expected = Full();
