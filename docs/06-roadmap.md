@@ -76,8 +76,8 @@ Only written down here:
   know whether the camera has one, as it does for exposure and focus.
 - **A sensor that reports turning but never a direction.** The session starts, nothing is ever captured, and
   nobody says why (ADR 0044). The page as it is cannot send such samples.
-- **The core's URL does not change between deploys.** The first launch after a deploy can pair the new page
-  with the old core. The page notices and asks for a reload (ADR 0092), which it should not have to.
+- **How an iPhone gets the app.** That the worker with the photos can send nothing away, that the app opens with
+  no network, and that the core is downloaded once are tested in Chromium only (ADR 0100).
 - **A phone turned during a capture.** Its photos build and the markers stay on their cells, but the plan is
   still laid for how it was held at the start, so the photos overlap less (ADR 0082).
 - **Numbers that come from one phone, or from none:** the 150 ms a camera gets to settle after a lock

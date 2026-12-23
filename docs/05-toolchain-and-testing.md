@@ -23,7 +23,8 @@ and Pillow are in a group of their own. The checkers use the standard library on
   something or chasing something by hand, and nothing builds them for you.
 - **One WebAssembly build ships,** with SIMD and without threads (ADR [0088](adr/0088-one-build-ships.md)).
   It produces `sphanorama-core.wasm` and `sphanorama-core.js`. `tools/stage_core.mjs` copies them to where
-  the page loads them from.
+  the page loads them from, into a directory named by their content, so that a phone downloads them again
+  only when they changed (ADR [0100](adr/0100-the-core-is-named-by-its-content-and-its-worker-has-the-pages-policy.md)).
 - **OpenCV** is built from source at a pinned commit, which is checked after the download, and cut down
   to six modules: `core`, `imgproc`, `features2d`, `calib3d`, `photo`, `flann` (ADR 0047). Its `stitching`
   module is not used: it does the whole job in one piece, and could not redo one cell (ADR 0005).

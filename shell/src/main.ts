@@ -84,11 +84,11 @@ function showSaving(now: boolean) {
   openPanel(panel.dataset.open === 'true');
 }
 
-/** Starts the worker the core runs in (ADR 0019). The page is the side that knows the base path. */
+/** Starts the worker the core runs in (ADR 0019). */
 function startCore() {
   const worker = new Worker(new URL('./bridge/worker.ts', import.meta.url), { type: 'module' });
-  const base = new URL(import.meta.env.BASE_URL, location.href).href;
-  return connectCore(worker, `${base}core/sphanorama-core.js`);
+  // The build names the core's files by their content and writes the name into the page.
+  return connectCore(worker, el<HTMLLinkElement>('core-module').href);
 }
 
 /**

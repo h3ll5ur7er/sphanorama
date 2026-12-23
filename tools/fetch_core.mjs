@@ -20,19 +20,27 @@ if (existsSync(join(build, 'CMakeCache.txt'))) {
   process.exit(1);
 }
 
-async function download(name) {
-  const url = new URL(`core/${name}`, site);
+async function download(path) {
+  const url = new URL(path, site);
   const response = await fetch(url);
   if (!response.ok) throw new Error(`${url} answered ${response.status}`);
-  return [name, Buffer.from(await response.arrayBuffer())];
+  return Buffer.from(await response.arrayBuffer());
 }
 
-// Both before writing either: half a core loads as a broken one.
-const files = await Promise.all(['sphanorama-core.js', 'sphanorama-core.wasm'].map(download))
-  .catch((error) => {
-    console.error(`no core downloaded: ${error.message}`, error.cause ?? '');
-    process.exit(1);
-  });
+/** Both halves, before either is written: half a core loads as a broken one. */
+async function deployedCore() {
+  // Only the page says what its core is called: the name changes with the content.
+  const page = (await download('')).toString();
+  const directory = page.match(/core\/[0-9a-f]+(?=\/sphanorama-core\.js)/)?.[0];
+  if (directory === undefined) throw new Error(`the page at ${site} names no core`);
+  return Promise.all(['sphanorama-core.js', 'sphanorama-core.wasm'].map(
+    async (name) => [name, await download(`${directory}/${name}`)]));
+}
+
+const files = await deployedCore().catch((error) => {
+  console.error(`no core downloaded: ${error.message}`, error.cause ?? '');
+  process.exit(1);
+});
 
 await mkdir(join(build, 'bridge'), { recursive: true });
 for (const [name, bytes] of files) await writeFile(join(build, 'bridge', name), bytes);

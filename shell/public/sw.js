@@ -1,13 +1,13 @@
-// Offline shell. Deliberately hand-written rather than pulled from a generator: the whole policy
-// is two rules, and a build-time SW toolchain would be more configuration than code for that.
+// Offline shell. Written by hand, because a generator would be more configuration than this is code.
 //
-// It is *finished* at build time, though. tools/build_sw.mjs replaces the two placeholders below
-// with the real asset list and a hash of their contents, because neither can be known from here:
-// Vite's filenames carry content hashes and the WASM core is staged in by a separate step. A
-// service worker that cannot name what it caches cannot cache anything on install, and one whose
-// cache name never changes serves the build it first saw forever.
+// tools/build_sw.mjs fills in the three placeholders once the bundle exists. A worker that cannot name
+// what it caches caches nothing on install, and one whose cache name never changes serves the first
+// build it saw forever.
 const CACHE = 'sphanorama-shell-__BUILD_ID__';
-const PRECACHE = __PRECACHE__;
+// These have a hash of their content in the name, so one of that name is the right one wherever it is.
+const NAMED_BY_CONTENT = __NAMED_BY_CONTENT__;
+// These have the same name in every deploy, whatever is in them.
+const SAME_NAME = __SAME_NAME__;
 
 // Every cache this app has ever made shares this prefix. Nothing else on the origin does — which
 // matters on GitHub Pages, where every project site of an account shares one origin and deleting
@@ -15,16 +15,24 @@ const PRECACHE = __PRECACHE__;
 const CACHE_PREFIX = 'sphanorama-shell-';
 
 self.addEventListener('install', (event) => {
+  // The page that is open has loaded all it needs, so nothing is waited for: a phone's tab may stay open
+  // for weeks (ADR 0100).
   self.skipWaiting();
-  // The first visit is not controlled by this worker, so its requests never reach the fetch
-  // handler below. If install does not fetch the shell itself, going offline after that visit
-  // finds an empty cache — which is how a PWA advertises offline support and does not have it.
-  //
-  // From the network, past the HTTP cache. The core's URL is the same in every deploy, so a worker
-  // installing within the previous core's freshness lifetime would otherwise store that core
-  // under this build's name, and every reload would pair the new page with it again (ADR 0074).
-  event.waitUntil(caches.open(CACHE).then((cache) =>
-    cache.addAll(PRECACHE.map((url) => new Request(url, { cache: 'reload' })))));
+  // The first visit is not controlled by this worker, so its requests never reach the fetch handler
+  // below, and going offline after that visit would find an empty cache.
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE);
+    await Promise.all([
+      ...NAMED_BY_CONTENT.map(async (url) => {
+        // From the last deploy's cache, or else from what the browser kept of the page's own requests.
+        const kept = await caches.match(url);
+        if (kept) await cache.put(url, kept);
+        else await cache.add(new Request(url, { cache: 'force-cache' }));
+      }),
+      // Past what the browser kept, which can be the last deploy's.
+      cache.addAll(SAME_NAME.map((url) => new Request(url, { cache: 'reload' }))),
+    ]);
+  })());
 });
 
 self.addEventListener('activate', (event) => {
@@ -44,16 +52,13 @@ self.addEventListener('fetch', (event) => {
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);
 
-    // A navigation goes to the network first. The precached entries are versioned with the cache
-    // name so they are never stale, but this is the request that decides whether a user who has
-    // the app open sees this deploy or the last one — for the page. The core's URL is the same in
-    // every deploy, so until this worker is replaced it can still answer the new page's import of
-    // the core from the old cache (docs/06-roadmap.md, "The core's URL does not change").
+    // The page comes from the network, so that somebody who opens the app gets this deploy and not the
+    // last. Asked for anew, because an old page names files that the site no longer has, and the browser
+    // would keep one for ten minutes. Not stored, because the cache holds one whole build: a newer page
+    // in it would name a core that it lacks, and the app would not open offline.
     if (request.mode === 'navigate') {
       try {
-        const response = await fetch(request);
-        if (response.ok) await cache.put(request, response.clone());
-        return response;
+        return await fetch(request, { cache: 'no-cache' });
       } catch (cause) {
         const cached = await cache.match(request) ?? await cache.match('index.html');
         if (cached) return cached;

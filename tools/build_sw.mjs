@@ -4,13 +4,15 @@
 // WASM core is staged in by tools/stage_core.mjs) and which build this is. Both have to be
 // stamped in after the bundle exists, or the worker caches nothing on install and serves the
 // first build it ever saw for as long as sw.js stays byte-identical.
+//
+// Usage: node tools/build_sw.mjs [directory]      without one, dist/
 import { readFile, writeFile, readdir, stat } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const dist = resolve(repoRoot, 'dist');
+const dist = resolve(repoRoot, process.argv[2] ?? 'dist');
 const base = process.env.SPHANORAMA_BASE ?? '/';
 
 // Everything the app needs to start with no network. Source maps and the worker itself are not
@@ -50,25 +52,30 @@ for (const name of files) {
 }
 const buildId = digest.digest('hex').slice(0, 16);
 
-// And the scope root, which is not a file but is where the app is launched (`start_url` is `./`).
-// Install fetches the list past the HTTP cache, which refreshes that cache too; a root left off it
-// is navigated to through an HTTP cache that can still hold the previous deploy's page, beside
-// this deploy's core (ADR 0074).
-const urls = [base, ...files.map((name) => `${base}${name}`)]
-  .map((url) => url.replace(/\/{2,}/g, '/'));
+// Only a name that visibly ends in a hash from Vite or tools/stage_core.mjs. Anything else is fetched
+// again with every deploy, which costs a download where the other mistake would keep a stale file.
+const namedByContent = (name) =>
+  /^assets\/.+-[\w-]{8}\.\w+$/.test(name) || /^core\/[0-9a-f]{16}\//.test(name);
+const url = (name) => `${base}${name}`.replace(/\/{2,}/g, '/');
 
-const source = await readFile(join(dist, 'sw.js'), 'utf8');
-for (const placeholder of ['__BUILD_ID__', '__PRECACHE__']) {
+const filled = {
+  __BUILD_ID__: buildId,
+  __NAMED_BY_CONTENT__: JSON.stringify(files.filter(namedByContent).map(url), null, 2),
+  // And the scope root, which is not a file but is where the app is launched (`start_url` is `./`).
+  __SAME_NAME__: JSON.stringify(
+    ['', ...files.filter((name) => !namedByContent(name))].map(url), null, 2),
+};
+
+let source = await readFile(join(dist, 'sw.js'), 'utf8');
+for (const [placeholder, value] of Object.entries(filled)) {
   if (!source.includes(placeholder)) {
-    // A silently unsubstituted placeholder ships a worker that caches the literal string
-    // "__PRECACHE__" and never updates. Better to fail the build.
+    // A placeholder left in ships a worker that will not even start. Better to fail the build.
     console.error(`sw.js has no ${placeholder} to replace — did the template change?`);
     process.exit(1);
   }
+  source = source.replace(placeholder, value);
 }
 
-await writeFile(join(dist, 'sw.js'), source
-  .replace('__BUILD_ID__', buildId)
-  .replace('__PRECACHE__', JSON.stringify(urls, null, 2)));
+await writeFile(join(dist, 'sw.js'), source);
 
-console.log(`sealed sw.js: build ${buildId}, ${urls.length} precached entries`);
+console.log(`sealed sw.js: build ${buildId}, ${files.length} precached files`);

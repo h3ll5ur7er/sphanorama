@@ -28,6 +28,7 @@ const CONTENT_TYPES = {
 export async function startServer({ roots, port = 0, basePath = '/' }) {
   const resolved = roots.map((root) => resolve(root));
   const mount = `/${basePath.replace(/^\/+|\/+$/g, '')}`.replace(/\/$/, '');
+  const sent = [];
 
   const server = createServer(async (request, response) => {
     let urlPath = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
@@ -54,8 +55,11 @@ export async function startServer({ roots, port = 0, basePath = '/' }) {
         const info = await stat(candidate);
         if (!info.isFile()) continue;
         const type = CONTENT_TYPES[extname(candidate)] ?? 'application/octet-stream';
-        response.writeHead(200, { 'Content-Type': type });
-        response.end(await readFile(candidate));
+        const body = await readFile(candidate);
+        // Ten minutes, whatever the file: Pages sets this and lets nobody change it.
+        response.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'max-age=600' });
+        response.end(body);
+        sent.push(relative);
         return;
       } catch {
         // try the next root
@@ -72,6 +76,8 @@ export async function startServer({ roots, port = 0, basePath = '/' }) {
     origin,
     /** Where the app actually lives, which is the origin only when nothing is mounted. */
     appUrl: `${origin}${mount}/`,
+    /** Every file that was downloaded, in order, by its path in the site. */
+    sent,
     async close() {
       // Closing waits for open connections, and a browser keeps one open for seconds after its last
       // request.
