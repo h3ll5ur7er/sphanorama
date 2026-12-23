@@ -10,8 +10,7 @@
  * The functions here are decisions rather than rendering, which is why they are testable
  * separately from the page that calls them.
  */
-import type { ProjectId, ProjectSummary, Result } from '../../../../contracts/ts/contracts';
-import type { Status } from '../../access/result';
+import type { ProjectId, ProjectSummary, Result, Status } from '../../../../contracts/ts/contracts';
 import { describeFailure } from './status';
 
 /**

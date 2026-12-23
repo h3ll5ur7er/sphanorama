@@ -109,7 +109,7 @@ describe('describeResumeRefusal', () => {
     expect(message).toMatch(/resume/i);
     // And still the sentence the shell already gives that code, rather than a second wording of
     // it that would drift from the first.
-    expect(message).toMatch(/memory for frames/i);
+    expect(message).toMatch(/out of memory/i);
   });
 
   it('keeps the offer up for a refusal another attempt could clear', () => {

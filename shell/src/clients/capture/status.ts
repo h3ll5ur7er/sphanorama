@@ -6,7 +6,7 @@
  * contracts, not here.
  */
 import type { RuntimeCapabilities } from '../../bridge/core';
-import type { Result, Status } from '../../access/result';
+import type { Result, Status } from '../../../../contracts/ts/contracts';
 import type { LockReport } from '../../bridge/protocol';
 
 /**
@@ -47,9 +47,9 @@ const MESSAGES: Partial<Record<Status['code'], string>> = {
     'No usable camera. Another tab of this app, or another app, may be holding it — '
     + 'close them and reload. Otherwise this device has no camera facing that way.',
   StorageQuotaExceeded:
-    'Out of storage for this site. Free some space or delete an old sphere.',
+    'This phone has no room left for this app. Free some space on it, then reload.',
   FrameStoreExhausted:
-    'Ran out of memory for frames. Try a smaller sphere, or close other tabs.',
+    'Ran out of memory for photos. Close other tabs and apps, then reload.',
 };
 
 /**

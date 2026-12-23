@@ -3,13 +3,26 @@
 // wrong" is the difference between a user fixing their permissions and closing the tab.
 import { describe, expect, it } from 'vitest';
 
-import { err, ok } from '../../access/result';
+import type { Result, StatusCode } from '../../../../contracts/ts/contracts';
 import {
   CORE_FROM_ANOTHER_UPDATE, describeFailure, describeGuidanceFailure, describeLocks,
   formatCapabilities, panelToggleLabel,
 } from './status';
 
+const ok = <T>(value: T): Result<T> => ({ ok: true, value });
+const err = <T>(code: StatusCode, component: string, detail = ''): Result<T> =>
+  ({ ok: false, status: { code, component, detail } });
+
 describe('describeFailure', () => {
+  it('advises only what someone holding this app can do', () => {
+    // Nothing in the page deletes a capture or changes how big one is.
+    for (const code of ['StorageQuotaExceeded', 'FrameStoreExhausted'] as const) {
+      const message = describeFailure({ code, component: 'X', detail: 'the raw detail' });
+      expect(message).not.toMatch(/delete|smaller|sphere|raw detail/i);
+      expect(message).toMatch(/free some space|close other tabs/i);
+    }
+  });
+
   it('tells a user who declined the camera what to do about it', () => {
     const message = describeFailure({ code: 'SensorPermissionDenied', component: 'CameraAccess', detail: '' });
     expect(message).toMatch(/permission/i);
