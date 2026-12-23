@@ -3,11 +3,12 @@
 //
 // The tests run against dist/, not the dev server: what ships is what is tested. Chromium's fake
 // media device stands in for a camera, so the enable path runs for real.
-import { test as base, expect } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { startServer } from '../../tools/static_server.mjs';
 import { quaternionFromDeviceOrientation } from '../src/access/orientation.ts';
+import { test as phone } from './phone.mjs';
 
 export const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -21,27 +22,12 @@ export async function serve() {
   return startServer({ roots: [dist], basePath });
 }
 
-/**
- * A server for each test, and a phone that answers with one reading as soon as the page listens, as
- * a phone in a hand does. This machine has no sensor, and a sensor that never reads is refused.
- */
-export const test = base.extend({
+/** A test on a phone held still, with a server of its own. */
+export const test = phone.extend({
   server: async ({}, use) => {
     const server = await serve();
     await use(server);
     await server.close();
-  },
-  context: async ({ context }, use) => {
-    await context.addInitScript(() => {
-      const listen = window.addEventListener;
-      window.addEventListener = function (type, ...rest) {
-        listen.call(this, type, ...rest);
-        if (type !== 'deviceorientation') return;
-        setTimeout(() => window.dispatchEvent(new DeviceOrientationEvent('deviceorientation',
-          { alpha: 0, beta: 90, gamma: 0 })), 0);
-      };
-    });
-    await use(context);
   },
 });
 
