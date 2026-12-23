@@ -33,6 +33,15 @@ if (!emitted.includes('sphanorama-core.js') || !emitted.includes('sphanorama-cor
   process.exit(1);
 }
 
+// OpenCV writes how it was built into the module, and cmake/opencv.cmake leaves out what differs in each
+// build. Left in, every deploy would be another core for every phone to download.
+const [byChance] = (await readFile(resolve(from, 'sphanorama-core.wasm'), 'latin1'))
+  .match(/^ *(Timestamp: +\S+|Host: +\S+ \d\S*)/m) ?? [];
+if (byChance) {
+  console.error(`the core says "${byChance.trim()}", so that no two builds of it are the same`);
+  process.exit(1);
+}
+
 const digest = createHash('sha256');
 for (const name of emitted) digest.update(name).update(await readFile(resolve(from, name)));
 const named = digest.digest('hex').slice(0, 16);

@@ -41,6 +41,15 @@ describe('staging the core', () => {
     expect(await stage('glue', 'module')).toEqual([first]);
   });
 
+  it('refuses one that says when or on which kernel it was built, since each build would have a new name',
+    async () => {
+      await expect(stage('glue', '    Timestamp:                   2026-12-23T05:38:36Z\n'))
+        .rejects.toThrow(/Timestamp: +2026/);
+      await expect(stage('glue', '    Host:                        Linux 7.0.0-1020-azure x86_64\n'))
+        .rejects.toThrow(/Host: +Linux 7/);
+      expect(await stage('glue', '    Host:                        Linux x86_64\n')).toHaveLength(1);
+    });
+
   it('leaves no earlier core beside the new one, which would ship with it', async () => {
     await stage('glue', 'module');
     expect(await stage('glue', 'another module')).toHaveLength(1);

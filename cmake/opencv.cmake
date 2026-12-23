@@ -83,7 +83,13 @@ set(SPHANORAMA_C_FLAGS_BEFORE_OPENCV "${CMAKE_C_FLAGS}")
 set(SPHANORAMA_CXX_FLAGS_BEFORE_OPENCV "${CMAKE_CXX_FLAGS}")
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -w")
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -w -fno-sanitize=alignment")
+# OpenCV compiles in when and on which kernel it was configured. The core is named by its content (ADR
+# 0100), so either would make every deploy a new download. `tools/stage_core.mjs` refuses a core with them.
+set(OPENCV_TIMESTAMP "" CACHE STRING "" FORCE)
+set(SPHANORAMA_HOST_VERSION_BEFORE_OPENCV "${CMAKE_HOST_SYSTEM_VERSION}")
+set(CMAKE_HOST_SYSTEM_VERSION "")
 FetchContent_MakeAvailable(opencv)
+set(CMAKE_HOST_SYSTEM_VERSION "${SPHANORAMA_HOST_VERSION_BEFORE_OPENCV}")
 set(CMAKE_C_FLAGS "${SPHANORAMA_C_FLAGS_BEFORE_OPENCV}")
 set(CMAKE_CXX_FLAGS "${SPHANORAMA_CXX_FLAGS_BEFORE_OPENCV}")
 
