@@ -198,10 +198,9 @@ describe('the motion buffer the core drains', () => {
   });
 
   it('hands nothing to a core that reads another layout, and keeps the samples', () => {
-    // The page and the core are fetched separately and cached separately, so the first launch
-    // after a deploy can pair a new page with the core before it. Read in another layout, samples
-    // decode into plausible values rather than failing, wrong attitudes among them. A core that
-    // names no layout is one from before the layout said which it was.
+    // In a checkout the page and the core can come from different builds. Read in another layout,
+    // samples decode into plausible values rather than failing, wrong attitudes among them. A core
+    // that names no layout is one from before the layout said which it was.
     const host = createCaptureHost();
     host.pushMotion(flattenImuSamples([sample(1), sample(2)]));
     expect(host.motionDrain(8)).toEqual([]);

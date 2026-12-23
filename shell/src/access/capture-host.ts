@@ -27,8 +27,8 @@ const NO_LOCKS: LockState = { exposure: false, whiteBalance: false, focus: false
 
 /**
  * How many doubles one ImuSample occupies on the way to the core. Not the generated codec, which is the
- * facade's. Each side names its layout to the other and refuses a mismatch, because the page and the
- * core are fetched and cached separately.
+ * facade's. Each side names its layout to the other and refuses a mismatch, because in a checkout the page
+ * and the core can come from different builds.
  */
 export const MOTION_SAMPLE_DOUBLES = 18;
 
