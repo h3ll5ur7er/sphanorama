@@ -6,10 +6,10 @@
 # do not name are never configured, never compiled, and never linked, and the include directories and
 # link libraries are derived from the same list rather than restated beside it.
 #
-# **From source, pinned, rather than from the system.** The same reasoning as googletest in
-# core/test/CMakeLists.txt: a floating dependency turns an unrelated upstream change into a red build
-# on a day nobody touched this repo. It also has to be the *same* OpenCV that the WASM build
-# cross-compiles (ADR 0069), and a distribution package cannot be that.
+# **From source, pinned, rather than from the system.** The same reasoning as cmake/googletest.cmake:
+# a floating dependency turns an unrelated upstream change into a red build on a day nobody touched
+# this repo. It also has to be the *same* OpenCV that the WASM build cross-compiles (ADR 0069), and a
+# distribution package cannot be that.
 #
 # The cost is honest and worth stating: a cold configure downloads the tree and the first build is
 # long. It is cached in the build directory afterwards.

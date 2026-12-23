@@ -32,10 +32,14 @@ class BrowserCameraAccess final : public ICameraAccess {
   Status Close() override;
 
  private:
+  // Whether the core has the camera, and the page still does.
+  bool IsOpen() const;
+
   IFrameStoreAccess& frames_;
-  // Preview is a page concept — the <video> is playing whether or not the core asked — so this
-  // is the core's own view of it, and it is what makes PeekPreviewFrame refusable before
-  // StartPreview the way the contract suite requires of every implementation.
+  // The page opens its camera and plays its viewfinder before the core asks for either, so what the
+  // core asked for is remembered here. Without these the port would answer calls the contract refuses
+  // until `Open` and `StartPreview`.
+  bool opened_ = false;
   bool previewing_ = false;
 };
 

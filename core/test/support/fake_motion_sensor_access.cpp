@@ -13,12 +13,11 @@ FakeMotionSensorAccess::FakeMotionSensorAccess(MotionCapability capability)
 Result<MotionCapability> FakeMotionSensorAccess::Capabilities() { return Ok(capability_); }
 
 Status FakeMotionSensorAccess::Start(int32_t requestedHz) {
-  if (capability_ == MotionCapability::None) {
-    return Fail(StatusCode::SensorPermissionDenied, kComponent,
-                "motion access unavailable or declined");
-  }
   if (requestedHz <= 0) {
     return Fail(StatusCode::InvalidArgument, kComponent, "sample rate must be positive");
+  }
+  if (capability_ == MotionCapability::None) {
+    return Fail(StatusCode::SensorUnavailable, kComponent, "motion access unavailable or declined");
   }
   if (start_refusal_ != StatusCode::Ok) {
     return Fail(start_refusal_, kComponent, "the sensor would not start");
