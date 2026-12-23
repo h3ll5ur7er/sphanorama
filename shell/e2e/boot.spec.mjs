@@ -29,3 +29,22 @@ test('the page says which build it is', async ({ page, server }) => {
   // cannot say where it came from.
   await expect(page.locator('#build')).toHaveText(/^[0-9a-f]{7,40}(-dirty)?$/);
 });
+
+test('leaving the page after the core has stopped raises no error', async ({ page, server }) => {
+  const errors = [];
+  page.on('pageerror', (error) => { errors.push(error.message); });
+  await page.addInitScript(() => {
+    const Real = window.Worker;
+    window.Worker = class extends Real {
+      constructor(...args) { super(...args); window.__worker = this; }
+    };
+  });
+  await openPage(page, server);
+  await page.evaluate(async () => {
+    window.__worker.dispatchEvent(new ErrorEvent('error', { message: 'out of memory' }));
+    window.dispatchEvent(new Event('pagehide'));
+    document.dispatchEvent(new Event('visibilitychange'));
+    await new Promise((done) => { setTimeout(done, 100); });
+  });
+  expect(errors).toEqual([]);
+});

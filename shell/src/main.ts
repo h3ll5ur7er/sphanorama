@@ -274,7 +274,9 @@ async function main() {
 
     // On the way out, because a phone drops a background tab without warning. On the way back too:
     // whoever left to free some space should see saving resume now, not at the next retry.
-    const flush = () => { void remote.flush(); };
+    // Nobody waits for the answer: a failed save is on screen already, and a core that is gone has
+    // nothing left to write.
+    const flush = () => { remote.flush().catch(() => {}); };
     window.addEventListener('pagehide', flush);
     document.addEventListener('visibilitychange', flush);
 
