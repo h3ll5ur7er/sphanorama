@@ -46,44 +46,24 @@
     </div>
 
     <section id="panel">
-      <h1>Sphanorama</h1>
-      <!-- The panel is most of the screen, and the screen is where the markers are, so it folds
-           away once a capture is running and there is something to aim at. Everything it carries
-           stays one tap away.
-
-           Open in the markup, and labelled for that state: the label says what a press will do,
-           so an open panel offers "hide". The script keeps the two in step from here, and before
-           it runs this is what the page actually is. -->
-      <button id="panel-toggle" type="button" aria-expanded="true" aria-controls="panel-details">
-        hide</button>
-      <!-- The live region is this line alone. It changes when something happens, which is what a
-           screen reader should announce. The readout below changes every animation frame, and
-           announcing that would make the app unusable with one. -->
+      <!-- The bar and the stage line stay put while the rest of the panel scrolls, so the button
+           that closes it is always in reach. The label is what a press will do, so an open panel
+           offers "hide"; the script keeps the two in step from here. -->
+      <div id="panel-bar">
+        <h1>Sphanorama</h1>
+        <button id="panel-toggle" type="button" aria-expanded="true" aria-controls="panel-details">
+          hide</button>
+      </div>
       <p id="stage" aria-live="polite">starting…</p>
       <div id="panel-details">
-      <dl>
-        <dt>core</dt><dd id="core-caps">—</dd>
-        <dt>camera</dt><dd id="camera-state">—</dd>
-        <!-- What the last burst was actually allowed to hold still. With nothing locked, exposure
-             and focus are the camera's to move for the third of a second a burst spans, and the
-             candidates' sharpness spread says more about the camera than about the frames. -->
-        <dt>locks</dt><dd id="locks">—</dd>
-        <dt>motion</dt><dd id="motion-state">—</dd>
-        <dt>orientation</dt><dd id="orientation" aria-hidden="true">—</dd>
-        <dt>guidance</dt><dd id="guidance" aria-hidden="true">—</dd>
-        <dt>facade</dt><dd id="facade">—</dd>
-        <dt>build</dt><dd id="build">—</dd>
-      </dl>
-      <!-- Only when the listing says there is a session to come back to (ADR 0036). It is the
-           same gesture as enabling — a resume opens the camera and asks for motion exactly as a
-           new capture does — and it is offered first because a phone that comes back mid-sphere
-           is the case it exists for. -->
-      <button id="resume" type="button" hidden>Resume the last capture</button>
-      <button id="enable" type="button" disabled>Enable camera &amp; motion</button>
-      <!-- Shown only when a resume was refused, so the reason on the stage line is not a dead
-           end: the core can honestly say no — a document this build cannot read, frames the tier
-           lost — and starting over has to stay one press away when it does. -->
-      <button id="new-capture" type="button" hidden>Start a new capture</button>
+      <p id="intro">Make one picture of everything around you: stand in one place, hold the phone upright, and keep the circle on each ring until it fills.</p>
+      <div id="offers">
+        <!-- Only when the listing says there is a capture to come back to (ADR 0036). -->
+        <button id="resume" type="button" hidden>Resume the last capture</button>
+        <button id="enable" type="button" disabled>Enable camera &amp; motion</button>
+        <!-- The way on from a resume that was refused, with the camera already open. -->
+        <button id="new-capture" type="button" hidden>Start a new capture</button>
+      </div>
 
       <section id="review" data-active="false" aria-labelledby="review-heading">
         <h2 id="review-heading">Coverage</h2>
@@ -104,7 +84,24 @@
           </div>
         </section>
       </section>
-      <p id="note">Phase 0 walking skeleton. Sensors and camera run in the page; the managers run in the core behind a generated facade, and the reticle is the plan the core built. The field of view is <em>assumed</em> — browsers do not report it, so the plan uses 66° horizontal scaled by your camera&rsquo;s real aspect ratio until Phase 2 estimates the true focal length from captured frames. A burst captures real pixels into the frame store, and a captured cell&rsquo;s frames are spilled out of the heap so a whole sphere fits. The strip below shows each candidate's frame and what the core knows about it, and the preview stitches the frames captured so far, on this device (ADR 0071). Markers are placed in the video&rsquo;s own box and mapped through the crop <code>object-fit: cover</code> applies (ADR 0028).</p>
+      <details id="diagnostics">
+        <summary>Diagnostics</summary>
+        <dl>
+          <dt>core</dt><dd id="core-caps">—</dd>
+          <dt>camera</dt><dd id="camera-state">—</dd>
+          <!-- What the last burst was allowed to hold still. With nothing locked, exposure and focus
+               move during a burst, and the sharpness spread says more about the camera than about
+               the frames. -->
+          <dt>locks</dt><dd id="locks">—</dd>
+          <dt>motion</dt><dd id="motion-state">—</dd>
+          <dt>orientation</dt><dd id="orientation" aria-hidden="true">—</dd>
+          <dt>guidance</dt><dd id="guidance" aria-hidden="true">—</dd>
+          <dt>facade</dt><dd id="facade">—</dd>
+          <dt>build</dt><dd id="build">—</dd>
+        </dl>
+      </details>
+      <footer><a id="licences" href="licences.txt" target="_blank">Open-source licences</a></footer>
+      </div>
     </section>
   </main>
   <script type="module" src="./src/main.ts"></script>

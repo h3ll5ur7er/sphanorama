@@ -1,7 +1,9 @@
 import { test, expect } from '@playwright/test';
 import { existsSync } from 'node:fs';
 
-import { commitNewerDatabase, dist, serve } from './support.mjs';
+import {
+  aimAtACell, commitNewerDatabase, dist, expectReadable, serve, viewfinderIsLive,
+} from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
 
@@ -98,6 +100,80 @@ test('the panel gets out of the picture while a capture is running', async ({ pa
     await expect.poll(share, { timeout: 10000 }).toBeGreaterThan(0.25);
     await expect(toggle).toHaveAttribute('aria-expanded', 'true');
     await expect(toggle).toHaveText('hide');
+  } finally {
+    await server.close();
+  }
+});
+
+/**
+ * The worst contrast an element's text can have against whatever the camera sees, from computed
+ * colours: every background between the text and the page is laid over white, which is the sky.
+ */
+const contrastOverWhite = (locator) => locator.evaluate((element) => {
+  const parse = (colour) => {
+    const [r, g, b, a = 1] = colour.match(/[\d.]+/g).map(Number);
+    return { r, g, b, a };
+  };
+  const over = (top, under) => ({
+    r: top.r * top.a + under.r * (1 - top.a), g: top.g * top.a + under.g * (1 - top.a),
+    b: top.b * top.a + under.b * (1 - top.a), a: 1,
+  });
+  const luminance = ({ r, g, b }) => {
+    const [red, green, blue] = [r, g, b].map((value) => {
+      const share = value / 255;
+      return share <= 0.04045 ? share / 12.92 : ((share + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+  };
+  const layers = [];
+  // Up to the element the camera's picture is painted behind; what is above that is behind it too.
+  for (let at = element; at !== null && at.id !== 'app'; at = at.parentElement) {
+    layers.unshift(parse(getComputedStyle(at).backgroundColor));
+  }
+  const behind = layers.reduce((under, top) => over(top, under), { r: 255, g: 255, b: 255, a: 1 });
+  const ink = over(parse(getComputedStyle(element).color), behind);
+  const [light, dark] = [luminance(ink), luminance(behind)].sort((a, b) => b - a);
+  return (light + 0.05) / (dark + 0.05);
+});
+
+test('the panel can be read against a bright sky, and the panel can be closed',
+  async ({ page }) => {
+  const server = await serve();
+  try {
+    await page.setViewportSize({ width: 412, height: 838 });
+    await page.goto(server.appUrl);
+    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await page.locator('#enable').click();
+    await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
+    await aimAtACell(page);
+    await viewfinderIsLive(page);
+    expect(await page.evaluate(() => window.sphanoramaCapture())).toBe(true);
+    await expect(page.locator('#guidance')).toContainText(/captured/, { timeout: 15000 });
+
+    const readable = async (selector) => {
+      expect(await contrastOverWhite(page.locator(selector).first()), selector)
+        .toBeGreaterThanOrEqual(4.5);
+    };
+    for (const selector of ['#stage', '#panel-toggle']) {
+      await readable(selector);
+    }
+    await page.locator('#panel-toggle').click();
+    await page.locator('#coverage-map .cell[data-state="covered"]').first().click();
+    await expect(page.locator('#strip-heading')).toContainText(/best first|photos/i,
+                                                              { timeout: 15000 });
+    for (const selector of ['#panel-toggle', '#stage', '#review-heading', '#strip-heading',
+      '#strip button', '#build-heading', '#build-button', '#build-status', '#diagnostics summary',
+      '#licences']) {
+      await readable(selector);
+    }
+
+    // The panel scrolls, and the button that closes it stays where it is.
+    const licences = page.locator('#licences');
+    await licences.scrollIntoViewIfNeeded();
+    await expectReadable(licences);
+    await expectReadable(page.locator('#panel-toggle'));
+    await page.locator('#panel-toggle').click();
+    await expect(licences).toBeHidden();
   } finally {
     await server.close();
   }

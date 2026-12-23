@@ -11,6 +11,20 @@ describe('the page as it is served', () => {
     expect(tags[0]).toMatch(/\sdisabled[\s>=]/);
   });
 
+  it('speaks to the person holding the phone, not to the people who built it', () => {
+    const shown = markup.replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]+>/g, ' ');
+    expect(shown).not.toMatch(/ADR|Phase \d|skeleton|WASM|object-fit/);
+  });
+
+  it('keeps the technical rows folded away', () => {
+    const details = markup.match(/<details id="diagnostics"([^>]*)>([\s\S]*?)<\/details>/);
+    expect(details?.[1]).toBe('');
+    for (const id of ['core-caps', 'camera-state', 'locks', 'motion-state', 'orientation',
+      'facade', 'build']) {
+      expect(details?.[2]).toContain(`id="${id}"`);
+    }
+  });
+
   it('allows no destination but its own origin, before anything is loaded', () => {
     const policy = markup.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)">/);
     expect(policy?.[1]).toMatch(/^default-src 'self';/);

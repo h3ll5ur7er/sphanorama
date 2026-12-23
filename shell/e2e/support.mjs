@@ -235,3 +235,23 @@ export async function commitNewerDatabase(page, server) {
     request.onerror = () => reject(request.error);
   }));
 }
+
+/**
+ * Fails unless a person could read the element: it has a size, it is wholly on the screen, and
+ * nothing is painted over it. Playwright's `toBeVisible` checks only the first of the three.
+ */
+export async function expectReadable(locator) {
+  const seen = await locator.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    const covered = [[0.1, 0.5], [0.5, 0.2], [0.5, 0.5], [0.5, 0.8], [0.9, 0.5]].some(([x, y]) => {
+      const top = document.elementFromPoint(box.left + x * box.width, box.top + y * box.height);
+      return top === null || !element.contains(top);
+    });
+    return {
+      hasSize: box.width > 0 && box.height > 0,
+      onScreen: box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight,
+      covered,
+    };
+  });
+  expect(seen).toEqual({ hasSize: true, onScreen: true, covered: false });
+}

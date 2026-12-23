@@ -121,34 +121,32 @@ html, body { height: 100%; margin: 0; background: var(--bg); color: var(--ink);
 }
 
 /*
- * Capped and scrolled inside itself, because it grows: the review panel and a candidate strip take
- * it past the height of a phone, and anchored to the bottom of a clipped parent that means the top
- * of it — the title, the stage line, most of the status list — is simply cut off. Seen on a Pixel,
- * where the first readable row of a scrolled-looking page was `build`, with everything above it
- * gone rather than scrolled away.
- *
- * It also leaves the viewfinder a part of the screen that is always the viewfinder, which is what
- * the cell markers are positioned against. Without a cap that region can reach zero, and markers
- * for cells the camera is pointing at have nowhere to be.
+ * Capped, because it grows past the height of a phone, and the part that grows scrolls inside it.
+ * Solid, because the text has to be read over whatever the camera sees.
  */
+#panel { position: absolute; left: 0; right: 0; bottom: 0; max-height: 62%;
+  padding: 12px 18px calc(12px + env(safe-area-inset-bottom)); background: var(--bg);
+  display: flex; flex-direction: column; gap: 8px; }
+#panel-bar { display: flex; align-items: center; justify-content: space-between; }
+/* The panel's side padding is inside the part that scrolls, which cuts off what hangs over its edge:
+   focus outlines, and the coverage map's outermost dots. */
+#panel-details { overflow-y: auto; overscroll-behavior: contain; min-height: 0;
+  padding: 4px 18px; margin: 0 -18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 #panel[data-open='false'] #panel-details { display: none; }
-/* The panel is a column flex container, where `float` is ignored outright — measured in the
-   browser, where the button sat at the left edge with `float: right` computed and doing nothing. */
-#panel-toggle { align-self: flex-end; }
-#panel { position: absolute; left: 0; right: 0; bottom: 0; max-height: 62%; overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 16px 18px calc(18px + env(safe-area-inset-bottom));
-  background: linear-gradient(to top, rgba(13,21,20,.94), rgba(13,21,20,.72) 70%, transparent);
-  display: flex; flex-direction: column; gap: 10px; }
 h1 { margin: 0; font-size: 1rem; letter-spacing: .02em; }
 #stage { margin: 0; color: var(--accent); font-weight: 500; }
-dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 2px 14px;
+#intro { margin: 0; }
+/* Far enough apart that reaching for one does not press the other: one of them can erase. */
+#offers { display: flex; flex-wrap: wrap; gap: 20px 32px; }
+dl { margin: 8px 0 0; display: grid; grid-template-columns: max-content 1fr; gap: 2px 14px;
   font-family: ui-monospace, monospace; font-size: .78rem; }
 dt { color: var(--muted); }
 dd { margin: 0; }
-button { align-self: flex-start; padding: 10px 16px; border-radius: 3px; border: 1px solid var(--accent);
+summary, footer { color: var(--muted); font-size: .85rem; }
+footer a { color: inherit; }
+button { padding: 10px 16px; border-radius: 3px; border: 1px solid var(--accent);
   background: transparent; color: var(--accent); font: inherit; font-weight: 500; cursor: pointer; }
+/* The press most likely meant: going on with a capture where there is one, starting where not. */
+#resume, #resume[hidden] ~ #enable { background: var(--accent); color: var(--bg); }
 button:disabled { opacity: .45; cursor: default; }
-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-#note { margin: 0; color: var(--muted); font-size: .76rem; max-width: 48ch; }
-
+:is(button, summary, a):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
