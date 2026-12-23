@@ -389,6 +389,20 @@ describe('pushing a frame of the browser\'s own', () => {
       expect((await connecting).remote.readsVideoFrames()).toBe(expected);
     }
   });
+
+  it('is over once the worker could not read one', async () => {
+    const w = fakeWorker();
+    const connecting = connectCore(w.worker, 'https://example.test/core.js');
+    await Promise.resolve();
+    w.reply({
+      kind: 'booted', seq: w.seqOf('boot'), methods: [], spill: true, sameContracts: true,
+      readsVideoFrames: true,
+    });
+    const { remote } = await connecting;
+    expect(remote.readsVideoFrames()).toBe(true);
+    w.reply({ kind: 'unreadableFrame' });
+    expect(remote.readsVideoFrames()).toBe(false);
+  });
 });
 
 describe('a file from the core', () => {

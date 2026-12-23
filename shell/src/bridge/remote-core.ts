@@ -98,6 +98,7 @@ export async function connectCore(worker: WorkerLike, coreUrl: string): Promise<
   // The latest pushed, so a handler registered after a push still hears it: the host announces
   // only changes, so a push nobody heard is never sent again.
   let persisting: string | null = null;
+  let readsVideoFrames = false;
   let seq = 0;
   // Set once the worker has failed, and never cleared: a worker that could not load its script is
   // not going to load it later, and a call made after that has to fail immediately rather than
@@ -141,6 +142,10 @@ export async function connectCore(worker: WorkerLike, coreUrl: string): Promise<
     }
     if (message.kind === 'releaseLocks') {
       releaseLocks();
+      return;
+    }
+    if (message.kind === 'unreadableFrame') {
+      readsVideoFrames = false;
       return;
     }
     if (message.kind === 'file') {
@@ -194,6 +199,7 @@ export async function connectCore(worker: WorkerLike, coreUrl: string): Promise<
     throw new Error('the worker answered boot with something else');
   }
   const methodNames = booted.methods;
+  readsVideoFrames = booted.readsVideoFrames ?? false;
 
   const motionSampleLayout = booted.motionSampleLayout ?? null;
   const sameContracts = booted.sameContracts;
@@ -232,7 +238,7 @@ export async function connectCore(worker: WorkerLike, coreUrl: string): Promise<
     pushFrame: ({ width, height, bytes }) =>
       worker.postMessage({ kind: 'frame', width, height, bytes }, [bytes.buffer]),
     pushVideoFrame: (frame) => worker.postMessage({ kind: 'video-frame', frame }, [frame]),
-    readsVideoFrames: () => booted.readsVideoFrames ?? false,
+    readsVideoFrames: () => readsVideoFrames,
     setLocks: (held) => worker.postMessage({ kind: 'locks', held }),
     setCanShare: (can) => worker.postMessage({ kind: 'can-share', can }),
     async flush(): Promise<string | null> {

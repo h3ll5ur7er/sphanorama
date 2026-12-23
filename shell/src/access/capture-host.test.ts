@@ -377,13 +377,14 @@ describe('a frame of the browser\'s own', () => {
     width: frame.displayWidth, height: frame.displayHeight,
     bytes: new Uint8Array(frame.displayWidth * frame.displayHeight * 4).fill(7),
   }))) {
-    const host = createCaptureHost({ readVideoFrame: read });
+    const onUnreadableFrame = vi.fn();
+    const host = createCaptureHost({ readVideoFrame: read, onUnreadableFrame });
     const send = (displayWidth = 4, displayHeight = 3) => {
       const frame = { displayWidth, displayHeight, close: vi.fn() };
       host.setVideoFrame(frame as unknown as VideoFrame);
       return frame;
     };
-    return { host, read, send };
+    return { host, read, send, onUnreadableFrame };
   }
 
   it('is read once, when the core asks, and is closed after that', () => {
@@ -422,14 +423,17 @@ describe('a frame of the browser\'s own', () => {
   it('that cannot be read is no picture, and does not reach the core as an error', () => {
     // An error would end the core for good, and with it the capture.
     const said = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const { host, read, send } = frames();
+    const { host, read, send, onUnreadableFrame } = frames();
     read.mockImplementationOnce(() => { throw new Error('the graphics process went away'); });
     const frame = send();
     expect(host.previewFrame()).toBeNull();
     expect(frame.close).toHaveBeenCalledTimes(1);
     expect(said).toHaveBeenCalledTimes(1);
+    // The page has another way to send the next one, and only it can take it.
+    expect(onUnreadableFrame).toHaveBeenCalledTimes(1);
     send();
     expect(host.previewFrame()).toMatchObject({ width: 4, height: 3 });
+    expect(onUnreadableFrame).toHaveBeenCalledTimes(1);
     said.mockRestore();
   });
 

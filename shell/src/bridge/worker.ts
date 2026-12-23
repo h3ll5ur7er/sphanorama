@@ -33,6 +33,7 @@ const captureHost = createCaptureHost({
   onCloseCamera: () => scope.postMessage({ kind: 'closeCamera' }),
   // Same shape, same reason: applyConstraints needs the track, and the track is on the page.
   onReleaseCameraLocks: () => scope.postMessage({ kind: 'releaseLocks' }),
+  onUnreadableFrame: () => scope.postMessage({ kind: 'unreadableFrame' }),
 });
 
 const exportHost = createExportHost(

@@ -106,6 +106,8 @@ export type FromWorker =
   | { kind: 'closeCamera' }
   /** The core wants the camera's locks back. Only the page can apply constraints to a track. */
   | { kind: 'releaseLocks' }
+  /** A camera's frame could not be read here after all. The page sends pixels from then on. */
+  | { kind: 'unreadableFrame' }
   /** A file for the person who asked for one, before the answer to the call that wrote it. */
   | { kind: 'file'; file: ExportedFile }
   /**

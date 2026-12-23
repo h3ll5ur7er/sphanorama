@@ -15,6 +15,7 @@ export const GRAB_MAX_EDGE = 1280;
 
 /** A canvas to draw a picture on and read it back from, so that what is around it needs no browser. */
 export interface DrawTarget {
+  /** From then on it shows this and nothing else: zeros, where the browser draws nothing. */
   draw(source: CanvasImageSource, width: number, height: number): void;
   read(width: number, height: number): Uint8ClampedArray;
 }
@@ -30,7 +31,7 @@ export interface GrabbedFrame {
 export interface FrameTaker {
   pushFrame(frame: GrabbedFrame): void;
   pushVideoFrame(frame: VideoFrame): void;
-  /** Whether what is on the other side can read a `VideoFrame`. */
+  /** Whether what is on the other side can read a `VideoFrame`, as far as it has found. */
   readsVideoFrames(): boolean;
 }
 
@@ -67,9 +68,11 @@ function readBack(target: DrawTarget, source: CanvasImageSource, from: { width: 
 function handOver(video: HTMLVideoElement, taker: FrameTaker): boolean {
   let frame: VideoFrame | null = null;
   try {
+    // Safari keeps how the phone is held beside the pixels. It turns a video it draws, and not a frame of
+    // that video, so a picture taken upside down stays so. A browser whose frames know turns both.
+    if (!('rotation' in VideoFrame.prototype)) return false;
     frame = new VideoFrame(video);
-    // A browser that leaves out how the phone is held gives a portrait picture lying on its side, and
-    // the frame's shape is where that shows.
+    // The camera may have been turned since the video last said its size.
     if (frame.displayWidth !== video.videoWidth || frame.displayHeight !== video.videoHeight) return false;
     taker.pushVideoFrame(frame);
     return true;
@@ -102,12 +105,16 @@ export function createVideoFrameReader(makeTarget: () => DrawTarget = offscreenT
   let trial: VideoFrame | null = null;
   try {
     const target = makeTarget();
-    const read = (frame: VideoFrame) =>
-      readBack(target, frame, { width: frame.displayWidth, height: frame.displayHeight });
+    const read = (frame: VideoFrame) => {
+      const grabbed = readBack(target, frame, { width: frame.displayWidth, height: frame.displayHeight });
+      // The darkest picture is opaque, so this ends at its first pixel.
+      if (!grabbed.bytes.some((byte) => byte !== 0)) throw new Error('the browser drew nothing of a frame');
+      return grabbed;
+    };
     trial = new VideoFrame(new Uint8Array(2 * 2 * 4).fill(255),
       { format: 'RGBA', codedWidth: 2, codedHeight: 2, timestamp: 0 });
-    // A canvas that nothing was drawn on is all zeros.
-    return read(trial).bytes.some((byte) => byte !== 0) ? read : null;
+    read(trial);
+    return read;
   } catch {
     return null;
   } finally {
@@ -127,6 +134,7 @@ export function canvasDrawTarget(canvas: HTMLCanvasElement | OffscreenCanvas): D
       // Resizing clears the canvas and allocates it again, so only when the size changed.
       if (canvas.width !== width) canvas.width = width;
       if (canvas.height !== height) canvas.height = height;
+      context.clearRect(0, 0, width, height);
       context.drawImage(source, 0, 0, width, height);
     },
     read: (width, height) => context.getImageData(0, 0, width, height).data,

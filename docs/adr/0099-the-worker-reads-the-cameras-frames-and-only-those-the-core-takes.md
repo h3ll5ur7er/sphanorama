@@ -21,9 +21,10 @@ tick of a burst, because only the core knows, inside the tick, whether it takes 
 would pass for a new photo, and a camera stops when too many of its frames are held.
 
 **The page's canvas stays as the other way,** for a browser that lacks any part of this. The worker says at
-boot whether it can read a frame, after reading one that it made. The page also takes the canvas for each picture
-whose frame cannot be made or handed over, or whose shape is not the video's, which is how a picture lying on its
-side shows. Both ways reduce and convert with the same few lines, and a browser test compares what the core
+boot whether it can read a frame, after reading one that it made. If a camera's frame then fails it, or comes out
+blank, that burst is dropped and the page keeps to its canvas. The page also takes the canvas where a frame cannot be
+made or handed over, where its shape is not the video's, and where the browser's frames have no `rotation`: Safari
+turns a video that it draws, but not a frame of it, so in one landscape every photo would be upside down. Both ways reduce and convert with the same few lines, and a browser test compares what the core
 stores.
 
 ## Consequences
@@ -31,7 +32,9 @@ stores.
 - A frame costs the page 0.1 ms. The worker reads five a burst, for some 20 ms each.
 - A tick without a picture finds none, where it used to find the last one. So a muted camera needs no empty
   frame.
-- **It was tried in Chromium only.** WebKit's source has every part of it.
+- **An iPhone gains nothing yet.** The release branches of WebKit that we read (`safari-7622` to `safari-7626`)
+  know no rotation of a frame, so there the page reads back as before.
+- It was tried in Chromium only.
 
 ## Rejected alternative
 

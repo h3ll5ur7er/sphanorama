@@ -24,10 +24,13 @@ function fakeCanvas(fill = 0x40) {
 const video = (videoWidth: number, videoHeight: number, readyState = 2) =>
   ({ videoWidth, videoHeight, readyState }) as HTMLVideoElement;
 
-/** The browser's class, with a frame of the given size, or the video's. Every one that was made is kept. */
-function browserFrames(size?: { width: number; height: number }) {
+/**
+ * The browser's class, with a frame of the given size, or the video's. Every one that was made is kept.
+ * `turned` is whether it knows how the phone was held.
+ */
+function browserFrames(size?: { width: number; height: number }, turned = true) {
   const made: { closed: boolean }[] = [];
-  vi.stubGlobal('VideoFrame', class {
+  class Frame {
     closed = false;
     displayWidth: number;
     displayHeight: number;
@@ -38,7 +41,9 @@ function browserFrames(size?: { width: number; height: number }) {
       made.push(this);
     }
     close() { this.closed = true; }
-  });
+  }
+  if (turned) Object.defineProperty(Frame.prototype, 'rotation', { get: () => 0 });
+  vi.stubGlobal('VideoFrame', Frame);
   return made;
 }
 
@@ -84,6 +89,10 @@ describe('sending the viewfinder\'s picture', () => {
   it.each([
     ['the worker cannot read a frame', () => { browserFrames(); return taker(false); }],
     ['the browser has no such frames', () => taker(true)],
+    ['a frame does not know how the phone was held, and could be upside down', () => {
+      browserFrames(undefined, false);
+      return taker(true);
+    }],
     ['a frame of this video lies on its side', () => {
       browserFrames({ width: 3000, height: 4000 });
       return taker(true);
@@ -141,6 +150,19 @@ describe('reading a frame in the worker', () => {
       .toEqual([[GRAB_MAX_EDGE, 960], [960, GRAB_MAX_EDGE], [320, 240]]);
     expect(draws).toEqual(got.map(({ width, height }) => ({ width, height })));
     expect(got[0].bytes).toHaveLength(GRAB_MAX_EDGE * 960 * 4);
+  });
+
+  it('refuses one that nothing was drawn of', () => {
+    // A browser that cannot convert a camera's frame may say nothing, and a blank would be scored as a photo.
+    browserFrames();
+    let shows = 0x40;
+    const read = createVideoFrameReader(() => ({
+      draw() {},
+      read: (width, height) => new Uint8ClampedArray(width * height * 4).fill(shows),
+    }))!;
+    expect(read(frame(4, 3)).bytes[0]).toBe(0x40);
+    shows = 0;
+    expect(() => read(frame(4, 3))).toThrow();
   });
 
   it('is not offered where a frame cannot be made, cannot be drawn, or draws nothing', () => {

@@ -180,6 +180,8 @@ export interface CaptureHostOptions {
   onReleaseCameraLocks?: () => void;
   /** Reads a frame of the browser's own. Absent where none is sent. */
   readVideoFrame?: ((frame: VideoFrame) => GrabbedFrame) | null;
+  /** That one could not be read. The page has another way to send a picture. */
+  onUnreadableFrame?: () => void;
 }
 
 export function createCaptureHost(options: CaptureHostOptions = {}): CaptureHost {
@@ -269,6 +271,7 @@ export function createCaptureHost(options: CaptureHostOptions = {}): CaptureHost
           // Thrown on, it would end the core (ADR 0091). Without a picture the core drops the burst.
           console.error('sphanorama worker: a camera frame could not be read', cause);
           dropPreviewFrame();
+          options.onUnreadableFrame?.();
         }
       }
       return preview;

@@ -169,3 +169,29 @@ test('only the pictures that the core takes are read, and every frame is closed'
   expect(after.open).toBe(0);
   expect((await seenBy(page)).open).toBe(0);
 });
+
+for (const [how, fails] of [['fails', true], ['draws nothing and does not say so', false]]) {
+  test(`where the worker's reading of a frame ${how}, the page's canvas takes over`, async ({ page, server }) => {
+    await watchThePage(page);
+    await openPage(page, server);
+    const [worker] = page.workers();
+    await startCapturing(page);
+    await shootACell(page);
+    await worker.evaluate((throws) => {
+      const draw = OffscreenCanvasRenderingContext2D.prototype.drawImage;
+      OffscreenCanvasRenderingContext2D.prototype.drawImage = function (source, ...rest) {
+        if (!(source instanceof VideoFrame)) return draw.call(this, source, ...rest);
+        if (throws) throw new Error('no such format');
+      };
+    }, fails);
+
+    const aimed = await aimAtACell(page);
+    expect(await shoot(page, aimed)).toBe(true);
+    // The burst that found out is dropped, rather than filled with the last photo of the cell before. The
+    // phone is still held there, so the next one fires by itself.
+    await expect(page.locator('#guidance')).toContainText('No picture came from the camera');
+    expect(await countCandidates(page)).toBe(5);
+    await expect.poll(() => countCandidates(page), { timeout: 15000 }).toBe(10);
+    expect((await seenBy(page)).reads).toBeGreaterThanOrEqual(5);
+  });
+}
