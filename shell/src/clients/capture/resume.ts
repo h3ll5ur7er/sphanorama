@@ -11,6 +11,7 @@
  * separately from the page that calls them.
  */
 import type { ProjectId, ProjectSummary, Result, Status } from '../../../../contracts/ts/contracts';
+import type { Question } from '../question';
 import { describeFailure } from './status';
 
 /**
@@ -104,13 +105,6 @@ export function photoStorage(
   return tier.holdsResidentTier() ? 'kept' : 'own';
 }
 
-/** What starting a new capture would cost, and the two answers, asked in the page beforehand. */
-export interface StartQuestion {
-  text: string;
-  go: string;
-  stay: string;
-}
-
 /**
  * The question a new capture has to be asked, or null where it costs nothing.
  *
@@ -119,7 +113,7 @@ export interface StartQuestion {
  * (ADR 0063).
  */
 function questionBeforeNew(stored: 'none' | 'one' | 'unknown',
-                           photos: PhotoStorage): StartQuestion | null {
+                           photos: PhotoStorage): Question | null {
   if (photos !== 'kept') {
     return {
       text: photos === 'own'
@@ -145,7 +139,7 @@ function questionBeforeNew(stored: 'none' | 'one' | 'unknown',
  * The question while nothing is being saved, on top of what a new capture costs anyway: whoever erases
  * the last one now has neither.
  */
-export function askWhileNotSaving(question: StartQuestion | null): StartQuestion {
+export function askWhileNotSaving(question: Question | null): Question {
   const lost = 'Nothing is being saved on this page, so a new capture will be lost when it closes. '
     + 'Reload first.';
   return question === null
@@ -179,7 +173,7 @@ export function startOffer(listed: Result<ProjectSummary[]>, storageError: strin
                            photos: PhotoStorage): {
   resume: ProjectId | null;
   message: string;
-  question: StartQuestion | null;
+  question: Question | null;
 } {
   // A store that would not load lists nothing and fails nothing: the worker's host starts empty and
   // keeps the app running, so an empty listing is all the core can report. Said as a failed

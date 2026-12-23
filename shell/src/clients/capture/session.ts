@@ -8,9 +8,10 @@
 import type {
   CapturePlan, CapturePlanSpec, ProjectId, Result, SessionId, Status,
 } from '../../../../contracts/ts/contracts';
+import type { Asking, Question } from '../question';
 import type { CameraHold } from './camera-hold';
 import type { CaptureLoop, Ending } from './capture-loop';
-import { askWhileNotSaving, describeResumeRefusal, type StartQuestion } from './resume';
+import { askWhileNotSaving, describeResumeRefusal } from './resume';
 import {
   describeCameraRefusal, describeFailure, describeMotionRefusal, NO_MOTION_SENSOR,
 } from './status';
@@ -18,15 +19,9 @@ import {
 export interface SessionElements {
   stage: Element;
   motion: Element;
-  /** The buttons below, which the question takes the place of. */
-  offers: HTMLElement;
   start: HTMLButtonElement;
   /** Also the way on in a capture that had to stop. */
   resume: HTMLButtonElement;
-  ask: HTMLElement;
-  askText: HTMLElement;
-  askGo: HTMLButtonElement;
-  askStay: HTMLButtonElement;
 }
 
 export interface SessionPorts {
@@ -56,6 +51,8 @@ export interface SessionPorts {
   began(project: ProjectId): void;
   /** The panel is folded while the picture is the interface, and open when there is something to press. */
   openPanel(open: boolean): void;
+  /** Asks in place of the two buttons. */
+  question: Pick<Asking, 'ask'>;
   ui: SessionElements;
 }
 
@@ -63,7 +60,7 @@ export interface Waiting {
   /** The capture that can be picked back up. */
   resume: ProjectId | null;
   /** What a new one has to be asked first. */
-  question: StartQuestion | null;
+  question: Question | null;
 }
 
 export interface Session {
@@ -86,9 +83,6 @@ const PLAN_SPEC: CapturePlanSpec = {
   strategy: 'Rings', horizontalFovDeg: 0, verticalFovDeg: 0, overlapTarget: 0.3,
   acceptanceConeDeg: 4, coverPoles: true, motion: 'None',
 };
-
-/** The buttons change places under the finger, and the second tap of a double one must not erase. */
-const ASK_WAIT_MS = 600;
 
 const TRY_AGAIN = 'Try again';
 const GO_ON = 'Go on';
@@ -332,27 +326,12 @@ export function createSession(ports: SessionPorts): Session {
     if (resting === 'hidden') attempt('resume', goOn);
   };
 
-  let askTimer: ReturnType<typeof setTimeout> | undefined;
-  /** Says what a new capture would cost before it starts one, inside the press that answers. */
+  /** Says what a new capture would cost before it starts one. */
   const askThenStart = (start: () => void) => {
     if (starting) return;
     const question = ports.saving() ? waiting.question : askWhileNotSaving(waiting.question);
-    if (question === null) {
-      start();
-      return;
-    }
-    const answered = () => { ui.ask.hidden = true; ui.offers.hidden = false; };
-    ui.askText.textContent = question.text;
-    ui.askGo.textContent = question.go;
-    ui.askStay.textContent = question.stay;
-    ui.askGo.onclick = () => { answered(); start(); };
-    ui.askStay.onclick = () => { answered(); ui.start.focus(); };
-    ui.offers.hidden = true;
-    ui.ask.hidden = false;
-    ui.askStay.focus();
-    ui.askGo.disabled = true;
-    clearTimeout(askTimer);
-    askTimer = setTimeout(() => { ui.askGo.disabled = false; }, ASK_WAIT_MS);
+    if (question === null) start();
+    else ports.question.ask(question, start, () => ui.start.focus());
   };
 
   return {

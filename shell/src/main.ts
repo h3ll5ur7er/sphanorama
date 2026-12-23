@@ -24,6 +24,7 @@ import {
 import {
   captureNeedsCore, createBuildClient, savePreview, yieldWhile,
 } from './clients/panorama/build';
+import { createQuestion } from './clients/question';
 import {
   createReviewPanel, paintPreviewOnCanvas, type ReviewPanel,
 } from './clients/review/panel';
@@ -210,10 +211,11 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore) {
       buildFor(project);
     },
     openPanel,
-    ui: {
-      stage, motion: motionState, offers: el('offers'), start: el('enable'), resume: el('resume'),
-      ask: el('ask'), askText: el('ask-text'), askGo: el('ask-go'), askStay: el('ask-stay'),
-    },
+    question: createQuestion({
+      instead: el('offers'), box: el('ask'), text: el('ask-text'), go: el('ask-go'),
+      stay: el('ask-stay'),
+    }),
+    ui: { stage, motion: motionState, start: el('enable'), resume: el('resume') },
   });
 
   // For the browser tests, which drive a capture the way the loop does. The page reads none of it.

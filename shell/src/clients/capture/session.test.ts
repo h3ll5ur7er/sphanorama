@@ -4,6 +4,7 @@ import type {
 } from '../../../../contracts/ts/contracts';
 import { createCameraHold } from './camera-hold';
 import { fakeDevice, held, ok, planOf, refused, settle } from './fakes';
+import { createQuestion } from '../question';
 import { createSession } from './session';
 
 const STORED = 5 as ProjectId;
@@ -22,10 +23,12 @@ function rig() {
   const el = <T extends HTMLElement = HTMLElement>(id: string) =>
     document.getElementById(id) as T;
   const ui = {
-    stage: el('stage'), motion: el('motion'), offers: el('offers'),
+    stage: el('stage'), motion: el('motion'),
     start: el<HTMLButtonElement>('start'), resume: el<HTMLButtonElement>('resume'),
-    ask: el('ask'), askText: el('text'),
-    askGo: el<HTMLButtonElement>('go'), askStay: el<HTMLButtonElement>('stay'),
+  };
+  const ask = {
+    instead: el('offers'), box: el('ask'), text: el('text'),
+    go: el<HTMLButtonElement>('go'), stay: el<HTMLButtonElement>('stay'),
   };
   /** What was asked of the browser and the core, in order. */
   const did: string[] = [];
@@ -90,15 +93,16 @@ function rig() {
     photosKept: () => world.photosKept,
     began: (project) => { seen.began.push(project); },
     openPanel: (open) => { seen.panel = open; },
+    question: createQuestion(ask),
     ui,
   });
   /** What a person could press now, by name. */
   const offered = () => [ui.resume, ui.start]
-    .filter((button) => !ui.offers.hidden && !button.hidden && !button.disabled)
+    .filter((button) => !ask.instead.hidden && !button.hidden && !button.disabled)
     .map((button) => button.textContent);
   const press = async (button: HTMLButtonElement) => { button.click(); await settle(); };
   return {
-    ...camera, hold, world, seen, did, session, ui, offered, press,
+    ...camera, hold, world, seen, did, session, ui, ask, offered, press,
     stage: () => ui.stage.textContent,
     /** What is switched on: a phone left with any of these on goes flat in a pocket. */
     on: () => ({ camera: hold.held(), sensor: seen.sensing, loop: seen.running }),
@@ -285,7 +289,7 @@ describe('a start that comes to nothing', () => {
     await r.press(r.ui.start);
     r.world.saving = false;
     await r.press(r.ui.start);
-    expect(r.ui.askText.textContent).toMatch(/will be lost/);
+    expect(r.ask.text.textContent).toMatch(/will be lost/);
   });
 
   it('can be tried again after the core did not answer', async () => {
@@ -335,7 +339,7 @@ describe('picking a capture back up', () => {
     expect(r.offered()).toEqual(['Start']);
     // The stored one is still kept, so a new one still costs it.
     await r.press(r.ui.start);
-    expect(r.ui.askText.textContent).toBe(QUESTION.text);
+    expect(r.ask.text.textContent).toBe(QUESTION.text);
   });
 });
 
@@ -343,21 +347,13 @@ describe('the question before a new capture', () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });
 
-  it('takes the place of the buttons, and asks nothing of the camera', async () => {
+  it('asks nothing of the camera, and goes back to where it was asked from', async () => {
     r.session.offer({ resume: STORED, question: QUESTION });
     await r.press(r.ui.start);
-    expect(r.ui.ask.hidden).toBe(false);
-    expect(r.ui.askText.textContent).toBe(QUESTION.text);
-    expect(document.activeElement).toBe(r.ui.askStay);
+    expect(r.ask.text.textContent).toBe(QUESTION.text);
     expect(r.offered()).toEqual([]);
     expect(r.did).toEqual([]);
-  });
-
-  it('goes back to where it was asked from', async () => {
-    r.session.offer({ resume: STORED, question: QUESTION });
-    await r.press(r.ui.start);
-    await r.press(r.ui.askStay);
-    expect(r.ui.ask.hidden).toBe(true);
+    await r.press(r.ask.stay);
     expect(r.offered()).toEqual(['Resume', 'Start']);
     expect(document.activeElement).toBe(r.ui.start);
   });
@@ -366,36 +362,17 @@ describe('the question before a new capture', () => {
     r.session.offer({ resume: STORED, question: QUESTION });
     await r.press(r.ui.start);
     await vi.advanceTimersByTimeAsync(600);
-    r.ui.askGo.click();
+    r.ask.go.click();
     expect(r.did).toEqual(['motion']);
     await settle();
     expect(r.stage()).toMatch(/^capturing/);
-  });
-
-  it('cannot be answered by the second tap of a double one', async () => {
-    r.session.offer({ resume: STORED, question: QUESTION });
-    await r.press(r.ui.start);
-    await r.press(r.ui.askGo);
-    expect(r.did).toEqual([]);
-  });
-
-  it('waits its own time, however soon after the last one it comes', async () => {
-    r.session.offer({ resume: STORED, question: QUESTION });
-    await r.press(r.ui.start);
-    await vi.advanceTimersByTimeAsync(450);
-    await r.press(r.ui.askStay);
-    await r.press(r.ui.start);
-    await vi.advanceTimersByTimeAsync(300);
-    expect(r.ui.askGo.disabled).toBe(true);
-    await vi.advanceTimersByTimeAsync(400);
-    expect(r.ui.askGo.disabled).toBe(false);
   });
 
   it('is asked where nothing is being saved, even if nothing would be lost by starting', async () => {
     r.session.offer({ resume: null, question: null });
     r.world.saving = false;
     await r.press(r.ui.start);
-    expect(r.ui.askText.textContent).toMatch(/will be lost/);
+    expect(r.ask.text.textContent).toMatch(/will be lost/);
   });
 });
 
