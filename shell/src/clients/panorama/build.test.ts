@@ -250,6 +250,7 @@ describe('building a preview', () => {
   });
 
   it('says why a build was refused, and lets you try again', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { core, calls } = scriptedCore([progress('Complete', 1)]);
     const started = core.start;
     let refuse = true;
@@ -268,7 +269,9 @@ describe('building a preview', () => {
 
     await client.build();
 
-    expect(ui.status.textContent).toContain('no frame of this capture was taken at a measured pose');
+    expect(ui.status.textContent).toMatch(/^The build did not start\. Some photos may be damaged/);
+    // What the core said is for the console.
+    expect(JSON.stringify(logged.mock.calls)).toContain('no frame of this capture was taken');
     expect(paint).not.toHaveBeenCalled();
     expect(calls).toEqual(['start']);
     expect(ui.button.disabled).toBe(false);
@@ -284,6 +287,7 @@ describe('building a preview', () => {
   it('says why a poll was refused, and asks nothing more of that build', async () => {
     // A build the core no longer holds — a later start took its one slot — answers `NotFound`;
     // asking again would ask forever.
+    vi.spyOn(console, 'error').mockImplementation(() => {});
     const { core, calls } = scriptedCore([progress('Features', 0.25)]);
     const polled = core.poll;
     core.poll = async (build) => {
@@ -303,13 +307,15 @@ describe('building a preview', () => {
     await client.build();
 
     expect(calls).toEqual(['start', 'poll 1', 'poll 1']);
-    expect(ui.status.textContent).toContain('no such build');
+    expect(ui.status.textContent)
+      .toBe('The build stopped. This build is not in the app any more. Build again.');
     expect(paint).not.toHaveBeenCalled();
     expect(ui.canvas.hidden).toBe(true);
     expect(ui.button.disabled).toBe(false);
   });
 
   it('says why a finished build\'s preview was refused, and shows nothing', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
     const { core, calls } = scriptedCore([progress('Complete', 1)]);
     core.preview = async (build) => {
       calls.push(`preview ${build}`);
@@ -323,8 +329,8 @@ describe('building a preview', () => {
     await client.build();
 
     expect(calls).toEqual(['start', 'poll 1', 'preview 1']);
-    expect(ui.status.textContent).toContain('no longer holds this build\'s panorama');
-    expect(ui.status.textContent).not.toMatch(/^built/i);
+    expect(ui.status.textContent).toBe('The build finished, but its picture cannot be shown.'
+      + ' This build is not in the app any more. Build again.');
     expect(paint).not.toHaveBeenCalled();
     expect(ui.canvas.hidden).toBe(true);
     expect(ui.button.disabled).toBe(false);
@@ -404,10 +410,11 @@ describe('building a preview', () => {
       [progress('Complete', 1, ok, { framesTotal: 32, framesPlacedBySensor: 8, pieces: 9 })]);
     core.gaps = async () => ({
       ok: false, status: { code: 'Unsupported', component: '', detail: 'no plan' } as Status });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
     const ui = elements();
     await createBuildClient(ui, core, drawing(), immediately).build();
     expect(ui.status.textContent).toContain('8 of 32 frames could not be matched');
-    expect(ui.status.textContent).toContain('could not be judged: no plan.');
+    expect(ui.status.textContent).toMatch(/could not be judged\.$/);
   });
 
   it('says when the matched frames do not all join up', async () => {
@@ -437,9 +444,10 @@ describe('building a preview', () => {
     expect(ui.status.textContent).toContain('Your photos leave under 0.1% of the sphere open.');
   });
 
-  it('says why the gaps could not be judged, and keeps the preview it drew', async () => {
+  it('says that the gaps could not be judged, and keeps the preview it drew', async () => {
     // The panorama does not depend on the judgement, so a refused one is said and the picture
-    // stays.
+    // stays. What the core said of it is for the console.
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { core, calls } = scriptedCore([progress('Complete', 1)]);
     core.gaps = async (build) => {
       calls.push(`gaps ${build}`);
@@ -449,8 +457,9 @@ describe('building a preview', () => {
     const ui = elements();
     await createBuildClient(ui, core, drawing(), immediately).build();
     expect(calls).toEqual(['start', 'poll 1', 'preview 1', 'gaps 1']);
-    expect(ui.status.textContent).toBe('Built: a 4 by 2 preview. Whether the sphere has gaps could'
-      + ' not be judged: a fill lens has to reach farther than the directions are apart.');
+    expect(ui.status.textContent)
+      .toBe('Built: a 4 by 2 preview. Whether the sphere has gaps could not be judged.');
+    expect(JSON.stringify(logged.mock.calls)).toContain('a fill lens has to reach farther');
     expect(ui.canvas.hidden).toBe(false);
   });
 
@@ -462,8 +471,8 @@ describe('building a preview', () => {
     core.gaps = async () => { throw new Error('the worker went away'); };
     const ui = elements();
     await createBuildClient(ui, core, drawing(), immediately).build();
-    expect(ui.status.textContent).toBe('Built: a 4 by 2 preview. Whether the sphere has gaps could'
-      + ' not be judged: the core did not answer.');
+    expect(ui.status.textContent)
+      .toBe('Built: a 4 by 2 preview. Whether the sphere has gaps could not be judged.');
     expect(ui.canvas.hidden).toBe(false);
     expect(ui.button.disabled).toBe(false);
     expect(error).toHaveBeenCalled();
@@ -479,8 +488,9 @@ describe('building a preview', () => {
   });
 
   it('says why a build failed, and draws nothing', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
     const failure = {
-      code: 'Unsupported', component: 'FeatureRegistrationEngine', detail: 'no registration here',
+      code: 'FrameStoreExhausted', component: 'MemoryFrameStoreAccess', detail: 'over the ceiling',
     } as Status;
     const { core, calls } = scriptedCore([progress('Features', 0.2), progress('Failed', 0.2, failure)]);
     const ui = elements();
@@ -489,7 +499,8 @@ describe('building a preview', () => {
 
     await client.build();
 
-    expect(ui.status.textContent).toContain('no registration here');
+    expect(ui.status.textContent).toBe('The build stopped. There is not enough memory for it. Close'
+      + ' other tabs and apps, then try again.');
     expect(paint).not.toHaveBeenCalled();
     expect(calls).not.toContain('preview 1');
     expect(ui.canvas.hidden).toBe(true);
@@ -505,12 +516,14 @@ describe('building a preview', () => {
 
     await client.build();
 
-    expect(ui.status.textContent).toMatch(/did not answer/i);
+    expect(ui.status.textContent)
+      .toBe('The build stopped. The app stopped answering. Reload the page.');
     expect(logged).toHaveBeenCalled();
     expect(ui.button.disabled).toBe(false);
   });
 
   it('keeps the last preview out of sight while a new build runs', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
     const { core } = scriptedCore([progress('Complete', 1), progress('Features', 0.5),
       progress('Failed', 0.5, { code: 'Internal', component: 'x', detail: 'broke' } as Status)]);
     const ui = elements();
@@ -600,6 +613,7 @@ describe('filling the gaps a build found', () => {
       expect(ui.fill.hidden).toBe(!offered);
     }
     // Nor when the gaps could not be judged: there is nothing to fill with.
+    vi.spyOn(console, 'error').mockImplementation(() => {});
     const { core } = scriptedCore([progress('Complete', 1)]);
     core.gaps = async () => ({ ok: false, status: { detail: 'no' } as Status });
     const ui = elements();
@@ -652,15 +666,16 @@ describe('filling the gaps a build found', () => {
   it('says why a fill was refused, and leaves it to press again', async () => {
     const { core, calls } = scriptedCore([progress('Complete', 1)], [gap(0.01)]);
     const succeed = core.fill;
+    vi.spyOn(console, 'error').mockImplementation(() => {});
     core.fill = async () => ({ ok: false, status: { code: 'FailedPrecondition',
-      detail: 'a burst is under way; fill once it is done' } as Status });
+      detail: 'these gaps were found in another capture' } as Status });
     const ui = elements();
     const filled = vi.fn();
     const client = createBuildClient(ui, core, drawing(), immediately, filled);
     await client.build();
     await client.fill();
     expect(ui.status.textContent).toBe(
-      'The gaps could not be added to the plan: a burst is under way; fill once it is done.');
+      'No cells were added. The capture has changed since this build. Build again first.');
     expect(filled).not.toHaveBeenCalled();
     expect(ui.fill.hidden).toBe(false);
     expect(ui.fill.disabled).toBe(false);
@@ -683,7 +698,7 @@ describe('filling the gaps a build found', () => {
     await client.build();
     await client.fill();
     expect(ui.status.textContent)
-      .toBe('The gaps could not be added to the plan: the core did not answer.');
+      .toBe('No cells were added. The app stopped answering. Reload the page.');
     expect(ui.fill.hidden).toBe(false);
     expect(ui.button.disabled).toBe(false);
     core.fill = succeed;

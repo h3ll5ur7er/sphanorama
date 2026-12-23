@@ -10,12 +10,11 @@
  * the gaps one finds reach the other through here (ADR 0086).
  */
 import type {
-  BuildId, BuildProgress, BuildStage, CapturePlan, CoverageGap, FoundGaps, FramePreview, Status,
+  BuildId, BuildProgress, BuildStage, CapturePlan, CoverageGap, FoundGaps, FramePreview,
 } from '../../../../contracts/ts/contracts';
-
-/** A value, or a failure carrying the core's status — which, unlike the review strip, this shows. */
-type Answered<T> = { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly status?: Status };
+import {
+  BUILDING, FILLING, READING, refused, STARTING, unanswered, type Answered,
+} from './refusals';
 
 export interface BuildCore {
   start(): Promise<Answered<BuildId>>;
@@ -56,8 +55,6 @@ const doing: Partial<Record<BuildStage, string>> = {
   CoverageCheck: 'checking the sphere for gaps',
   Projecting: 'drawing the panorama',
 };
-
-const why = (status: Status | undefined) => status?.detail || status?.code || 'no reason given';
 
 /**
  * How many frames no photo confirmed the place of, and whether the rest hang together; nothing where
@@ -207,7 +204,7 @@ export function createBuildClient(
     const couldFill = canFill();
     const started = await core.start();
     if (!started.ok) {
-      ui.status.textContent = `The build was refused: ${why(started.status)}.`;
+      ui.status.textContent = refused('The build did not start.', started.status, STARTING);
       return;
     }
     let placement = '';
@@ -216,13 +213,13 @@ export function createBuildClient(
       await yieldToPage();
       const polled = await core.poll(started.value);
       if (!polled.ok) {
-        ui.status.textContent = `The build could not be asked how it is going: ${why(polled.status)}.`;
+        ui.status.textContent = refused('The build stopped.', polled.status, BUILDING);
         return;
       }
       const { stage, fraction, failure } = polled.value;
       ui.progress.value = fraction;
       if (stage === 'Failed') {
-        ui.status.textContent = `The build failed: ${why(failure)}.`;
+        ui.status.textContent = refused('The build stopped.', failure, BUILDING);
         return;
       }
       if (stage === 'Complete') {
@@ -235,7 +232,8 @@ export function createBuildClient(
     await yieldToPage();
     const preview = await core.preview(started.value);
     if (!preview.ok) {
-      ui.status.textContent = `The build finished, but its preview could not be read: ${why(preview.status)}.`;
+      ui.status.textContent =
+        refused('The build finished, but its picture cannot be shown.', preview.status, READING);
       return;
     }
     paint(ui.canvas, preview.value);
@@ -250,16 +248,11 @@ export function createBuildClient(
     await yieldToPage();
     // Caught here rather than by `build`: the panorama is on screen, and a worker that goes away
     // now takes only this sentence with it, as a refused judgement does (ADR 0085).
-    let gaps: Answered<FoundGaps>;
-    try {
-      gaps = await core.gaps(started.value);
-    } catch (reason: unknown) {
-      console.error('sphanorama build: the gaps call did not answer', reason);
-      gaps = { ok: false, status: { detail: 'the core did not answer' } as Status };
-    }
+    const gaps = await core.gaps(started.value)
+      .catch((reason: unknown) => ({ ok: false, status: reason }) as const);
     if (!gaps.ok) {
-      ui.status.textContent =
-        `${built} Whether the sphere has gaps could not be judged: ${why(gaps.status)}.`;
+      console.error('sphanorama: the gaps of a build could not be judged', gaps.status);
+      ui.status.textContent = `${built} Whether the sphere has gaps could not be judged.`;
       return;
     }
     const open = gaps.value.gaps;
@@ -280,7 +273,7 @@ export function createBuildClient(
     await yieldToPage();
     const answer = await core.fill(offered);
     if (!answer.ok) {
-      ui.status.textContent = `The gaps could not be added to the plan: ${why(answer.status)}.`;
+      ui.status.textContent = refused('No cells were added.', answer.status, FILLING);
       return;
     }
     const count = offered.gaps.length;
@@ -312,10 +305,7 @@ export function createBuildClient(
       try {
         await run();
       } catch (reason: unknown) {
-        // A rejection is a worker that went away or answered something unreadable; the screen says
-        // the build stopped, and the reason goes where a developer will look.
-        console.error('sphanorama build: a call to the core did not answer', reason);
-        ui.status.textContent = 'The build stopped: the core did not answer.';
+        ui.status.textContent = unanswered('The build stopped.', reason);
       } finally {
         running = false;
         hold(false);
@@ -334,8 +324,7 @@ export function createBuildClient(
         await fillFound(found);
       } catch (reason: unknown) {
         // The offer stands: nothing was added that the core said, and pressing again asks again.
-        console.error('sphanorama build: the fill call did not answer', reason);
-        ui.status.textContent = 'The gaps could not be added to the plan: the core did not answer.';
+        ui.status.textContent = unanswered('No cells were added.', reason);
       } finally {
         running = false;
         hold(false);
