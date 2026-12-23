@@ -8,6 +8,7 @@ import { type LockManagerLike, tierAccess, type TierAccess } from './bridge/tier
 import type { CapturePlan, ProjectId, ProjectSummary, Result } from '../../contracts/ts/contracts';
 import { createCameraAccess } from './access/camera';
 import { createMotionSensorAccess } from './access/motion';
+import { createScreenWake } from './access/screen-wake';
 import { coreReadsThisPagesMotion, flattenImuSamples } from './access/capture-host';
 import { canvasDrawTarget, createFrameGrabber, GRAB_MAX_EDGE } from './access/preview-frame';
 import { toImuSample } from './access/orientation';
@@ -83,6 +84,7 @@ function startCore(tier: TierAccess) {
 function wireCapture(core: SphanoramaCore, remote: RemoteCore) {
   const device = createCameraAccess(navigator.mediaDevices);
   const motion = createMotionSensorAccess(window);
+  const screen = createScreenWake((navigator as { wakeLock?: WakeLock }).wakeLock);
   // Drawing the viewfinder and reading it back is the only way from a <video> to bytes that works
   // in every browser (ADR 0021).
   const grabFrame = createFrameGrabber(canvasDrawTarget(document.createElement('canvas')));
@@ -116,9 +118,12 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore) {
   // The capability is the core's word and the source is the browser's, and it takes both to explain
   // a horizon that looks wrong (ADR 0017).
   let capability = 'unknown';
+  // Every tick writes these two rows, and the browser lays the page out again for the same words too.
+  const write = (row: Element, line: string) => {
+    if (row.textContent !== line) row.textContent = line;
+  };
   const showSensor = (lostReason = '') => {
-    motionState.textContent =
-      `${capability} · ${motion.source()}${lostReason ? ` · ${lostReason}` : ''}`;
+    write(motionState, `${capability} · ${motion.source()}${lostReason ? ` · ${lostReason}` : ''}`);
   };
 
   const callFailed = (reason: string) => { el('facade').textContent = `call failed: ${reason}`; };
@@ -143,13 +148,16 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore) {
     drain: () => motion.drain(32),
     pushMotion: (samples) => remote.pushMotion(flattenImuSamples(samples.map(toImuSample))),
     pushFrame() {
-      const grabbed = grabFrame(viewfinder);
+      // The viewfinder keeps the last picture of a camera that sends none. The core drops the burst for
+      // an empty frame, and would take that picture for a new one.
+      const grabbed = camera.muted()
+        ? { width: 0, height: 0, bytes: new Uint8Array() } : grabFrame(viewfinder);
       if (grabbed !== null) remote.pushFrame(grabbed);
     },
     cameraTakenAway: () => camera.takenAway(),
     armer,
     view,
-    showAttitude: (attitude) => { orientation.textContent = describeAttitude(attitude); },
+    showAttitude: (attitude) => write(orientation, describeAttitude(attitude)),
     showSensor,
     showCoverage: (plan, coverage) => review?.show(plan, coverage),
     showPhotosKept(kept) {
@@ -158,6 +166,7 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore) {
       openPanel(panel.dataset.open === 'true');
       session.photosKeptChanged();
     },
+    keepScreenOn: (on) => screen.keepOn(on),
     failed: callFailed,
     ended: (why) => session.ended(why),
     clock: {

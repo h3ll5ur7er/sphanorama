@@ -364,6 +364,15 @@ because a burst files whatever the camera sees under the cell it was armed at. A
 due with the camera outside it drops the burst instead (ADR 0075), and so does a sensor that has gone
 silent, since nothing then says where the camera points (ADR 0093).
 
+During a phone call the browser can leave the camera open and send no pictures, and the viewfinder keeps
+its last one. The page arms no burst then and says why. If it happens in the middle of a burst, the page
+hands the core an empty frame, and the core drops the burst.
+
+The page draws a ring on each cell in the picture, and an arrow at the edge of the screen towards the
+cell to go to when its ring cannot be seen, with the angle to turn. That is the cell guidance names. The
+camera is still in the cell it has just finished, and guidance names that one, so from there the arrow
+points at the nearest cell that has no photos (ADR 0105).
+
 Note what the manager does *not* do: it does not decide what "best" means (V6), nor where a
 reticle sits (V4), nor how bytes are stored (V11). It decides *when* to ask each of them — and the
 demotion above is that rule rather than an exception to it. A ranked cell is finished, which is a
@@ -437,4 +446,6 @@ the stored capture.
 
 A session outlives its camera. When the camera is taken away, the page goes out of sight or the sphere
 is complete, the page stops the loop, the sensor and the camera. "Go on", coming back, or a fill that
-adds cells starts them again on the same session, without a call to `Resume`.
+adds cells starts them again on the same session, without a call to `Resume`. While the loop runs the page
+asks the browser to keep the screen on, since nobody touches a phone that is held still, and one that locks
+itself hides the page. A browser that refuses is left to it.

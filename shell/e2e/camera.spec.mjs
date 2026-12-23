@@ -3,7 +3,8 @@ import { existsSync } from 'node:fs';
 
 import { GRAB_MAX_EDGE } from '../src/access/preview-frame.ts';
 import {
-  aimAtACell, countCandidates, dist, openPage, shootACell, startCapturing, test, viewfinderIsLive,
+  aimAtACell, countCandidates, dist, openPage, shoot, shootACell, startCapturing, test,
+  viewfinderIsLive,
 } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
@@ -60,10 +61,51 @@ test('a camera taken away captures nothing more, and the same capture goes on wh
   expect(await countCandidates(page)).toBe(5);
 });
 
-test('the camera is off while the page is out of sight, and the capture goes on after',
+test('a camera that sends no picture is not captured from, and the capture goes on when it does',
   async ({ page, server }) => {
+  // As during a phone call: the track is still live, and the viewfinder keeps its last picture.
+  await page.addInitScript(() => {
+    window.__muted = false;
+    Object.defineProperty(MediaStreamTrack.prototype, 'muted', { get: () => window.__muted });
+  });
+  const mute = (muted) => page.evaluate((now) => { window.__muted = now; }, muted);
+  const line = page.locator('#guidance');
   await openPage(page, server);
   await startCapturing(page);
+  const aimed = await aimAtACell(page);
+  await viewfinderIsLive(page);
+
+  await mute(true);
+  expect(await shoot(page, aimed)).toBe(false);
+  await expect(line).toContainText('no picture is coming from the camera');
+
+  // In the middle of a burst, which then keeps none of its frames.
+  await mute(false);
+  await expect.poll(() => shoot(page, aimed)).toBe(true);
+  await mute(true);
+  await expect(line).toContainText('No picture came from the camera');
+  expect(await countCandidates(page)).toBe(0);
+
+  await mute(false);
+  await shootACell(page);
+  expect(await countCandidates(page)).toBe(5);
+});
+
+test('the camera is off while the page is out of sight, and the capture goes on after',
+  async ({ page, server }) => {
+  // The screen is kept on for as long as the camera is: a phone nobody touches would lock itself.
+  await page.addInitScript(() => {
+    window.__screenLocks = 0;
+    WakeLock.prototype.request = async () => {
+      window.__screenLocks += 1;
+      return { release: async () => { window.__screenLocks -= 1; } };
+    };
+  });
+  const screenLocks = () => page.evaluate(() => window.__screenLocks);
+  await openPage(page, server);
+  expect(await screenLocks()).toBe(0);
+  await startCapturing(page);
+  await expect.poll(screenLocks).toBe(1);
   await shootACell(page);
   // A test's page never goes out of sight, so it is told that it did.
   const show = (state) => page.evaluate((now) => {
@@ -74,7 +116,9 @@ test('the camera is off while the page is out of sight, and the capture goes on 
   }, state);
   expect(await show('hidden')).toEqual(['ended']);
   await expect(page.locator('#camera-state')).toHaveText('off');
+  await expect.poll(screenLocks).toBe(0);
   await show('visible');
+  await expect.poll(screenLocks).toBe(1);
   await shootACell(page);
   expect(await countCandidates(page)).toBe(10);
 });

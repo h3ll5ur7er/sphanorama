@@ -330,15 +330,46 @@ describe('building a preview', () => {
     expect(ui.button.disabled).toBe(false);
   });
 
-  it('says how much of the sphere is open, and how many frames would complete it', async () => {
-    // Three targets of one hole read as three frames, which is what they are, rather than as three
-    // holes.
+  it('says how much a whole capture leaves open, and what the button would add', async () => {
+    // Three targets of one hole are three cells, and not three holes.
     const { core } = scriptedCore([progress('Complete', 1)], [gap(0.012), gap(0.02), gap(0)]);
     const ui = elements();
     await createBuildClient(ui, core, drawing(), immediately).build();
-    expect(ui.status.textContent).toBe('Built: a 4 by 2 preview. About 3.2% of the sphere is open;'
-      + ' 3 more frames would complete the capture\'s plan.');
+    expect(ui.status.textContent).toBe('Built: a 4 by 2 preview. Your photos leave about 3.2% of the'
+      + ' sphere open. The button below adds 3 cells to capture there.');
+    expect(ui.fill.hidden).toBe(false);
     expect(ui.canvas.hidden).toBe(false);
+  });
+
+  it('sends a capture with cells left back to them, and offers no more', async () => {
+    const { core } = scriptedCore([progress('Complete', 1)], [gap(0.5), gap(0.47)]);
+    const ui = elements();
+    await createBuildClient(ui, core, drawing(), immediately, () => {}, () => false).build();
+    expect(ui.status.textContent).toBe('Built: a 4 by 2 preview. About 97.0% of the sphere is still'
+      + ' open. Capture the cells that are left, then build again.');
+    expect(ui.fill.hidden).toBe(true);
+  });
+
+  it('asks a capture that got whole while the build ran to be built again', async () => {
+    const { core } = scriptedCore([progress('Complete', 1)], [gap(0.012)]);
+    const ui = elements();
+    const whole = [false, true, true];
+    await createBuildClient(ui, core, drawing(), immediately, () => {}, () => whole.shift()!).build();
+    expect(ui.status.textContent).toBe('Built: a 4 by 2 preview. It has none of the cells you'
+      + ' captured since it started. Build again to add them.');
+    expect(ui.fill.hidden).toBe(true);
+  });
+
+  it('asks for no more photos of a whole capture that no photo was matched in', async () => {
+    // Every frame is where the sensor said, so on its cell, and those close the sphere by plan.
+    const { core } = scriptedCore(
+      [progress('Complete', 1, ok, { framesTotal: 38, framesPlacedBySensor: 38, pieces: 38 })],
+      [gap(0.001)]);
+    const ui = elements();
+    await createBuildClient(ui, core, drawing(), immediately).build();
+    expect(ui.status.textContent).toBe('Built: a 4 by 2 preview.'
+      + ' 38 of 38 frames could not be matched and were placed by the sensor.');
+    expect(ui.fill.hidden).toBe(true);
   });
 
   it('says how many frames the sensor placed, and not that nothing is missing', async () => {
@@ -364,7 +395,8 @@ describe('building a preview', () => {
     await createBuildClient(ui, core, drawing(), immediately).build();
     expect(ui.status.textContent).toBe('Built: a 4 by 2 preview.'
       + ' 1 of 3 frames could not be matched and was placed by the sensor.'
-      + ' About 1.2% of the sphere is open; 1 more frame would complete the capture\'s plan.');
+      + ' Your photos leave about 1.2% of the sphere open. The button below adds 1 cell to capture'
+      + ' there.');
   });
 
   it('says it even where the gaps could not be judged', async () => {
@@ -398,12 +430,11 @@ describe('building a preview', () => {
       + ' The frames are in 2 pieces that may not line up.');
   });
 
-  it('names one frame as one, and a share too small to round as under a tenth', async () => {
+  it('says a share too small to round as under a tenth', async () => {
     const { core } = scriptedCore([progress('Complete', 1)], [gap(0.0004)]);
     const ui = elements();
     await createBuildClient(ui, core, drawing(), immediately).build();
-    expect(ui.status.textContent).toBe('Built: a 4 by 2 preview. Under 0.1% of the sphere is open;'
-      + ' 1 more frame would complete the capture\'s plan.');
+    expect(ui.status.textContent).toContain('Your photos leave under 0.1% of the sphere open.');
   });
 
   it('says why the gaps could not be judged, and keeps the preview it drew', async () => {

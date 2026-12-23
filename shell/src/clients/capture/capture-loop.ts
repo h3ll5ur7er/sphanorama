@@ -7,6 +7,7 @@
 import type {
   CaptureGuidance, CapturePlan, CoverageState, NodeId, Quat, Result,
 } from '../../../../contracts/ts/contracts';
+import { withCaptured } from '../coverage';
 import type { BurstArmer } from './burst-armer';
 import { createCoverageRefresh, type CoverageRefresh } from './coverage-refresh';
 import type { GuidanceView } from './guidance-view';
@@ -40,6 +41,8 @@ export interface LoopPorts<Sample extends { orientation: Quat }> {
   showCoverage(plan: CapturePlan, coverage: CoverageState): void;
   /** Says whether the photos taken so far are reaching the disk. */
   showPhotosKept(kept: boolean): void;
+  /** Keeps the phone from locking itself, or lets it again. */
+  keepScreenOn(on: boolean): void;
   /** Notes for Diagnostics what the core answered to a tick that failed. */
   failed(reason: string): void;
   /** The loop has stopped by itself. */
@@ -82,7 +85,7 @@ const UNSAVED_RETRY_MS = 1000;
 interface Run {
   plan: CapturePlan;
   readonly coverage: CoverageRefresh;
-  /** The coverage the map was last drawn from, which the markers share. */
+  /** The coverage the core last answered with, and the cells finished since. */
   covered: CoverageState | null;
   /** How many cells are done, which outlives `covered` while a grown plan waits for its own. */
   done: number;
@@ -121,6 +124,7 @@ export function createCaptureLoop<Sample extends { orientation: Quat }>(
     running = true;
     ticket += 1;
     const mine = ticket;
+    ports.keepScreenOn(true);
     view.begin();
     // Before anything is captured too: that is when the map tells you where to point.
     void run.coverage.refresh();
@@ -155,6 +159,7 @@ export function createCaptureLoop<Sample extends { orientation: Quat }>(
     if (!running) return;
     running = false;
     ticket += 1;
+    ports.keepScreenOn(false);
     // No tick is coming that would finish a burst.
     armer.over();
     view.clear();
@@ -188,21 +193,29 @@ export function createCaptureLoop<Sample extends { orientation: Quat }>(
       const guidance = guided.value;
       run.aimed = true;
       run.unreached = 0;
-      run.holding = guidance.heldFraction;
+      // A burst follows a dwell that was served, and a ring that emptied under it would say it was lost.
+      run.holding = guidance.action === 'Firing' ? 1 : guidance.heldFraction;
       run.target = guidance.targetNode;
       run.saving = guidance.saveState === 'Saving';
       ports.showPhotosKept(guidance.saveState !== 'NotSaving');
       armer.heard(guidance);
+      if (guidance.action === 'CellDone') {
+        // Counted now, or the line that says so would leave it out: the core's answer comes later.
+        if (run.covered !== null) {
+          run.covered = withCaptured(run.covered, run.target);
+          run.done = run.covered.nodesSatisfied;
+        }
+        void run.coverage.refresh();
+      }
       const cells = run.plan.nodes;
       const cone = cells.find((cell) => cell.id === run.target)?.acceptanceConeDeg ?? 0;
       view.guide(guidance, cone, { nodesSatisfied: run.done, nodesTotal: cells.length });
-      // Not before the map agrees: the answer that says so for the last cell can still be on its way.
+      // Not before the count agrees: a plan that a fill has grown can still wait for its coverage.
       if (guidance.action === 'SphereDone' && run.covered !== null && run.done >= cells.length) {
         end('done');
         return;
       }
       markers(run);
-      if (guidance.action === 'CellDone') void run.coverage.refresh();
       // The dwell is the core's to count, so this tick is what presses the shutter (ADR 0043).
       if (guidance.action === 'Fire') void armer.arm(run.target);
       return;

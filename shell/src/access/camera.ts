@@ -90,7 +90,6 @@ export interface CameraAccess {
    * `open`'s capabilities because those cross to the core, which decides nothing with these (ADR 0033).
    */
   offeredModes(): LockModes;
-  close(): Promise<Result<void>>;
 }
 
 /**
@@ -324,15 +323,6 @@ export function createCameraAccess(media: MediaDevices | undefined): CameraAcces
         whiteBalance: holding(settled, 'whiteBalance'),
         focus: holding(settled, 'focus'),
       });
-    },
-
-    async close() {
-      // Every track, not just video: any one left running keeps the camera light on.
-      active?.getTracks().forEach((track) => track.stop());
-      active = null;
-      hopeless = new Set();
-      offered = NOTHING_REPORTED;
-      return ok(undefined);
     },
   };
 }

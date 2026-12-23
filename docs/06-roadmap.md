@@ -66,8 +66,7 @@ places, and no rotation puts that right.
 
 In the [issue tracker](https://github.com/h3ll5ur7er/sphanorama/issues):
 [#81](https://github.com/h3ll5ur7er/sphanorama/issues/81), a capture on an iPhone and the peak memory of one,
-is what is left of the first phase;
-[#52](https://github.com/h3ll5ur7er/sphanorama/issues/52) is a defect.
+is what is left of the first phase.
 
 Only written down here:
 
@@ -80,8 +79,8 @@ Only written down here:
   nobody says why (ADR 0044). The page as it is cannot send such samples.
 - **The core's URL does not change between deploys.** The first launch after a deploy can pair the new page
   with the old core. The page notices and asks for a reload (ADR 0092), which it should not have to.
-- **A phone turned during a capture.** Its photos build, but the plan is still laid for how it was held at
-  the start, so they overlap less (ADR 0082).
+- **A phone turned during a capture.** Its photos build and the markers stay on their cells, but the plan is
+  still laid for how it was held at the start, so the photos overlap less (ADR 0082).
 - **Numbers that come from one phone, or from none:** the 150 ms a camera gets to settle after a lock
   (ADR 0032), how slowly the compass is trusted (ADR 0074), how often a real capture leaves gaps.
 - **Half a pixel.** OpenCV and our lens put the centre of a pixel in different places. Correcting it makes

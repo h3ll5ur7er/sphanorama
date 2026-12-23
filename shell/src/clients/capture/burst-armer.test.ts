@@ -170,7 +170,13 @@ describe('arming a burst', () => {
     expect(await gone.armer.arm(CELL)).toBe(false);
     expect(gone.last()).toMatch(/reload to go on/);
 
-    for (const { writes, seen } of [taken, closed, gone]) {
+    // The picture on the screen is an old one, and a burst would keep it five times.
+    const muted = await rig();
+    muted.track().muted = true;
+    expect(await muted.armer.arm(CELL)).toBe(false);
+    expect(muted.last()).toMatch(/no picture is coming from the camera/);
+
+    for (const { writes, seen } of [taken, closed, gone, muted]) {
       expect(writes).toEqual([]);
       expect(seen.armed).toEqual([]);
     }
@@ -216,6 +222,31 @@ describe('an arm whose camera or core goes while it waits', () => {
     expect(seen.armed).toEqual([]);
     expect(last()).toMatch(/taken away/);
     expect(seen.locks).toMatch(/^the camera was taken away mid-arm/);
+  });
+
+  it('arms nothing on a camera that stopped sending pictures meanwhile, and lets it go', async () => {
+    const { arming, answer, track, seen, writes, last, armer } = await parkedOnTheLocks();
+    track().muted = true;
+    answer();
+    expect(await arming).toBe(false);
+    await settle();
+    expect(seen.armed).toEqual([]);
+    expect(last()).toMatch(/no picture is coming from the camera/);
+    expect(writes).toEqual([NONE]);
+    expect(seen.locks).toBe('the camera sent no picture mid-arm · released');
+    // It is the same camera when the picture is back.
+    track().muted = false;
+    expect(await armer.arm(CELL)).toBe(true);
+  });
+
+  it('leaves a burst that the core has to the next tick, when the picture stops', async () => {
+    // It ends for want of a frame then, and gives its own locks back.
+    const { arming, give, track, writes, armer } = await parkedInTheCore();
+    track().muted = true;
+    give(ok(undefined));
+    expect(await arming).toBe(true);
+    expect(armer.state().armed).toBe(true);
+    expect(writes).toEqual([ALL]);
   });
 
   it('does not hand the core back a camera it closed', async () => {

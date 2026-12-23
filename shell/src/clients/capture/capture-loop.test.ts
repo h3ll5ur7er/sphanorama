@@ -19,9 +19,9 @@ function rig() {
     did: [] as string[],
     line: '', cleared: 0, kept: true, sensor: '', ended: [] as Ending[],
     map: null as { plan: CapturePlan; coverage: CoverageState } | null,
-    markers: null as { coverage: CoverageState; targetNode: NodeId } | null,
+    markers: null as { coverage: CoverageState; targetNode: NodeId; holding: number } | null,
     progress: null as { nodesSatisfied: number; nodesTotal: number } | null, failed: '',
-    armedAt: [] as NodeId[],
+    armedAt: [] as NodeId[], screenOn: false,
   };
   const state: BurstState = { arming: false, armed: false, firing: false };
   const world = {
@@ -66,6 +66,7 @@ function rig() {
     showSensor: (lost) => { seen.sensor = lost; },
     showCoverage: (plan, coverage) => { seen.map = { plan, coverage }; },
     showPhotosKept: (kept) => { seen.kept = kept; },
+    keepScreenOn: (on) => { seen.screenOn = on; },
     failed: (reason) => { seen.failed = reason; },
     ended: (why) => { seen.ended.push(why); },
     clock,
@@ -123,6 +124,19 @@ describe('what a tick does', () => {
     await clock.paint();
     await clock.paint();
     expect(seen.did).toEqual(['frame', 'ask', 'frame', 'ask']);
+  });
+
+  it('keeps the ring full while the burst it earned is taken', async () => {
+    // The dwell is over by then, so the core says that nothing is being held.
+    const { loop, world, seen, sample } = rig();
+    loop.start(PLAN);
+    for (const [action, heldFraction, drawn] of [
+      ['HoldStill', 0.4, 0.4], ['Fire', 1, 1], ['Firing', 0, 1], ['TooFast', 0, 0],
+    ] as const) {
+      world.onMotion = async () => ok(guidance({ action, heldFraction }));
+      await sample();
+      expect(seen.markers?.holding, action).toBe(drawn);
+    }
   });
 
   it('ticks on every paint while photos wait to be written', async () => {
@@ -244,6 +258,21 @@ describe('stopping and going on', () => {
     expect(seen.ended).toEqual([]);
   });
 
+  it('keeps the screen on while it captures, and at no other time', async () => {
+    // Nobody touches the phone meanwhile, so it would lock itself in the middle of a sphere.
+    const { loop, world, seen, sample } = rig();
+    loop.start(PLAN);
+    expect(seen.screenOn).toBe(true);
+    loop.stop();
+    expect(seen.screenOn).toBe(false);
+    loop.goOn();
+    expect(seen.screenOn).toBe(true);
+    world.lost = true;
+    await sample();
+    expect(seen.ended).toEqual(['camera']);
+    expect(seen.screenOn).toBe(false);
+  });
+
   it('knows on the first tick what it had captured', async () => {
     const { loop, world, seen, clock, sample } = rig();
     world.coverage = async () => ok(covering(PLAN, 1));
@@ -358,6 +387,21 @@ describe('coverage', () => {
     await sample();
     expect(seen.map?.coverage.nodesSatisfied).toBe(1);
     expect(seen.markers?.coverage.nodesSatisfied).toBe(1);
+  });
+
+  it('counts a cell on the tick that finishes it, and marks it, before the core is asked', async () => {
+    const { loop, world, seen, clock, sample } = rig();
+    loop.start(PLAN);
+    await sample();
+    world.coverage = () => new Promise(() => {});
+    world.onMotion = async () => ok(guidance({ action: 'CellDone', targetNode: 2 as NodeId }));
+    await sample();
+    expect(seen.progress).toEqual({ nodesSatisfied: 1, nodesTotal: 2 });
+    expect(seen.markers?.coverage.holes).toEqual([1]);
+
+    // A cell shot a second time is one cell.
+    await clock.paint(300);
+    expect(seen.progress).toEqual({ nodesSatisfied: 1, nodesTotal: 2 });
   });
 
   it('that was refused is asked for again, on a phone with nothing else to say', async () => {
@@ -518,21 +562,19 @@ describe('a loop that ends', () => {
     expect(seen.markers).toBeNull();
   });
 
-  it('ends when every cell is captured, and not before the map says so', async () => {
+  it('ends when every cell is captured, and not before that is known', async () => {
     const { loop, world, seen, says, clock, sample } = rig();
-    world.coverage = async () => ok(covering(PLAN, 1));
+    world.coverage = async () => ok(covering(PLAN, 2));
     loop.start(PLAN);
-    says('CellDone');
-    const answer = held<Result<CoverageState>>();
+    says('SphereDone');
     await sample();
-    world.coverage = () => answer.answer;
+    await sample();
+    expect(loop.running()).toBe(true);
+    // The last cell's own word is enough, however long the core's count is on its way.
+    world.coverage = () => new Promise(() => {});
     says('CellDone');
     await sample();
     says('SphereDone');
-    await sample();
-    expect(loop.running()).toBe(true);
-    answer.give(ok(covering(PLAN, 1, 2)));
-    await settle();
     await sample();
     expect(seen.ended).toEqual(['done']);
     expect(seen.line).toBe('SphereDone');
