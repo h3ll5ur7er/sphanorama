@@ -32,11 +32,8 @@ const plannedCells = (page) => page.evaluate(async () => {
 });
 
 test('asks iOS for motion before it goes anywhere near the camera', async ({ browser }) => {
-  // Reported from an iPhone: `motion unavailable`, in every orientation, forever. iOS grants
-  // DeviceOrientationEvent only during a transient user activation, and awaiting a permission
-  // prompt spends it — so a motion request made after `getUserMedia` is refused unread, and the
-  // phone can never aim itself. The adapter was already careful not to spend the activation
-  // between its own two requests; the activation was gone before it was called at all.
+  // iOS takes the question only during a press, and waiting for the camera's answer ends the press. Asked
+  // after it, an iPhone answers `motion unavailable` for ever and can never aim.
   const context = await browser.newContext();
   const page = await context.newPage();
   await page.addInitScript(() => {
@@ -51,9 +48,8 @@ test('asks iOS for motion before it goes anywhere near the camera', async ({ bro
       window.__asked.push('camera');
       return real(constraints);
     };
-    // The iOS gate, which Chromium does not have. Recording when it is *called* rather than when
-    // it resolves is the whole point: what iOS checks is whether the gesture was still live at
-    // the moment of the call.
+    // Recorded when it is called and not when it resolves: what iOS checks is whether the press was still
+    // going on at the call.
     window.DeviceOrientationEvent.requestPermission = async () => {
       window.__asked.push('motion');
       return 'granted';
@@ -82,10 +78,8 @@ test('asks iOS for motion before it goes anywhere near the camera', async ({ bro
 });
 
 test('says why motion is unavailable rather than only that it is', async ({ browser }) => {
-  // One word for every cause is what made the iPhone reading unreadable: a declined grant, a
-  // gesture that had expired and a device with no sensors all printed `unavailable`, and the
-  // status that told them apart was thrown away at this line. The `locks` row learned this
-  // lesson already (ADR 0022).
+  // A declined question, a press that had ended and a device with no sensors need different answers from
+  // whoever reads the row, and `unavailable` alone is the same for all three.
   const context = await browser.newContext();
   const page = await context.newPage();
   await page.addInitScript(() => {
@@ -200,11 +194,9 @@ test('Chrome is asked for motion during the press, and a no is explained', async
 });
 
 test('an orientation event moves the pose through the sensor port', async ({ page }) => {
-  // The pull path end to end: a browser event lands in the adapter's buffer, the client hands it
-  // to the host, IMotionSensorAccess::Drain reads it out of the heap as flat doubles, and
-  // PoseEngine folds it in. A silently empty drain would leave guidance sitting on whatever cell
-  // the identity orientation happens to be nearest, which is why the assertion is that the target
-  // cell *changes* rather than that guidance merely exists.
+  // The pull path end to end: from a browser event, through the adapter's buffer, the host and the core's
+  // `Drain`, to the pose. A drain that is silently empty leaves guidance on whichever cell it began with,
+  // so what is asserted is that the cell changes.
   await holdUpright(page);
   const server = await serve();
   try {
@@ -309,17 +301,8 @@ test('a sensor that dies mid-session says so instead of going quiet', async ({ b
 
 test('a phone with no motion sensors is told what is required and what is missing',
   async ({ browser }) => {
-  // Declining motion on iOS lands here, and so does any desktop without sensors. This test used
-  // to be called `a phone with no motion sensors still captures` and asserted the opposite: the
-  // core treated the device as a supported configuration, the pose went vision-only, and the page
-  // started a session that said "capturing without motion — 32 cells planned, aim by hand".
-  //
-  // It did capture. What it produced was a folder of pictures with a plan's worth of guessed
-  // labels: nothing anywhere verified that a cell's frames came from that cell's direction, and
-  // the failure was invisible until a build stage this repo does not have yet. ADR 0044 refuses
-  // it instead, and the message is the whole deliverable — it has to say that motion is required,
-  // that this browser reports none, and the one thing worth trying, because for a user who
-  // declined the prompt this is a choice they can unmake and nothing else on the page says so.
+  // The message is the whole deliverable (ADR 0044). It has to say that motion is required, that this
+  // browser has none, and what is worth trying, because somebody who said no can still change that.
   const context = await browser.newContext();
   const page = await context.newPage();
   await page.addInitScript(() => {
@@ -347,9 +330,7 @@ test('a phone with no motion sensors is told what is required and what is missin
     await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
     await page.locator('#enable').click();
 
-    // Unavailable *and why*, which for this device is the honest answer that it has none. The
-    // exact-text assertion this replaced was pinning the very thing that made an iPhone reading
-    // unreadable: one word for a declined grant, an expired gesture and a phone with no sensors.
+    // Unavailable, and why.
     await expect(page.locator('#motion-state')).toContainText('unavailable');
     await expect(page.locator('#motion-state')).toContainText(/no motion sensors/i);
 
@@ -370,21 +351,12 @@ test('a phone with no motion sensors is told what is required and what is missin
     // same reason.
     expect(await plannedCells(page)).toBe(-1);
 
-    // And the camera was never asked for. A user who cannot capture must not be made to answer a
-    // permission prompt on the way to being told so, which is the ordering ADR 0044 exists to get
-    // right and the one the page — not the core — is the only place that can honour: `enable`
-    // calls `getUserMedia` before the core is reached at all.
+    // And the camera was never asked for: nobody has to answer a question on the way to being told that
+    // they cannot capture (ADR 0044).
     expect(await page.evaluate(() => window.__cameraAsked)).toBe(0);
 
-    // And nothing left to press. The offer goes rather than going grey: no press changes the
-    // answer, and a live control under a sentence that says to change a setting and reload is the
-    // same two-dead-buttons failure the resume path was fixed for one commit earlier.
-    //
-    // Only `#enable` is asserted here, and that is the point of the restraint. This page has no
-    // stored capture, so `#resume` and `#new-capture` ship hidden and would pass a `toBeHidden`
-    // whatever the code did — a reviewer showed that reverting `resumeButton.hidden` left those
-    // two green. The resume offer is asserted where it can be false, in
-    // `a stored capture is offered back and then withdrawn...` below.
+    // And nothing is left to press, because no press changes the answer. Only `#enable` can tell here: with
+    // no stored capture the other two are hidden anyway.
     await expect(page.locator('#enable')).toBeHidden();
   } finally {
     await server.close();

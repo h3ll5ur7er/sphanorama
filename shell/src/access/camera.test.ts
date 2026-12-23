@@ -42,15 +42,8 @@ describe('opening the camera', () => {
   });
 
   it('reports the track frame rate, so the core has a camera-rate floor to apply', async () => {
-    // `CameraCapabilities.maxBurstFps` is what `CaptureSessionManager` floors a burst's interval
-    // and settle with (ADR 0018, ADR 0032): `PeekPreviewFrame` borrows the *latest* preview frame,
-    // so asking for frames faster than the camera makes them fills a burst with duplicates of one
-    // exposure, and selection then ranks a frame against copies of itself.
-    //
-    // This adapter never set the field. The whole floor was therefore dead in the only client
-    // there is — zero means "the platform will not say", which is the one answer that turns it
-    // off — while the core, the ADRs and the contract all described it as working. Found by a
-    // reviewer reading the core's arithmetic and asking who supplies the number.
+    // The core floors a burst's pace with it (ADR 0018, ADR 0032). Frames asked for faster than the camera
+    // makes them are copies of one exposure, and selection would rank a frame against itself.
     const camera = createCameraAccess(fakeMedia({
       stream: {
         getVideoTracks: () => [{
@@ -67,14 +60,8 @@ describe('opening the camera', () => {
   });
 
   it('reports the track as it is now, not as it was when it opened', async () => {
-    // ADR 0045's push half. `ICameraAccess::Capabilities()` lets the core re-ask at arm time, but
-    // the port it asks lives in the worker and answers from what this page last pushed — so a
-    // pull with nothing pushing behind it reads a cache and returns what `open()` said. Three
-    // reviewers found that independently.
-    //
-    // What makes it matter is that this app changes the thing it depends on: `setLocks` drives
-    // `applyConstraints({ exposureMode: 'manual' })`, and a camera whose exposure has just been
-    // pinned long is exactly the one that drops from 30 fps to 15.
+    // The core's camera port answers from what this page last pushed (ADR 0045), and this app changes the
+    // camera itself: one whose exposure has just been pinned long drops from 30 frames a second to 15.
     const settings = { width: 1280, height: 720, frameRate: 30 };
     const camera = createCameraAccess(fakeMedia({
       stream: {
@@ -102,13 +89,8 @@ describe('opening the camera', () => {
   });
 
   it('says nothing about a camera it is not holding', async () => {
-    // No track, no answer to give. Zeros rather than a stale last-known set: the core reads 0 as
-    // "the platform will not say", which is true of a camera that is gone.
-    //
-    // Asked *after* a camera has been open and reported real numbers, which is the half a reviewer
-    // showed was missing: asked before any open, this assertion is satisfied by a default, and an
-    // implementation that remembered the last camera for ever would pass it. Zeros here are only
-    // evidence of anything if there was something else to answer with.
+    // Zeros are the core's "the platform will not say". Asked again after a camera has been open, because
+    // before that a default would pass.
     const camera = createCameraAccess(fakeMedia({}) as never);
     expect(camera.capabilities().maxWidth, 'nothing open, so nothing to say').toBe(0);
 
@@ -123,23 +105,9 @@ describe('opening the camera', () => {
   });
 
   it('says nothing about a track that has ended, rather than half of it', async () => {
-    // The camera the page actually loses. `close()` is the only thing that clears `active` and the
-    // page never calls it — the core's route out is `closeCamera`, which stops the tracks — and
-    // `stop()` does not remove a track from its stream. So the adapter goes on being handed a dead
-    // track, and a dead track answers *unevenly*: `getSettings()` has dropped the geometry and
-    // `getCapabilities()` still lists every mode the device supports.
-    //
-    // Read without a guard that is a mixture — zero width and height next to
-    // `supportsExposureLock: true` — and both halves are believed downstream: the host derives a
-    // field of view from `deriveFieldOfView(0, 0)` and the manager paces a burst expecting to pin
-    // an exposure on a camera that is gone. Half an answer is worse than none, because none is a
-    // state the core has a word for.
-    // Through `fakeTrack`, which is the one model of an ended track in this file. It was written
-    // inline here first, with `getSettings()` answering `{}` — and a reviewer pointed out that the
-    // repo then carried two models of the same browser behaviour, disagreeing about the half this
-    // test is named for: an ended track drops the *geometry* and keeps the mode strings, which is
-    // what makes the answer a mixture rather than an absence. Two models is how one of them
-    // quietly stops matching the browser.
+    // `stop` leaves a dead track in its stream, and it answers unevenly: no width or height, and still
+    // every lock it had. The core would plan from the one and pace a burst on the other, so it is told
+    // nothing, which it has a word for.
     const track = fakeTrack({
       capabilities: { torch: true, exposureMode: ['continuous', 'manual'] },
       initial: { width: 1280, height: 720, frameRate: 30 },
@@ -158,14 +126,8 @@ describe('opening the camera', () => {
   });
 
   it('treats a rate that is not a measurement as no answer at all', async () => {
-    // The guard is `typeof rate === 'number' && Number.isFinite(rate) && rate > 0`, and only the
-    // ordinary case and the absent one were driven — so a reviewer deleted the whole condition and
-    // all 43 camera tests stayed green.
-    //
-    // Each of these reaches the core as `maxBurstFps`, which floors a burst's interval and settle.
-    // A NaN or a zero would become a period the manager has to decide what to do with; zero is the
-    // contract's word for "the platform will not say", and that is the honest thing to send for a
-    // track that answered with something that is not a rate.
+    // Zero is the contract's word for "the platform will not say", and the honest thing to send for an
+    // answer that is not a rate.
     for (const frameRate of [Number.NaN, Number.POSITIVE_INFINITY, 0, -30, '30' as unknown]) {
       const camera = createCameraAccess(fakeMedia({
         stream: {
@@ -197,11 +159,8 @@ describe('opening the camera', () => {
   });
 
   it('requires the rear camera rather than merely preferring it', async () => {
-    // `ideal` is scored, not obeyed: getUserMedia picks the device with the lowest *combined*
-    // fitness distance over every ideal constraint, so a front camera that matches the requested
-    // resolution more closely outscores a rear one that does not, and the app quietly shoots a
-    // photo sphere as a selfie. Measured on a Pixel 9 Pro XL. Which way the phone is facing is
-    // not a preference to be traded against pixels.
+    // `ideal` is scored, not obeyed: getUserMedia picks the device with the best combined score, and a front
+    // camera whose size fits better wins. A Pixel 9 Pro XL then shot the sphere as a selfie.
     const media = fakeMedia({});
     const camera = createCameraAccess(media as never);
     await camera.open({ preferRearCamera: true, preferredWidth: 1280, preferredHeight: 960 });
@@ -240,11 +199,8 @@ describe('opening the camera', () => {
   });
 
   it('asks for a frame at least as large as the one that will be stored', async () => {
-    // Left unasked, getUserMedia hands back the browser's default — 640x480 in Chromium, which is
-    // half the long edge the grabber keeps and a quarter of its pixels. Every frame the core has
-    // ever scored or stored has been that default upscaled by nobody: the cap was guarding
-    // nothing. The adapter's job is only to pass the ask through; which number to ask for is the
-    // client's.
+    // Left unasked, getUserMedia hands back the browser's default, which is 640x480 in Chromium: a quarter
+    // of the pixels the grabber keeps.
     const media = fakeMedia({});
     const camera = createCameraAccess(media as never);
     await camera.open({ preferRearCamera: true, preferredWidth: 1280 });
@@ -253,9 +209,7 @@ describe('opening the camera', () => {
   });
 
   it('imposes no shape of its own when the client asks only for a size', async () => {
-    // The adapter states what it was told and nothing more. Which shape to ask for is the
-    // client's call — main.ts asks for 4:3 because that is the sensor's own frame and 16:9 is a
-    // crop of it — and an adapter that invented a height would quietly overrule that.
+    // Which shape to ask for is the client's call. An adapter that made up a height would overrule it.
     const media = fakeMedia({});
     const camera = createCameraAccess(media as never);
     await camera.open({ preferRearCamera: true, preferredWidth: 1280 });
@@ -502,9 +456,8 @@ describe('reporting which locks the camera has', () => {
 });
 
 describe('what the camera says it offers', () => {
-  // Read once when the camera opens and reported, never used to decide what to ask for: browsers
-  // under-report, so a negotiation gated on this list would give a browser that lists nothing no
-  // locks at all. The two tests at the end of the next block are what hold that line.
+  // Reported, never used to decide what to ask for (ADR 0033). The two tests at the end of the next block
+  // hold that line.
   it('reports the modes the track lists, control by control', async () => {
     // Three different lists on purpose. With one list repeated, an adapter that read
     // `focusMode` into all three would pass.
@@ -586,10 +539,7 @@ describe('what the camera says it offers', () => {
   });
 
   it('hands out a report a caller cannot write to', async () => {
-    // The lists are `readonly string[]` to TypeScript and were an ordinary object at runtime, so
-    // the accessor handed a caller the adapter's own state to do as it liked with. Frozen rather
-    // than copied: the row is rendered on the capture tick, so a defensive copy would be garbage
-    // per frame to defend against something that happens per camera.
+    // `readonly` is TypeScript's promise only, and this is the adapter's own state.
     const camera = createCameraAccess(mediaWith(fakeTrack()) as never);
     await camera.open({ preferRearCamera: true });
 
@@ -647,14 +597,8 @@ describe('what the camera says it offers', () => {
 
 describe('applying the locks', () => {
   it('refuses a track that has ended rather than reading a lock off a corpse', async () => {
-    // ADR 0022's rule is that the returned state is *observed* rather than acknowledged, and
-    // observing a corpse is not observing. On an ended track `applyConstraints` rejects — which
-    // `ask` swallows by design — while `getSettings()` keeps the last lock's mode strings. So the
-    // read-back reports the locks the dead camera was holding, and a release that reached the
-    // track nowhere comes back as `ok({exposure: true, …})`: success invented from rejections.
-    //
-    // The `!track` guard could not fire for this. `close()` is the only thing that clears the
-    // adapter's stream and the page never calls it, so the dead track is still handed out.
+    // An ended track rejects every constraint and keeps the last lock's modes in its settings, so reading
+    // it back would report locks held by a dead camera. Nothing removes the track from its stream.
     const track = fakeTrack();
     const camera = createCameraAccess(mediaWith(track) as never);
     await camera.open({ preferRearCamera: true });
@@ -669,15 +613,7 @@ describe('applying the locks', () => {
   });
 
   it('refuses when the track ends while the locks are being written', async () => {
-    // The entry guard above cannot see this and a reviewer proved it: the body awaits between
-    // three and six `applyConstraints` calls — 120 ms each on the cameras this repo has measured,
-    // and `writeLocks` allows a whole write three seconds — so a track that ends *inside* that
-    // window walks straight past a check made before the first one.
-    //
-    // What comes out the other end is the invented success the entry guard was written to stop:
-    // every rejection is swallowed by `ask` on purpose, and an ended track keeps the last lock's
-    // mode strings, so the read-back reports three locks held by a camera that is gone. Which is
-    // why the check that matters is on the read-back.
+    // The writes take most of a second, so a check before the first one is not enough.
     const track = fakeTrack();
     const camera = createCameraAccess(mediaWith(track) as never);
     await camera.open({ preferRearCamera: true });
@@ -703,8 +639,7 @@ describe('applying the locks', () => {
 
     expect(locked.ok).toBe(true);
     if (locked.ok) expect(locked.value).toEqual({ exposure: true, whiteBalance: true, focus: true });
-    // What it asked for, rather than how many times: each lock is negotiated on its own now, so a
-    // count would pin the number of round trips instead of the thing under test.
+    // What it asked for and not how many times: each lock is negotiated on its own.
     expect(JSON.stringify(track.applied)).toContain('"exposureMode":"manual"');
     expect(JSON.stringify(track.applied)).toContain('"focusMode":"manual"');
   });
@@ -773,9 +708,8 @@ describe('applying the locks', () => {
   });
 
   it('offers the exposure time it is already using when it asks for manual', async () => {
-    // `manual` on Android generally means "I will tell you the number", and a camera asked to go
-    // manual without one refuses. The number it is metering at right now is the one that holds
-    // the exposure where the burst wants it: exactly where it was when the cell was framed.
+    // `manual` on Android generally means "I will tell you the number", and without one it is refused. The
+    // number it is metering at is the exposure the cell was framed at.
     const track = fakeTrack({
       initial: { exposureTime: 312 },
       refuses: (set) => set.exposureMode === 'manual' && set.exposureTime === undefined,
@@ -818,9 +752,8 @@ describe('applying the locks', () => {
   });
 
   it('stops asking for a lock this camera has already refused', async () => {
-    // Locks are applied before every burst, and a sphere is twenty-eight of them. A camera that
-    // said no once will say no every time, and each attempt is a round trip in front of the
-    // frames — the delay lands between framing a cell and capturing it.
+    // Locks are applied before every burst, and each attempt is a round trip between framing a cell and
+    // capturing it. A camera that said no once will say no every time.
     const track = fakeTrack({ refuses: (set) => 'exposureMode' in set && set.exposureMode !== 'continuous' });
     const camera = createCameraAccess(mediaWith(track) as never);
     await camera.open({ preferRearCamera: true });
@@ -834,15 +767,13 @@ describe('applying the locks', () => {
     // pointlessness.
     const second = JSON.stringify(track.applied.slice(afterFirst));
     expect(second).not.toContain('exposureMode');
-    // And the release of what was not wanted still happens, so this is not passing because the
-    // second call did nothing whatsoever.
+    // The release of what was not wanted still happens, so the second call did do something.
     expect(second).toContain('"focusMode":"continuous"');
   });
 
   it('lets go of the camera it was holding when it opens another', async () => {
-    // Opening twice is switching cameras, or re-enabling after a stop. The stream that was open
-    // has to go: nothing else is holding it, so it would run for the life of the page with the
-    // indicator lit — which a user reads, correctly, as the app watching them.
+    // Nothing else is holding the old stream, so it would keep the camera light on for as long as the page
+    // is open.
     const first = fakeTrack();
     const second = fakeTrack();
     const camera = createCameraAccess(mediaHanding([first, second]) as never);
@@ -854,9 +785,7 @@ describe('applying the locks', () => {
   });
 
   it('does not hold a new camera to what the last one refused', async () => {
-    // What a camera will not do is a fact about that camera. Carrying a refusal across an open
-    // is how the second camera silently loses a lock it would have given — and the comment on
-    // that memory said it was cleared with the track, which is the claim under test.
+    // What a camera will not do is a fact about that camera.
     const stubborn = fakeTrack({
       refuses: (set) => 'exposureMode' in set && set.exposureMode !== 'continuous',
     });
@@ -873,9 +802,8 @@ describe('applying the locks', () => {
   });
 
   it('asks for a mode the capabilities never advertised', async () => {
-    // Capabilities are an observation, not a gate. Browsers under-report: a device may take a
-    // constraint it never listed, and this camera does exactly that. Skipping what was not
-    // advertised would cost this lock, and would cost every lock on a browser that lists nothing.
+    // Browsers under-report, and this device takes a constraint it never listed. Skipping what was not
+    // advertised would cost every lock on a browser that lists nothing (ADR 0033).
     const track = fakeTrack({ capabilities: { exposureMode: ['continuous'] } });
     const camera = createCameraAccess(mediaWith(track) as never);
     await camera.open({ preferRearCamera: true });

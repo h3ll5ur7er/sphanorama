@@ -484,8 +484,7 @@ describe('events the platform could not fill in', () => {
 });
 
 describe('starting twice', () => {
-  // `enable` runs a second time when a refused resume puts its offer back and the camera has since
-  // gone away, so `start` is reachable with one already running. It used to leave the first alive.
+  // `start` can come with one already running: the page starts again after a camera that was lost.
   it('stops the sensor it is replacing rather than leaving it reading', async () => {
     const first = fakeSensor();
     const second = fakeSensor();
@@ -506,10 +505,8 @@ describe('starting twice', () => {
   });
 
   it('does not leave the orphan able to stop the live one', async () => {
-    // The symptom that made this worth fixing rather than noting. The orphan keeps its `error`
-    // handler, and that handler calls the adapter's own stop — which acts on whichever sensor is
-    // *live*. So a phone with a working quaternion sensor was demoted to the Euler triple ADR 0017
-    // calls degenerate in this app's primary pose, because a sensor nobody was reading failed.
+    // The replaced sensor keeps its `error` handler. If that stopped whichever sensor is live, a phone with
+    // a working one would drop to the Euler triple, which is degenerate in this app's main pose (ADR 0017).
     const first = fakeSensor();
     const second = fakeSensor();
     let built = 0;
@@ -532,13 +529,8 @@ describe('starting twice', () => {
   });
 
   it('does not let the orphan feed the buffer the live sensor is filling', async () => {
-    // The other half of the ownership question, and the half that does not need the platform to
-    // have cooperated. `teardown` calls `stop()` on the sensor it is replacing, so a well behaved
-    // orphan goes quiet — but `stopSensor` swallows a `stop()` that throws and drops the handle
-    // anyway, which leaves a sensor nothing can stop again. Its `reading` listener is still
-    // installed, and what it pushes goes into the same buffer the live sensor is filling: one
-    // stream carrying two attitudes, which `Drain` has no way to tell apart and the pose engine
-    // integrates as a phone that teleported.
+    // A sensor whose `stop` threw cannot be stopped again and keeps sending. In the live sensor's buffer
+    // its readings would look like a phone that teleported.
     const first = fakeSensor();
     const second = fakeSensor();
     let built = 0;
@@ -563,19 +555,14 @@ describe('starting twice', () => {
   });
 
   it('removes the orientation listener it is replacing, so one event is one sample', async () => {
-    // The fallback path has the same shape: a second `addEventListener` with no removal meant one
-    // platform event produced two samples. The pose survived that only by accident — `Integrate`
-    // compares timestamps strictly, so the twin was skipped — which is not a guard, it is luck.
+    // Left in place, the first listener would make two samples of every event.
     const host = fakeWindow();
     const motion = createMotionSensorAccess(host as unknown as Window);
 
     await begin(motion);
     await begin(motion);
 
-    // The listener that was installed, not merely some listener. `expect.anything()` here passed
-    // against a teardown that removed the wrong function, which a reviewer showed by making it do
-    // exactly that — the older `stops delivering after stop()` test pins identity and this one did
-    // not, in the same file.
+    // The listener that was installed, and not merely some listener.
     const installed = host.addEventListener.mock.calls
       .filter(([type]) => type === 'deviceorientation').map(([, fn]) => fn);
     expect(installed.length).toBe(2);
@@ -663,11 +650,8 @@ describe('choosing a source', () => {
   });
 
   it('reports nothing live when the sensor dies and there is no event to fall back to', async () => {
-    // A device with the Generic Sensor API and no DeviceOrientationEvent — and a sensor that
-    // errors. The fallback has nowhere to go, and a source left reading
-    // AbsoluteOrientationSensor would have drain succeeding forever on a buffer nothing fills:
-    // the capture loop reads no samples, the readout names a sensor that has been stopped, and
-    // there is nothing on screen to say the phone stopped tracking.
+    // Still named as the source, a dead sensor would have `drain` succeed for ever on a buffer nothing
+    // fills, with nothing on screen to say that the phone had stopped tracking.
     const { sensor, ctor } = fakeSensor();
     const host = fakeWindow({ AbsoluteOrientationSensor: ctor, DeviceOrientationEvent: undefined });
     const access = createMotionSensorAccess(host as never);
@@ -855,11 +839,7 @@ describe('rates, where the platform measures them', () => {
   });
 
   it('does not attach a rate measured well after the attitude either', async () => {
-    // The bound was one-sided, on the reasoning that a rate newer than the attitude is just the
-    // two streams interleaving. True for the few milliseconds of skew between two DOM events, and
-    // not a reason to accept any amount of it: a rate from five seconds in the future is
-    // mis-associated for exactly the same reason one from five seconds ago is, and the fusion it
-    // feeds cannot tell either way.
+    // The fusion it feeds cannot tell a rate from the future from one of the past either.
     const host = fakeWindow();
     const access = createMotionSensorAccess(host as never);
     await begin(access);
@@ -875,9 +855,7 @@ describe('rates, where the platform measures them', () => {
   });
 
   it('still attaches a rate a few milliseconds newer than the attitude', async () => {
-    // The case the one-sided bound was protecting, and it survives: two DOM events on the same
-    // clock arrive a few milliseconds apart in either order, and that is interleaving rather than
-    // mis-association.
+    // Two events on one clock arrive a few milliseconds apart, in either order.
     const host = fakeWindow();
     const access = createMotionSensorAccess(host as never);
     await begin(access);
@@ -893,11 +871,8 @@ describe('rates, where the platform measures them', () => {
   });
 
   it('converts the rate in the frame the attitude it rides with is in', async () => {
-    // The two events carry the screen angle at their own moment, and the screen can turn between
-    // them — the adapter reads it per sample for exactly that reason. Converting the rate when it
-    // arrives freezes it in the old frame, so a sample that straddles a rotation has its two
-    // halves ninety degrees apart, and the engine corrects along an axis the device is not
-    // turning about.
+    // The screen can turn between the two events. A rate converted on arrival would then be a quarter turn
+    // from the attitude it rides with, and the engine would correct about the wrong axis.
     let angle = 0;
     const host = fakeWindow({ screen: { orientation: { get angle() { return angle; } } } });
     const access = createMotionSensorAccess(host as never);
@@ -920,9 +895,8 @@ describe('rates, where the platform measures them', () => {
   });
 
   it('says which way up the page was on the sensor path too, rates and all', async () => {
-    // The path a phone with a gyroscope takes: the quaternion sensor for the attitude, and
-    // devicemotion for the rate attached to it. The angle each sample names is the one both halves
-    // were converted with, read at that sample — the core carries its estimate across the change.
+    // The path a phone with a gyroscope takes. The angle a sample names is the one both its halves were
+    // converted with, and the core carries its estimate across the change (ADR 0074).
     let angle = 0;
     const { sensor, ctor } = fakeSensor();
     const host = fakeWindow({
@@ -1010,8 +984,7 @@ describe('rates, where the platform measures them', () => {
   });
 
   it('reports GyroAccel where the platform can report rates', async () => {
-    // Now that a sample says for itself whether its rate was measured, the capability can go back
-    // to describing the platform. An over-claim costs nothing: the engine reads the sample.
+    // A sample says for itself whether its rate was measured, so this describes the platform.
     const access = createMotionSensorAccess(fakeWindow() as never);
     await expect(access.capabilities()).resolves.toEqual({ ok: true, value: 'GyroAccel' });
   });
