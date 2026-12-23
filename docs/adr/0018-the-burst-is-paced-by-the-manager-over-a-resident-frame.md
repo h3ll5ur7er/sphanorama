@@ -2,7 +2,8 @@
 
 **Status:** accepted; amended by
 [0032](0032-a-burst-waits-for-the-camera-before-its-first-frame.md), which gives `BurstSpec` a settle
-time
+time; and by
+[0089](0089-contracts-declare-only-what-is-called.md), which removed `OfferFrame`
 
 ## Context
 ADR 0014 made every resource-access port synchronous over a host that keeps its state resident,

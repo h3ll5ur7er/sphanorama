@@ -89,9 +89,13 @@ core of *different* builds would not notice that they disagree ([06](06-roadmap.
 ## 4.7 Errors
 
 Every call that can fail returns `Result<T>`, with a status code from a closed list shared with
-TypeScript, so the page can react to `SensorPermissionDenied` without reading text. No exception
-crosses the boundary. The core is compiled without exceptions, except the one file that calls OpenCV,
-which catches them itself (ADR 0052).
+TypeScript, so the page can react to `SensorPermissionDenied` without reading text. The core is
+compiled without exceptions, except the one file that calls OpenCV, which catches them itself (ADR 0052).
+
+**A host function never throws.** The adapters in `shell/src/access/` are JavaScript that the core calls
+in the middle of its own work. They answer with a refusal. Anything one of them throws, or a trap in the
+core, ends the core for good: every later call is refused, and the page says that it has to be reloaded
+(ADR [0091](adr/0091-a-throw-ends-the-core.md)).
 
 ## 4.8 What we left room for
 

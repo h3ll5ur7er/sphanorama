@@ -39,7 +39,8 @@ for (const [name, bytes] of files) await writeFile(join(build, 'bridge', name), 
 console.log(`downloaded the core deployed at ${site}. Next: npm run build:core`);
 
 // The page and the core read each other's bytes by position, so a core built from other contracts
-// answers with plausible nonsense rather than an error.
+// answers with plausible nonsense rather than an error. This compares with `main`, which the site is
+// behind while a deploy runs and for as long as `main` is red.
 try {
   execFileSync('git', ['diff', '--quiet', 'origin/main', '--', 'contracts', 'bridge'],
                { cwd: repoRoot, stdio: 'ignore' });

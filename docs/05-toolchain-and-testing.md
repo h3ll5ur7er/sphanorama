@@ -55,7 +55,7 @@ where they fail. The gate uses `ccache` if you have it, so that OpenCV is compil
 | Engines and utilities | GoogleTest, natively, with the input in the test and an invariant or a value to check |
 | Accuracy | See 5.5 |
 | Managers | GoogleTest, with the real manager and fake resource access from `core/test/support/` |
-| Resource access | One suite per contract in `core/test/resource_access/`, run over every native implementation and fake (ADR 0010). The browser's ports are covered by the browser tests only |
+| Resource access | `core/test/resource_access/`. The project store, the frame store, the camera and the motion sensor have a suite for the contract (ADR 0010), and each suite lists what it runs over: for the camera and the sensor, that is the fake only. The codec and the export have tests of their own. The browser's ports are covered by the browser tests only |
 | The boundary | The same bytes are checked in C++ and in TypeScript. The calls are tested natively, and with the real module in a browser (`bridge/test/`) |
 | The page's logic | Vitest: what is shown, what is said, what happens when a call fails. Never pixels |
 | The app | Playwright, against the built bundle in headless Chromium, with Chromium's fake camera and motion events that the test sends |
@@ -89,6 +89,6 @@ with the phone held at arm's length.
 `core/test/engines/composition_accuracy_test.cpp` compares a finished preview with the photograph itself,
 and can see a tenth of a degree (ADR 0068).
 
-**What the pictures do not have:** noise, motion blur, a rolling shutter, changes of exposure, things that
+**What the photograph ring does not have:** noise, motion blur, a rolling shutter, changes of exposure, things that
 move. The renderer can bend the picture as a real lens does (`--k1` to `--p2`), but the published numbers
 are for a perfect lens. A recorded capture from a real phone would have all of it, and there is none yet.

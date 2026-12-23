@@ -1,6 +1,8 @@
 # 0071 — The browser builds a preview, with ORB, and the page is handed its pixels
 
-**Status:** accepted
+**Status:** accepted; partly superseded by
+[0088](0088-one-build-ships.md), which removed the threaded module, the build
+without OpenCV and the null registration engine
 
 ## Context
 

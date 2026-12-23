@@ -1,6 +1,8 @@
 # ADR 0038 — A frame leaves the core reduced, and a new engine is what reduces it
 
-**Status:** accepted
+**Status:** accepted; amended by
+[0089](0089-contracts-declare-only-what-is-called.md), which removed `OfferFrame` and
+`IComputeDeviceAccess`
 
 ## Context
 The review strip has been showing what the core *knows* about a candidate — a sharpness figure and

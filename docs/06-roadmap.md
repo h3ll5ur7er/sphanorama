@@ -46,7 +46,8 @@ ORB, the fastest.
 | SIFT | 11 of 11 | 0.024°, 0.044° | 0.014°, 0.033° | 0.010° to 0.019° |
 
 This is one ring in one large hall, with a perfect lens and no noise or blur. It says that the method
-works, not how well a phone does. These figures are published here and nowhere else.
+works, not how well a phone does. When they change, `registration_accuracy_test.cpp`
+lists every other place that quotes them.
 
 ## What is open
 

@@ -201,9 +201,9 @@ in the repository. The agents would then work from the two review files alone. W
 
 **If a task goes wrong,** I leave it out of that wave's PR. The others stand, because they share no files.
 
-**Reserved ADR numbers:** 0088 ci, 0089 core-deletions, 0090 checkers, 0091 capture-core, 0092
-projects-and-builds, 0093 registration, 0094 quality, 0095 capture-files, 0096 engine-tidy, 0097 worker-paths, 0098
-delivery.
+**Reserved ADR numbers:** 0088 ci, 0089 core-deletions, 0090 checkers, 0091 the review of
+wave 1, 0092 capture-core, 0093 projects-and-builds, 0094 registration, 0095 quality, 0096 capture-files,
+0097 engine-tidy, 0098 worker-paths, 0099 delivery.
 
 ## Cost
 

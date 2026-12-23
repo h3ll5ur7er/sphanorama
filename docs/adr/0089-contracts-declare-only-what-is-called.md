@@ -41,8 +41,11 @@ their work planned.
 - The capture tests feed the motion port, which is the path a phone takes.
 - Blending, a logger or a decoder starts with a contract change, made by somebody who knows what the
   call needs.
-- Two things only tests use are still declared: `Budget` and `ContentHash` on the frame store, and
-  the gains `RenderPreview` takes.
+- Some of what only tests call is still declared. On the frame store, `Budget` and `ContentHash`; on
+  `RenderPreview`, the gains; on the build manager, `Ghosts` and `Invalidate`: these go next.
+  `ICaptureSessionManager::End` and `IPanoramaBuildManager::Cancel` stay, because a page that cannot
+  end a session or stop a build is what is wrong. `CameraInUse` stays, since only through it can a
+  browser test see what the core made of a real camera (ADR 0045).
 
 ## Rejected alternative
 

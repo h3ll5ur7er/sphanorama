@@ -157,8 +157,9 @@ estimate. Its loop is:
   and how far off it is, takes the next frame of a burst when one is due, and returns
   `CaptureGuidance` (which reticle, angular error, stability, "hold still", "fire").
 - `ArmBurst(node, burst)` → locks the camera and starts a burst on the cell the camera is aimed at. The
-  frames arrive over the ticks that follow. When the last one is in, it asks `FrameQualityEngine` to
-  score and rank them, keeps the best, and writes the session document.
+  frames arrive over the ticks that follow, and `FrameQualityEngine` scores each on the tick that takes
+  it. When the last one is in, the manager has them ranked, keeps the best, and writes the session
+  document.
 - `FillGaps(found)` → appends a cell at each gap a build found to the plan, moving none, and
   writes the plan down; the client hands `PanoramaBuildManager::Gaps`' answer across whole, with
   the capture it judged, and gaps of a capture that has taken a frame since are refused (ADR 0086).
@@ -405,9 +406,10 @@ not use counts as no aim too (ADR 0065).
 ### UC-5 · Coming back to a capture a phone call interrupted
 
 At load the Capture Client calls `ProjectManager.List()` and looks for the newest project that has a
-session, that this build can read (`sessionUnreadable` is not set), and whose photos are in the spill
-file this tab holds (`sessionInAnotherTier` is not set, ADR 0083). If there is one, "Resume last
-capture" is the button that stands out. "Start a new capture" is beside it and asks first, because a
+session whose photos are in the spill file this tab holds (`sessionInAnotherTier` is not set, ADR 0083).
+One that this build can read comes before one that it cannot (`sessionUnreadable`), but where there is
+no other, the unreadable one is offered too: a newer version may still read it, so it must not be
+erased without a question. If there is one, "Resume last capture" is the button that stands out. "Start a new capture" is beside it and asks first, because a
 new capture erases the stored one. If the listing failed, the page says that it could not tell, and
 asks as well (ADR 0078).
 

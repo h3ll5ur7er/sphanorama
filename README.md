@@ -36,7 +36,8 @@ npm run dev               # http://localhost:5173, reloads as you edit shell/
 ```
 
 This is enough to change anything in `shell/`. If you change `contracts/`, `core/` or `bridge/`, build the
-core yourself, as below.
+core yourself, as below. Do that too if the page says `malformed arguments`: then the site is running an
+older core than your checkout expects.
 
 **On a laptop** you get the page and the camera, but no capture: that needs a motion sensor. The browser
 tests fake one.
