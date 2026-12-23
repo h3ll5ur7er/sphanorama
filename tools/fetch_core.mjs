@@ -33,8 +33,12 @@ async function deployedCore() {
   const page = (await download('')).toString();
   const directory = page.match(/core\/[0-9a-f]+(?=\/sphanorama-core\.js)/)?.[0];
   if (directory === undefined) throw new Error(`the page at ${site} names no core`);
-  return Promise.all(['sphanorama-core.js', 'sphanorama-core.wasm'].map(
-    async (name) => [name, await download(`${directory}/${name}`)]));
+  return Promise.all(
+    ['sphanorama-core.js', 'sphanorama-core.wasm'].map(async (name) => [
+      name,
+      await download(`${directory}/${name}`),
+    ]),
+  );
 }
 
 const files = await deployedCore().catch((error) => {
@@ -50,11 +54,15 @@ console.log(`downloaded the core deployed at ${site}. Next: npm run build:core`)
 // why beforehand. It compares with `main`, which the site is behind while a deploy runs and for as
 // long as `main` is red.
 try {
-  execFileSync('git', ['diff', '--quiet', 'origin/main', '--', 'contracts', 'bridge'],
-               { cwd: repoRoot, stdio: 'ignore' });
+  execFileSync('git', ['diff', '--quiet', 'origin/main', '--', 'contracts', 'bridge'], {
+    cwd: repoRoot,
+    stdio: 'ignore',
+  });
 } catch (error) {
   if (error.status === 1) {
-    console.warn('warning: contracts/ or bridge/ differ here from origin/main, which that core was ' +
-                 'built from. If the page says "different updates", build the core yourself.');
+    console.warn(
+      'warning: contracts/ or bridge/ differ here from origin/main, which that core was ' +
+        'built from. If the page says "different updates", build the core yourself.',
+    );
   }
 }

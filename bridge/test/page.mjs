@@ -11,15 +11,26 @@ const WIDTH = 32;
 const HEIGHT = 24;
 const EVERY_LOCK = { exposure: true, whiteBalance: true, focus: true };
 const CAMERA = {
-  maxWidth: WIDTH, maxHeight: HEIGHT, maxBurstFps: 30, supportsTorch: false,
-  supportsExposureLock: true, supportsWhiteBalanceLock: true, supportsFocusLock: true,
+  maxWidth: WIDTH,
+  maxHeight: HEIGHT,
+  maxBurstFps: 30,
+  supportsExposureLock: true,
+  supportsWhiteBalanceLock: true,
+  supportsFocusLock: true,
 };
 
 /** `settle` runs what is waiting on a promise, there and then, for a caller that cannot wait. */
 export function createPage(module, settle) {
   const settled = (promise) => {
     let answer = { cause: new Error('the page is still waiting for something') };
-    promise.then((value) => { answer = { value }; }, (cause) => { answer = { cause }; });
+    promise.then(
+      (value) => {
+        answer = { value };
+      },
+      (cause) => {
+        answer = { cause };
+      },
+    );
     settle();
     if ('cause' in answer) throw answer.cause;
     return answer.value;
@@ -74,23 +85,30 @@ export function createPage(module, settle) {
     open = null;
     files = settled(openCaptureFiles({ directory: directory(), sleep: async () => {} }));
     files.recognise({
-      projectIds: () => [], read: () => undefined, loadError: () => 'no documents here',
-      refresh: async () => {}, saved: async () => {},
+      projectIds: () => [],
+      read: () => undefined,
+      loadError: () => 'no documents here',
+      refresh: async () => {},
+      saved: async () => {},
     });
   };
 
   // What the worker does around a call that opens or deletes a capture (shell/src/bridge/stores.ts).
-  const ask = (project, create, call) =>
-    settled(files.around(project, create, async () => call(files.sink)));
+  const ask = (project, create, call) => settled(files.around(project, create, async () => call(files.sink)));
 
   /** The photos on the disk by frame, read as the next page would read them. */
   const photosOf = (project) => {
     const [photos, ...copies] = filesOf(project);
     const there = copies.filter((name) => disk.names().includes(name));
-    const newest = there.map((name) => parseIndex(new TextDecoder().decode(disk.bytes(name))))
+    const newest = there
+      .map((name) => parseIndex(new TextDecoder().decode(disk.bytes(name))))
       .reduce((one, other) => ((other?.n ?? 0) > (one?.n ?? 0) ? other : one), null);
-    return new Map((newest?.slots ?? []).map(([frame, offset, length]) =>
-      [frame, disk.bytes(photos).subarray(offset, offset + length)]));
+    return new Map(
+      (newest?.slots ?? []).map(([frame, offset, length]) => [
+        frame,
+        disk.bytes(photos).subarray(offset, offset + length),
+      ]),
+    );
   };
 
   return {
@@ -98,18 +116,26 @@ export function createPage(module, settle) {
       // What became of the device, which only the page that holds it knows.
       device = { on: true, locked: true };
       module.sphHost = createCaptureHost({
-        onCloseCamera() { device.on = false; },
-        onReleaseCameraLocks() { device.locked = false; },
+        onCloseCamera() {
+          device.on = false;
+        },
+        onReleaseCameraLocks() {
+          device.locked = false;
+        },
       });
       module.sphHost.setCamera(CAMERA);
       module.sphHost.setCameraLocks(EVERY_LOCK);
       module.sphHost.setPreviewFrame({
-        width: WIDTH, height: HEIGHT, bytes: new Uint8ClampedArray(WIDTH * HEIGHT * 4).fill(200),
+        width: WIDTH,
+        height: HEIGHT,
+        bytes: new Uint8ClampedArray(WIDTH * HEIGHT * 4).fill(200),
       });
     },
     holdLocks(exposure, whiteBalance, focus) {
       module.sphHost.setCameraLocks({
-        exposure: !!exposure, whiteBalance: !!whiteBalance, focus: !!focus,
+        exposure: !!exposure,
+        whiteBalance: !!whiteBalance,
+        focus: !!focus,
       });
     },
     // A camera just opened, which has had nothing grabbed from it.
@@ -118,13 +144,17 @@ export function createPage(module, settle) {
     cameraIsOn: () => device.on,
     cameraIsLocked: () => device.locked,
 
-    openMotion() { module.sphHost = createCaptureHost(); },
+    openMotion() {
+      module.sphHost = createCaptureHost();
+    },
     grantMotion: () => module.sphHost.setMotion('GyroAccel'),
     feed: (sample) => module.sphHost.pushMotion(flattenImuSamples([sample])),
 
     openExports(canShare) {
       exported = [];
-      module.sphHost = createExportHost((file) => { exported.push(file); });
+      module.sphHost = createExportHost((file) => {
+        exported.push(file);
+      });
       module.sphHost.setCanShare(canShare);
     },
     files: () => exported,
@@ -134,18 +164,22 @@ export function createPage(module, settle) {
     openDocuments() {
       const saved = new Map();
       database = { full: false };
-      module.sphHost = settled(createDocumentHost({
-        loadAll: async () => Object.fromEntries(saved),
-        async put(key, value) {
-          if (database.full) throw new Error('QuotaExceededError');
-          saved.set(key, value);
-        },
-        async remove(prefix) {
-          for (const key of [...saved.keys()]) if (key.startsWith(prefix)) saved.delete(key);
-        },
-      }));
+      module.sphHost = settled(
+        createDocumentHost({
+          loadAll: async () => Object.fromEntries(saved),
+          async put(key, value) {
+            if (database.full) throw new Error('QuotaExceededError');
+            saved.set(key, value);
+          },
+          async remove(prefix) {
+            for (const key of [...saved.keys()]) if (key.startsWith(prefix)) saved.delete(key);
+          },
+        }),
+      );
     },
-    fillDatabase() { database.full = true; },
+    fillDatabase() {
+      database.full = true;
+    },
 
     openFiles() {
       disk = fakeDisk();
@@ -188,15 +222,20 @@ export function createPage(module, settle) {
     photo: (frame) => photosOf(open).get(frame) ?? null,
 
     fillDisk(full) {
-      disk.setRoom(full ? disk.names().reduce((sum, name) => sum + disk.bytes(name).length, 0)
-        : Infinity);
+      disk.setRoom(full ? disk.names().reduce((sum, name) => sum + disk.bytes(name).length, 0) : Infinity);
     },
     refuseNextChange: (refuse) => disk.refuseAfter(refuse ? 0 : Infinity),
     /** Another tab has every file open that this one has not. */
-    holdFilesElsewhere(held) { faults.elsewhere = !!held; },
+    holdFilesElsewhere(held) {
+      faults.elsewhere = !!held;
+    },
     /** The photos' own file answers nothing. Its index still does. */
-    breakPhotos(broken) { faults.broken = !!broken; },
+    breakPhotos(broken) {
+      faults.broken = !!broken;
+    },
     /** No file says how large it is to somebody who has not opened it. */
-    breakLooks(broken) { faults.unseen = !!broken; },
+    breakLooks(broken) {
+      faults.unseen = !!broken;
+    },
   };
 }

@@ -27,29 +27,33 @@ namespace sphanorama {
 //
 // Append only, since the wire carries the index.
 enum class GuidanceAction : uint8_t {
-  Seek, HoldStill, Firing, CellDone, SphereDone, TooFast, AlreadyCaptured, Fire,
+  Seek,
+  HoldStill,
+  Firing,
+  CellDone,
+  SphereDone,
+  TooFast,
+  AlreadyCaptured,
+  Fire,
   SensorSilent
 };
 
 // Whether what has been captured would survive the tab (ADR 0093).
 //
-// `Saving` lasts for a few ticks after a cell: its photos go out one a tick and the session document
-// after them, so a client goes on ticking until it is over, also when it has stopped capturing.
-// `NotSaving` is a refusal, by a full disk for one, that later ticks go on trying to undo. A device
-// with no spill tier at all reads `Saved`, since the page knows that before a capture starts. A
-// session document that the disk refuses reads `Saved` too, since only the page hears of that
-// (`IProjectStoreAccess::WriteDocument`).
+// `Saving` lasts for a few ticks after a cell, so a client goes on ticking until it is over, also
+// when it has stopped capturing. `NotSaving` is a refusal, by a full disk for one, that later ticks
+// try to undo. `Saved` is also read where only the page knows better: where there is no spill tier
+// at all, and where the disk refused the session document (`IProjectStoreAccess::WriteDocument`).
 enum class SaveState : uint8_t { Saved, Saving, NotSaving };
 
 struct CaptureGuidance {
   NodeId targetNode;
   double angularErrorDeg = 0;
-  // How far the phone is rolled from level about its own view, in degrees and in (-180, 180]:
-  // positive is clockwise as the user looking along the view sees it. It is the same whichever cell
-  // is the target. It fades within 15 degrees of straight up or down and is zero within 5, so a cell
-  // at a pole asks for no roll (ADR 0072).
+  // How far the phone is rolled from level about its own view, in degrees in (-180, 180]: positive
+  // is clockwise as the user looking along the view sees it, whichever cell is the target. It fades
+  // within 15 degrees of straight up or down and is zero within 5, so a cell at a pole asks for no
+  // roll (ADR 0072).
   double rollErrorDeg = 0;
-  double stability = 0;          // [0,1]
   GuidanceAction action = GuidanceAction::Seek;
   // Whether a sensor has measured the direction the rest was worked out from. Without one the errors
   // are measured from a direction nobody chose, and can read zero.
@@ -66,9 +70,7 @@ struct CaptureGuidance {
 struct CoverageState {
   int32_t nodesTotal = 0;
   int32_t nodesSatisfied = 0;
-  double coveredSolidAngleFraction = 0;
   std::vector<NodeId> holes;
-  std::vector<NodeId> underOverlapped;
 };
 
 }  // namespace sphanorama

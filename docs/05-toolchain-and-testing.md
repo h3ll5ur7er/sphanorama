@@ -43,7 +43,7 @@ each push to `main`, where the last job publishes the site if all the others pas
 
 | Part | What it runs |
 | --- | --- |
-| `rules` | **Layers:** `tools/layer_check.py` reads the C++ includes and the TypeScript imports and refuses an edge that [03 §3.3](03-architecture.md) forbids, or browser code in `core/`. **Generated files:** `tools/contract_gen.py --check` writes them again and compares. The tests of the tools themselves, because a checker that passes everything looks like a green light. The type check and the unit tests of the page |
+| `rules` | **Layers:** `tools/layer_check.py` reads the C++ includes and the TypeScript imports and refuses an edge that [03 §3.3](03-architecture.md) forbids, or browser code in `core/`. **Generated files:** `tools/contract_gen.py --check` writes them again and compares. The tests of the tools themselves, because a checker that passes everything looks like a green light. The type check, the layout of the code and Biome's linter ([ADR 0107](adr/0107-the-code-is-formatted-by-a-tool.md)), and the unit tests of the page |
 | `native` | Builds the core and runs all its tests, with the accuracy tests |
 | `asan` | The same tests under the address and undefined behaviour sanitizers |
 | `web` | Builds the core for WebAssembly and checks its size. Runs the contract suites over the browser's ports, measures accuracy again in that build and counts what a sphere costs it (5.7), under Node. Builds the app and runs the browser tests against it |
@@ -61,7 +61,7 @@ where they fail. The gate uses `ccache` if you have it, so that OpenCV is compil
 | Resource access | `core/test/resource_access/`. The project store, the frame store, the camera, the motion sensor and the export have a suite for the contract (ADR 0010), and each suite lists what it runs over. Natively that is the fakes and what needs no browser. The browser's camera, sensor, project store, export and photo files only exist in the WebAssembly build, so `bridge/test/ports.mjs` runs the suites there, under Node, over the page's own hosts and a made-up browser. The codec has tests of its own |
 | The boundary | The same bytes are checked in C++ and in TypeScript. The calls are tested natively, and with the real module in a browser (`bridge/test/`) |
 | The page's logic | Vitest: what is shown, what is said, what happens when a call fails. Never pixels |
-| The app | Playwright, against the built bundle in headless Chromium, with Chromium's fake camera and a phone held still (`shell/e2e/phone.mjs`), which the test turns with motion events |
+| The app | Playwright, against the built bundle in headless Chromium, with Chromium's fake camera and a phone held still (`shell/e2e/phone.mjs`), which the test turns with motion events. The tests wait for `data-` attributes that say what the page is doing, and for a sentence only where they are about its words. What they call past the buttons is on `window` only where a test asks for it before the page loads |
 
 Not covered: a real phone. Nothing here says how many seconds a build takes on one, or how much memory. What
 it costs in work is 5.7.

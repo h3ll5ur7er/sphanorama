@@ -1,17 +1,18 @@
-// The facade call path, against a fake module. What is under test is the marshalling contract —
-// name resolution, heap handling, failure decoding — not the core's behaviour, which has its own
-// suite natively.
+// How a call crosses to the module and back, against a stand-in for it: names, memory and failures. What
+// the core does with one is tested natively.
 import { describe, expect, it, vi } from 'vitest';
 
 import { CoreStopped, createFacadeCall, decodeStatus, type FacadeModule } from './facade';
 import { Reader, Writer } from './wire';
 
 /** A module that echoes a scripted response and records what it was handed. */
-function fakeModule(options: {
-  methods?: string[];
-  respond?: (id: number, args: Uint8Array<ArrayBufferLike>) => Uint8Array<ArrayBufferLike>;
-  growHeapOnCall?: boolean;
-} = {}) {
+function fakeModule(
+  options: {
+    methods?: string[];
+    respond?: (id: number, args: Uint8Array<ArrayBufferLike>) => Uint8Array<ArrayBufferLike>;
+    growHeapOnCall?: boolean;
+  } = {},
+) {
   const methods = options.methods ?? ['ProjectManager.create', 'ProjectManager.list'];
   let heap = new Uint8Array(4096);
   const nameOffsets = new Map<number, string>();
@@ -34,8 +35,7 @@ function fakeModule(options: {
     _sph_facade_call: (id: number, argsPointer: number, length: number) => {
       const args = heap.slice(argsPointer, argsPointer + length);
       calls.push({ id, args });
-      // Emscripten swaps HEAPU8 for a new view when memory grows; a caller holding the old one
-      // is reading a detached buffer.
+      // Emscripten puts a new view in place of HEAPU8 when memory grows, and the old one is detached.
       if (options.growHeapOnCall) heap = new Uint8Array(heap.length * 2);
       lastResult = options.respond?.(id, args) ?? new Uint8Array(0);
       heap.set(lastResult, 2048);
@@ -58,7 +58,7 @@ function fakeModule(options: {
 
 function okStatus(): Uint8Array {
   const w = new Writer();
-  w.i32(0);          // StatusCode.Ok
+  w.i32(0); // StatusCode.Ok
   w.string('');
   w.string('');
   return w.finish();
@@ -89,11 +89,9 @@ describe('createFacadeCall', () => {
   });
 
   it('rejects a method the core does not have', async () => {
-    // A client bundle can be older or newer than the core it loaded. Failing at the call site
-    // names the method; a silent no-op would surface as an empty result much later.
+    // The page and the core can be from different builds, and the failure names the method.
     const call = createFacadeCall(fakeModule());
-    await expect(call('ProjectManager.nope', new Uint8Array(0)))
-      .rejects.toThrow(/ProjectManager\.nope/);
+    await expect(call('ProjectManager.nope', new Uint8Array(0))).rejects.toThrow(/ProjectManager\.nope/);
   });
 
   it('frees the argument buffer it allocated', async () => {
@@ -104,8 +102,8 @@ describe('createFacadeCall', () => {
   });
 
   it('copies the result out of the heap rather than viewing into it', async () => {
-    // The core reuses one result buffer, and Emscripten replaces HEAPU8 wholesale when memory
-    // grows. A view into either would read someone else's bytes on the next call.
+    // The core uses one buffer for every result, and Emscripten puts a new view in place of HEAPU8 when
+    // memory grows. A view into either would read the bytes of a later call.
     const module = fakeModule({ growHeapOnCall: true, respond: () => okStatus() });
     const call = createFacadeCall(module);
     const first = await call('ProjectManager.list', new Uint8Array(0));
@@ -124,18 +122,14 @@ describe('createFacadeCall', () => {
 
 describe('an allocation the core cannot satisfy', () => {
   it('reports a failed malloc instead of writing to heap offset zero', async () => {
-    // With memory growth on, _malloc returns 0 when it cannot satisfy a request — which on a
-    // phone mid-capture, with a sphere of frames already pinned, is a real outcome rather than a
-    // theoretical one. Treating that 0 as an address writes the arguments over the start of the
-    // heap and then calls into C++ with a null pointer: memory corruption surfacing as whatever
-    // fails next, instead of as the allocation failure it is.
+    // `_malloc` answers 0 when there is no memory left, which happens on a phone in the middle of a
+    // capture. Taken for an address, the arguments would be written over the start of the heap, and
+    // something else would fail later.
     const module = fakeModule();
     module._malloc = () => 0;
 
     const call = createFacadeCall(module);
-    await expect(call('ProjectManager.list', new Uint8Array([1, 2, 3])))
-      .rejects.toThrow(/allocate/i);
-    // Nothing crossed the boundary, and nothing was freed that was never allocated.
+    await expect(call('ProjectManager.list', new Uint8Array([1, 2, 3]))).rejects.toThrow(/allocate/i);
     expect(module.calls).toHaveLength(0);
     expect(module.freed).toHaveLength(0);
   });
@@ -148,7 +142,10 @@ describe('something thrown out of the core', () => {
     // its own statics.
     let throws = true;
     const module = fakeModule({
-      respond: () => { if (throws) throw new TypeError('the host threw'); return okStatus(); },
+      respond: () => {
+        if (throws) throw new TypeError('the host threw');
+        return okStatus();
+      },
     });
     const call = createFacadeCall(module);
 
@@ -185,7 +182,7 @@ describe('decodeStatus', () => {
 
   it('reads a failure with its component and detail', () => {
     const w = new Writer();
-    w.i32(1);                        // InvalidArgument
+    w.i32(1); // InvalidArgument
     w.string('ProjectManager');
     w.string('a project needs a title');
     const status = decodeStatus(new Reader(w.finish()));
@@ -195,9 +192,8 @@ describe('decodeStatus', () => {
   });
 
   it('refuses a truncated status rather than reading it as success', () => {
-    // Every read past the end of a failed Reader returns zero, and zero is the index of Ok. A
-    // core that trapped mid-call, or a result buffer that got clipped, would otherwise arrive as
-    // a successful call with default-valued everything — the worst possible way to fail.
+    // Every read past the end of a failed Reader answers zero, and zero is the index of Ok. A payload that
+    // was cut short would arrive as a call that went well.
     const w = new Writer();
     w.i32(0);
     // no component, no detail: the payload stops here
@@ -213,9 +209,8 @@ describe('decodeStatus', () => {
   });
 
   it('reads its code names from the generated table, not a copy of it', async () => {
-    // A second hand-maintained list of the enum is the drift the generated boundary exists to
-    // stop: adding a status in the C++ header would type-check here and silently shift the
-    // meaning of every code after it.
+    // A second list of the codes, written by hand, would shift every code after one that is added in the
+    // C++ header, and still compile.
     const codec = await import('./codec.generated');
     const w = new Writer();
     w.i32(codec.StatusCodeValues.indexOf('FrameStoreExhausted'));

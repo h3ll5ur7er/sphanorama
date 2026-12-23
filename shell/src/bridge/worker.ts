@@ -1,14 +1,9 @@
 /**
- * The context the core runs in (ADR 0019).
+ * The context the core runs in (ADR 0019): the module, its stores, and what the page has told it of the
+ * camera and the motion sensor, which only a page can reach.
  *
- * It holds the WASM module, the document host — IndexedDB works here, so that port came across
- * unchanged and ADR 0014 applies to it exactly as written — and the resident halves of the camera
- * and motion ports, which the page keeps fed because `getUserMedia` and `deviceorientation` are
- * page things.
- *
- * Nothing here decides anything. It is the composition root for this side of the boundary, and
- * the reason it exists is that `createSyncAccessHandle` is worker-only: a frame store that has to
- * fault a spilled frame back in synchronously cannot do it from the main thread.
+ * It is the composition root of this side and decides nothing. It is a worker because the core reads a
+ * photo back inside a synchronous call, and only a worker gets a file that it can read that way.
  */
 import { createCaptureHost } from '../access/capture-host';
 import { createExportHost } from '../access/export-host';
@@ -26,16 +21,13 @@ const scope = self as unknown as {
 const readVideoFrame = createVideoFrameReader();
 const captureHost = createCaptureHost({
   readVideoFrame,
-  // The stream lives on the page; all this side can do is ask. Posted rather than awaited,
-  // because the C++ call that reached here is synchronous and has nowhere to wait (ADR 0019).
+  // Both can only be asked for: the camera is on the page, and the C++ call that got here cannot wait.
   onCloseCamera: () => scope.postMessage({ kind: 'closeCamera' }),
-  // Same shape, same reason: applyConstraints needs the track, and the track is on the page.
   onReleaseCameraLocks: () => scope.postMessage({ kind: 'releaseLocks' }),
   onUnreadableFrame: () => scope.postMessage({ kind: 'unreadableFrame' }),
 });
 
-const exportHost = createExportHost(
-  (file) => scope.postMessage({ kind: 'file', file }, [file.bytes.buffer]));
+const exportHost = createExportHost((file) => scope.postMessage({ kind: 'file', file }, [file.bytes.buffer]));
 
 /** The call that a picture is sent for, straight before it. */
 const TICK = 'CaptureSessionManager.onMotion';
@@ -48,11 +40,11 @@ function fail(seq: number, cause: unknown): void {
 }
 
 /**
- * Ends this worker, since nothing may enter the module again. An uncaught error is how the page
- * learns that: it fails every call waiting on the worker, this one with them, and terminates it.
+ * Ends this worker, since nothing may enter the module again. The page learns it from the uncaught error,
+ * on which it fails every call that waits and terminates the worker.
  *
- * What the core last wrote is saved first, because termination would take it. Not waited for
- * long: until the page hears, the call that stopped the core has no answer.
+ * What the core last wrote is saved first, since it would go with the worker. Not for long: until the page
+ * hears, the call that stopped the core has no answer.
  */
 async function stop(cause: CoreStopped): Promise<void> {
   await Promise.race([stores?.documents.flush(), new Promise((done) => setTimeout(done, 1000))]);
@@ -73,7 +65,10 @@ async function boot(seq: number, coreUrl: string): Promise<void> {
   runtime = await loadCoreRuntime(async () => factory({ sphHost: host, sphSpill: sink }));
 
   scope.postMessage({
-    kind: 'booted', seq, methods: runtime.methods(), spill: files !== null,
+    kind: 'booted',
+    seq,
+    methods: runtime.methods(),
+    spill: files !== null,
     motionSampleLayout: runtime.motionSampleLayout(),
     sameContracts: runtime.sameContracts(),
     storageError: documents.loadError(),
@@ -94,8 +89,11 @@ scope.onmessage = (event: MessageEvent<ToWorker>) => {
           const core = runtime;
           if (!core || !stores) throw new Error('the core is not loaded');
           const { method, args } = message;
-          const bytes = await callWithStores(stores, method, args, () => core.call(method, args))
-            .finally(() => { if (method === TICK) captureHost.dropPreviewFrame(); });
+          const bytes = await callWithStores(stores, method, args, () => core.call(method, args)).finally(
+            () => {
+              if (method === TICK) captureHost.dropPreviewFrame();
+            },
+          );
           // Transferred: the buffer was made by the call path and nothing here reads it again.
           scope.postMessage({ kind: 'result', seq: message.seq, bytes }, [bytes.buffer]);
           return;
@@ -117,41 +115,23 @@ scope.onmessage = (event: MessageEvent<ToWorker>) => {
           scope.postMessage({
             kind: 'flushed',
             seq: message.seq,
-            // What is true now, not the last failure ever: a flush that commits everything after a
-            // recovery is durable, and one after a failed load never is (ADR 0079).
-            failing: documents ? documents.loadError() ?? documents.persistFailing() : null,
+            // What is true now: a flush after a recovery has saved everything, and one after a failed load
+            // saves nothing (ADR 0079).
+            failing: documents ? (documents.loadError() ?? documents.persistFailing()) : null,
           });
           return;
         }
 
-        // The pushes. No reply, and none of them can fail in a way the page could act on: the
-        // core reads whatever is here the next time it looks.
+        // The rest are pushes, which nobody waits for: the core reads what is here the next time it looks.
         case 'camera':
-          // `null` is the signal, and nothing else is. A capability set of all zeros is a legal
-          // answer from a browser that will not report a resolution — `open()` produces one, and
-          // the host derives an assumed field of view for exactly that case — so it must reach
-          // `setCamera` like any other. Written `!== null` rather than as a truthiness test
-          // because the truthiness test invites the opposite reading: a reviewer asked whether a
-          // zeroed struct was meant to clear the camera, which is a fair question of
-          // `if (message.opened)` and not of this.
-          //
-          // What must never arrive here is a struct read off a camera that is gone. That is the
-          // page's to guarantee and it does (`cannotArm` in `burst-armer.ts`, ADR 0045), because only the
-          // page can tell "the platform said nothing" from "there is no track left to ask".
-          //
-          // `!= null` rather than `!== null`, so an *absent* `opened` is refused rather than
-          // answered. TypeScript makes that unreachable from this repo's own sender; the cost of
-          // being right about it anyway is one character, and the failure it prevents is
-          // `cameraOpen()` true with every metric NaN — which reads as a camera and plans like one.
+          // Null is a camera that is gone. All zeros are not: a browser that reports no resolution says
+          // that, and the host then assumes a field of view.
           if (message.opened != null) captureHost.setCamera(message.opened);
           else captureHost.clearCamera();
           return;
 
-        // What the page has just done to the camera it holds, rather than a camera arriving or
-        // going (ADR 0045). It cannot create one — the host drops it when there is none — which is
-        // what stops a push that lost the race with a `closeCamera` from handing the core a camera
-        // back. A guard on the page can only refuse on a close it has already been told about;
-        // this one does not have to know.
+        // What the page has just done to the camera it holds (ADR 0045). The host drops it where there is
+        // none, so one that lost a race with `closeCamera` does not bring the camera back.
         case 'camera-refresh':
           if (message.opened != null) captureHost.refreshCamera(message.opened);
           return;
@@ -185,8 +165,7 @@ scope.onmessage = (event: MessageEvent<ToWorker>) => {
         await stop(cause);
         return;
       }
-      // Only requests have somewhere to report to. A push that threw would be a bug here rather
-      // than something the page asked for, and swallowing it silently is worse than logging it.
+      // Nobody waits for the answer to a push.
       if ('seq' in message) fail(message.seq, cause);
       else console.error('sphanorama worker: unhandled failure', cause);
     }

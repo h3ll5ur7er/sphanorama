@@ -1,5 +1,5 @@
-// What a page can hold as text. Each refusal is a form a decoder in the page would replace with
-// U+FFFD, so the bytes would not come back.
+// What a page can hold as text. A decoder in the page would replace each refused form with U+FFFD,
+// so the bytes would not come back.
 #include <gtest/gtest.h>
 
 #include <string>
@@ -19,7 +19,8 @@ TEST(Utf8, TakesTheFirstAndLastCharacterOfEveryLength) {
         // Either side of the surrogates.
         "\xED\x9F\xBF"sv, "\xEE\x80\x80"sv,
         // Lengths one after another, and a leading byte order mark, which is a character here.
-        "sph\xC3\xA8re \xE5\x85\xA8 \xF0\x9F\x98\x80!"sv, "\xEF\xBB\xBF"
+        "sph\xC3\xA8re \xE5\x85\xA8 \xF0\x9F\x98\x80!"sv,
+        "\xEF\xBB\xBF"
         "attic"sv}) {
     EXPECT_TRUE(IsUtf8(text)) << testing::PrintToString(std::string(text));
   }
@@ -30,8 +31,10 @@ TEST(Utf8, RefusesWhatADecoderWouldReplace) {
        {// No first byte: a continuation, and the leads no character has.
         "\x80"sv, "\xA2\x80"sv, "\xF9\x80\x80\x80"sv, "\xFF"sv,
         // Cut short, at the end and by a character that follows.
-        "\xC3"sv, "\xE5\x85"sv, "ab\xF0"sv, "\xF0\x9F\x98"sv, "\xC3"
-        "a"sv, "\xE5\x85\xC3\xA8"sv,
+        "\xC3"sv, "\xE5\x85"sv, "ab\xF0"sv, "\xF0\x9F\x98"sv,
+        "\xC3"
+        "a"sv,
+        "\xE5\x85\xC3\xA8"sv,
         // Longer than the character needs.
         "\xC0\x80"sv, "\xC1\xBF"sv, "\xE0\x9F\xBF"sv, "\xF0\x8F\xBF\xBF"sv,
         // Surrogates, and past the last character.

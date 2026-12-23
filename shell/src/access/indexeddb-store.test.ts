@@ -5,9 +5,8 @@ import { createIndexedDbStore } from './indexeddb-store';
 afterEach(() => vi.unstubAllGlobals());
 
 it('reports an open another tab is blocking, and holds nothing if it opens later', async () => {
-  // Only an upgrade can be blocked, and this build asks for the first version, so no browser test
-  // can arrange it. A connection left open by an attempt nobody is waiting on would block the next
-  // upgrade in turn.
+  // Only an upgrade can be blocked, and this build asks for the first version, so no browser test can bring
+  // it about. A connection that nobody waits for and nobody closes would block the next upgrade.
   const request: Record<string, unknown> = {};
   const close = vi.fn();
   vi.stubGlobal('indexedDB', { open: () => request });

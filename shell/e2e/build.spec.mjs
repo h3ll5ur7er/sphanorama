@@ -2,8 +2,17 @@ import { test, expect } from './phone.mjs';
 import { existsSync } from 'node:fs';
 
 import {
-  aimAtACell, dist, hold, openPage, rotate, serve, shoot, shootACell, startCapturing, untilSaved,
-  viewfinderIsLive,
+  aimAtACell,
+  dist,
+  hold,
+  openPage,
+  rotate,
+  serve,
+  shoot,
+  shootACell,
+  startCapturing,
+  untilBuilt,
+  untilSaved,
 } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
@@ -17,42 +26,30 @@ function equirectPixelOf(direction, width, height) {
 }
 
 test('a capture builds into a preview the page draws', async ({ page }) => {
-  // The whole of ADR 0071 in one place: the real engines in the browser's core, a build paced by
-  // the page's polls, and the panorama's pixels back across the worker onto a canvas. Every piece
-  // is tested against a fake somewhere else; this is the only place a captured frame becomes a
-  // panorama on screen, and the only check that would notice the runtime going back to the null
-  // engines, whose build fails at its first step.
+  // A photo that was captured becomes a panorama on the screen (ADR 0071), by the core's own engines: a
+  // runtime that was left with null ones fails at the build's first step.
   const server = await serve();
   try {
-    await page.goto(server.appUrl);
-    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
-    await page.locator('#enable').click();
-    await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
-    const aimed = await aimAtACell(page, { offAxis: true });
-    await viewfinderIsLive(page);
-    expect(await shoot(page, aimed)).toBe(true);
-    await expect(page.locator('#guidance')).toContainText(/captured|cell done/i, {
-      timeout: 15000,
-    });
+    await openPage(page, server);
+    await startCapturing(page);
+    const aimed = await shootACell(page, { offAxis: true });
     // The build reads the capture from disk.
     await untilSaved(page);
 
     await page.locator('#panel-toggle').click();
-    // Nothing is shown before there is something to show. Asserted on the page rather than on the
-    // attribute, because an author `display` beats `hidden` and the client's tests see only the
-    // attribute.
+    // Looked for on the page, and not by the attribute: a `display` in the stylesheet beats `hidden`.
     await expect(page.locator('#build-canvas')).toBeHidden();
     await page.locator('#build-button').click();
-    await expect(page.locator('#build-status')).toContainText(/built/i, { timeout: 60000 });
+    await untilBuilt(page);
     const canvas = page.locator('#build-canvas[data-preview="ready"]');
     await expect(canvas).toBeVisible();
-    // One cell of a sphere leaves most of it open, judged by the browser's own planner where the
-    // solve placed the frame (ADR 0085) — the one place that judgement crosses the worker.
+    // One cell leaves most of the sphere open, judged where the build placed its photo (ADR 0085).
     const open = /About [\d.]+% of the sphere is still open\. Capture the cells that are left/;
     await expect(page.locator('#build-status')).toContainText(open, { timeout: 15000 });
-    // And one frame has no neighbour to be matched with, so the sensor is all that placed it.
-    await expect(page.locator('#build-status'))
-      .toContainText('1 of 1 frames could not be matched and was placed by the sensor.');
+    // One frame has no neighbour to be matched with, so only the sensor placed it.
+    await expect(page.locator('#build-status')).toContainText(
+      '1 of 1 frames could not be matched and was placed by the sensor.',
+    );
 
     // Where the cell's centre lands, and the point opposite it, by `utilities/equirect`'s
     // convention: the camera looks down -Z, longitude 0 is -Z and grows toward +X, +Y is up.
@@ -60,41 +57,43 @@ test('a capture builds into a preview the page draws', async ({ page }) => {
     const opposite = equirectPixelOf(rotate(aimed.orientation, { x: 0, y: 0, z: 1 }), 2048, 1024);
     const beside = { column: (centre.column + 512) % 2048, row: centre.row };
     const mirrored = { column: centre.column, row: 1023 - centre.row };
-    const drawn = await page.evaluate(({ centre: c, opposite: o, beside: b, mirrored: m }) => {
-      const target = document.getElementById('build-canvas');
-      const pixels = target.getContext('2d').getImageData(0, 0, target.width, target.height).data;
-      const isLit = (at) => pixels[at] !== 0 || pixels[at + 1] !== 0 || pixels[at + 2] !== 0;
-      let lit = 0;
-      for (let at = 0; at < pixels.length; at += 4) if (isLit(at)) lit += 1;
-      const litAt = ({ column, row }) => isLit((row * target.width + column) * 4);
-      return {
-        width: target.width, height: target.height, lit,
-        centreLit: litAt(c), oppositeLit: litAt(o), besideLit: litAt(b), mirroredLit: litAt(m),
-      };
-    }, { centre, opposite, beside, mirrored });
+    const drawn = await page.evaluate(
+      ({ centre: c, opposite: o, beside: b, mirrored: m }) => {
+        const target = document.getElementById('build-canvas');
+        const pixels = target.getContext('2d').getImageData(0, 0, target.width, target.height).data;
+        const isLit = (at) => pixels[at] !== 0 || pixels[at + 1] !== 0 || pixels[at + 2] !== 0;
+        let lit = 0;
+        for (let at = 0; at < pixels.length; at += 4) if (isLit(at)) lit += 1;
+        const litAt = ({ column, row }) => isLit((row * target.width + column) * 4);
+        return {
+          width: target.width,
+          height: target.height,
+          lit,
+          centreLit: litAt(c),
+          oppositeLit: litAt(o),
+          besideLit: litAt(b),
+          mirroredLit: litAt(m),
+        };
+      },
+      { centre, opposite, beside, mirrored },
+    );
     // The width the page asked for, and the equirectangular shape.
     expect(drawn.width).toBe(2048);
     expect(drawn.height).toBe(1024);
-    // One cell's frame: some of the sphere and not all of it. A canvas painted from a preview the
-    // core never drew would be dark throughout, and a frame smeared over the sphere lit throughout.
+    // One cell's frame covers some of the sphere. A preview that was never drawn is dark, and one smeared
+    // over the sphere is lit all over.
     expect(drawn.lit).toBeGreaterThan(0);
-    expect(drawn.lit).toBeLessThan(drawn.width * drawn.height / 2);
-    // And placed: lit where the cell looks, dark behind it, a quarter turn beside it and in its
-    // reflection in the horizon. The count alone cannot see a frame flipped, turned, or blitted
-    // into a corner unprojected; this can. The build places the frame at the pose measured when
-    // the burst fired, which is inside the cell's acceptance cone and far inside the frame's
-    // half-width, so the centre is lit with room to spare. A quarter turn is past any lens's
-    // half-width and the sixty degrees to the reflection past its half-height, so both are dark.
+    expect(drawn.lit).toBeLessThan((drawn.width * drawn.height) / 2);
+    // And in its place: lit where the cell looks, and dark behind it, a quarter turn beside it and at its
+    // reflection in the horizon, all of them further off than the edge of any lens. A frame that is
+    // flipped, turned or not projected is lit somewhere else.
     expect(drawn.centreLit, `the cell's centre, ${JSON.stringify(centre)}`).toBe(true);
     expect(drawn.oppositeLit, `opposite the cell, ${JSON.stringify(opposite)}`).toBe(false);
     expect(drawn.besideLit, `a quarter turn beside it, ${JSON.stringify(beside)}`).toBe(false);
-    expect(drawn.mirroredLit, `its reflection in the horizon, ${JSON.stringify(mirrored)}`)
-      .toBe(false);
+    expect(drawn.mirroredLit, `its reflection in the horizon, ${JSON.stringify(mirrored)}`).toBe(false);
 
-    // And a fill is not offered: one cell of a sphere leaves the rest of the plan to shoot, which
-    // the guide already leads to (ADR 0086). Asked of the core across the worker too, whose refusal
-    // is about the capture rather than the gaps or the capture they were judged against, so any
-    // will do; the plan is left as it was.
+    // A fill is not offered, because the guide leads to the rest of the cells already (ADR 0086). The core
+    // refuses one for the same reason, whatever gaps it is given.
     await expect(page.locator('#build-fill')).toBeHidden();
     const refused = await page.evaluate(async () => {
       const core = window.sphanoramaCore.captureSession;
@@ -166,7 +165,7 @@ test('a build pressed while a burst fills has the cell of that burst in it', asy
     const aimed = await aimAtACell(page);
     expect(await shoot(page, aimed)).toBe(true);
     await page.evaluate(() => document.getElementById('build-button').click());
-    await expect(page.locator('#build-status')).toContainText(/built/i, { timeout: 60000 });
+    await untilBuilt(page);
     await expect(page.locator('#build-status')).toContainText('of 2 frames');
   } finally {
     await server.close();

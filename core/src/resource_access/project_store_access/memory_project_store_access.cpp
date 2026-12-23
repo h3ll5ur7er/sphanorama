@@ -34,8 +34,7 @@ Result<std::string> MemoryProjectStoreAccess::ReadDocument(ProjectId project,
   }
   const auto doc_it = project_it->second.find(key);
   if (doc_it == project_it->second.end()) {
-    // Never an empty string: that is indistinguishable from a document written empty, and a
-    // resume would silently start from a blank plan.
+    // Not an empty string, which is a document written empty.
     return Err<std::string>(StatusCode::NotFound, kComponent, "no such document");
   }
   return Ok(doc_it->second);

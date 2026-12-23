@@ -9,8 +9,7 @@ namespace sphanorama {
 namespace {
 
 TEST(FakeCodec, RemembersWhetherGPanoMetadataWasRequested) {
-  // Without the GPano block an export is a wide photo, not a sphere — the difference between
-  // the product working and not, and invisible in the pixels.
+  // Without the GPano block a viewer opens an export as a wide photograph and not a sphere.
   auto store = std::make_shared<MemoryFrameStoreAccess>(1 << 22);
   FakeImageCodecAccess codec(store);
   auto frame = store->Allocate(4, 1, PixelFormat::RGBA8);

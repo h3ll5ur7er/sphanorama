@@ -2,9 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
-#include <optional>
 #include <limits>
 #include <numbers>
+#include <optional>
 #include <utility>
 
 #include "utilities/quaternion.h"
@@ -44,20 +44,22 @@ constexpr int kMaxSweeps = 1000;
 // predictions that weigh the same, this is 0.057 degrees short of a half turn (ADR 0080).
 constexpr double kTieSeparation = 1e-3;
 
-constexpr size_t At(int32_t i) { return static_cast<size_t>(i); }
+constexpr size_t At(int32_t i) {
+  return static_cast<size_t>(i);
+}
 
 // One end of one edge, from the point of view of a frame it touches.
 struct Incidence {
   int32_t edge = 0;
-  bool asTo = false;   // true when this frame is the edge's `to`
+  bool asTo = false;  // true when this frame is the edge's `to`
 };
 
 // The input once it is checked. Every rotation in it is a unit one.
 struct Graph {
   int32_t frames = 0;
   std::span<const RelativeRotation> edges;
-  std::vector<Quat> measured;             // each edge's rotation
-  std::vector<char> believed;             // whether each edge weighs anything
+  std::vector<Quat> measured;  // each edge's rotation
+  std::vector<char> believed;  // whether each edge weighs anything
   std::vector<std::optional<Quat>> anchors;
   double anchorWeight = 0.0;
   std::vector<std::vector<Incidence>> incident;  // the believed edges at each frame
@@ -226,8 +228,8 @@ std::vector<std::vector<char>> Echoes(const Graph& graph, const Estimate& at) {
 // Moves each frame to the weighted average of where its anchor and its edges say it is. A frame moved
 // is read by its neighbours in the same sweep, so what one learns crosses the graph in one.
 //
-// The largest move in degrees, or none if an average was refused. Nothing that reaches an average is
-// refused today; were it, the frame would hold an identity nobody measured.
+// The largest move in degrees, or none if an average was refused. Nothing that reaches one is
+// refused; were it, the frame would hold an identity nobody measured.
 std::optional<double> AverageFrames(const Graph& graph, const std::vector<std::vector<char>>& echo,
                                     Estimate* at) {
   double largestMoveDeg = 0.0;
@@ -253,8 +255,8 @@ std::optional<double> AverageFrames(const Graph& graph, const std::vector<std::v
     const QuaternionAverage average = AverageQuaternions(predictions, weights);
     if (!average.valid) return std::nullopt;
     if (average.separation < kTieSeparation) at->tied[At(i)] = 1;
-    largestMoveDeg = std::max(
-        largestMoveDeg, AngleBetween(at->rotations[At(i)], average.rotation) * kDegPerRad);
+    largestMoveDeg =
+        std::max(largestMoveDeg, AngleBetween(at->rotations[At(i)], average.rotation) * kDegPerRad);
     at->rotations[At(i)] = average.rotation;
   }
   return largestMoveDeg;
@@ -272,7 +274,8 @@ std::optional<double> TurnPiecesToAnchors(const Graph& graph,
     offsets.clear();
     for (const int32_t i : piece) {
       if (!graph.anchors[At(i)]) continue;
-      offsets.push_back(Normalize(Multiply(*graph.anchors[At(i)], Conjugate(at->rotations[At(i)]))));
+      offsets.push_back(
+          Normalize(Multiply(*graph.anchors[At(i)], Conjugate(at->rotations[At(i)]))));
     }
     const QuaternionAverage gauge = AverageQuaternions(offsets, {});
     if (!gauge.valid) return std::nullopt;
@@ -309,7 +312,8 @@ std::vector<double> FactorWeights(const Graph& graph, const Estimate& at,
   }
   // Where no anchor holds a piece one of its frames is held, or the piece could turn as a whole.
   if (!(graph.anchorWeight > 0.0)) {
-    for (const std::vector<int32_t>& piece : pieces) entry(At(piece.front()), At(piece.front())) += 1.0;
+    for (const std::vector<int32_t>& piece : pieces)
+      entry(At(piece.front()), At(piece.front())) += 1.0;
   }
   for (size_t row = 0; row < n; ++row) {
     for (size_t column = 0; column <= row; ++column) {
@@ -356,8 +360,8 @@ double TurnTogether(const Graph& graph, const std::vector<double>& lower, Estima
     const size_t from = At(graph.edges[k].from);
     const size_t to = At(graph.edges[k].to);
     if (graph.believed[k] == 0 || at->placed[from] == 0) continue;
-    const Quat turn = Multiply(Multiply(at->rotations[to], graph.measured[k]),
-                               Conjugate(at->rotations[from]));
+    const Quat turn =
+        Multiply(Multiply(at->rotations[to], graph.measured[k]), Conjugate(at->rotations[from]));
     pull(from, graph.edges[k].weight, turn);
     pull(to, graph.edges[k].weight, Conjugate(turn));
   }
@@ -400,8 +404,8 @@ void MeasureEdges(const Graph& graph, const Estimate& at, AveragedRotations* out
 }
 
 // The frames that rest on less than they seem to, each list ascending.
-void NameWeakFrames(const Graph& graph, const std::vector<std::vector<int32_t>>& pieces, Estimate at,
-                    AveragedRotations* out) {
+void NameWeakFrames(const Graph& graph, const std::vector<std::vector<int32_t>>& pieces,
+                    Estimate at, AveragedRotations* out) {
   // A frame placed by a coin flip is averaged into its neighbours on every sweep after, so any frame
   // of its piece may sit where the coin left it (ADR 0073).
   for (const std::vector<int32_t>& piece : pieces) {

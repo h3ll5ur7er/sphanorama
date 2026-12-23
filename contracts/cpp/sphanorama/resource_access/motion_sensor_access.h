@@ -6,36 +6,22 @@ namespace sphanorama {
 
 // V10 — where motion data comes from.
 //
-// Reporting MotionCapability::None is a normal thing for a port to answer — iOS requires a user
-// gesture and the user may decline — and since ADR 0044 it is what refuses a capture session.
-// Normal to say, in other words, and not survivable to hear: see `Capabilities()` below.
-//
-// Deliberately carries no boundary marker: this contract moves bytes through the shared heap
-// rather than through marshalled values, so its TypeScript adapter is written against the
-// shared-heap protocol rather than mirroring this signature. See ADR 0009.
+// Not mirrored for the page: `Drain` fills a span of the core's own memory, which does not cross as
+// a value. The page keeps the samples as they arrive, and the bridge copies them out (ADR 0014).
 class IMotionSensorAccess {
  public:
   virtual ~IMotionSensorAccess() = default;
 
-  // What motion data *this session* can get, which is not the same as what the hardware has.
-  //
-  // A device with a gyroscope whose permission the user declined answers `None`, and so does one
-  // with no sensors at all — because the caller's question is whether a capture can know which
-  // way the camera is pointing, and both answer it the same way.
-  //
-  // No implementation of *this* contract tells the two apart, and a caller must not expect one
-  // to: `Start` reports that it could not start, not why the platform said no. The distinction
-  // survives one level out, in the adapter that owns the platform call — the shell's own motion
-  // port keeps the reason and puts it on the motion row (ADR 0025), which is what made an iPhone
-  // reading legible. By the time it reaches here it has been collapsed on purpose.
-  //
-  // The distinction stopped being cosmetic with ADR 0044: `ICaptureSessionManager::Begin` refuses
-  // a session on `None`, so a port answering it about hardware while the session was in fact
-  // available would refuse a capture that could have run.
+  // What motion data this session can get, which is not what the hardware has. `None` where the
+  // user declined the permission and where there is no sensor alike, since the caller asks only
+  // whether a capture can know which way the camera points. `ICaptureSessionManager::Begin` refuses
+  // one on it (ADR 0044). Why there is none is for the page to say, which asked the platform
+  // (ADR 0025).
   virtual Result<MotionCapability> Capabilities() = 0;
   virtual Status Start(int32_t requestedHz) = 0;
 
-  // Copies out of the shared ring buffer; returns how many samples were written.
+  // Takes the oldest samples out of the port's buffer, as many as fit, and answers how many that
+  // is. `FailedPrecondition` while the sensor is not started.
   virtual Result<int32_t> Drain(std::span<ImuSample> out) = 0;
 
   virtual Status Stop() = 0;

@@ -1,5 +1,5 @@
-// The one document a capture survives in. Written by one build and read by the next, so the text
-// itself is pinned here, and not only that this build reads what it wrote.
+// The one document a capture survives in. One build writes it and the next one reads it, so the
+// text itself is pinned here.
 #include <gtest/gtest.h>
 
 #include <cmath>
@@ -74,8 +74,10 @@ constexpr const char* kText =
     "tier 0\n"
     "lens 0 0\n"
     "spec 2 65.5 51.25 0.375 7.5 0 3\n"
-    "cell 11 2 0.90909090909090906 0.090909090909090912 0.18181818181818182 0.36363636363636365 6.25\n"
-    "cell 12 3 0.36363636363636365 -0.90909090909090906 0.090909090909090912 -0.18181818181818182 5.5\n"
+    "cell 11 2 0.90909090909090906 0.090909090909090912 0.18181818181818182 0.36363636363636365 "
+    "6.25\n"
+    "cell 12 3 0.36363636363636365 -0.90909090909090906 0.090909090909090912 -0.18181818181818182 "
+    "5.5\n"
     "candidate 31 12 101 202 4 1280 960 5120 -7000000001 0 9000000002"
     " 0.18181818181818182 0.36363636363636365 -0.090909090909090912 0.90909090909090906"
     " -0.5 0.25 0.125 0.75 0 1145.5 117.25 1 0 0 0\n"
@@ -144,7 +146,9 @@ bool Reads(const std::string& text) {
   return DecodeSessionDocument(text, document);
 }
 
-TEST(SessionDocument, IsWrittenAsThisText) { EXPECT_EQ(EncodeSessionDocument(Full()), kText); }
+TEST(SessionDocument, IsWrittenAsThisText) {
+  EXPECT_EQ(EncodeSessionDocument(Full()), kText);
+}
 
 TEST(SessionDocument, GivesBackEveryFieldItKeeps) {
   SessionDocument read;
@@ -161,14 +165,15 @@ TEST(SessionDocument, GivesADoubleBackBitForBit) {
   ExpectSame(read, written);
 }
 
-// What a build before this one wrote, with a value in every place that one could have had one: the camera's
-// size and five in each photo are read by nothing, and the one after the sharpness was a blur no build
-// measured. That is where the brightness goes, so an older photo reads as zero, which is "nobody measured
-// it". Which photos were unsaved it did not say.
+// What an earlier build wrote, with a value in every place that one could have had one. The
+// camera's size and five fields of each photo are read by nothing. The brightness stands where a
+// blur nobody measured stood, so an older photo reads as zero, "nobody measured it". Which photos
+// were unsaved it did not say.
 TEST(SessionDocument, ReadsAnEarlierBuildsDocument) {
   std::string older = Replaced(kText, "lens 0 0\n", "lens 4000 3000\n");
   older = Replaced(older, " -7000000001 0 ", " -7000000001 18446744073709551615 ");
-  older = Replaced(older, " 0.75 0 1145.5 117.25 1 0 0 0\n", " 0.75 0 1145.5 0 0.625 4.5 5.5 6.5\n");
+  older =
+      Replaced(older, " 0.75 0 1145.5 117.25 1 0 0 0\n", " 0.75 0 1145.5 0 0.625 4.5 5.5 6.5\n");
   older = Replaced(older, " 0 1 1145.5 117.25 1 0 0 0\n", " 0 0 1145.5 0 -nan nan inf -inf\n");
   SessionDocument read;
   ASSERT_TRUE(DecodeSessionDocument(older, read));
@@ -191,8 +196,8 @@ TEST(SessionDocument, ReadsAVersionTwoDocumentWithoutCells) {
 constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
 constexpr double kInfinity = std::numeric_limits<double>::infinity();
 
-// A document is all or nothing, so one photo's pose must not be what makes it nothing. The frame is
-// kept, and what the pose claimed is not.
+// A document is all or nothing, and one photo's pose must not be what makes it nothing. The frame
+// is kept, and what the pose claimed is not.
 TEST(SessionDocument, APoseThatIsNotOneKeepsItsFrame) {
   const std::vector<std::function<double&(Candidate&)>> places = {
       [](Candidate& c) -> double& { return c.pose.orientation.w; },
@@ -216,9 +221,8 @@ TEST(SessionDocument, APoseThatIsNotOneKeepsItsFrame) {
   }
 }
 
-// What a burst is ranked by. A NaN there leaves the ranking with no order, so a document that holds
-// one is refused, and for that reason none is written: it goes down as a zero, which is "not
-// measured".
+// A NaN here would leave a burst's ranking with no order, so a document that holds one is refused.
+// For that reason none is written: it goes down as a zero, "not measured".
 TEST(SessionDocument, AMeasurementThatIsNotANumberIsNeitherWrittenNorRead) {
   const std::vector<std::pair<const char*, std::function<double&(Candidate&)>>> places = {
       {" -0.5 ", [](Candidate& c) -> double& { return c.pose.angularVelocity.x; }},
@@ -270,8 +274,8 @@ TEST(SessionDocument, RefusesAShapeItDoesNotKnow) {
 }
 
 TEST(SessionDocument, RefusesADocumentMissingALine) {
-  for (const char* line : {"session 41 53\n", "tier 0\n", "lens 0 0\n",
-                           "spec 2 65.5 51.25 0.375 7.5 0 3\n"}) {
+  for (const char* line :
+       {"session 41 53\n", "tier 0\n", "lens 0 0\n", "spec 2 65.5 51.25 0.375 7.5 0 3\n"}) {
     EXPECT_FALSE(Reads(Replaced(kText, line, ""))) << line;
   }
   std::string noCells = kText;
@@ -280,14 +284,15 @@ TEST(SessionDocument, RefusesADocumentMissingALine) {
   EXPECT_FALSE(Reads(noCells));
 }
 
-// All or nothing: the part that fits is a capture missing whatever the rest was there to say.
+// What fits would be a capture missing whatever the rest was there to say.
 TEST(SessionDocument, RefusesALineTooLongOrTooShort) {
   const std::string text = kText;
   for (size_t begin = text.find('\n') + 1; begin < text.size();) {
     const size_t end = text.find('\n', begin);
     const std::string line = text.substr(begin, end - begin);
     EXPECT_FALSE(Reads(Replaced(text, line + "\n", line + " 1\n"))) << line;
-    EXPECT_FALSE(Reads(Replaced(text, line + "\n", line.substr(0, line.rfind(' ')) + "\n"))) << line;
+    EXPECT_FALSE(Reads(Replaced(text, line + "\n", line.substr(0, line.rfind(' ')) + "\n")))
+        << line;
     begin = end + 1;
   }
   EXPECT_FALSE(Reads(Replaced(kText, "1145.5", "1145.5x")));
@@ -314,8 +319,8 @@ TEST(SessionDocument, RefusesAnIdentityNoCounterIssues) {
   EXPECT_FALSE(Reads(Replaced(kText, " 101 202 ", " 101 0 ")));
 }
 
-// Two candidates under one identity are one to every reader: a ranking drops the other and nothing
-// gives its frame back. One frame under two is let go by either, from under the other.
+// Two candidates under one identity are one to every reader: a ranking drops the other, and nothing
+// gives its frame back. Of two that share a frame, either would let it go from under the other.
 TEST(SessionDocument, RefusesAnIdentityNamedTwice) {
   EXPECT_FALSE(Reads(Replaced(kText, "candidate 29 ", "candidate 31 ")));
   EXPECT_FALSE(Reads(Replaced(kText, " 103 202 ", " 101 202 ")));

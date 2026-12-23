@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Every check, in four parts. CI runs this script, one part to a job, so the two cannot differ.
 #
-#   rules    layer rules, generated files, the tools' own tests, types, shell unit tests
+#   rules    layer rules, generated files, the tools' own tests, types, formatting, lint, shell unit tests
 #   native   the native build and its tests, the accuracy suites among them
 #   asan     the same under the address and undefined behaviour sanitizers
 #   web      the WebAssembly build, its size, ports, accuracy and what a sphere costs it, the bundle,
@@ -54,6 +54,7 @@ rules() {
     step "$test" uv run --locked --group datasets "$test"
   done
   step "types" npm run --silent typecheck
+  step "formatting and lint" tools/format.sh --check
   step "shell unit tests" npm test
 }
 

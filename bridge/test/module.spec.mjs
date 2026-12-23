@@ -1,7 +1,5 @@
-// Runs the shipped WASM module in a real browser, served the way GitHub Pages serves it.
-//
-// Node can run the module when it is handed the binary (tools/sphere_cost.mjs). This loads it as a page
-// does, by fetching it.
+// Runs the WebAssembly module that ships in a browser, fetched by a page as on GitHub Pages. Under node,
+// tools/sphere_cost.mjs runs it.
 import { test, expect } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
@@ -40,7 +38,7 @@ test('the module never claims threads it does not have', async ({ page }) => {
 });
 
 test('the module has SIMD compiled in', async ({ page }) => {
-  // Losing `-msimd128` would halve the throughput with nothing failing to announce it.
+  // Without `-msimd128` a build takes much longer, and nothing else would say so.
   const { probe } = await load(page);
   expect(probe.simd).toBe(true);
 });

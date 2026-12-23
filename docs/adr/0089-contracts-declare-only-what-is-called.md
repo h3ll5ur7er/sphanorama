@@ -1,7 +1,7 @@
 # 0089 — Contracts declare only what is called
 
 **Status:** accepted; amended by [0094](0094-a-capture-is-read-in-one-place.md), which removed the methods
-left to go next
+left to go next; extended to fields by [0108](0108-a-contract-field-has-a-reader.md)
 
 ## Context
 

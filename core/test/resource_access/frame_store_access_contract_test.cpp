@@ -1,5 +1,4 @@
-// The frame-store contract. There is one store, so what varies from one implementation to the next is
-// the sink underneath it, and what the store answers has to be the same over each.
+// The frame-store contract. There is one store, so what varies is the sink underneath it.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -20,8 +19,7 @@ constexpr ProjectId kGarden{8};
 template <typename Factory>
 class FrameStoreAccessContract : public ::testing::Test {
  protected:
-  // Declared before the store, so it outlives it: the store holds a pointer, not ownership, and
-  // member destruction runs in reverse.
+  // Declared before the store, which holds a pointer to it.
   typename Factory::Sink sink;
   decltype(Factory::Create(nullptr)) store = Factory::Create(&sink);
 
@@ -91,8 +89,7 @@ TYPED_TEST(FrameStoreAccessContract, WritesSurviveAReleaseAndRepin) {
 }
 
 TYPED_TEST(FrameStoreAccessContract, PinFaultsASpilledFrameBackIn) {
-  // The whole point of spilling: a burst rests on disk and comes back byte-identical when the
-  // build finally needs it. If this ever fails, retakes silently rebuild from corrupted input.
+  // A burst rests on disk, and a build needs it back byte for byte.
   const FrameRef frame = this->Allocate();
   this->Fill(frame, 0x5C);
   ASSERT_TRUE(this->store->Demote(frame, Residency::Spilled).ok());
@@ -120,8 +117,8 @@ TYPED_TEST(FrameStoreAccessContract, HasIsWhetherTheBytesCanBeReadBack) {
 }
 
 TYPED_TEST(FrameStoreAccessContract, ATierThatCannotSayWhatItHoldsIsNotReadAsHavingLostIt) {
-  // "No" makes a resume give the cell up and capture it again, so a tier that cannot answer has to
-  // be told apart from one that has looked.
+  // "No" makes a resume give the cell up, so a tier that cannot answer has to be told apart from
+  // one that has looked.
   const FrameRef frame = this->Allocate();
   this->sink.FailHas(true);
   EXPECT_TRUE(this->store->Has(frame).value) << "in memory, so the tier is not asked";
@@ -130,9 +127,8 @@ TYPED_TEST(FrameStoreAccessContract, ATierThatCannotSayWhatItHoldsIsNotReadAsHav
 }
 
 TYPED_TEST(FrameStoreAccessContract, FaultingInIsRefusedWhenTheHeapHasNoRoomLeft) {
-  // Spilling frees budget, and something else takes it. Promoting on Pin without re-checking the
-  // ceiling is how a store that models mobile memory pressure quietly stops modelling it: the
-  // manager tests keep passing while the phone is over its budget.
+  // Spilling frees budget and something else takes it. A `Pin` that did not check the ceiling again
+  // would put the phone over its budget.
   const FrameRef spilled = this->Allocate();
   ASSERT_TRUE(this->store->Demote(spilled, Residency::Spilled).ok());
 
@@ -146,21 +142,18 @@ TYPED_TEST(FrameStoreAccessContract, FaultingInIsRefusedWhenTheHeapHasNoRoomLeft
   }
 
   EXPECT_EQ(this->store->Pin(spilled).status.code, StatusCode::FrameStoreExhausted);
+  auto residency = this->store->ResidencyOf(spilled);
+  ASSERT_TRUE(residency.ok());
+  EXPECT_EQ(residency.value, Residency::Spilled);
   auto after = this->store->Budget();
   ASSERT_TRUE(after.ok());
   EXPECT_LE(after.value.heapUsedBytes, after.value.heapCeilingBytes);
 }
 
 TYPED_TEST(FrameStoreAccessContract, AFrameWhoseReleaseWasRefusedCanStillBeForgotten) {
-  // The other side of the rule above, and the one a recovery path depends on. `Release` refuses a
-  // frame that is *not* pinned; `Forget` refuses one that *is*. The two conditions are disjoint, so
-  // the `Forget` that follows a refused `Release` — which is how `BrowserCameraAccess` and the
-  // registration engine's rollback both unwind — frees the bytes rather than bouncing off the same
-  // state twice.
-  //
-  // Written because a reviewer read it the other way round, as a recovery guaranteed to be a no-op
-  // that orphans the allocation. That would be a real leak if it were true, and nothing in the suite
-  // said which way it went.
+  // `Release` refuses a frame that is not pinned and `Forget` one that is, so a `Forget` after a
+  // refused `Release` frees the bytes. `BrowserCameraAccess` and the registration engine's rollback
+  // both unwind that way.
   const FrameRef frame = this->Allocate();
   EXPECT_EQ(this->store->Release(frame).code, StatusCode::FailedPrecondition)
       << "a frame nobody pinned cannot be released";
@@ -179,16 +172,14 @@ TYPED_TEST(FrameStoreAccessContract, AFrameWhoseReleaseWasRefusedCanStillBeForgo
 }
 
 TYPED_TEST(FrameStoreAccessContract, ForgettingAPinnedFrameIsRefused) {
-  // Pin hands out a span and promises it stays valid until Release. Forget erasing the entry
-  // underneath that promise is a use-after-free for whoever is still holding the span — and the
-  // manager's rollback paths call Forget on frames it may not have released yet, so this is a
-  // lifetime rule every implementation has to keep, not a detail of one.
+  // `Pin` hands out a span that stays valid until `Release`. A `Forget` underneath it would be a
+  // use-after-free for whoever holds the span.
   const FrameRef frame = this->Allocate();
   auto pinned = this->store->Pin(frame);
   ASSERT_TRUE(pinned.ok());
 
   EXPECT_EQ(this->store->Forget(frame).code, StatusCode::FailedPrecondition);
-  // Still there, and still the same bytes: a refused Forget must not half-destroy anything.
+  // A refused `Forget` must not half-destroy anything.
   EXPECT_TRUE(this->store->ResidencyOf(frame).ok());
 
   ASSERT_TRUE(this->store->Release(frame).ok());
@@ -196,14 +187,14 @@ TYPED_TEST(FrameStoreAccessContract, ForgettingAPinnedFrameIsRefused) {
 }
 
 TYPED_TEST(FrameStoreAccessContract, DemotingAPinnedFrameIsRefused) {
-  // Pin's promise again: a spill frees the buffer, and whoever holds the span would read freed memory.
+  // A spill frees the buffer under the span `Pin` handed out.
   const FrameRef frame = this->Allocate();
   auto pinned = this->store->Pin(frame);
   ASSERT_TRUE(pinned.ok());
   std::fill(pinned.value.begin(), pinned.value.end(), uint8_t{0x42});
 
   EXPECT_EQ(this->store->Demote(frame, Residency::Spilled).code, StatusCode::FailedPrecondition);
-  EXPECT_EQ(this->store->Demote(frame, Residency::HeapEncoded).code,
+  EXPECT_EQ(this->store->Demote(frame, Residency::HeapUnpinned).code,
             StatusCode::FailedPrecondition);
   EXPECT_EQ(this->store->ResidencyOf(frame).value, Residency::HeapPinned);
   EXPECT_EQ(this->sink.Writes(), 0);
@@ -214,10 +205,8 @@ TYPED_TEST(FrameStoreAccessContract, DemotingAPinnedFrameIsRefused) {
 }
 
 TYPED_TEST(FrameStoreAccessContract, AdoptsAFrameSpilledByAStoreThatIsGone) {
-  // The reload. A capture's frames end up in the sink when their cell is committed (ADR 0023),
-  // and the store that put them there dies with the tab — so the only thing left naming them is
-  // the session document, and coming back means handing those names to a store that never
-  // allocated them.
+  // The store that put a frame in the sink dies with the tab, and only the session document still
+  // names it (ADR 0023).
   ASSERT_TRUE(this->store->Open(kKitchen).ok());
   auto frame = this->Allocate();
   this->Fill(frame, 0xAB);
@@ -226,8 +215,7 @@ TYPED_TEST(FrameStoreAccessContract, AdoptsAFrameSpilledByAStoreThatIsGone) {
   std::unique_ptr<IFrameStoreAccess> revived = this->NextPage(kKitchen);
   ASSERT_TRUE(revived->Adopt(frame).ok());
 
-  // Spilled, not resident: adopting is a promise about where the bytes are, and a store that
-  // called them heap-resident would be charging a budget for memory it does not hold.
+  // Spilled, because the bytes are on disk and the heap budget must not be charged for them.
   auto residency = revived->ResidencyOf(frame);
   ASSERT_TRUE(residency.ok()) << residency.status.detail;
   EXPECT_EQ(residency.value, Residency::Spilled);
@@ -240,10 +228,7 @@ TYPED_TEST(FrameStoreAccessContract, AdoptsAFrameSpilledByAStoreThatIsGone) {
 }
 
 TYPED_TEST(FrameStoreAccessContract, AdoptingAnIdentityThatIsNotOneIsRefused) {
-  // Zero is not an identity: `Id::valid()` is `value != 0`, and every counter here starts at 1.
-  // A store that took one would hold an entry nothing can legitimately name, and step its own
-  // counter from a number that should never have existed — after which every later question
-  // about what it holds has a wrong answer in it.
+  // `Id::valid()` is `value != 0`. A store that took a zero would hold an entry nothing can name.
   auto frame = this->Allocate();
   this->Fill(frame, 0x11);
   ASSERT_TRUE(this->store->Demote(frame, Residency::Spilled).ok());
@@ -258,7 +243,7 @@ TYPED_TEST(FrameStoreAccessContract, AdoptingAnIdentityThatIsNotOneIsRefused) {
   bufferless.buffer = BufferId{0};
   EXPECT_EQ(revived->Adopt(bufferless).code, StatusCode::InvalidArgument);
 
-  // And the refusals left nothing behind: the real frame still adopts.
+  // The real frame still adopts.
   EXPECT_TRUE(revived->Adopt(frame).ok());
 }
 
@@ -283,7 +268,8 @@ TYPED_TEST(FrameStoreAccessContract, AdoptingAFrameThatCouldNeverBePinnedIsRefus
   EXPECT_EQ(adopting(256, rows + 1), StatusCode::FrameStoreExhausted) << "more than the whole heap";
   EXPECT_EQ(this->store->Budget().value.spilledBytes, 0) << "a refused frame was counted";
 
-  EXPECT_EQ(adopting(256, rows), StatusCode::Ok) << "exactly the heap can be pinned in an empty one";
+  EXPECT_EQ(adopting(256, rows), StatusCode::Ok)
+      << "exactly the heap can be pinned in an empty one";
 }
 
 TYPED_TEST(FrameStoreAccessContract, AdoptingAnIdentityTheCounterCannotStepPastIsRefused) {
@@ -318,10 +304,8 @@ TYPED_TEST(FrameStoreAccessContract, AdoptingAFrameItStillHoldsInMemoryKeepsIt) 
 }
 
 TYPED_TEST(FrameStoreAccessContract, AdoptingTheSameSpilledFrameTwiceIsAccepted) {
-  // A restore that failed partway has already taken frames back, and undoing that means
-  // forgetting them — which takes the sink's copy of the capture with it. So the second attempt
-  // asks for the same identities, and being refused there is the difference between a retry that
-  // works and a capture nobody can ever open again.
+  // A restore that failed partway has already taken frames back, and forgetting them would delete
+  // the sink's copy. So the next attempt asks for the same identities.
   auto frame = this->Allocate();
   this->Fill(frame, 0x5c);
   ASSERT_TRUE(this->store->Demote(frame, Residency::Spilled).ok());
@@ -330,7 +314,7 @@ TYPED_TEST(FrameStoreAccessContract, AdoptingTheSameSpilledFrameTwiceIsAccepted)
   ASSERT_TRUE(revived->Adopt(frame).ok());
   EXPECT_TRUE(revived->Adopt(frame).ok());
 
-  // And it is still the frame it was, not an empty one wearing its name.
+  // It is still the frame it was.
   auto pinned = revived->Pin(frame);
   ASSERT_TRUE(pinned.ok()) << pinned.status.detail;
   EXPECT_EQ(pinned.value[0], 0x5c);
@@ -338,11 +322,8 @@ TYPED_TEST(FrameStoreAccessContract, AdoptingTheSameSpilledFrameTwiceIsAccepted)
 }
 
 TYPED_TEST(FrameStoreAccessContract, AnAdoptedIdentityIsNeverHandedOutAgain) {
-  // A resumed session keeps capturing, and its new frames come from the same counter that issued
-  // the restored ones. A store that started again from where it left off would collide with the
-  // document it had just been handed.
-  // Exactly the identity this store would issue next, which is the collision that actually
-  // happens: the document was written by a store that counted the same way from the same start.
+  // A resumed session's new frames come from the same counter. This is the identity the store would
+  // issue next, as when the document was written by a store that counted from the same start.
   FrameRef restored = this->Allocate();
   restored.id = FrameId{restored.id.value + 1};
   restored.buffer = BufferId{restored.id.value};
@@ -370,7 +351,7 @@ TYPED_TEST(FrameStoreAccessContract, OpeningAProjectForgetsTheOthersFramesAndKee
   ASSERT_TRUE(this->store->Adopt(spilled).ok());
   EXPECT_FALSE(this->store->Has(spilled).value) << "the garden has no photo of the kitchen's";
 
-  // And the first one is where it was left, for whoever opens it next.
+  // The first one's photo is where it was left.
   ASSERT_TRUE(this->store->Open(kKitchen).ok());
   ASSERT_TRUE(this->store->Adopt(spilled).ok());
   EXPECT_TRUE(this->store->Has(spilled).value);
@@ -387,8 +368,8 @@ TYPED_TEST(FrameStoreAccessContract, OpeningTheOpenProjectChangesNothing) {
 }
 
 TYPED_TEST(FrameStoreAccessContract, AnIdentityIsNotIssuedAgainOnceItsFrameIsForgotten) {
-  // A handle is a plain value and callers keep them: a build that outlived its capture must find
-  // nothing under its own, rather than somebody else's pixels.
+  // Callers keep handles: a build that outlived its capture must find nothing under its own, and
+  // not another capture's pixels.
   ASSERT_TRUE(this->store->Open(kKitchen).ok());
   const FrameRef before = this->Allocate();
   ASSERT_TRUE(this->store->Open(kGarden).ok());
@@ -402,9 +383,8 @@ TYPED_TEST(FrameStoreAccessContract, AnIdentityIsNotIssuedAgainOnceItsFrameIsFor
 }
 
 TYPED_TEST(FrameStoreAccessContract, OpenAndRemoveAreRefusedWhileAFrameIsPinned) {
-  // Pin guarantees the mapping until Release, and a span into a freed vector does not stop
-  // looking like a span. A store that emptied itself underneath an engine would corrupt memory
-  // rather than report anything, so the refusal is the contract.
+  // `Pin` promises the mapping until `Release`. A store that emptied itself under an engine would
+  // corrupt memory and report nothing.
   ASSERT_TRUE(this->store->Open(kKitchen).ok());
   const FrameRef pinned = this->Allocate();
   const FrameRef other = this->Allocate();
@@ -461,7 +441,8 @@ TYPED_TEST(FrameStoreAccessContract, RemoveDeletesTheProjectsPhotosAndNoOthers) 
   ASSERT_TRUE(reloaded->Remove(kGarden).ok());
   EXPECT_EQ(this->sink.HeldCount(kGarden), 0u);
   EXPECT_EQ(this->sink.HeldCount(kKitchen), 1u);
-  EXPECT_TRUE(reloaded->Remove(kGarden).ok()) << "there is nothing left of it, which is what was asked";
+  EXPECT_TRUE(reloaded->Remove(kGarden).ok())
+      << "there is nothing left of it, which is what was asked";
 
   // The open one's frames go with its photos, and there is nowhere to spill until the next `Open`.
   const FrameRef heap = this->Allocate();
@@ -495,7 +476,7 @@ TYPED_TEST(FrameStoreAccessContract, ItSaysWhichProjectsItHasPhotosOf) {
   EXPECT_TRUE(has(*next, kKitchen));
   EXPECT_FALSE(has(*next, kGarden));
 
-  // Disk that cannot say has not said that there are none.
+  // A disk that cannot say has not said that there are none.
   this->sink.FailHasPhotos(true);
   EXPECT_FALSE(next->HasPhotosOf(kKitchen).ok());
 }
@@ -577,7 +558,7 @@ TYPED_TEST(FrameStoreAccessContract, SpillingMovesBytesOutOfTheHeapBudget) {
 }
 
 TYPED_TEST(FrameStoreAccessContract, ExhaustionIsReportedRatherThanCrashing) {
-  // An OOM on a phone is a fatal page crash, so the store has to refuse before it gets there.
+  // Running out of memory on a phone crashes the page, so the store has to refuse first.
   Status last;
   for (int i = 0; i < 10000; ++i) {
     auto r = this->store->Allocate(256, 256, PixelFormat::RGBA8);
@@ -597,18 +578,16 @@ TYPED_TEST(FrameStoreAccessContract, RejectsNonsenseDimensions) {
 }
 
 TYPED_TEST(FrameStoreAccessContract, RefusesToDemoteToATierADemotionCannotProduce) {
-  // A store that accepted any Residency would have ResidencyOf reporting a state that was never
-  // established. Pinned is the one that bites: it claimed a mapping nothing had made, and the
-  // Release that followed then failed against a pin count of zero.
+  // A store that accepted any `Residency` would report a state that was never established.
+  // `HeapPinned` would claim a mapping nothing had made.
   const FrameRef frame = this->Allocate();
   EXPECT_EQ(this->store->Demote(frame, Residency::HeapPinned).code, StatusCode::InvalidArgument);
   EXPECT_EQ(this->store->Demote(frame, Residency::GpuTexture).code, StatusCode::Unsupported);
 
-  // Refused *and* unchanged: a rejected demotion that had already moved the frame would be worse
-  // than one that succeeded.
+  // Refused and unchanged.
   auto residency = this->store->ResidencyOf(frame);
   ASSERT_TRUE(residency.ok());
-  EXPECT_EQ(residency.value, Residency::HeapEncoded);
+  EXPECT_EQ(residency.value, Residency::HeapUnpinned);
   EXPECT_TRUE(this->store->Pin(frame).ok()) << "the refused demotion left the frame unusable";
   EXPECT_TRUE(this->store->Release(frame).ok());
 }

@@ -59,7 +59,9 @@ export function createCoverageRefresh<S>(ports: CoverageRefreshPorts<S>): Covera
       // core that is gone refuses that too.
       if (ports.stopped() && !lastRetried) {
         lastRetried = true;
-        ports.later(() => { void refresh(); }, ports.retryMs);
+        ports.later(() => {
+          void refresh();
+        }, ports.retryMs);
       }
       return;
     }

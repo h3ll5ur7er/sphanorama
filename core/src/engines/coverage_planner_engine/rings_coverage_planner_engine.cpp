@@ -2,8 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
-#include <numbers>
 #include <iterator>
+#include <numbers>
 #include <optional>
 #include <span>
 #include <utility>
@@ -25,28 +25,22 @@ constexpr double kDegToRad = std::numbers::pi / 180.0;
 // cosine, so this only reaches the ring beside a pole, and only for a lens of a few degrees.
 constexpr double kPolarCosineFloor = 0.08;
 
-// A plan needing more cells than this is not a capture anyone completes: at a two-second dwell it
-// is over an hour of holding a phone still. The bound keeps the counts below inside int, since
-// converting an out-of-range double to int is undefined behaviour and arrives here as a plan rather
-// than as a diagnosable failure. And it is what ends the search in `Plan` in a bounded time: it was
-// a hundred thousand, and a cone just short of too wide for its lens laid and checked sixty
-// thousand cells for a minute in the browser before answering (ADR 0076).
-// The same number a document holds a plan to (`kMostCellsAPlanHolds`), so a plan this lays is one a
-// capture can write down. A fill appends only up to it, so a plan near it takes few fill cells.
+// What a document holds a plan to, so that a plan laid here can be written down: at a two-second
+// dwell it is over an hour of holding a phone still. It also keeps the counts below inside an int,
+// and ends the search in `Plan` in seconds (ADR 0076). A fill appends only up to it.
 constexpr double kMaxCells = static_cast<double>(kMostCellsAPlanHolds);
 
 // How much smaller than the lens, on every side, the frame `CompleteInTheWorstCase` asks about is.
 constexpr double kMarginDeg = 1.0;
 
 // Rings at these steps, or nothing if they would need more cells than a session can hold.
-std::optional<std::vector<CoverageNode>> LayRings(const CapturePlanSpec& spec,
-                                                  double verticalStep, double horizontalStep) {
-  // Rings are laid symmetrically about the horizon and reach the poles, so that a sphere is
-  // covered rather than a band. An odd count keeps one ring exactly on the horizon, which is
-  // where most of the interesting content is and where the user starts.
+std::optional<std::vector<CoverageNode>> LayRings(const CapturePlanSpec& spec, double verticalStep,
+                                                  double horizontalStep) {
+  // Symmetric about the horizon and up to the poles, with one ring on the horizon itself, where the
+  // user starts.
   //
-  // Every ring holds a cell, so more rings than the bound is refused before any count is made an
-  // int; each ring's own count is refused below in the same way, as a double.
+  // Every ring holds a cell, so more rings than the bound is refused before a count is made an int,
+  // and each ring's own count is refused below in the same way, as a double.
   const double halfRingsWanted = std::ceil(90.0 / verticalStep);
   if (!(2.0 * halfRingsWanted + 1.0 <= kMaxCells)) return std::nullopt;
 
@@ -54,33 +48,27 @@ std::optional<std::vector<CoverageNode>> LayRings(const CapturePlanSpec& spec,
   const int ringCount = 2 * halfRings + 1;
   const double elevationStep = 180.0 / (ringCount - 1);
 
-  // Without the caps the plan covers a band around the horizon instead of a sphere. The limit is
-  // the highest elevation a cell can aim at and still have its whole field of view below the
-  // pole — dropping every ring above that, rather than just the two pole cells, is what makes
-  // "no caps" mean a band rather than a sphere with two holes in it.
+  // Without the caps the plan is a band. Its limit is the highest elevation at which a frame still
+  // ends below the pole.
   const double elevationLimit = spec.coverPoles ? 90.0 : 90.0 - spec.verticalFovDeg / 2.0;
 
   std::vector<CoverageNode> nodes;
   uint64_t nextId = 1;
   for (int ring = 0; ring < ringCount; ++ring) {
-    // Counted from the horizon, so the horizon is exactly 0 and the rings either side of it are
-    // exact mirrors. Counted from a pole, the horizon came out a few ulps off, and a band whose
-    // limit was the horizon itself lost it.
+    // Counted from the horizon, so that the horizon is exactly 0 and the rings either side of it
+    // are mirrors. A few ulps off, a band whose limit is the horizon would lose it.
     const double elevation = elevationStep * (ring - halfRings);
     if (std::abs(elevation) > elevationLimit) continue;
 
-    // A ring's circumference shrinks by cos(elevation), so the azimuth step widens to keep the
-    // on-sphere spacing constant. Without this the poles collect hundreds of redundant cells.
-    //
-    // Measured where the ring's band is widest, which is its edge nearer the horizon, rather than
-    // at its centre: the band's frames have to close the circle there too (ADR 0075). A ring at a
-    // pole is one cell, which looks at every azimuth at once.
+    // A ring's circumference shrinks by cos(elevation), so its azimuth step widens. It is measured
+    // at the edge nearer the horizon, where the band is widest, since the frames have to close the
+    // circle there too (ADR 0075). A ring at a pole is one cell, which looks at every azimuth at
+    // once.
     const bool pole = ring == 0 || ring == ringCount - 1;
     const double widest = std::max(std::abs(elevation) - elevationStep / 2.0, 0.0);
     const double cosine = std::max(std::cos(widest * kDegToRad), kPolarCosineFloor);
     const double cellsWanted =
         pole ? 1.0 : std::max(1.0, std::ceil(360.0 * cosine / horizontalStep));
-    // The cells laid, not an estimate of them: a grid of full circles counted half again as many.
     if (!(static_cast<double>(nodes.size()) + cellsWanted <= kMaxCells)) return std::nullopt;
     const int cells = static_cast<int>(cellsWanted);
 
@@ -106,14 +94,11 @@ bool Images(const Quat& aim, const Vec3& direction, double halfWidth, double hal
 
 // Whether every direction the plan answers for is inside some cell's frame however that frame is
 // taken: anywhere on its cone's edge or at its centre, and at a pole at any heading as well, since
-// guidance asks for no roll there (ADR 0072). For one direction this is the worst case exactly,
-// since each cell's frame is taken once and independently.
+// guidance asks for no roll there (ADR 0072). For one direction that is exactly the worst case,
+// since each frame is taken independently.
 //
-// Asked at 4000 directions spread over the sphere and 720 on the horizon, with 16 aims around the
-// cone and, at a pole, each of those at 12 headings, of a frame a degree smaller than the lens on
-// every side. Asked of the frame itself, a denser check found directions between the samples
-// that no frame covered; a degree is what a real frame spends covering the directions and aims
-// between the ones asked (ADR 0076).
+// It asks at a sample of directions, aims and headings. The margin is for those in between: without
+// it some direction between two samples is covered by no frame (ADR 0076).
 bool CompleteInTheWorstCase(const std::vector<CoverageNode>& nodes, const CapturePlanSpec& spec) {
   std::vector<Quat> aims{Quat{}};
   for (int step = 0; step < 16; ++step) {
@@ -134,8 +119,8 @@ bool CompleteInTheWorstCase(const std::vector<CoverageNode>& nodes, const Captur
   const double halfWidth = std::tan((spec.horizontalFovDeg * 0.5 - kMarginDeg) * kDegToRad);
   const double halfHeight = std::tan((spec.verticalFovDeg * 0.5 - kMarginDeg) * kDegToRad);
 
-  // A cell can only cover what is within its frame's half-diagonal of where it is aimed, so the
-  // rectangles are asked only of cells that near: one cheap product instead of seventeen frames.
+  // A cell covers only what is within its frame's half-diagonal of its aim, so one product spares
+  // most cells the seventeen frames.
   const double reach =
       std::atan(std::hypot(halfWidth, halfHeight)) + spec.acceptanceConeDeg * kDegToRad;
   const double nearEnough = std::cos(reach);
@@ -143,8 +128,8 @@ bool CompleteInTheWorstCase(const std::vector<CoverageNode>& nodes, const Captur
   aimedAt.reserve(nodes.size());
   for (const CoverageNode& node : nodes) aimedAt.push_back(Direction(node.targetOrientation));
 
-  // Spread over the sphere, and the horizon besides: a band left with only its horizon ring answers
-  // for nothing else, and no point of the spread lands on it.
+  // Spread over the sphere, and the horizon besides: a band of only its horizon ring answers for
+  // nothing else, and no point of the spread lands on it.
   constexpr int kDirections = 4000;
   constexpr int kOnTheHorizon = 720;
   std::vector<Vec3> directions;
@@ -162,11 +147,9 @@ bool CompleteInTheWorstCase(const std::vector<CoverageNode>& nodes, const Captur
     directions.push_back(Vec3{std::sin(azimuth), 0.0, -std::cos(azimuth)});
   }
 
-  // Cells are asked nearest first: the ring nearest in elevation, then outward, and in each ring
-  // the cell nearest in azimuth, then outward. Which cell covers a direction does not change the
-  // answer, only how soon it is found. In the order they were laid, a wide cone left nearly every
-  // cell near enough, and a direction walked half the plan before one covered it: seconds in the
-  // browser for a plan the bound allows (ADR 0076).
+  // Cells are asked nearest first: by ring outward in elevation, and in each ring outward in
+  // azimuth. That changes how soon the covering cell is found and not the answer. In the order they
+  // were laid, a wide cone costs seconds in the browser (ADR 0076).
   struct Ring {
     double elevation;
     size_t first;
@@ -206,10 +189,9 @@ bool CompleteInTheWorstCase(const std::vector<CoverageNode>& nodes, const Captur
     auto below = above;
     bool safe = false;
     while (!safe && (below != rings.begin() || above != rings.end())) {
-      const bool takeAbove =
-          below == rings.begin() ||
-          (above != rings.end() &&
-           above->elevation - elevation <= elevation - std::prev(below)->elevation);
+      const bool takeAbove = below == rings.begin() ||
+                             (above != rings.end() && above->elevation - elevation <=
+                                                          elevation - std::prev(below)->elevation);
       safe = coveredInRing(takeAbove ? *above++ : *--below, direction);
     }
     if (!safe) return false;
@@ -252,9 +234,8 @@ Result<CapturePlan> RingsCoveragePlannerEngine::Plan(const CapturePlanSpec& spec
                             "acceptance cone must be positive");
   }
 
-  // A frame is taken anywhere in its cell's cone (ADR 0075). One aimed at the edge of a cone half
-  // as wide as the frame does not see the cell's own centre, and no spacing makes a sphere of
-  // those complete; nor, below, can the frame the check asks about, which is a margin smaller.
+  // A frame is taken anywhere in its cell's cone (ADR 0075), and one aimed at the edge of a cone
+  // half as wide as the frame does not see the cell's own centre. No spacing closes that.
   if (spec.acceptanceConeDeg + kMarginDeg >=
       std::min(spec.horizontalFovDeg, spec.verticalFovDeg) / 2.0) {
     return Err<CapturePlan>(StatusCode::InvalidArgument, kComponent,
@@ -266,13 +247,12 @@ Result<CapturePlan> RingsCoveragePlannerEngine::Plan(const CapturePlanSpec& spec
   double horizontalStep = spec.horizontalFovDeg * advance;
 
   // Laid, asked whether any frame its cones accept could leave a hole, and laid tighter until none
-  // could. Spacing by the overlap alone leaves holes three ways, each found a fraction of a degree
-  // from a lens that passes, and a rule for each lays no fewer cells (ADR 0075, ADR 0076).
+  // could. Spacing by the overlap alone leaves holes in three ways, and a rule for each lays no
+  // fewer cells (ADR 0075, ADR 0076).
   CapturePlan plan;
   plan.spec = spec;
   for (;;) {
-    std::optional<std::vector<CoverageNode>> nodes =
-        LayRings(spec, verticalStep, horizontalStep);
+    std::optional<std::vector<CoverageNode>> nodes = LayRings(spec, verticalStep, horizontalStep);
     if (!nodes) {
       return Err<CapturePlan>(StatusCode::InvalidArgument, kComponent,
                               "this lens, overlap and cone would need more cells than a capture "
@@ -290,8 +270,8 @@ Result<CapturePlan> RingsCoveragePlannerEngine::Plan(const CapturePlanSpec& spec
 }
 
 Result<CaptureGuidance> RingsCoveragePlannerEngine::Locate(const PoseSample& current,
-                                                            const CapturePlan& plan,
-                                                            const CoverageState& coverage) {
+                                                           const CapturePlan& plan,
+                                                           const CoverageState& coverage) {
   if (plan.nodes.empty()) {
     return Err<CaptureGuidance>(StatusCode::FailedPrecondition, kComponent, "plan has no cells");
   }
@@ -331,8 +311,8 @@ Result<CaptureGuidance> RingsCoveragePlannerEngine::Locate(const PoseSample& cur
   // that neighbour with this cell's pixels (ADR 0041). Not asking for it again is the action's job.
   const CoverageNode* inside = nullptr;
   double insideAngle = 0.0;
-  for (const auto& node : aimed ? std::span<const CoverageNode>(plan.nodes)
-                                : std::span<const CoverageNode>()) {
+  for (const auto& node :
+       aimed ? std::span<const CoverageNode>(plan.nodes) : std::span<const CoverageNode>()) {
     const double angle = AngleBetweenDirections(looking, Direction(node.targetOrientation));
     // The capture session keeps no plan with such a cone or target (ADR 0077); this is for a plan
     // handed in. Every direction is inside an infinite cone, and `AngleBetweenDirections` answers
@@ -360,32 +340,28 @@ Result<CaptureGuidance> RingsCoveragePlannerEngine::Locate(const PoseSample& cur
       AngleBetweenDirections(looking, Direction(nearest->targetOrientation)) * kRadToDeg;
   guidance.rollErrorDeg = GuidanceRollDeg(current.orientation);
   // A client may offer to capture an `AlreadyCaptured` cell again, and nothing tells the user to.
-  guidance.action =
-      nothingMissing ? GuidanceAction::SphereDone
-      : inside == nullptr ? GuidanceAction::Seek
-      : (!informed || missing(inside->id)) ? GuidanceAction::HoldStill
-                                           : GuidanceAction::AlreadyCaptured;
+  guidance.action = nothingMissing                       ? GuidanceAction::SphereDone
+                    : inside == nullptr                  ? GuidanceAction::Seek
+                    : (!informed || missing(inside->id)) ? GuidanceAction::HoldStill
+                                                         : GuidanceAction::AlreadyCaptured;
   return Ok(guidance);
 }
 
 Result<CoverageState> RingsCoveragePlannerEngine::Evaluate(const CapturePlan& plan,
-                                                            std::span<const Candidate> candidates) {
+                                                           std::span<const Candidate> candidates) {
   CoverageState state;
   state.nodesTotal = static_cast<int32_t>(plan.nodes.size());
 
   for (const auto& node : plan.nodes) {
-    const bool covered =
-        std::any_of(candidates.begin(), candidates.end(),
-                    [&](const Candidate& c) { return c.node.value == node.id.value; });
+    const bool covered = std::any_of(candidates.begin(), candidates.end(), [&](const Candidate& c) {
+      return c.node.value == node.id.value;
+    });
     if (covered) {
       ++state.nodesSatisfied;
     } else {
       state.holes.push_back(node.id);
     }
   }
-  state.coveredSolidAngleFraction =
-      state.nodesTotal == 0 ? 0.0
-                            : static_cast<double>(state.nodesSatisfied) / state.nodesTotal;
   return Ok(std::move(state));
 }
 
@@ -401,25 +377,23 @@ Result<std::vector<CoverageGap>> RingsCoveragePlannerEngine::FindGaps(
     return Err<std::vector<CoverageGap>>(StatusCode::InvalidArgument, kComponent,
                                          "a gap is judged against a cone that is a measurement");
   }
-  // No point the plan answers for is farther than about 1.03 degrees from a direction asked below,
-  // the poles and a band's edges included, which are asked outright for that reason. A direction
-  // is counted covered only where one frame covers it and eight directions this far around it,
-  // whose hull holds every point within 1.15 degrees, so a point left open always has an open
-  // direction that near; and a fill frame reaches this far past its target's directions. Asked of
-  // the directions alone, filling left slivers open between them (ADR 0084).
+  // How far apart the directions asked below may leave a point: about 1.03 degrees from the nearest
+  // of them. So a direction counts as covered only where one frame covers it and eight more this
+  // far around it, whose hull holds every point within 1.15 degrees, and a fill frame reaches this
+  // far past its target's directions. Asked of the directions alone, filling would leave slivers
+  // open between them (ADR 0084).
   constexpr double kBetweenDeg = 1.25;
-  // What a fill frame covers wherever in the cone it is aimed: the circle inscribed in it, the
-  // nearest point of its border to its axis, less the cone, less the distance between directions.
-  // The border is asked along its length rather than at its midpoints, which are the nearest only
-  // for a centred, radial lens: tangential distortion moves the nearest point along an edge.
+  // What a fill frame covers wherever in the cone it is aimed: the circle inscribed in it, less the
+  // cone, less the distance between directions. The border is asked along its length and not at its
+  // midpoints, because tangential distortion moves its nearest point along an edge.
   double inscribed = std::numbers::pi / 2.0;
   constexpr int kAlongAnEdge = 64;
   const double w = fillLens.width * 1.0;
   const double h = fillLens.height * 1.0;
   for (int i = 0; i < kAlongAnEdge; ++i) {
     const double t = (i + 0.5) / kAlongAnEdge;
-    for (const Pixel& edge : {Pixel{0.0, t * h}, Pixel{w, t * h}, Pixel{t * w, 0.0},
-                              Pixel{t * w, h}}) {
+    for (const Pixel& edge :
+         {Pixel{0.0, t * h}, Pixel{w, t * h}, Pixel{t * w, 0.0}, Pixel{t * w, h}}) {
       const UnprojectedDirection ray = Unproject(fillLens, edge);
       if (!ray.valid) {
         return Err<std::vector<CoverageGap>>(StatusCode::InvalidArgument, kComponent,
@@ -466,8 +440,8 @@ Result<std::vector<CoverageGap>> RingsCoveragePlannerEngine::FindGaps(
   };
   const double between = kBetweenDeg * kDegToRad;
   const auto covered = [&](const Vec3& direction) {
-    const Vec3 side = Normalize(Cross(direction, std::abs(direction.y) < 0.9 ? Vec3{0.0, 1.0, 0.0}
-                                                                            : Vec3{1.0, 0.0, 0.0}));
+    const Vec3 side = Normalize(
+        Cross(direction, std::abs(direction.y) < 0.9 ? Vec3{0.0, 1.0, 0.0} : Vec3{1.0, 0.0, 0.0}));
     const Vec3 other = Cross(direction, side);
     Vec3 ring[8];
     for (int k = 0; k < 8; ++k) {
@@ -485,11 +459,9 @@ Result<std::vector<CoverageGap>> RingsCoveragePlannerEngine::FindGaps(
     });
   };
 
-  // The directions the plan answers for, as its own check asks them (ADR 0076): twenty thousand
-  // spread over the sphere, about a degree and a half apart, of which a band answers only for the
-  // elevations its rings aim at; and the horizon besides, since a band of only its horizon ring
-  // answers for nothing else and no point of the spread lands there. The horizon's directions are
-  // asked and weigh nothing in a gap's share of the sphere, which is the spread's to say.
+  // The directions the plan answers for, as its own check asks them (ADR 0076), about a degree and
+  // a half apart. Those that are not part of the spread weigh nothing in a gap's share of the
+  // sphere.
   double highest = 0.0;
   for (const CoverageNode& node : plan.nodes) {
     highest = std::max(highest, std::abs(Direction(node.targetOrientation).y));
@@ -518,9 +490,9 @@ Result<std::vector<CoverageGap>> RingsCoveragePlannerEngine::FindGaps(
     }
   };
   ringAt(0.0, kOnTheHorizon);
-  // The spread thins where it is cut and where it closes on a pole, and a point there was 1.46
-  // degrees from the nearest direction asked: a band's edges and the poles are asked outright,
-  // weighing nothing either, and so is a ring a degree or two around each pole.
+  // The spread thins where it is cut and where it closes on a pole, to more than kBetweenDeg allows
+  // for. So a band's edges and the poles are asked outright, and so is a ring a degree or two
+  // around each pole.
   if (highest >= 1.0 - 1e-9) {
     for (const double side : {1.0, -1.0}) {
       if (!covered(Vec3{0.0, side, 0.0})) open.push_back(Open{Vec3{0.0, side, 0.0}, false});
@@ -533,16 +505,15 @@ Result<std::vector<CoverageGap>> RingsCoveragePlannerEngine::FindGaps(
     ringAt(highest, kOnTheHorizon);
     ringAt(-highest, kOnTheHorizon);
   }
-  // Highest first, so the directions within reach of one lie in a run of elevations either side of
-  // it: a reach of r radians moves the height by at most r. Each target then asks only that run,
-  // rather than every direction open, which made a narrow fill lens cost seconds.
-  std::stable_sort(open.begin(), open.end(), [](const Open& a, const Open& b) {
-    return a.direction.y > b.direction.y;
-  });
+  // Highest first, so that what is within reach of a direction lies in a run either side of it,
+  // since a reach of r radians moves the height by at most r. Asking every open direction instead
+  // costs seconds for a narrow lens.
+  std::stable_sort(open.begin(), open.end(),
+                   [](const Open& a, const Open& b) { return a.direction.y > b.direction.y; });
 
-  // Gathered into targets a fill frame each covers: from the first direction still open, aimed at
-  // the middle of what is open within reach of it, taking what is within reach of that. A gap wider
-  // than a frame comes back as several targets, and filling all of them closes it.
+  // Gathered into targets that a fill frame each covers: from the first direction still open, aimed
+  // at the middle of what is open within reach of it, taking what is within reach of that. Filling
+  // all of them closes a gap wider than a frame.
   const double reach = reachDeg * kDegToRad;
   const double withinReach = std::cos(reach);
   const auto run = [&](const Vec3& around) {

@@ -9,8 +9,17 @@ import { promisify } from 'node:util';
 
 import { startServer } from '../../tools/static_server.mjs';
 import {
-  basePath, dist, openPage, photosReadBack, reload, repoRoot, shootACell, startCapturing,
-  test as onAPhone, untilSaved,
+  basePath,
+  dist,
+  openPage,
+  photosReadBack,
+  reload,
+  repoRoot,
+  resume,
+  shootACell,
+  startCapturing,
+  test as onAPhone,
+  untilSaved,
 } from './support.mjs';
 
 onAPhone.skip(!existsSync(dist), 'run: npm run build');
@@ -60,12 +69,22 @@ async function untilUpdated(page, before = []) {
   await page.evaluate(async () => {
     await (await navigator.serviceWorker.ready).update();
   });
-  await expect.poll(async () => !before.includes((await caches(page)).at(-1))
-    && page.evaluate(async () => {
-      const { installing, waiting, active } = await navigator.serviceWorker.ready;
-      return installing === null && waiting === null && active.state === 'activated'
-        && navigator.serviceWorker.controller === active;
-    }), { timeout: 15000 }).toBe(true);
+  await expect
+    .poll(
+      async () =>
+        !before.includes((await caches(page)).at(-1)) &&
+        page.evaluate(async () => {
+          const { installing, waiting, active } = await navigator.serviceWorker.ready;
+          return (
+            installing === null &&
+            waiting === null &&
+            active.state === 'activated' &&
+            navigator.serviceWorker.controller === active
+          );
+        }),
+      { timeout: 15000 },
+    )
+    .toBe(true);
 }
 
 /** What the browser does by itself after ten minutes, and the service worker's cache does not. */
@@ -111,8 +130,10 @@ test('the core is downloaded once, and again only when it has changed', async ({
   before = await caches(page);
   const core = await site.deploy({ newCore: true });
   await openPage(page, site);
-  await expect(page.locator('html'), 'a launch does not wait for a new version')
-    .toHaveAttribute('data-deploy', '2');
+  await expect(page.locator('html'), 'a launch does not wait for a new version').toHaveAttribute(
+    'data-deploy',
+    '2',
+  );
   await untilUpdated(page, before);
   await openPage(page, site);
   await expect(page.locator('html')).toHaveAttribute('data-deploy', '3');
@@ -142,8 +163,7 @@ test('a capture goes on through a deploy, and the next load has the new core', a
   await reload(page);
   await expect(page.locator('html')).toHaveAttribute('data-deploy', '2');
   await expect(page.locator('#core-module')).toHaveAttribute('href', new RegExp(`/core/${core}/`));
-  await page.locator('#resume').click();
-  await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+  await resume(page);
   const photos = await photosReadBack(page);
   expect(photos.length).toBeGreaterThan(0);
   expect(new Set(photos)).toEqual(new Set(['ok']));

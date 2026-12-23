@@ -1,7 +1,7 @@
-// Where a panorama's pixel looks. The convention is `tools/synth_dataset.py`'s, and it is pinned
-// here to decimals worked by hand rather than to that file: a compositor and a renderer that shared
-// a wrong convention would round-trip a dataset perfectly (ADR 0050). `test_synth_dataset.py`
-// asserts the same decimals from the other side.
+// Where a panorama's pixel looks. Pinned to decimals worked out by hand and not to
+// `tools/synth_dataset.py`, because a compositor and a renderer that shared a wrong convention
+// would round-trip a dataset perfectly (ADR 0050). `test_synth_dataset.py` asserts the same
+// decimals.
 #include <gtest/gtest.h>
 
 #include <cmath>
@@ -81,8 +81,8 @@ TEST(Equirect, AnswersAreUnit) {
   }
 }
 
-// The grid is a cheaper way to the same answers, so it is held to them exactly: a preview painted
-// from it is the preview painted from the function.
+// The grid is a cheaper way to the same answers, so a preview painted from it is the one painted
+// from the function.
 TEST(Equirect, AGridLooksWhereTheFunctionDoesToTheBit) {
   constexpr int32_t kWidth = 62;
   constexpr int32_t kHeight = 31;
@@ -99,8 +99,7 @@ TEST(Equirect, AGridLooksWhereTheFunctionDoesToTheBit) {
   }
 }
 
-// Nothing is answered for a panorama with no area or a coordinate that is not a number; a row
-// above the top or below the bottom is off the sphere, not a pole.
+// A row above the top or below the bottom is off the sphere, and not a pole.
 TEST(Equirect, NoDirectionIsInventedWhereThereIsNone) {
   const double nan = std::numeric_limits<double>::quiet_NaN();
   const double inf = std::numeric_limits<double>::infinity();

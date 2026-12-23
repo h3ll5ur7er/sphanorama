@@ -9,10 +9,8 @@ RuntimeCapabilities ProbeRuntime(int32_t reportedConcurrency, bool crossOriginIs
   caps.simd = true;
 #endif
 
-  // SharedArrayBuffer is gated on cross-origin isolation regardless of what the build supports,
-  // so a threaded binary served without COOP/COEP still has to run serially. Reporting the build
-  // flag here instead of the runtime state is how that becomes a crash on a phone rather than a
-  // number in a capability struct.
+  // Never true in the build that ships, which has no threads. In one that had them the page would
+  // have to be isolated as well, or the browser shares no memory (ADR 0088).
 #if defined(__EMSCRIPTEN_PTHREADS__)
   caps.sharedMemory = crossOriginIsolated;
   caps.threads = crossOriginIsolated && reportedConcurrency > 1;

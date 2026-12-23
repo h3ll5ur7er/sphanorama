@@ -4,9 +4,8 @@
 
 namespace sphanorama {
 
-// Stands in until the browser port lands. A camera lives in JavaScript, so the core cannot
-// supply one — and a stub that returned blank frames would let a capture session look like it
-// was working.
+// For a core that no page holds, and so without a camera. It refuses, because blank frames would
+// look like a capture that works.
 class NullCameraAccess final : public ICameraAccess {
  public:
   Result<CameraCapabilities> Open(const CameraOpenSpec& spec) override;

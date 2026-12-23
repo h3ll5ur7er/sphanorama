@@ -136,7 +136,8 @@ std::array<double, 3> MeanOf(const PinnedFrame& pixels, const FrameRef& frame, c
 }
 
 // Every frame of the solution as the preview asks about it, or why there is none to be made of them.
-Result<std::vector<View>> ViewsOf(const GlobalSolution& solution, std::span<const FrameRef> frames) {
+Result<std::vector<View>> ViewsOf(const GlobalSolution& solution,
+                                  std::span<const FrameRef> frames) {
   using Views = std::vector<View>;
   const size_t count = solution.frames.size();
   if (count > kMostFrames) {
@@ -225,8 +226,7 @@ void Paint(const View& view, const FrameRef& frame, const PinnedFrame& pixels, s
       // then gets a hole here.
       const std::optional<Pixel> at = view.Landing(grid.At(x, y));
       if (!at) continue;
-      const std::array<double, 3> rgb =
-          MeanOf(pixels, frame, *at, view.Covered(twiceAsFine, x, y));
+      const std::array<double, 3> rgb = MeanOf(pixels, frame, *at, view.Covered(twiceAsFine, x, y));
       for (size_t c = 0; c < 3; ++c) pixel[c] = static_cast<uint8_t>(std::round(rgb[c]));
       pixel[3] = 255;
     }
@@ -274,10 +274,9 @@ Status NearestCentreCompositionEngine::PaintPreview(const GlobalSolution& soluti
     Settle(views, picture, rows, draft);
   } else if (draft.framesPainted < frames.size()) {
     const size_t index = draft.framesPainted;
-    const Status painted =
-        Borrow(frames_, frames[index], [&](const PinnedFrame& pixels) {
-          Paint(views[index], frames[index], pixels, index, draft, picture);
-        });
+    const Status painted = Borrow(frames_, frames[index], [&](const PinnedFrame& pixels) {
+      Paint(views[index], frames[index], pixels, index, draft, picture);
+    });
     if (!painted.ok()) {
       return Status{painted.code, painted.component,
                     "frame " + std::to_string(index) + " of the solution (id " +

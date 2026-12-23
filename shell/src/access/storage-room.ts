@@ -24,7 +24,9 @@ export function createStorageRoom(storage: StorageManagerLike | undefined): Stor
     async free() {
       const estimate = storage?.estimate;
       if (estimate === undefined) return null;
-      const late = new Promise<null>((resolve) => { setTimeout(resolve, ANSWER_DEADLINE_MS, null); });
+      const late = new Promise<null>((resolve) => {
+        setTimeout(resolve, ANSWER_DEADLINE_MS, null);
+      });
       try {
         const answer = await Promise.race([estimate.call(storage), late]);
         const left = (answer?.quota ?? NaN) - (answer?.usage ?? NaN);

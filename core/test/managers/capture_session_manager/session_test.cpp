@@ -8,36 +8,27 @@ namespace sphanorama {
 namespace {
 
 TEST_F(CaptureSession, BeginOnAProjectThatDoesNotExistIsRefused) {
-  // End writes a session document through the project store, and the store creates storage on
-  // demand — so a session begun against an arbitrary id leaves a project behind with no title,
-  // which then shows up in the user's list as a blank row nobody made.
+  // The store creates a project on demand, so the document `End` writes would leave one behind with
+  // no title: a blank row in the user's list that nobody made.
   FakeProjectStoreAccess empty;
   CaptureSessionManager orphan = Manager({.projects = &empty});
   auto begun = orphan.Begin(ProjectId{404}, Spec());
   EXPECT_EQ(begun.status.code, StatusCode::NotFound);
-  // Refused before the camera is touched: a permission prompt for a session that cannot start is
-  // the worst possible order to do these in.
+  // Refused before the camera is opened, because no session is worth a permission prompt that
+  // cannot start.
   EXPECT_FALSE(camera->IsOpen());
 }
 
 TEST_F(CaptureSession, ABeginWithNoMotionSensorIsRefusedWithoutTouchingTheCamera) {
-  // ADR 0044. The device that ADR 0042 made a supported configuration is now refused, and this
-  // is the test that used to assert the opposite — it was called
-  // `APhoneWithNoMotionSensorCanStillArmEveryCell`, and everything it proved was true. What
-  // changed is not the mechanism but what such a capture is worth: cells fill in coverage order
-  // with whatever the user happened to be pointing at, and nothing anywhere verifies the two
-  // agree. A folder of pictures with a plan's worth of guessed labels is worse than a sentence
-  // saying what is missing.
+  // A capture with no motion sensor would fill its cells in coverage order with whatever the phone
+  // happened to point at, and nothing could check that the two agree (ADR 0044).
   //
-  // Before the camera, and that is half the point — but only the manager's half. `ICameraAccess`
-  // is where a native or bench runtime opens a lens, so this pins the order the manager asks its
-  // two ports in. It does not pin what a *browser* user experiences: there the page opens the
-  // camera itself and this port only reports what it got, so the prompt happens several awaits
-  // before `Begin` is reached. That ordering is the page's to keep and is asserted in the browser
-  // suite, by counting `getUserMedia` calls (ADR 0044).
+  // This is the order the manager asks its two ports in. In a browser the page opens the camera
+  // itself, before `Begin`, so there the order is the page's to keep and the browser tests check
+  // it.
   //
-  // `Opens()` rather than `IsOpen()`: a path that opened and then closed on its way out has
-  // already done both.
+  // `Opens()` and not `IsOpen()`, because a path that opened and then closed again has already
+  // prompted the user.
   FakeMotionSensorAccess blind(MotionCapability::None);
   CaptureSessionManager manager = Manager({.sensor = &blind});
 
@@ -47,8 +38,7 @@ TEST_F(CaptureSession, ABeginWithNoMotionSensorIsRefusedWithoutTouchingTheCamera
                                    "not start";
 }
 
-// A sensor that cannot answer at all, which is not the same port state as one answering `None`.
-// The browser adapter produces it when the capability probe itself throws.
+// A sensor that cannot answer at all, which is not the same as one that answers `None`.
 class SpeechlessMotionSensorAccess final : public IMotionSensorAccess {
  public:
   Result<MotionCapability> Capabilities() override {
@@ -60,16 +50,9 @@ class SpeechlessMotionSensorAccess final : public IMotionSensorAccess {
 };
 
 TEST_F(CaptureSession, ASensorThatCannotSayWhatItHasIsNotGoodEnoughToBeginOn) {
-  // Two different failures, one answer. `Begin` used to read a failed probe as `None` and carry
-  // on into a vision-only session, which was defensible while `None` was a configuration it could
-  // serve; now that `None` is a refusal, treating a probe failure as anything softer would let a
-  // capture start on a device nobody established has a sensor at all.
-  //
-  // The detail is asserted, not just the code, and that is the whole test. A first draft checked
-  // the code alone and could not fail: a failed `Result` carries a value-initialised value, which
-  // for this enum is `None`, so deleting this branch entirely left the *next* one refusing with
-  // the same code. Two different facts about the device — it says it has none, and it could not
-  // say — reaching a log as one sentence is the failure this exists to stop.
+  // A device nobody established has a sensor is not one to begin on. The detail is checked too: a
+  // failed `Result` holds a value-initialised value, which for this enum is `None`, so without this
+  // check the next one would refuse with the same code and the wrong reason.
   SpeechlessMotionSensorAccess speechless;
   CaptureSessionManager manager = Manager({.sensor = &speechless});
 
@@ -84,14 +67,8 @@ TEST_F(CaptureSession, ASensorThatCannotSayWhatItHasIsNotGoodEnoughToBeginOn) {
 }
 
 TEST_F(CaptureSession, ACameraThatRefusesToOpenIsWhatBeginReports) {
-  // The order the two refusals come in, from the other side. `Begin` establishes the sensor first
-  // (ADR 0044), and a manager that stopped there would swallow every camera failure behind a
-  // sentence about motion — so this arranges a device that has motion and no usable camera, which
-  // is what another app holding it looks like, and asserts the camera's own answer comes back.
-  //
-  // It exists because ADR 0044 took this branch's only other coverage away: the facade suite used
-  // to reach it, since the native runtime wires a null camera *and* a null motion port, and the
-  // sensor check now answers first there.
+  // `Begin` asks the sensor first (ADR 0044). With a working sensor and a camera another app is
+  // holding, the camera's own answer has to come back.
   camera->FailOpen(true);
 
   auto begun = manager->Begin(kProject, Spec());
@@ -100,7 +77,8 @@ TEST_F(CaptureSession, ACameraThatRefusesToOpenIsWhatBeginReports) {
 }
 
 TEST_F(CaptureSession, ASensorThatWillNotStartIsWhatBeginReports) {
-  // Without readings nothing can be aimed, and the page would go on asking for the phone to be moved.
+  // Without readings nothing can be aimed, and the page would go on asking for the phone to be
+  // moved.
   sensor->RefuseStart(StatusCode::SensorPermissionDenied);
   EXPECT_EQ(manager->Begin(kProject, Spec()).status.code, StatusCode::SensorPermissionDenied);
   EXPECT_FALSE(camera->IsOpen());
@@ -131,7 +109,7 @@ TEST_F(CaptureSession, OnMotionTakesWhatTheSensorHolds) {
 
   auto guidance = manager->OnMotion();
   ASSERT_TRUE(guidance.ok()) << guidance.status.detail;
-  // The samples were consumed, not left for the next call to read again.
+  // Taken, and not left for the next call to read again.
   ImuSample scratch[8];
   auto remaining = sensor->Drain(std::span<ImuSample>(scratch, 8));
   ASSERT_TRUE(remaining.ok());
@@ -139,15 +117,14 @@ TEST_F(CaptureSession, OnMotionTakesWhatTheSensorHolds) {
 }
 
 TEST_F(CaptureSession, ASecondBeginWithoutAnEndIsRefused) {
-  // Silently replacing the session dropped the candidate map on the floor: those frames stayed
-  // pinned in the store with nothing left holding their handles, so a full sphere of bursts
-  // leaked on a double-tap of the enable button. It also restarted the camera and sensor
-  // underneath a session the caller still believed in.
+  // Replacing the session would drop its candidates, with their frames still in the store and
+  // nothing left holding the handles. It would also restart the camera and the sensor under a
+  // session the caller still believes in.
   const SessionId first = Begin();
   auto again = manager->Begin(kProject, Spec());
   EXPECT_EQ(again.status.code, StatusCode::FailedPrecondition);
 
-  // And the first session is untouched, not half-replaced.
+  // The first session is untouched.
   auto plan = manager->GetPlan();
   ASSERT_TRUE(plan.ok());
   EXPECT_FALSE(plan.value.nodes.empty());
@@ -162,8 +139,8 @@ TEST_F(CaptureSession, BeginningAgainAfterEndIsFine) {
 }
 
 TEST_F(CaptureSession, CandidatesForACellOutsideThePlanIsRefused) {
-  // ArmBurst and RequestRetake both answer NotFound here. Returning an empty success instead
-  // makes a typo'd cell indistinguishable from a real one nobody has captured yet.
+  // `ArmBurst` and `RequestRetake` answer `NotFound` too. An empty success would make a mistyped
+  // cell look like one nobody has captured yet.
   Begin();
   EXPECT_EQ(manager->Candidates(NodeId{9999}).status.code, StatusCode::NotFound);
 }
@@ -190,13 +167,12 @@ TEST_F(CaptureSession, WorkBeforeBeginIsRefused) {
 }
 
 TEST_F(CaptureSession, OnMotionWithNoSamplesIsNotAnError) {
-  // The capture loop calls this every frame whether or not the sensor produced anything, and a
-  // failure on an empty batch would make the common case the error path.
+  // The capture loop calls this on every frame, whether or not the sensor produced anything.
   Begin();
   EXPECT_TRUE(manager->OnMotion().ok());
 }
 
-// Refuses to plan, so the manager's cleanup after a planning failure can be tested.
+// Refuses to plan, with the camera already open.
 class RefusingCoveragePlannerEngine final : public ICoveragePlannerEngine {
  public:
   Result<CapturePlan> Plan(const CapturePlanSpec&) override {
@@ -216,16 +192,14 @@ class RefusingCoveragePlannerEngine final : public ICoveragePlannerEngine {
 };
 
 TEST_F(CaptureSession, AFailedPlanClosesTheCameraItOpened) {
-  // The lens has to be read before the plan can be made, so a planning failure happens with the
-  // camera already open — and returning without closing leaves the indicator lit for a session
-  // that never started. Rejecting an unsupported strategy and a nonsense field of view, both
-  // added recently, are exactly what make this reachable.
+  // The lens has to be read before the plan can be made, so the camera is open by then. Left open,
+  // its light would stay on for a session that never started.
   RefusingCoveragePlannerEngine refusing;
   CaptureSessionManager manager = Manager({.planner = &refusing});
 
   EXPECT_EQ(manager.Begin(kProject, Spec()).status.code, StatusCode::Unsupported);
   EXPECT_FALSE(camera->IsOpen());
-  // And it is left genuinely idle, not half-begun.
+  // Not half-begun either.
   EXPECT_EQ(manager.GetPlan().status.code, StatusCode::FailedPrecondition);
 }
 
@@ -252,7 +226,7 @@ TEST_F(CaptureSession, RetakingAnUnknownCellIsRefused) {
 }
 
 TEST_F(CaptureSession, EndClosesTheCameraSoTheIndicatorGoesOut) {
-  // A session that leaves the camera running reads to the user as the app watching them.
+  // A camera left running looks to the user like an app that is watching them.
   Begin();
   ASSERT_TRUE(manager->End().ok());
   EXPECT_EQ(camera->PeekPreviewFrame().status.code, StatusCode::FailedPrecondition);

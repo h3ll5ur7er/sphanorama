@@ -27,10 +27,8 @@ int64_t FrameByteSize(int32_t width, int32_t height, PixelFormat format) {
   switch (format) {
     case PixelFormat::NV12:
     case PixelFormat::I420: {
-      // A full luma plane plus a chroma plane at half resolution in each direction. "12 bits per
-      // pixel" is the even-dimension shorthand for this and undercounts every odd one: a 3x3
-      // frame carries a 2x2 chroma plane, not a 1.5x1.5 one, so each dimension rounds up on its
-      // own before they are multiplied.
+      // A luma plane, and a chroma plane at half the resolution each way. Each side rounds up on
+      // its own, so "12 bits a pixel" is short for every odd frame.
       const int64_t chromaWidth = (static_cast<int64_t>(width) + 1) / 2;
       const int64_t chromaHeight = (static_cast<int64_t>(height) + 1) / 2;
       const int64_t chroma = chromaWidth * chromaHeight * 2;
@@ -43,10 +41,7 @@ int64_t FrameByteSize(int32_t width, int32_t height, PixelFormat format) {
     default: {
       const int64_t bytesPerPixel = BytesPerPixel(format);
       if (bytesPerPixel <= 0) return 0;
-      // Checked before multiplying, not after: signed overflow is undefined behaviour, so a
-      // wrapped product is not merely a wrong number the caller could sanity-check — it is a
-      // program the optimiser may reason about however it likes. A frame this size cannot be
-      // allocated on any device we target, so 0 ("not representable") is the honest answer.
+      // Checked before the multiplication, whose overflow is undefined.
       if (pixels > std::numeric_limits<int64_t>::max() / bytesPerPixel) return 0;
       return pixels * bytesPerPixel;
     }

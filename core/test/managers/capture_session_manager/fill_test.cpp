@@ -1,7 +1,7 @@
 #include "managers/capture_session_manager/capture_rig.h"
 
-#include <cmath>
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <memory>
 #include <span>
@@ -19,8 +19,7 @@ CoverageGap GapAt(double azimuthDeg, double elevationDeg, double share = 0.01) {
 }
 
 // Three cells whose highest identity and highest ring are on neither the first nor the last, so a
-// fill that reads past "the plan's" from one cell rather than all of them is told apart. A
-// plan of one cell has it first, last and highest at once.
+// fill that reads the highest from one cell and not from all of them is caught.
 class ScatteredCoveragePlannerEngine final : public ICoveragePlannerEngine {
  public:
   static constexpr uint64_t kHighestId = 9;
@@ -30,9 +29,9 @@ class ScatteredCoveragePlannerEngine final : public ICoveragePlannerEngine {
     SPH_TRY(CapturePlan plan, inner_.Plan(spec));
     const CoverageNode laid = plan.nodes.front();
     plan.nodes.clear();
-    for (const auto& [id, ring, azimuth] : {std::tuple{uint64_t{4}, 0, 0.0},
-                                            std::tuple{kHighestId, kHighestRing, 120.0},
-                                            std::tuple{uint64_t{2}, 1, 240.0}}) {
+    for (const auto& [id, ring, azimuth] :
+         {std::tuple{uint64_t{4}, 0, 0.0}, std::tuple{kHighestId, kHighestRing, 120.0},
+          std::tuple{uint64_t{2}, 1, 240.0}}) {
       CoverageNode cell = laid;
       cell.id = NodeId{id};
       cell.ringIndex = ring;
@@ -75,20 +74,19 @@ void ShootEveryCell(ICaptureSessionManager& manager, FakeMotionSensorAccess& sen
   }
 }
 
-// A cell at each target, appended under identities past the plan's on a ring of its own, with the
-// capture's cone, and written down at once: guidance leads there and a resume finds it.
+// Under identities past the plan's, on a ring of its own, with the capture's cone, and written down
+// at once, so guidance leads there and a resume finds it.
 TEST_F(CaptureSession, FillingGapsAppendsACellAtEachTarget) {
   ScatteredCoveragePlannerEngine scattered;
   auto frames = std::make_shared<MemoryFrameStoreAccess>(1 << 22);
   FakeCameraAccess filling_camera(frames);
-  CaptureSessionManager filling = Manager({.planner = &scattered, .camera = &filling_camera,
-                                           .frames = frames.get()});
+  CaptureSessionManager filling =
+      Manager({.planner = &scattered, .camera = &filling_camera, .frames = frames.get()});
   ASSERT_TRUE(filling.Begin(kProject, Spec()).ok());
   ShootEveryCell(filling, *sensor, pose, clock);
   const CapturePlan before = filling.GetPlan().value;
   ASSERT_EQ(before.nodes.size(), 3u);
-  // A rotation, though not a unit one: the cell is aimed where it points and stored as a unit
-  // quaternion, which is what a document holds a cell's target to.
+  // A rotation, though not a unit one. A document holds a cell's target to a unit quaternion.
   CoverageGap scaled = GapAt(200.0, -35.0);
   scaled.target = Quat{2.0 * scaled.target.w, 2.0 * scaled.target.x, 2.0 * scaled.target.y,
                        2.0 * scaled.target.z};
@@ -109,7 +107,7 @@ TEST_F(CaptureSession, FillingGapsAppendsACellAtEachTarget) {
     const Quat unit = Normalize(gaps[g].target);
     EXPECT_NEAR(Dot(Direction(cell.targetOrientation), Direction(unit)), 1.0, 1e-12);
   }
-  // What the session now answers, and what it wrote down.
+  // What the session answers now, and what it wrote down.
   EXPECT_EQ(filling.GetPlan().value.nodes.size(), before.nodes.size() + 2);
   auto coverage = filling.Coverage();
   ASSERT_TRUE(coverage.ok());
@@ -122,17 +120,16 @@ TEST_F(CaptureSession, FillingGapsAppendsACellAtEachTarget) {
   ASSERT_TRUE(filling.End().ok());
 }
 
-// Gaps describe the capture as the build read it, and a cell shot since is open in them and shot
-// to the session: filling its gap would put a second cell beside it. So a fill is held to the
-// revision the build read — here, a capture whose last checkpoint the store refused, so every build
-// reads it behind. The refusal writes it down, so a build after it reads the capture as it stands;
-// the same stale gaps pressed again are still refused.
+// Gaps describe the capture as the build read it. A cell shot since is open in them, and filling
+// its gap would put a second cell beside it. So a fill is held to the revision the build read. Here
+// the store refused the last checkpoint, so every build reads the document behind the capture. The
+// refusal writes it down, and the same gaps pressed again are still refused.
 TEST_F(CaptureSession, GapsFromADocumentBehindTheCaptureAreRefusedAndTheDocumentCaughtUp) {
   ScatteredCoveragePlannerEngine scattered;
   auto frames = std::make_shared<MemoryFrameStoreAccess>(1 << 22);
   FakeCameraAccess filling_camera(frames);
-  CaptureSessionManager filling = Manager({.planner = &scattered, .camera = &filling_camera,
-                                           .frames = frames.get()});
+  CaptureSessionManager filling =
+      Manager({.planner = &scattered, .camera = &filling_camera, .frames = frames.get()});
   ASSERT_TRUE(filling.Begin(kProject, Spec()).ok());
   const std::vector<CoverageNode> cells = filling.GetPlan().value.nodes;
   ShootCell(filling, *sensor, pose, clock, cells[0]);
@@ -140,7 +137,7 @@ TEST_F(CaptureSession, GapsFromADocumentBehindTheCaptureAreRefusedAndTheDocument
   projects->RefuseWritesOf(kSessionDocumentKey);
   ShootCell(filling, *sensor, pose, clock, cells[2]);
   projects->RefuseWritesOf("");
-  // What a build of that document finds: the last cell open, at its own direction.
+  // What a build of that document finds: the last cell open.
   const FoundGaps stale = Found({GapAt(240.0, 0.0)});
   auto refused = filling.FillGaps(stale);
   EXPECT_EQ(refused.status.code, StatusCode::FailedPrecondition) << refused.status.detail;
@@ -154,23 +151,22 @@ TEST_F(CaptureSession, GapsFromADocumentBehindTheCaptureAreRefusedAndTheDocument
                             [&](const Candidate& c) { return c.node.value == cell.id.value; }))
         << "cell " << cell.id.value << " is still not written down";
   }
-  // The same gaps again, with no build between: still the capture as it was.
+  // With no build between, they are still of the capture as it was.
   EXPECT_EQ(filling.FillGaps(stale).status.code, StatusCode::FailedPrecondition);
   EXPECT_EQ(filling.GetPlan().value.nodes.size(), cells.size());
-  // A build of the caught-up document reads the capture as it stands, and its gaps are taken.
+  // A build of the document now written reads the capture as it stands.
   auto taken = filling.FillGaps(Found({GapAt(90.0, 20.0)}));
   EXPECT_TRUE(taken.ok()) << taken.status.detail;
   ASSERT_TRUE(filling.End().ok());
 }
 
-// The last cell shot while a build ran: the build's document did not have it, so its gaps are of a
-// capture that has since moved on, and are refused however the page timed its offer.
+// The last cell was shot while the build ran, so the build's document did not have it.
 TEST_F(CaptureSession, GapsFromABuildStartedBeforeTheLastFrameAreRefused) {
   ScatteredCoveragePlannerEngine scattered;
   auto frames = std::make_shared<MemoryFrameStoreAccess>(1 << 22);
   FakeCameraAccess filling_camera(frames);
-  CaptureSessionManager filling = Manager({.planner = &scattered, .camera = &filling_camera,
-                                           .frames = frames.get()});
+  CaptureSessionManager filling =
+      Manager({.planner = &scattered, .camera = &filling_camera, .frames = frames.get()});
   ASSERT_TRUE(filling.Begin(kProject, Spec()).ok());
   const std::vector<CoverageNode> cells = filling.GetPlan().value.nodes;
   ShootCell(filling, *sensor, pose, clock, cells[0]);
@@ -186,9 +182,8 @@ TEST_F(CaptureSession, GapsFromABuildStartedBeforeTheLastFrameAreRefused) {
   ASSERT_TRUE(filling.End().ok());
 }
 
-// A frame taken under a checkpoint the store refused, on a cell the document already files: the
-// document is behind by a frame, not by a cell, and the revision tells the two apart where asking
-// whether the document files every cell would not.
+// A photo taken while the store refused the checkpoint, on a cell the document already files. The
+// document is behind by a photo and not by a cell, which only the revision shows.
 TEST_F(CaptureSession, GapsFromADocumentBehindByARetakeAreRefused) {
   Begin();
   ASSERT_TRUE(FireBurst(FirstNode(), BurstSpec{}).ok());
@@ -205,8 +200,8 @@ TEST_F(CaptureSession, GapsFromADocumentBehindByARetakeAreRefused) {
   EXPECT_EQ(manager->GetPlan().value.nodes.size(), cells);
 }
 
-// Session identities are counted per core, so two tabs on two projects both begin session 1; the
-// project is what tells one capture's gaps from another's.
+// Sessions are counted per tab, so two tabs on two projects both begin session 1, and the project
+// tells their gaps apart.
 TEST_F(CaptureSession, GapsFromAnotherProjectsCaptureAreRefused) {
   Begin();
   ASSERT_TRUE(FireBurst(FirstNode(), BurstSpec{}).ok());
@@ -217,21 +212,20 @@ TEST_F(CaptureSession, GapsFromAnotherProjectsCaptureAreRefused) {
   EXPECT_EQ(manager->GetPlan().value.nodes.size(), cells);
 }
 
-// The catch-up write is the store's too: refused, the fill answers with the store's status, since
-// "build again" would send the user round a loop no build can leave while the store refuses.
+// The fill answers with the store's status, because "build again" would not help while the store
+// refuses.
 TEST_F(CaptureSession, AStaleFillWhoseCatchUpTheStoreRefusesSaysSo) {
   Begin();
   ASSERT_TRUE(FireBurst(FirstNode(), BurstSpec{}).ok());
-  // No gaps, so the catch-up is the only write on the path: one it got past would be refused at
-  // the fill's own write with the same code.
+  // No gaps, so the catch-up is the only write on the path. A fill's own write would be refused
+  // with the same code.
   FoundGaps stale = Found({});
   stale.judged.nextCandidate -= 1;
   projects->RefuseWritesOf(kSessionDocumentKey, StatusCode::CodecFailure);
   EXPECT_EQ(manager->FillGaps(stale).status.code, StatusCode::CodecFailure);
 }
 
-// Gaps judged against another session's capture — another tab's, or one begun since — are not this
-// capture's, whatever its counter happens to read.
+// Another tab's, or one begun since, whatever its counter happens to read.
 TEST_F(CaptureSession, GapsFromAnotherSessionAreRefused) {
   Begin();
   ASSERT_TRUE(FireBurst(FirstNode(), BurstSpec{}).ok());
@@ -243,9 +237,8 @@ TEST_F(CaptureSession, GapsFromAnotherSessionAreRefused) {
 }
 
 // A build of a capture with cells still to shoot finds their directions open, and the guide already
-// leads to them: a fill then would put a second cell beside each, and one pressed after they were
-// shot would lead back to directions already taken. So a fill waits until the plan is shot — its
-// own cells included, which is what keeps a second press from filling the same gaps twice.
+// leads there. A fill would put a second cell beside each. So it waits until the plan is shot, its
+// own cells included, which also keeps a second press from filling the same gaps twice.
 TEST_F(CaptureSession, FillingIsRefusedWhileCellsOfThePlanAreStillToShoot) {
   Begin();
   const std::vector<CoverageGap> gaps{GapAt(90.0, 0.0)};
@@ -256,14 +249,14 @@ TEST_F(CaptureSession, FillingIsRefusedWhileCellsOfThePlanAreStillToShoot) {
   EXPECT_EQ(manager->GetPlan().value.nodes.size(), cells);
   ASSERT_TRUE(FireBurst(FirstNode(), BurstSpec{}).ok());
   ASSERT_TRUE(manager->FillGaps(Found(gaps)).ok());
-  // The fill's own cell is now the one still to shoot.
+  // The fill's own cell is the one still to shoot.
   EXPECT_EQ(manager->FillGaps(Found(gaps)).status.code, StatusCode::FailedPrecondition);
   EXPECT_EQ(manager->GetPlan().value.nodes.size(), cells + 1);
 }
 
-// A fill cell takes an identity no cell had, and a pick recorded under that identity by an earlier
-// capture of this project names a candidate this one never issued: the counter steps past it, as
-// `Begin` and `Resume` step it past every pick of their plan (ADR 0070).
+// An earlier capture of this project may have recorded a pick under the identity a fill cell takes,
+// and that pick names a candidate this capture never issued. The counter steps past it, as in
+// `Begin` and `Resume` (ADR 0070).
 TEST_F(CaptureSession, FillingStepsTheCandidateCounterPastAPickOnAFillCell) {
   Begin();
   ASSERT_TRUE(FireBurst(FirstNode(), BurstSpec{}).ok());
@@ -271,8 +264,8 @@ TEST_F(CaptureSession, FillingStepsTheCandidateCounterPastAPickOnAFillCell) {
   for (const CoverageNode& node : manager->GetPlan().value.nodes) {
     highest = std::max(highest, node.id.value);
   }
-  ASSERT_TRUE(projects->WriteDocument(kProject, SelectionDocumentKey(NodeId{highest + 1}), "50")
-                  .ok());
+  ASSERT_TRUE(
+      projects->WriteDocument(kProject, SelectionDocumentKey(NodeId{highest + 1}), "50").ok());
   auto filled = manager->FillGaps(Found({GapAt(90.0, 0.0)}));
   ASSERT_TRUE(filled.ok()) << filled.status.detail;
   const CoverageNode cell = filled.value.nodes.back();
@@ -286,14 +279,13 @@ TEST_F(CaptureSession, FillingStepsTheCandidateCounterPastAPickOnAFillCell) {
   for (const Candidate& candidate : shot.value) EXPECT_GT(candidate.id.value, 50u);
 }
 
-// "Written down at once" is a promise a resume depends on, so a write the store refuses refuses the
-// fill: the plan, the document and the counter are as they were.
+// A resume depends on the plan being written down, so the plan, the document and the counter are as
+// they were.
 TEST_F(CaptureSession, AFillTheStoreWillNotWriteDownIsRefused) {
   Begin();
   ASSERT_TRUE(FireBurst(FirstNode(), BurstSpec{}).ok());
   const size_t cells = manager->GetPlan().value.nodes.size();
-  // A pick under the identity the fill would take, which steps the counter: put back with the
-  // plan, it does not show past the refusal.
+  // A pick under the identity the fill would take steps the counter. That is put back too.
   ASSERT_TRUE(projects->WriteDocument(kProject, SelectionDocumentKey(NodeId{2}), "50").ok());
   projects->RefuseWritesOf(kSessionDocumentKey);
   auto filled = manager->FillGaps(Found({GapAt(90.0, 0.0)}));
@@ -307,8 +299,8 @@ TEST_F(CaptureSession, AFillTheStoreWillNotWriteDownIsRefused) {
   for (const Candidate& candidate : shot.value) EXPECT_LT(candidate.id.value, 50u);
 }
 
-// Once a fill could be taken; before then an empty one is refused like any other, since the
-// precondition is about the capture rather than the gaps.
+// Before a fill could be taken, an empty one is refused as well, since what it waits for is about
+// the capture and not the gaps.
 TEST_F(CaptureSession, NoGapsFillsNothing) {
   Begin();
   EXPECT_EQ(manager->FillGaps(Found({})).status.code, StatusCode::FailedPrecondition);
@@ -335,8 +327,7 @@ TEST_F(CaptureSession, FillingIsRefusedWithoutASessionOrDuringABurst) {
   EXPECT_EQ(manager->GetPlan().value.nodes.size(), cells);
 }
 
-// Refused whole, with the plan and the document as they were: part of a gap is not a sphere any
-// closer to complete, and a cell aimed nowhere is one no camera is inside.
+// Refused whole: part of the gaps closes no sphere, and no camera is inside a cell aimed nowhere.
 TEST_F(CaptureSession, FillingIsRefusedForATargetThatIsNotARotationOrTooManyCells) {
   Begin();
   ASSERT_TRUE(FireBurst(FirstNode(), BurstSpec{}).ok());
@@ -358,7 +349,7 @@ TEST_F(CaptureSession, FillingIsRefusedForATargetThatIsNotARotationOrTooManyCell
   auto after = projects->ReadDocument(kProject, kSessionDocumentKey);
   ASSERT_TRUE(after.ok());
   EXPECT_EQ(after.value, before.value);
-  // And exactly as many as a plan may hold is not too many.
+  // Exactly as many as a plan may hold is not too many.
   many.pop_back();
   auto full = manager->FillGaps(Found(many));
   ASSERT_TRUE(full.ok()) << full.status.detail;
@@ -371,28 +362,23 @@ TEST_F(CaptureSession, AnArmedBurstFillsTheCellOverTheTicksThatFollow) {
   burst.frameCount = 4;
   const NodeId node = FirstNode();
   ASSERT_TRUE(manager->ArmBurst(node, burst).ok());
-  // Arming fires nothing. The frames arrive on the ticks the capture loop was making anyway,
-  // which is the whole of ADR 0018.
+  // Arming takes no frame. They come on the ticks the capture loop makes anyway (ADR 0018).
   EXPECT_TRUE(manager->Candidates(node).value.empty());
   EXPECT_EQ(camera->FramesTaken(), 0);
-  // Nor on the tick after it: the camera is converging on the locks arming just applied, and the
-  // frames only start once it has (ADR 0032), which TakesNoFrameUntilTheCameraHasHadTimeToSettle
-  // asserts on its own. Here it is only the reason the clock has to move before the loop below.
+  // The camera settles first (ADR 0032), which `TakesNoFrameUntilTheCameraHasHadTimeToSettle`
+  // checks.
   clock.AdvanceMs(burst.settleMs);
 
-  // Ticked by hand rather than through FireBurst, so the guidance the client would render on the
-  // way is asserted too: Firing until the burst is full, CellDone exactly on the tick that
-  // fills it, and never CellDone twice.
+  // Ticked by hand, so the guidance on the way is checked too: `CellDone` exactly on the tick that
+  // fills the burst.
   for (int32_t taken = 1; taken <= burst.frameCount; ++taken) {
     auto guidance = manager->OnMotion();
     ASSERT_TRUE(guidance.ok()) << guidance.status.detail;
     EXPECT_EQ(guidance.value.action,
               taken == burst.frameCount ? GuidanceAction::CellDone : GuidanceAction::Firing)
         << "on frame " << taken;
-    // The frame was taken from the camera, and the cell has not seen it. A burst becomes evidence
-    // when the whole of it ranks, not as it goes: Coverage counts a cell satisfied as soon as one
-    // candidate exists for it, so a cell filling in public would report itself complete on the
-    // first frame of a burst that could still roll back.
+    // The cell has not seen the frame. `Coverage` counts a cell with one candidate as done, so a
+    // burst becomes evidence only when all of it ranks.
     EXPECT_EQ(camera->FramesTaken(), taken);
     if (taken < burst.frameCount) {
       EXPECT_TRUE(manager->Candidates(node).value.empty()) << "committed early, on frame " << taken;
@@ -402,8 +388,7 @@ TEST_F(CaptureSession, AnArmedBurstFillsTheCellOverTheTicksThatFollow) {
   EXPECT_EQ(manager->Candidates(node).value.size(), 4u);
 }
 
-// A plan whose identities or rings are at the top of their range has no room for a cell past them:
-// refused for that, rather than for the gaps, and without stepping a ring index past `INT32_MAX`.
+// Refused for that and not for the gaps, and without stepping a ring index past `INT32_MAX`.
 TEST_F(CaptureSession, APlanWithNoRoomPastItsCellsIsNotFilled) {
   for (const auto& [id, ring] : {std::pair{(uint64_t{1} << 53) - 1, 0},
                                  std::pair{uint64_t{7}, std::numeric_limits<int32_t>::max()}}) {
@@ -411,12 +396,11 @@ TEST_F(CaptureSession, APlanWithNoRoomPastItsCellsIsNotFilled) {
     topmost.FileAs(NodeId{id}, ring);
     CaptureSessionManager manager = Manager({.planner = &topmost});
     ASSERT_TRUE(manager.Begin(kProject, Spec()).ok()) << id << " " << ring;
-    // While its cell is unshot the capture is what refuses, ahead of the argument.
+    // While its cell is unshot, the capture is what refuses.
     EXPECT_EQ(manager.FillGaps(Found({GapAt(90.0, 0.0)})).status.code,
               StatusCode::FailedPrecondition)
         << id << " " << ring;
-    // Shot, and written down with its frames, which is what a fill asks of the capture and its
-    // document; this planner's guidance never says the cell is done, so it is told.
+    // This planner's guidance never says that a cell is done, so it is told.
     (void)FireBurstOn(manager, clock, NodeId{id}, BurstSpec{});
     ASSERT_FALSE(manager.Candidates(NodeId{id}).value.empty()) << id << " " << ring;
     topmost.CountEveryCellShot();
@@ -428,8 +412,8 @@ TEST_F(CaptureSession, APlanWithNoRoomPastItsCellsIsNotFilled) {
   }
 }
 
-// A cell's frames stay under it: filling moves nothing a candidate is filed under, and a resume
-// takes the plan with its fill cells as stored (ADR 0086).
+// Filling moves nothing a candidate is filed under, and a resume takes the plan with its fill cells
+// as stored (ADR 0086).
 TEST_F(ResumedSession, FilledCellsKeepTheCandidatesAndSurviveAResume) {
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
@@ -465,9 +449,8 @@ TEST_F(ResumedSession, FilledCellsKeepTheCandidatesAndSurviveAResume) {
   ASSERT_TRUE(second.End().ok());
 }
 
-// The other two ways the store refuses: a pick it cannot read, and a title it cannot read, without
-// which the project may be gone and nothing is written down. Each refuses the fill with the store's
-// status and leaves the plan as it was.
+// A pick the store cannot read, and a title it cannot read, without which the project may be gone.
+// The store's status comes back and the plan is as it was.
 TEST_F(ResumedSession, AFillTheStoreCannotCheckOrWriteDownIsRefused) {
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);

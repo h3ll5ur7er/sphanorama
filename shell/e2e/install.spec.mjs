@@ -42,8 +42,10 @@ test('every PNG icon is the drawing, at the size it is asked for', async ({ app 
       return { width: image.width, data: context.getImageData(0, 0, size, size).data };
     };
     const apple = document.querySelector('link[rel="apple-touch-icon"]').getAttribute('href');
-    const asked = [...manifest.icons.filter((icon) => icon.type === 'image/png'),
-      { src: apple, sizes: '180x180', purpose: 'apple' }];
+    const asked = [
+      ...manifest.icons.filter((icon) => icon.type === 'image/png'),
+      { src: apple, sizes: '180x180', purpose: 'apple' },
+    ];
     const found = [];
     for (const { src, sizes, purpose } of asked) {
       const size = parseInt(sizes, 10);
@@ -54,19 +56,29 @@ test('every PNG icon is the drawing, at the size it is asked for', async ({ app 
       for (let at = 0; at < icon.data.length; at += 4) {
         const channels = [0, 1, 2, 3];
         difference += channels.reduce(
-          (sum, c) => sum + Math.abs(icon.data[at + c] - drawing.data[at + c]), 0);
+          (sum, c) => sum + Math.abs(icon.data[at + c] - drawing.data[at + c]),
+          0,
+        );
         const [x, y] = [(at / 4) % size, Math.floor(at / 4 / size)];
         const away = Math.hypot(x + 0.5 - size / 2, y + 0.5 - size / 2);
         if (away > 0.4 * size && channels.some((c) => icon.data[at + c] !== icon.data[c])) outside += 1;
       }
       found.push({
-        purpose, size, width: icon.width, outside, difference: difference / icon.data.length,
+        purpose,
+        size,
+        width: icon.width,
+        outside,
+        difference: difference / icon.data.length,
       });
     }
     return found;
   });
-  expect(icons.map(({ purpose, size }) => `${purpose} ${size}`))
-    .toEqual(['any 192', 'any 512', 'maskable 512', 'apple 180']);
+  expect(icons.map(({ purpose, size }) => `${purpose} ${size}`)).toEqual([
+    'any 192',
+    'any 512',
+    'maskable 512',
+    'apple 180',
+  ]);
   for (const { size, width, outside, difference } of icons) {
     expect(width).toBe(size);
     // Edges may be smoothed another way by another browser. Another drawing is much further off.

@@ -1,5 +1,5 @@
-// The motion-sensor contract. Sensor absence is a supported outcome rather than an error path,
-// because on iOS it is one tap away at all times.
+// The motion-sensor contract. A device without a sensor is a supported outcome, because on iOS it
+// is one tap away.
 #include <gtest/gtest.h>
 
 #include <memory>
@@ -60,8 +60,8 @@ TYPED_TEST(MotionSensorAccessContract, DrainNeverWritesPastTheCallersBuffer) {
 }
 
 TYPED_TEST(MotionSensorAccessContract, SamplesArriveInTimestampOrder) {
-  // Pose integration assumes monotonic time; out-of-order samples would silently corrupt the
-  // orientation estimate rather than fail.
+  // Pose integration assumes that time goes forward, and samples out of order would corrupt the
+  // orientation and not fail.
   ASSERT_TRUE(this->sensor->Start(100).ok());
   std::vector<ImuSample> out(8);
   auto drained = this->sensor->Drain(out);
@@ -114,9 +114,6 @@ TYPED_TEST(MotionSensorAccessContract, AReadingArrivesAsItWasMeasured) {
   measured.timestampNs = 1'234'567'890'123;
   measured.hasAngularVelocity = true;
   measured.angularVelocity = Vec3{0.1, 0.2, 0.3};
-  measured.acceleration = Vec3{1.1, 1.2, 1.3};
-  measured.hasMagnetometer = false;
-  measured.magneticField = Vec3{21.0, 22.0, 23.0};
   measured.hasOrientation = true;
   measured.orientation = Quat{0.5, -0.5, 0.25, 0.75};
   measured.screenAngleDeg = 90.0;
@@ -131,15 +128,12 @@ TYPED_TEST(MotionSensorAccessContract, AReadingArrivesAsItWasMeasured) {
   const ImuSample& read = out[0];
   EXPECT_EQ(read.timestampNs, measured.timestampNs);
   EXPECT_EQ(read.hasAngularVelocity, measured.hasAngularVelocity);
-  EXPECT_EQ(read.hasMagnetometer, measured.hasMagnetometer);
   EXPECT_EQ(read.hasOrientation, measured.hasOrientation);
   EXPECT_EQ(read.screenAngleDeg, measured.screenAngleDeg);
   const auto expectSame = [](const Vec3& a, const Vec3& b, const char* which) {
     EXPECT_EQ(std::tie(a.x, a.y, a.z), std::tie(b.x, b.y, b.z)) << which;
   };
   expectSame(read.angularVelocity, measured.angularVelocity, "the rate");
-  expectSame(read.acceleration, measured.acceleration, "the acceleration");
-  expectSame(read.magneticField, measured.magneticField, "the magnetic field");
   const Quat& a = read.orientation;
   const Quat& b = measured.orientation;
   EXPECT_EQ(std::tie(a.w, a.x, a.y, a.z), std::tie(b.w, b.x, b.y, b.z));

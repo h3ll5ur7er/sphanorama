@@ -22,7 +22,8 @@ const char* Misfit(const FrameRef& frame, int64_t rowBytes, int64_t held) {
   }
   // Chroma follows the picture, so rows that fit the bytes can still run past it.
   if (IsPlanar(frame.format) && FrameByteSize(frame.width, frame.height, frame.format) > held) {
-    return "this frame claims more rows of picture than the store is holding for it; the bytes past "
+    return "this frame claims more rows of picture than the store is holding for it; the bytes "
+           "past "
            "them are chroma";
   }
   return nullptr;

@@ -1,8 +1,8 @@
 #pragma once
 #include <array>
 
-#include "sphanorama/resource_access/frame_store_access.h"
 #include "sphanorama/engines/registration_engine.h"
+#include "sphanorama/resource_access/frame_store_access.h"
 
 namespace sphanorama {
 
@@ -64,8 +64,8 @@ class FeatureRegistrationEngine final : public IRegistrationEngine {
                                 const Intrinsics& initial) override;
 
  private:
-  // Extraction and refinement as if exceptions did not exist. The public methods catch what OpenCV throws
-  // (ADR 0047).
+  // Extraction and refinement as if exceptions did not exist. The public methods catch what OpenCV
+  // throws (ADR 0052).
   Result<FeatureSet> Extract(const FrameRef& frame);
   Result<GlobalSolution> Solve(std::span<const PairwiseResult> pairs,
                                std::span<const FramePrior> priors, const Intrinsics& initial);

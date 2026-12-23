@@ -12,7 +12,10 @@ function slowCamera(ms: number) {
     write: (wanted: string) => {
       asked.push(wanted);
       return new Promise<string>((resolve) => {
-        setTimeout(() => { answered.push(wanted); resolve(`${wanted} ok`); }, ms);
+        setTimeout(() => {
+          answered.push(wanted);
+          resolve(`${wanted} ok`);
+        }, ms);
       });
     },
   };
@@ -34,10 +37,11 @@ describe('the lock write chain', () => {
 
       expect(await first).toEqual({ answered: true, done: 'one ok' });
       expect(await second).toEqual({ answered: true, done: 'two ok' });
-      expect(await third, 'the third write spent its budget waiting for the first two')
-        .toEqual({ answered: true, done: 'three ok' });
-      expect(camera.answered, 'the writes reached the track out of order').toEqual(
-        ['one', 'two', 'three']);
+      expect(await third, 'the third write spent its budget waiting for the first two').toEqual({
+        answered: true,
+        done: 'three ok',
+      });
+      expect(camera.answered, 'the writes reached the track out of order').toEqual(['one', 'two', 'three']);
     } finally {
       vi.useRealTimers();
     }
@@ -51,7 +55,9 @@ describe('the lock write chain', () => {
 
       await vi.advanceTimersByTimeAsync(2999);
       let settled = false;
-      void stuck.then(() => { settled = true; });
+      void stuck.then(() => {
+        settled = true;
+      });
       await Promise.resolve();
       expect(settled, 'gave up before the budget was spent').toBe(false);
 
@@ -71,7 +77,9 @@ describe('the lock write chain', () => {
       const writeLocks = createLockWriteChain((wanted: string) => {
         asked.push(wanted);
         return wanted === 'stuck'
-          ? new Promise<string>((resolve) => { releaseStuck = resolve; })
+          ? new Promise<string>((resolve) => {
+              releaseStuck = resolve;
+            })
           : Promise.resolve(`${wanted} ok`);
       }, 3000);
 

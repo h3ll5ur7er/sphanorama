@@ -1,14 +1,11 @@
-/**
- * **Does a build of a capture draw the world the capture was taken of?** The build manager run over
- * the real registration and composition engines, from a session document naming a rendered ring,
- * compared with the photograph the ring was rendered from (ADR 0070).
- *
- * The ring's poses are the truth turned three degrees either way, alternately about the camera's
- * horizontal axis. Each frame alone is three degrees out, which composes far past the bound — the
- * test asserts that too, so it is the pairs that place the frames and not the poses. And the turns
- * cancel round the ring, so the solve faces the truth without a gauge to take off: this compares
- * the panorama the manager answers, exactly as a client would read it.
- */
+// **Does a build of a capture draw the world the capture was taken of?** The build manager over the
+// real registration and composition engines, from a session document naming a rendered ring,
+// compared with the photograph the ring was rendered from (ADR 0070).
+//
+// The ring's poses are the truth turned three degrees either way, alternately, about the camera's
+// horizontal axis. That composes far past the bound, which the test checks too, so it is the pairs
+// that place the frames. The turns cancel round the ring, so the solve faces the truth and no gauge
+// has to be taken off.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -41,12 +38,11 @@ using test::World;
 
 constexpr int kFrames = 12;
 constexpr int32_t kPreviewWidth = 1024;
-// The preview averages what each of its pixels covers, so the photograph is sampled this many times
-// as finely each way and averaged to be compared with it, as `composition_accuracy_test.cpp` does.
+// The preview averages what each of its pixels covers. So the photograph is sampled this many times
+// as finely each way, and averaged to be compared with it.
 constexpr int32_t kFiner = 4;
 constexpr ProjectId kProject{1};
-// The bound `composition_accuracy_test.cpp` holds a registered ring to, and for the same reason:
-// the truth composes at 0.31 and a tenth of a degree of error at 1.90.
+// `composition_accuracy_test.cpp` says where this bound comes from.
 constexpr double kMeanErrorBound = 1.2;
 
 // Mean absolute colour error over the covered pixels, and the fraction of the equator covered.
@@ -58,8 +54,8 @@ struct Comparison {
 class PanoramaBuildAccuracy : public ::testing::TestWithParam<FeatureDetector> {
  protected:
   static void SetUpTestSuite() {
-    rendered_ = std::make_unique<Rendered>(kFrames, 640, 480, World::Photograph,
-                                           kPreviewWidth * kFiner);
+    rendered_ =
+        std::make_unique<Rendered>(kFrames, 640, 480, World::Photograph, kPreviewWidth * kFiner);
   }
   static void TearDownTestSuite() { rendered_.reset(); }
 
@@ -74,9 +70,8 @@ class PanoramaBuildAccuracy : public ::testing::TestWithParam<FeatureDetector> {
       frames_.push_back(frame.frame);
       truth_.push_back(frame.trueRotation);
     }
-    Result<FrameRef> reference =
-        LoadSyntheticReference(store_, rendered_->path(), kPreviewWidth * kFiner,
-                               kPreviewWidth / 2 * kFiner);
+    Result<FrameRef> reference = LoadSyntheticReference(
+        store_, rendered_->path(), kPreviewWidth * kFiner, kPreviewWidth / 2 * kFiner);
     ASSERT_TRUE(reference.ok()) << reference.status.detail;
     owned_.push_back(reference.value);
     reference_ = reference.value;
@@ -93,7 +88,7 @@ class PanoramaBuildAccuracy : public ::testing::TestWithParam<FeatureDetector> {
   }
 
   // The poses a phone would have reported: the truth, turned three degrees about the camera's
-  // horizontal axis, one way on even frames and the other on odd.
+  // horizontal axis, one way on even frames and the other on odd ones.
   std::vector<Quat> Poses() const {
     std::vector<Quat> poses;
     for (size_t i = 0; i < truth_.size(); ++i) {
@@ -103,7 +98,7 @@ class PanoramaBuildAccuracy : public ::testing::TestWithParam<FeatureDetector> {
     return poses;
   }
 
-  // With `unshot`, cells the plan held that no frame was taken for.
+  // `unshot` are cells the plan has and no frame was taken for.
   void WriteCapture(const std::vector<Quat>& poses, const std::vector<Quat>& unshot = {}) {
     ASSERT_TRUE(projects_.WriteDocument(kProject, "title", "a hangar").ok());
     SessionDocument document;
@@ -118,8 +113,8 @@ class PanoramaBuildAccuracy : public ::testing::TestWithParam<FeatureDetector> {
       candidate.pose.orientation = poses[i];
       candidate.pose.confidence = 1.0;
       document.candidates.push_back(candidate);
-      // The cell each frame was taken for, where it was taken: a capture writes its plan down
-      // beside its candidates (ADR 0077), and the build judges its gaps against it (ADR 0085).
+      // The cell each frame was taken for, where it was taken: the build judges its gaps against
+      // them (ADR 0077, ADR 0085).
       CoverageNode cell;
       cell.id = candidate.node;
       cell.targetOrientation = poses[i];
@@ -134,8 +129,9 @@ class PanoramaBuildAccuracy : public ::testing::TestWithParam<FeatureDetector> {
       document.nodes.push_back(cell);
     }
     document.nextCandidate = frames_.size() + 1;
-    ASSERT_TRUE(projects_.WriteDocument(kProject, kSessionDocumentKey,
-                                        EncodeSessionDocument(document)).ok());
+    ASSERT_TRUE(
+        projects_.WriteDocument(kProject, kSessionDocumentKey, EncodeSessionDocument(document))
+            .ok());
   }
 
   Comparison Compare(const FrameRef& drawn) {
@@ -183,8 +179,7 @@ class PanoramaBuildAccuracy : public ::testing::TestWithParam<FeatureDetector> {
   }
 
   static std::unique_ptr<Rendered> rendered_;
-  // With a spill tier, as in a browser: a build refuses a store without one, whose frames it
-  // cannot tell from another tab's (ADR 0070).
+  // With a spill tier, as in a browser.
   FakeSpillSink sink_;
   MemoryFrameStoreAccess store_{1 << 28, &sink_};
   FakeProjectStoreAccess projects_;
@@ -203,8 +198,7 @@ TEST_P(PanoramaBuildAccuracy, ABuiltCaptureDrawsThePhotograph) {
   const std::vector<Quat> poses = Poses();
   WriteCapture(poses);
 
-  // The premise: composed where the poses say, the frames are far past the bound, so a build that
-  // passed it placed them from their pixels.
+  // The premise: composed where the poses say, the frames are far past the bound.
   GlobalSolution posed;
   posed.intrinsics = lens_;
   for (size_t i = 0; i < frames_.size(); ++i) {
@@ -231,15 +225,14 @@ TEST_P(PanoramaBuildAccuracy, ABuiltCaptureDrawsThePhotograph) {
     ASSERT_LT(++polls, 100);
   }
   ASSERT_EQ(progress.stage, BuildStage::Complete) << progress.failure.detail;
-  // Twelve extractions, the ring's twelve pairs, a solve, its gaps, and the picture in eight pieces and
-  // one for each frame.
+  // Twelve extractions, the ring's twelve pairs, a solve, its gaps, and the picture in eight pieces
+  // and one for each frame.
   EXPECT_EQ(polls, 46);
 
-  // The ring was planned as one band of the cells its frames were taken for, which the poses'
-  // three-degree tilts make a band about three degrees either side of the horizon, and the frames
-  // close it (ADR 0085). The poles are no cell's, so they are not judged. A ring this wide closes
-  // its band for poses a few degrees out too, so which rotations and lens the judgement reads is
-  // the scripted test's to say.
+  // The plan is one band of the cells its frames were taken for, and the frames close it (ADR
+  // 0085). The poles are no cell's, so they are not judged. A ring this wide closes its band for
+  // poses a few degrees out too, so `panorama_build_manager_test.cpp` checks which rotations and
+  // which lens the gaps are judged by.
   auto gaps = manager.Gaps(build.value);
   ASSERT_TRUE(gaps.ok()) << gaps.status.detail;
   EXPECT_TRUE(gaps.value.gaps.empty()) << gaps.value.gaps.size() << " gaps";
@@ -257,13 +250,12 @@ TEST_P(PanoramaBuildAccuracy, ABuiltCaptureDrawsThePhotograph) {
   EXPECT_TRUE(manager.Cancel(build.value).ok());
 }
 
-// The phone turned a quarter halfway round the ring, so its last six frames came back the other way
-// round, each with the pose the turned phone reported. Read through the lens turned with them
-// (ADR 0082), they draw the photograph as the unturned ring does.
+// The phone is turned a quarter halfway round the ring, so its last six frames are the other way
+// round, each with the pose the turned phone reports. Read through the lens turned with them (ADR
+// 0082), they draw the same photograph.
 TEST_P(PanoramaBuildAccuracy, ACaptureWithThePhoneTurnedPartwayThroughDrawsThePhotograph) {
-  // Each pose out as the unturned ring's is, then turned with its frame: a reading three degrees
-  // off about the camera's own horizontal axis, turned, is off about that axis's new place, and the
-  // errors would no longer cancel round the ring.
+  // Each pose is first put out as the unturned ring's is, and then turned with its frame, so the
+  // errors still cancel round the ring.
   std::vector<Quat> poses = Poses();
   for (size_t i = frames_.size() / 2; i < frames_.size(); ++i) {
     const Result<FrameRef> turned = test::TurnedClockwise(store_, frames_[i]);
@@ -272,9 +264,8 @@ TEST_P(PanoramaBuildAccuracy, ACaptureWithThePhoneTurnedPartwayThroughDrawsThePh
     frames_[i] = turned.value;
     poses[i] = test::RolledClockwise(poses[i]);
   }
-  // And a cell sixty degrees up that nobody shot, which opens the band to its elevation: the gaps
-  // are then above and below the ring and none on it, which an answer nobody judged — empty, or
-  // the ring's own — cannot pass for.
+  // A cell sixty degrees up that nobody shot opens the band to its elevation. The gaps are then
+  // above and below the ring and none on it, so neither an empty answer nor the ring's own passes.
   WriteCapture(poses, {FromAzimuthElevation(15.0, 60.0)});
 
   FeatureRegistrationEngine registration{store_, GetParam()};
@@ -312,12 +303,11 @@ TEST_P(PanoramaBuildAccuracy, ACaptureWithThePhoneTurnedPartwayThroughDrawsThePh
   std::printf("[built-turned] detector=%d mean=%.3f\n", static_cast<int>(GetParam()),
               built.meanError);
   EXPECT_EQ(built.equatorCovered, 1.0);
-  // Today's run: 1.322 (ORB), 0.989 (AKAZE) and 0.559 (SIFT), against the unturned ring's 0.768,
-  // 0.595 and 0.402. What is left is the pairs: a turned frame is 50 degrees across where it was 66,
-  // so turned neighbours share 20 degrees of the world rather than 36, and the two pairs where the
-  // phone turned are held a quarter turn apart, which the half-pixel convention costs ORB and AKAZE
-  // (ADR 0061, ADR 0082; entry 11 of the catalogue in `registration_accuracy_test.cpp`). Per
-  // detector, since one bound for all three is ORB's, and hides a build the others would fail.
+  // Measured: 1.541 (ORB), 0.987 (AKAZE) and 0.578 (SIFT), against the unturned ring's 0.860, 0.620
+  // and 0.380. A turned frame is 50 degrees across and not 66, so turned neighbours share 20
+  // degrees of the world and not 36. The two pairs where the phone turned are a quarter turn apart,
+  // which costs ORB and AKAZE half a pixel (ADR 0061, ADR 0082). A bound for each detector, because
+  // one for all three would be ORB's.
   constexpr double kTurnedMeanErrorBound[] = {1.6, 1.2, 0.8};
   static_assert(std::size(kTurnedMeanErrorBound) == static_cast<size_t>(FeatureDetector::Count));
   EXPECT_LE(built.meanError, kTurnedMeanErrorBound[static_cast<size_t>(GetParam())]);

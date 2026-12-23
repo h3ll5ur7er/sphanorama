@@ -13,17 +13,12 @@ namespace sphanorama {
 namespace {
 
 TEST_F(CaptureSession, ArmingACellTheCameraIsNotAimedAtIsRefused) {
-  // A burst records whatever the camera is looking at. Arming one against a cell the camera is
-  // *not* looking at therefore files this direction's pixels under that cell's name — not a bad
-  // picture, a good picture in the wrong place, which nothing downstream can detect and the strip
-  // will happily score. It came up on a phone: three presses without moving filled the cell in
-  // front and two neighbours, and the neighbours held the first cell's frames.
-  //
-  // The rings planner rather than the fixture's, because that has a single cell at
-  // identity and every direction is inside it — there is no elsewhere to aim at.
+  // A burst records whatever the camera looks at. Armed on another cell, it would file good photos
+  // in the wrong place, which nothing after it can detect. With the rings planner, because every
+  // direction is inside the one cell of the fixture's.
   constexpr double kRadToDeg = 180.0 / std::numbers::pi;
   RingsCoveragePlannerEngine rings;
-  // A measured pose, because the rule under test only applies to one — see `AimablePoseEngine`.
+  // A measured pose, since the rule applies only to one.
   AimablePoseEngine aiming;
   CaptureSessionManager aimed = Manager({.planner = &rings, .pose = &aiming});
   CapturePlanSpec spec;
@@ -36,7 +31,7 @@ TEST_F(CaptureSession, ArmingACellTheCameraIsNotAimedAtIsRefused) {
   auto plan = aimed.GetPlan();
   ASSERT_TRUE(plan.ok());
 
-  // Nothing has been integrated, so the camera looks straight ahead. Split the plan on that.
+  // Nothing has been integrated, so the camera looks straight ahead.
   const CoverageNode* here = nullptr;
   const CoverageNode* elsewhere = nullptr;
   for (const auto& node : plan.value.nodes) {
@@ -52,31 +47,14 @@ TEST_F(CaptureSession, ArmingACellTheCameraIsNotAimedAtIsRefused) {
   burst.frameCount = 2;
   burst.intervalMs = 10;
   EXPECT_EQ(aimed.ArmBurst(elsewhere->id, burst).code, StatusCode::NotAimed);
-  // And the cell it *is* aimed at still arms, so this is a rule about aim rather than a manager
-  // that stopped arming.
+  // The rule is about aim: the cell it is aimed at still arms.
   EXPECT_TRUE(aimed.ArmBurst(here->id, burst).ok());
 }
 
 TEST_F(CaptureSession, TheCellAtTheUnmeasuredIdentityIsRefusedToo) {
-  // The hole the test above cannot see, and it is the whole rule rather than an edge of it.
-  //
-  // `ArmingIsRefusedWhileNothingHasAnchoredThePose` arms the cell *furthest* from identity, so it
-  // measures a 90-degree error against a five-degree cone — which a cone check passes or fails on
-  // regardless of whether anything anchored the pose. The interesting cell is the other one: with
-  // no reading, the orientation sits at the identity it was born with, and for whichever node
-  // happens to sit there `offBy` is exactly 0.0. A cone check alone therefore *accepts* it, and a
-  // burst files real pixels under a cell picked by an accident of initialisation — the failure
-  // ADR 0044 is about, surviving inside the change that was supposed to remove it.
-  //
-  // So there are two conditions and the cone is only the second. First: something has to have
-  // measured where the camera is pointing at all.
-  //
-  // This replaced `ArmingIsRefusedWhileNothingHasAnchoredThePose`, which armed the cell *furthest*
-  // from identity and was written for the same rule. Once the confidence guard existed that test
-  // could no longer fail on its own account: 90 degrees against a 5-degree cone is refused by the
-  // cone alone, so it needed both guards broken at once to notice anything, and the cone half is
-  // already covered by `ArmingACellTheCameraIsNotAimedAtIsRefused` against a pose that *was*
-  // measured. Two tests that fail only together are one test with extra steps.
+  // With no reading the orientation is the identity it was born with, so the cell there is 0.0
+  // degrees off and inside its cone. The cone alone would accept it and file photos under a cell
+  // nobody aimed at (ADR 0044). So something has to have measured the pose first.
   RingsCoveragePlannerEngine rings;
   OrientationPoseEngine tracking;
   CaptureSessionManager manager = Manager({.planner = &rings, .pose = &tracking});
@@ -113,8 +91,7 @@ TEST_F(CaptureSession, TheCellAtTheUnmeasuredIdentityIsRefusedToo) {
       << "the cell sitting at an orientation nobody measured was armed, " << closest
       << " degrees from an identity nothing chose";
 
-  // And it arms once a reading anchors the pose there, so this is a rule about measurement rather
-  // than a manager that stopped arming its first cell.
+  // Once a reading anchors the pose there, the cell arms.
   ImuSample reading;
   reading.timestampNs = 1'000'000;
   reading.hasOrientation = true;
@@ -124,33 +101,24 @@ TEST_F(CaptureSession, TheCellAtTheUnmeasuredIdentityIsRefusedToo) {
   EXPECT_TRUE(manager.ArmBurst(atIdentity->id, burst).ok());
 }
 
-// Hands back a starting state and then refuses to integrate, so a tick can fail on the pose
-// rather than on the planner. Both are early returns from OnMotion and they are separate lines;
-// testing one and assuming the other is how the second stays broken.
+// Hands back a starting state and then refuses to integrate, so a tick fails on the pose and not on
+// the planner.
 class UnintegrablePoseEngine final : public IPoseEngine {
  public:
-  Result<PoseState> Initial(PoseMode mode, MotionCapability capability) override {
-    return inner_.Initial(mode, capability);
-  }
+  Result<PoseState> Initial() override { return inner_.Initial(); }
   Result<PoseState> Integrate(const PoseState&, std::span<const ImuSample>) override {
     return Err<PoseState>(StatusCode::Cancelled, "test", "cannot integrate");
-  }
-  Result<double> Stability(std::span<const ImuSample> samples) override {
-    return inner_.Stability(samples);
   }
 
  private:
   AimablePoseEngine inner_;
 };
 
-// Plans fine and then refuses to locate, which is what makes an OnMotion that fails *before* the
-// burst is advanced reachable. The refusing planner above cannot: it fails Plan too, so no session
-// ever begins and no burst is ever armed.
+// Plans and then refuses to locate, so `OnMotion` fails before the burst is advanced. A planner
+// that refuses to plan too would let no session begin.
 class UnlocatablePlannerEngine final : public ICoveragePlannerEngine {
  public:
-  Result<CapturePlan> Plan(const CapturePlanSpec& spec) override {
-    return inner_.Plan(spec);
-  }
+  Result<CapturePlan> Plan(const CapturePlanSpec& spec) override { return inner_.Plan(spec); }
   Result<CaptureGuidance> Locate(const PoseSample&, const CapturePlan&,
                                  const CoverageState&) override {
     return Err<CaptureGuidance>(StatusCode::Unsupported, "test", "cannot locate");
@@ -169,13 +137,10 @@ class UnlocatablePlannerEngine final : public ICoveragePlannerEngine {
   OneCellCoveragePlannerEngine inner_;
 };
 
-// Scores fine, cannot rank. Ranking is what turns a burst into a choice, so a set nobody could
-// rank is not a captured cell.
+// Scores and cannot rank.
 class UnrankableFrameQualityEngine final : public IFrameQualityEngine {
  public:
-  Result<QualityScore> Score(const FrameRef&) override {
-    return Ok(QualityScore{});
-  }
+  Result<QualityScore> Score(const FrameRef&) override { return Ok(QualityScore{}); }
   Result<std::vector<CandidateId>> Rank(std::span<const Candidate>,
                                         const SelectionPolicy&) override {
     return Err<std::vector<CandidateId>>(StatusCode::Cancelled, "test", "cannot rank");
@@ -183,9 +148,7 @@ class UnrankableFrameQualityEngine final : public IFrameQualityEngine {
 };
 
 TEST_F(CaptureSession, ABurstThatCannotBeRankedIsRolledBackToo) {
-  // The scoring path rolls back; ranking was still discarded with a (void) cast, so a cell could
-  // end up holding candidates the selection engine had failed on while the burst reported
-  // success. Picking the best of a burst is the point; an unrankable burst is not a capture.
+  // Picking the best frame is what a burst is for, so one that cannot be ranked is no capture.
   UnrankableFrameQualityEngine unrankable;
   CaptureSessionManager manager = Manager({.quality = &unrankable});
   ASSERT_TRUE(manager.Begin(kProject, Spec()).ok());
@@ -221,10 +184,8 @@ TEST_F(CaptureSession, ARetakeThatRollsBackLeavesTheFramesTheCellAlreadyHad) {
 }
 
 TEST_F(CaptureSession, AFailedScoreDoesNotBecomeACandidateWithAZeroScore) {
-  // A zero QualityScore is what a genuinely terrible frame gets. Using it for "the scorer broke"
-  // makes the two indistinguishable — and the cell then counts toward coverage, so the sphere
-  // reports a cell complete that nothing ever judged. Selection would later pick a "best" frame
-  // from a set where every score is a placeholder.
+  // A zero score is what a terrible frame gets. Used for "the scorer broke", it would count the
+  // cell as covered by frames nothing judged.
   RefusingFrameQualityEngine refusing;
   CaptureSessionManager manager = Manager({.quality = &refusing});
   ASSERT_TRUE(manager.Begin(kProject, Spec()).ok());
@@ -234,16 +195,15 @@ TEST_F(CaptureSession, AFailedScoreDoesNotBecomeACandidateWithAZeroScore) {
   burst.frameCount = 3;
   EXPECT_EQ(FireBurstOn(manager, clock, node, burst).code, StatusCode::Cancelled);
 
-  // Nothing half-added: the cell is as it was.
+  // The cell is as it was.
   auto candidates = manager.Candidates(node);
   ASSERT_TRUE(candidates.ok());
   EXPECT_TRUE(candidates.value.empty());
 }
 
 TEST_F(CaptureSession, AFailedBurstReleasesTheFramesItAlreadyTook) {
-  // The frames were allocated by this call, so this call owns them. Returning without releasing
-  // leaves a burst pinned in the store with nothing holding the handles — and a full sphere of
-  // those is the memory ceiling this whole design is arranged around.
+  // The burst owns the frames it allocated. Left behind, they would be pinned with nobody holding
+  // their handles.
   RefusingFrameQualityEngine refusing;
   CaptureSessionManager manager = Manager({.quality = &refusing});
   ASSERT_TRUE(manager.Begin(kProject, Spec()).ok());
@@ -257,23 +217,18 @@ TEST_F(CaptureSession, AFailedBurstReleasesTheFramesItAlreadyTook) {
 }
 
 TEST_F(CaptureSession, APoseTheSolveWouldRefuseIsNoAim) {
-  // Guidance and `ArmBurst` read one condition, and a pose `ArmBurst` refuses is no aim here
-  // either. Located as it stands a zero quaternion faces the identity: guidance held still over
-  // the cell there, the dwell matured, fired, was refused, and started again for as long as the
-  // engine stayed broken — the loop the planner contract says two guards must not produce.
+  // Guidance and `ArmBurst` read one condition. A zero quaternion faces the identity: guidance
+  // would hold still over the cell there, fire, be refused, and start again for as long as the
+  // engine is broken.
   //
-  // A NaN confidence was no aim before this, since it is not above zero; it is here so that one
-  // stays true.
-  //
-  // Ticked both ways a tick arrives: with a reading, and with none and the broken pose still
-  // standing. A demotion keyed on the batch passes the first and not the second.
+  // Ticked with a reading, and with none while the broken pose still stands, since a check made
+  // only when readings arrive would pass the first and not the second.
   Begin();
   const struct {
     Quat orientation;
     double confidence;
-  } broken[] = {{Quat{0, 0, 0, 0}, 1.0},
-                {Quat{}, 1.5},
-                {Quat{}, std::numeric_limits<double>::quiet_NaN()}};
+  } broken[] = {
+      {Quat{0, 0, 0, 0}, 1.0}, {Quat{}, 1.5}, {Quat{}, std::numeric_limits<double>::quiet_NaN()}};
   const ImuSample sample{};
   for (const auto& [orientation, confidence] : broken) {
     pose.LookAt(orientation);
@@ -292,17 +247,10 @@ TEST_F(CaptureSession, APoseTheSolveWouldRefuseIsNoAim) {
 }
 
 TEST_F(CaptureSession, APoseTheSolveWouldRefuseNeitherArmsNorKeepsABurst) {
-  // The burst is a door too, at both ends. The shipped pose engine keeps a rotation a rotation
-  // without making one, and an engine that reports a zero orientation at full confidence is read
-  // as facing the identity: armed on, it took the locks and was abandoned on its first frame, every
-  // dwell, and one that recovered after the arm filed a burst under a cell the phone never faced.
-  // `Internal`, since no turn of the phone would help.
-  //
-  // Guidance holds no cell on such a pose, so the arm is asked at the one the phone faced a tick
-  // earlier — which is the page's own path when the pose breaks between a `Fire` and its arm. The
-  // NaN is named as the defect it is rather than as a reading not yet taken, which is what the arm
-  // said while it read the confidence before the predicate. Two cases face away from the cell as
-  // well, so the pose is asked before the cone: a broken engine is not a phone to turn.
+  // An engine that reports such a pose is a defect, so the refusal is `Internal`: no turn of the
+  // phone would help. Guidance holds no cell on it, so the arm is asked at the cell the phone faced
+  // a tick earlier, as when the pose breaks between a `Fire` and its arm. Two cases face away from
+  // the cell as well, since the pose has to be asked before the cone.
   Begin();
   TurnTo(*manager, *sensor, pose, Quat{});
   const NodeId node = AimedNode(*manager);
@@ -325,10 +273,8 @@ TEST_F(CaptureSession, APoseTheSolveWouldRefuseNeitherArmsNorKeepsABurst) {
   }
   pose.Claim(1.0);
 
-  // Armed on a rotation, a frame taken on it, then broken mid-burst: abandoned, and nothing it
-  // took is kept — the good frame included, since a burst is kept whole or not at all, and neither
-  // in the cell nor in the store. Each kind of defect, since nothing ahead of this door reads the
-  // confidence.
+  // Broken mid-burst: the burst is abandoned and nothing it took is kept, the good frame included.
+  // Each kind of defect again, since nothing before this point reads the confidence.
   const BurstSpec burst{};
   const ImuSample sample{};
   for (const auto& [orientation, confidence] : broken) {
@@ -342,25 +288,25 @@ TEST_F(CaptureSession, APoseTheSolveWouldRefuseNeitherArmsNorKeepsABurst) {
     ASSERT_EQ(first.value.action, GuidanceAction::Firing) << "one frame taken, the burst open";
     ASSERT_GT(store->Budget().value.heapUsedBytes, before) << "the frame is in the store";
     clock.AdvanceMs(burst.intervalMs);
-    // `LookAt` rather than `TurnTo`: the tick that re-integrates the pose is the one that abandons.
+    // `LookAt` rather than `TurnTo`, so the tick that integrates the broken pose is the one
+    // asserted on.
     pose.LookAt(orientation);
     pose.Claim(confidence);
     sensor->Enqueue(sample);
     const Result<CaptureGuidance> tick = manager->OnMotion();
-    EXPECT_EQ(tick.status.code, StatusCode::Internal)
-        << confidence << ": " << tick.status.detail;
+    EXPECT_EQ(tick.status.code, StatusCode::Internal) << confidence << ": " << tick.status.detail;
     EXPECT_FALSE(camera->ExposureLocked());
     EXPECT_TRUE(manager->Candidates(facing).value.empty());
     EXPECT_EQ(store->Budget().value.heapUsedBytes, before) << confidence;
     pose.Claim(1.0);
   }
 
-  // And the cell fires once the engine reports a rotation again.
+  // The cell fires once the engine reports a rotation again.
   TurnTo(*manager, *sensor, pose, Quat{});
   EXPECT_TRUE(FireBurstOn(*manager, clock, AimedNode(*manager), BurstSpec{}).ok());
 }
 
-TEST_F(CaptureSession, EveryCandidateCarriesItsCellAndAScore) {
+TEST_F(CaptureSession, EveryCandidateCarriesItsCellAnIdentityAndAFrame) {
   Begin();
   BurstSpec burst;
   burst.frameCount = 3;
@@ -376,11 +322,8 @@ TEST_F(CaptureSession, EveryCandidateCarriesItsCellAndAScore) {
 }
 
 TEST_F(CaptureSession, LocksExposureWhileABurstIsInFlightAndReleasesItAfter) {
-  // Every frame in a burst must share an exposure, or selecting between them compares brightness
-  // rather than sharpness — and the blend would band across the cell. Since the burst now spans
-  // ticks the lock does too (ADR 0018), which makes releasing it the other half of the same
-  // requirement: a burst that ends leaving the exposure pinned is a viewfinder the user cannot
-  // fix by pointing somewhere else.
+  // Frames of one burst must share an exposure, or selection compares brightness. The burst spans
+  // ticks and so does the lock (ADR 0018). Not given back, it leaves the viewfinder pinned.
   Begin();
   BurstSpec burst;
   burst.frameCount = 2;
@@ -390,8 +333,7 @@ TEST_F(CaptureSession, LocksExposureWhileABurstIsInFlightAndReleasesItAfter) {
   ASSERT_TRUE(manager->OnMotion().ok());
   EXPECT_TRUE(camera->ExposureLocked()) << "held from the moment the burst is armed";
 
-  // The settle is inside the lock, not before it — the whole reason to wait is that the camera
-  // is converging on locks it has already been given (ADR 0032).
+  // The settle is inside the lock: the camera converges on locks it already has (ADR 0032).
   clock.AdvanceMs(burst.settleMs);
   ASSERT_TRUE(manager->OnMotion().ok());
   EXPECT_TRUE(camera->ExposureLocked()) << "held across the ticks the burst spans";
@@ -426,8 +368,8 @@ TEST_F(CaptureSession, ALockTheCameraWillNotTakeRefusesTheBurst) {
   // Fired anyway, the burst would compare its frames on whatever the camera changed between them.
   using Locks = FakeCameraAccess::Locks;
   Begin();
-  for (const Locks& refused : {Locks{true, false, false}, Locks{false, true, false},
-                               Locks{false, false, true}}) {
+  for (const Locks& refused :
+       {Locks{true, false, false}, Locks{false, true, false}, Locks{false, false, true}}) {
     camera->RefuseLocks(refused);
     EXPECT_EQ(manager->ArmBurst(FirstNode(), BurstSpec{}).code, StatusCode::FailedPrecondition);
 
@@ -442,8 +384,8 @@ TEST_F(CaptureSession, ALockTheCameraWillNotTakeRefusesTheBurst) {
 }
 
 TEST_F(CaptureSession, ABurstWhoseSensorGoesSilentIsDropped) {
-  // The pose stays where the last reading put it, so the camera looks held on the cell for ever and
-  // every frame would be filed there, wherever the phone has gone.
+  // The pose stays where the last reading put it, so the camera looks held on the cell wherever the
+  // phone has gone.
   Begin();
   const NodeId node = FirstNode();
   ASSERT_TRUE(manager->ArmBurst(node, BurstSpec{}).ok());
@@ -459,7 +401,8 @@ TEST_F(CaptureSession, ABurstWhoseSensorGoesSilentIsDropped) {
     ASSERT_TRUE(guided.ok()) << guided.status.detail;
     action = guided.value.action;
   }
-  EXPECT_EQ(action, GuidanceAction::SensorSilent) << "a phone that lay still is not told that it moved";
+  EXPECT_EQ(action, GuidanceAction::SensorSilent)
+      << "a phone that lay still is not told that it moved";
   EXPECT_TRUE(manager->Candidates(node).value.empty());
   EXPECT_EQ(store->Budget().value.heapUsedBytes, 0) << "the frames it took are still held";
   EXPECT_EQ(camera->Held(), FakeCameraAccess::Locks{});
@@ -482,9 +425,9 @@ TEST_F(CaptureSession, ABurstOutlastsAGapBetweenReadings) {
 }
 
 TEST_F(CaptureSession, ABurstDoesNotOutliveABreakInTheReadings) {
-  // The page went out of sight with a burst armed, turned the camera and the sensor off, and is back
-  // on the same session: the phone faces the cell again, and the burst still knows nothing of its
-  // locks being gone. With the real engine, whose readings carry the time that passed.
+  // The page went out of sight with a burst armed, turned the camera and the sensor off, and is
+  // back on the same session. The phone faces the cell again, and the burst does not know that its
+  // locks are gone. With the real engine, whose readings carry the time that passed.
   RingsCoveragePlannerEngine rings;
   OrientationPoseEngine attitude;
   CaptureSessionManager real = Manager({.planner = &rings, .pose = &attitude});
@@ -515,7 +458,7 @@ TEST_F(CaptureSession, ABurstDoesNotOutliveABreakInTheReadings) {
     EXPECT_EQ(store->Budget().value.heapUsedBytes, 0);
   }
 
-  // And the session goes on: an ordinary tick, a dwell, and a burst.
+  // The session goes on: an ordinary tick, a dwell, and a burst.
   clock.AdvanceMs(120'000);
   EXPECT_EQ(read().value.action, GuidanceAction::HoldStill);
   clock.AdvanceMs(16);
@@ -624,7 +567,7 @@ TEST_F(CaptureSession, NoBurstIsArmedOnReadingsWithNewerOnesStillWaiting) {
 }
 
 TEST_F(CaptureSession, ASlowTickIsNotABreakInTheReadings) {
-  // A phone can take longer over a tick than the bound. The sensor went on reading meanwhile.
+  // A phone can take longer over a tick than the bound, while the sensor goes on reading.
   RingsCoveragePlannerEngine rings;
   OrientationPoseEngine attitude;
   CaptureSessionManager real = Manager({.planner = &rings, .pose = &attitude});
@@ -653,7 +596,7 @@ TEST_F(CaptureSession, ASlowTickIsNotABreakInTheReadings) {
 }
 
 TEST_F(CaptureSession, APhotoIsFiledWithHowFastThePhoneTurned) {
-  // The ranking puts a photo that a turn smeared below a still one, and reads it from here.
+  // The ranking puts a photo that a turn smeared below a still one, and reads the rate from here.
   RingsCoveragePlannerEngine rings;
   OrientationPoseEngine attitude;
   CaptureSessionManager real = Manager({.planner = &rings, .pose = &attitude});
@@ -714,8 +657,7 @@ TEST_F(CaptureSession, AFrameThatIsNotThereWhenItIsDueDropsTheBurstAndFreesTheCa
 }
 
 TEST_F(CaptureSession, RefusesASecondBurstWhileOneIsStillInFlight) {
-  // Two at once is not something a single camera can honestly serve, and the second arm would
-  // strand the first one's exposure lock and its rollback mark.
+  // One camera cannot serve two, and the second arm would strand the first one's locks.
   Begin();
   BurstSpec burst;
   burst.frameCount = 3;
@@ -723,8 +665,7 @@ TEST_F(CaptureSession, RefusesASecondBurstWhileOneIsStillInFlight) {
   ASSERT_TRUE(manager->ArmBurst(node, burst).ok());
   EXPECT_EQ(manager->ArmBurst(node, burst).code, StatusCode::Busy);
 
-  // The refusal left the burst already in flight alone rather than disarming it on the way out:
-  // it still fills on the ticks that follow.
+  // The refusal leaves the burst in flight alone.
   clock.AdvanceMs(burst.settleMs);
   for (int32_t i = 0; i < burst.frameCount; ++i) {
     ASSERT_TRUE(manager->OnMotion().ok());
@@ -734,17 +675,14 @@ TEST_F(CaptureSession, RefusesASecondBurstWhileOneIsStillInFlight) {
 }
 
 TEST_F(CaptureSession, RefusesABurstOfNoFrames) {
-  // This used to be the camera's rule, back when a burst was one call into it. The camera has no
-  // burst verb any more (ADR 0018), so the check belongs to whoever still counts frames.
   Begin();
   BurstSpec burst;
   burst.frameCount = 0;
   EXPECT_EQ(manager->ArmBurst(FirstNode(), burst).code, StatusCode::InvalidArgument);
 }
 
-// A rings-planned session for the tests about where a burst's frames were aimed, with the cell
-// the camera starts on. The fixture's planner has one cell at identity that every direction
-// is inside, so nothing can leave it.
+// A rings-planned session, for the tests about where a burst's frames were aimed, with the cell the
+// camera starts on. Every direction is inside the one cell of the fixture's planner.
 struct AimedSession {
   RingsCoveragePlannerEngine rings;
   AimablePoseEngine aiming;
@@ -772,7 +710,7 @@ std::unique_ptr<AimedSession> BeginAimed(const ManagerParts& rest) {
 }
 
 TEST_F(CaptureSession, APhotoIsFiledWithTheDirectionItWasTakenIn) {
-  // Not with its cell's: it can be a whole cone off, and a build starts from what is written here.
+  // Not with its cell's, which can be a whole cone off. A build starts from what is written here.
   const auto session = BeginAimed(Parts());
   const Quat held = TurnedBy(session->home.targetOrientation, 4.0);
   TurnTo(*session->manager, *sensor, session->aiming, held);
@@ -785,12 +723,9 @@ TEST_F(CaptureSession, APhotoIsFiledWithTheDirectionItWasTakenIn) {
 }
 
 TEST_F(CaptureSession, ABurstWhoseCameraLeavesTheCellIsDroppedRatherThanFiledThere) {
-  // `ArmBurst` refuses a cell the camera is not aimed at, because a burst records whatever the
-  // camera sees and the cell is only a name to file it under (ADR 0041). The same is true of every
-  // frame after the first, and nothing asked it of them: a phone that turned during the half
-  // second a burst takes filed what it turned to under the cell it left, and the build placed those
-  // frames where they really looked, which leaves the cell's own direction to whatever overlaps it.
-  // A field capture had gaps, and turning during the burst widened them (ADR 0075).
+  // Every frame of a burst is filed under the armed cell, so each has to be taken inside it. A
+  // phone that turns during the half second a burst takes would file what it turned to under the
+  // cell it left, and leave a gap there (ADR 0075).
   const auto session = BeginAimed(Parts());
   CaptureSessionManager& real = *session->manager;
   const int64_t before = store->Budget().value.heapUsedBytes;
@@ -805,26 +740,26 @@ TEST_F(CaptureSession, ABurstWhoseCameraLeavesTheCellIsDroppedRatherThanFiledThe
   ASSERT_EQ(first.value.action, GuidanceAction::Firing) << "one frame taken on the cell";
   ASSERT_EQ(camera->FramesTaken(), 1);
 
-  // Just outside the cell's five-degree cone, and the turn is seen on a tick no frame is due on, so
-  // the burst is still open when the next frame falls due.
+  // Just outside the cell's five-degree cone, on a tick no frame is due on, so the burst is still
+  // open when the next one is.
   TurnTo(real, *sensor, session->aiming, TurnedBy(session->home.targetOrientation, 5.5));
   ASSERT_EQ(camera->FramesTaken(), 1);
   clock.AdvanceMs(burst.intervalMs);
   const Result<CaptureGuidance> left = real.OnMotion();
 
-  // Answered rather than failed: a phone that moved is the user's to correct, and a failed tick
-  // reads on the page as guidance having stopped working.
+  // An answer and not a failure: the user can correct a phone that moved, and the page reads a
+  // failed tick as guidance having stopped.
   ASSERT_TRUE(left.ok()) << left.status.detail;
   EXPECT_EQ(left.value.action, GuidanceAction::TooFast);
   EXPECT_EQ(left.value.targetNode.value, session->home.id.value) << "named for the cell it left";
   EXPECT_EQ(camera->FramesTaken(), 1) << "no frame is taken off the cell";
-  // Kept whole or not at all, as every other way a burst ends early: the frame taken on the cell
-  // goes too, neither in the cell nor in the store, and the locks come back.
+  // A burst is kept whole or not at all, so the frame taken on the cell goes too, and the locks
+  // come back.
   EXPECT_TRUE(real.Candidates(session->home.id).value.empty());
   EXPECT_EQ(store->Budget().value.heapUsedBytes, before);
   EXPECT_FALSE(camera->ExposureLocked());
 
-  // Over: the next tick is guidance again, and the cell is still wanted.
+  // The next tick is guidance again, and the cell is still wanted.
   const Result<CaptureGuidance> after = real.OnMotion();
   ASSERT_TRUE(after.ok()) << after.status.detail;
   EXPECT_EQ(after.value.action, GuidanceAction::Seek);
@@ -863,8 +798,7 @@ TEST_F(CaptureSession, ADroppedBurstSaysTheCameraIsStillLockedBesideWhyItWasDrop
 }
 
 TEST_F(CaptureSession, ABurstWhoseCameraWandersInsideTheCellIsKept) {
-  // The other side of the rule, so it cannot be met by dropping every burst whose pose moved at
-  // all: a hand holding a phone still is not still, and the cone is how far it may wander.
+  // A hand holding a phone still is not still, and the cone is how far it may wander.
   const auto session = BeginAimed(Parts());
   CaptureSessionManager& real = *session->manager;
   BurstSpec burst;
@@ -886,11 +820,11 @@ TEST_F(CaptureSession, ABurstWhoseCameraWandersInsideTheCellIsKept) {
 }
 
 TEST_F(CaptureSession, ABurstWhoseCameraTurnsOntoAnotherCellIsDropped) {
-  // Inside a cell is not enough: the frame is filed under the armed one. A turn onto a neighbour
-  // lands inside *its* cone, which a check asking "is the camera in a cell" would accept.
+  // The frame is filed under the armed cell. A turn onto a neighbour lands inside that one's cone,
+  // which a check asking "is the camera in a cell" would accept.
   const auto session = BeginAimed(Parts());
   CaptureSessionManager& real = *session->manager;
-  // Kept, because `neighbour` points into it for the rest of the test.
+  // Kept, because `neighbour` points into it.
   const CapturePlan plan = real.GetPlan().value;
   const CoverageNode* neighbour = nullptr;
   double nearest = 0.0;
@@ -904,8 +838,8 @@ TEST_F(CaptureSession, ABurstWhoseCameraTurnsOntoAnotherCellIsDropped) {
     }
   }
   ASSERT_NE(neighbour, nullptr);
-  // Dead on the neighbour, so inside its cone, and outside home's: guidance names the armed cell
-  // while a burst is in flight, so it cannot be asked which cell the camera is in.
+  // Outside home's cone. Guidance names the armed cell while a burst is in flight, so it cannot be
+  // asked which cell the camera is in.
   ASSERT_GT(nearest * 180.0 / std::numbers::pi, session->home.acceptanceConeDeg);
   BurstSpec burst;
   burst.frameCount = 3;
@@ -919,9 +853,8 @@ TEST_F(CaptureSession, ABurstWhoseCameraTurnsOntoAnotherCellIsDropped) {
 }
 
 TEST_F(CaptureSession, ABurstArmedOffTheCellsCentreIsJudgedFromTheCell) {
-  // The cone is about the cell, not about where the arm happened to find the camera: armed four
-  // degrees to one side, a frame four degrees to the other is eight from the arm and four from the
-  // cell, and it is the cell's.
+  // The cone is about the cell and not about where the arm found the camera: armed four degrees to
+  // one side, a frame four degrees to the other is eight from the arm and four from the cell.
   const auto session = BeginAimed(Parts());
   CaptureSessionManager& real = *session->manager;
   TurnTo(real, *sensor, session->aiming, TurnedBy(session->home.targetOrientation, 4.0));
@@ -941,9 +874,7 @@ TEST_F(CaptureSession, ABurstArmedOffTheCellsCentreIsJudgedFromTheCell) {
 }
 
 TEST_F(CaptureSession, ABurstWhoseFirstFrameWouldBeOffTheCellTakesNone) {
-  // The settle is part of the burst: a phone that turns away while the camera converges on its
-  // locks is off the cell when the first frame falls due, and that frame is no more the cell's
-  // than any later one.
+  // A phone can turn away while the camera converges on its locks.
   const auto session = BeginAimed(Parts());
   CaptureSessionManager& real = *session->manager;
   BurstSpec burst;
@@ -958,15 +889,15 @@ TEST_F(CaptureSession, ABurstWhoseFirstFrameWouldBeOffTheCellTakesNone) {
 }
 
 TEST_F(CaptureSession, EndingMidBurstRollsItBackRatherThanBankingAHalfBurst) {
-  // A burst that never completed was never ranked, so its frames are not evidence: keeping them
-  // would let a half-burst count toward coverage on the next resume.
+  // A burst that never completed was never ranked. Kept, its frames would count toward coverage on
+  // the next resume.
   Begin();
   BurstSpec burst;
   burst.frameCount = 5;
   const NodeId node = FirstNode();
   const int64_t before = store->Budget().value.heapUsedBytes;
   ASSERT_TRUE(manager->ArmBurst(node, burst).ok());
-  clock.AdvanceMs(burst.settleMs);   // past the settle, so the tick below takes a frame
+  clock.AdvanceMs(burst.settleMs);  // past the settle, so the tick below takes a frame
   ASSERT_TRUE(manager->OnMotion().ok());
   ASSERT_GT(store->Budget().value.heapUsedBytes, before);
 
@@ -975,15 +906,14 @@ TEST_F(CaptureSession, EndingMidBurstRollsItBackRatherThanBankingAHalfBurst) {
 }
 
 TEST_F(CaptureSession, ACellWhoseBurstIsStillInFlightIsNotCountedAsCovered) {
-  // Evaluate marks a node covered as soon as any candidate exists for it, so a burst that filled
-  // the cell as it went would report the cell complete on its first frame — while still able to
-  // roll back. A sphere could then read as finished and contain a cell nothing ever ranked.
+  // `Evaluate` counts a cell with any candidate as covered, and a burst in flight can still roll
+  // back.
   Begin();
   BurstSpec burst;
   burst.frameCount = 3;
   const NodeId node = FirstNode();
   ASSERT_TRUE(manager->ArmBurst(node, burst).ok());
-  clock.AdvanceMs(burst.settleMs);   // past the settle, so the tick below takes a frame
+  clock.AdvanceMs(burst.settleMs);  // past the settle, so the tick below takes a frame
   ASSERT_TRUE(manager->OnMotion().ok());
   ASSERT_EQ(camera->FramesTaken(), 1) << "the burst did not take a frame";
 
@@ -991,7 +921,7 @@ TEST_F(CaptureSession, ACellWhoseBurstIsStillInFlightIsNotCountedAsCovered) {
   ASSERT_TRUE(midway.ok());
   EXPECT_EQ(midway.value.nodesSatisfied, 0);
 
-  // Ticked to completion by hand: the burst already in flight cannot be armed a second time.
+  // Ticked to completion by hand, since a burst in flight cannot be armed again.
   for (int32_t remaining = 1; remaining < burst.frameCount; ++remaining) {
     clock.AdvanceMs(burst.intervalMs);
     ASSERT_TRUE(manager->OnMotion().ok());
@@ -1004,14 +934,13 @@ TEST_F(CaptureSession, ACellWhoseBurstIsStillInFlightIsNotCountedAsCovered) {
 }
 
 TEST_F(CaptureSession, ATickThatFailsBeforeTheBurstStillGivesTheLocksBack) {
-  // The burst is advanced at the end of OnMotion, so a pose or planner failure returns before it.
-  // Left armed, the exposure stays locked — and the client stops ticking once a call fails, so
-  // nothing would ever reach the cleanup. The lock would outlive the session.
+  // The burst is advanced at the end of `OnMotion`, and a planner that fails returns before it. The
+  // client stops ticking after a failure, so nothing later would give the locks back.
   UnlocatablePlannerEngine unlocatable;
   CaptureSessionManager manager = Manager({.planner = &unlocatable});
   ASSERT_TRUE(manager.Begin(kProject, Spec()).ok());
-  // Asked of the plan rather than of guidance, because this planner refuses to locate — there is
-  // nothing to ask. Its plan is the fixture's, a single cell straight ahead, so the camera is on it.
+  // Asked of the plan, because this planner refuses to locate. It has one cell, straight ahead, so
+  // the camera is on it.
   const NodeId node = manager.GetPlan().value.nodes.front().id;
 
   BurstSpec burst;
@@ -1022,17 +951,15 @@ TEST_F(CaptureSession, ATickThatFailsBeforeTheBurstStillGivesTheLocksBack) {
 
   EXPECT_EQ(manager.OnMotion().status.code, StatusCode::Unsupported);
   EXPECT_FALSE(camera->ExposureLocked()) << "the failing tick left the camera locked";
-  // And the burst is gone rather than half-armed, so the cell can be tried again.
+  // The burst is gone, so the cell can be tried again.
   EXPECT_TRUE(manager.ArmBurst(node, burst).ok());
 }
 
 TEST_F(CaptureSession, ATickWhosePoseFailsAlsoGivesTheLocksBack) {
-  // The planner is not the only way out of OnMotion before the burst is advanced; the pose is the
-  // other, and they are separate lines. A sabotage of the pose guard passed every test until this
-  // one existed, which is the whole argument for writing it.
+  // The pose is the other way out of `OnMotion` before the burst is advanced.
   UnintegrablePoseEngine unintegrable;
   CaptureSessionManager manager = Manager({.pose = &unintegrable});
-  sensor->Stream(false);   // it fails on the first reading, which each test sends when it is due
+  sensor->Stream(false);  // it fails on the first reading, which each test sends when it is due
   ASSERT_TRUE(manager.Begin(kProject, Spec()).ok());
   const NodeId node = AimedNode(manager);
 
@@ -1042,7 +969,7 @@ TEST_F(CaptureSession, ATickWhosePoseFailsAlsoGivesTheLocksBack) {
   ASSERT_TRUE(manager.ArmBurst(node, burst).ok());
   ASSERT_TRUE(camera->ExposureLocked());
 
-  // With a reading, or Integrate is never reached and the tick cannot fail there.
+  // With a reading, or `Integrate` is never reached.
   sensor->Enqueue(ImuSample{});
   EXPECT_EQ(manager.OnMotion().status.code, StatusCode::Cancelled);
   EXPECT_FALSE(camera->ExposureLocked()) << "the failing tick left the camera locked";
@@ -1050,14 +977,13 @@ TEST_F(CaptureSession, ATickWhosePoseFailsAlsoGivesTheLocksBack) {
 }
 
 TEST_F(CaptureSession, ACellIsCapturedThoughTheCameraWillNotUnlock) {
-  // Two facts, and guidance says both: the cell is done, and the viewfinder is still held to its
-  // exposure. A failed tick could say only the second.
+  // Guidance says both: the cell is done, and the viewfinder is still held to its exposure.
   Begin();
   BurstSpec burst;
   burst.frameCount = 2;
   const NodeId node = FirstNode();
   ASSERT_TRUE(manager->ArmBurst(node, burst).ok());
-  clock.AdvanceMs(burst.settleMs);   // past the settle, so the tick below takes a frame
+  clock.AdvanceMs(burst.settleMs);  // past the settle, so the tick below takes a frame
   camera->FailUnlock(true);
 
   auto filling = manager->OnMotion();
@@ -1093,13 +1019,12 @@ TEST_F(CaptureSession, TheNextBurstTakesOverLocksTheCameraWouldNotGiveBack) {
 }
 
 TEST_F(CaptureSession, ATickThatFailsWhileTheUnlockAlsoFailsReportsBothRatherThanOne) {
-  // Two failures at once, one Status to say them in. The cause keeps the code because it is what
-  // the caller has to act on; the unlock rides along in the detail. Returning the cause alone is
-  // what this used to do — and the client stops ticking once a call fails, so the lock would
-  // outlive the session with nothing anywhere holding the knowledge that it had been taken.
+  // One `Status` has to say both. The cause keeps the code, because the caller acts on it, and the
+  // unlock goes in the detail. The client stops ticking after a failure, so nothing else would say
+  // that the camera is still locked.
   UnintegrablePoseEngine unintegrable;
   CaptureSessionManager manager = Manager({.pose = &unintegrable});
-  sensor->Stream(false);   // it fails on the first reading, which each test sends when it is due
+  sensor->Stream(false);  // it fails on the first reading, which each test sends when it is due
   ASSERT_TRUE(manager.Begin(kProject, Spec()).ok());
   const NodeId node = AimedNode(manager);
 
@@ -1109,7 +1034,7 @@ TEST_F(CaptureSession, ATickThatFailsWhileTheUnlockAlsoFailsReportsBothRatherTha
   ASSERT_TRUE(manager.ArmBurst(node, burst).ok());
   camera->FailUnlock(true);
 
-  // With a reading, or Integrate is never reached and the tick cannot fail there.
+  // With a reading, or `Integrate` is never reached.
   sensor->Enqueue(ImuSample{});
   const Status failed = manager.OnMotion().status;
   EXPECT_EQ(failed.code, StatusCode::Cancelled) << "the cause was replaced, not kept";
@@ -1143,9 +1068,7 @@ TEST_F(CaptureSession, ALockThatWouldNotGoEndsWithItsCamera) {
 }
 
 TEST_F(CaptureSession, EndingMidBurstIsCleanWhenTheCameraClosesDespiteARefusedUnlock) {
-  // Close stops the track, and a stopped track has no locks: the unlock failure is moot rather
-  // than hidden. Reporting it here would tell the caller a session that ended cleanly did not,
-  // and there is nothing they could do about it either way.
+  // `Close` stops the track, and a stopped track has no locks.
   Begin();
   BurstSpec burst;
   burst.frameCount = 3;
@@ -1158,8 +1081,7 @@ TEST_F(CaptureSession, EndingMidBurstIsCleanWhenTheCameraClosesDespiteARefusedUn
 }
 
 TEST_F(CaptureSession, EndingMidBurstReportsTheRefusedUnlockWhenTheCameraStaysOpenToo) {
-  // The other half of the same rule. A close that failed leaves a camera that is both open and
-  // still locked, and that is worth saying even though the session itself ended.
+  // A close that failed leaves a camera that is open and still locked.
   Begin();
   BurstSpec burst;
   burst.frameCount = 3;
@@ -1173,8 +1095,7 @@ TEST_F(CaptureSession, EndingMidBurstReportsTheRefusedUnlockWhenTheCameraStaysOp
   EXPECT_NE(ended.detail.find("still locked"), std::string::npos)
       << "only one of the two failures was reported: " << ended.detail;
 
-  // The session ended regardless: every field was cleared before that status was returned, so a
-  // failure here is a report and not a half-ended session nothing can get out of.
+  // The session ended all the same, so another can begin.
   camera->FailClose(false);
   EXPECT_TRUE(manager->Begin(kProject, Spec()).ok());
 }

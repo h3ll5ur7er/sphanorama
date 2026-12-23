@@ -1,6 +1,6 @@
-// V7 — how two frames are matched, on correspondences made here rather than detected. A photograph
-// decides how many of its matches are right and where they lie; these tests are about what the
-// search does with a given share of right ones, so they say it themselves.
+// How two frames are matched, on correspondences made here. In a photograph nobody knows how many
+// of the matches are right or where they lie, and these tests are about what the search does with a
+// given share of right ones.
 #include <gtest/gtest.h>
 
 #include <cmath>
@@ -20,11 +20,15 @@ namespace sphanorama {
 namespace {
 
 constexpr double kDegPerRad = 180.0 / std::numbers::pi;
-constexpr int32_t kDescriptorBytes = 32;   // ORB's
+constexpr int32_t kDescriptorBytes = 32;  // ORB's
 
-Quat Turn(const Vec3& axis, double degrees) { return FromAxisAngle(axis, degrees / kDegPerRad); }
+Quat Turn(const Vec3& axis, double degrees) {
+  return FromAxisAngle(axis, degrees / kDegPerRad);
+}
 
-double DegreesApart(const Quat& a, const Quat& b) { return AngleBetween(a, b) * kDegPerRad; }
+double DegreesApart(const Quat& a, const Quat& b) {
+  return AngleBetween(a, b) * kDegPerRad;
+}
 
 class Matching : public ::testing::Test {
  protected:
@@ -36,7 +40,8 @@ class Matching : public ::testing::Test {
       // About an axis across the direction, so all of the turn shows.
       const double around = 2 * std::numbers::pi * Uniform();
       const Vec3 aside{std::cos(around), std::sin(around), 0};
-      const Vec3 across{aside.y * exact.z, -aside.x * exact.z, aside.x * exact.y - aside.y * exact.x};
+      const Vec3 across{aside.y * exact.z, -aside.x * exact.z,
+                        aside.x * exact.y - aside.y * exact.x};
       const ProjectedPixel landed = Project(lens, Rotate(Turn(across, offDeg * Uniform()), exact));
       if (!landed.valid || landed.pixel.x < 0 || landed.pixel.x > lens.width ||
           landed.pixel.y < 0 || landed.pixel.y > lens.height) {
@@ -151,7 +156,8 @@ TEST_F(Matching, ThePixelsMayTurnAPairFifteenDegreesFromTheSensor) {
     ASSERT_TRUE(within.ok()) << within.status.detail;
     EXPECT_TRUE(within.value.accepted);
     EXPECT_LT(DegreesApart(within.value.relativeRotation, kStep), 0.1);
-    const Result<PairwiseResult> past = Estimate(Normalize(Multiply(kStep, Turn(axis, 16))), kPhone);
+    const Result<PairwiseResult> past =
+        Estimate(Normalize(Multiply(kStep, Turn(axis, 16))), kPhone);
     EXPECT_EQ(past.status.code, StatusCode::RegistrationFailed);
   }
 }

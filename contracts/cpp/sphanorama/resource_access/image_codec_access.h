@@ -5,12 +5,11 @@
 
 namespace sphanorama {
 
-// V13 — how images are encoded and tagged. Owns the XMP GPano block, which is what
-// makes an exported file open as a sphere rather than a wide photo.
+// V13 — how images are encoded and tagged. It owns the GPano block, which is what makes an exported
+// file open as a sphere and not as a wide photo.
 //
-// Not mirrored across the boundary: the browser's encoders answer asynchronously and a port answers
-// within the call, so the browser never implements this, and one codec inside the core serves every
-// build (ADR 0087).
+// Not mirrored for the page: a browser's encoders answer later and a port answers within the call,
+// so the codec is inside the core (ADR 0087).
 class IImageCodecAccess {
  public:
   virtual ~IImageCodecAccess() = default;

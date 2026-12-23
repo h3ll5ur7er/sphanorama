@@ -1,5 +1,5 @@
-// The wire primitives. Everything above them is generated, so a bug here is a bug in every
-// message — and the reader has to survive a payload that is truncated, hostile, or both.
+// Everything above these is generated, so a bug here is one in every message. The reader has to
+// survive a payload that is truncated or hostile.
 #include <gtest/gtest.h>
 
 #include <limits>
@@ -32,9 +32,8 @@ TEST(Wire, RoundTripsEveryScalarKind) {
   EXPECT_TRUE(r.ok());
 }
 
-TEST(Wire, PreservesEveryBitOfA64BitHash) {
-  // The build graph is keyed on content hashes. Widening one through a double would drop the low
-  // bits, and a stale stage would be reused with nothing failing.
+TEST(Wire, PreservesEveryBitOfA64BitNumber) {
+  // A double holds 53 bits of it.
   const uint64_t hash = 0x0123456789ABCDEFull;
   Writer w;
   w.PutU64(hash);
@@ -59,8 +58,7 @@ TEST(Wire, RoundTripsBinaryPayloads) {
 }
 
 // The facade keeps one result between calls, and a panorama's preview is 8 MB of it. A copy would
-// leave the result holding the largest buffer it was ever assigned until the module unloads; the
-// writer's own buffer, handed over, is the size of this answer and goes with the next one.
+// leave the result holding the largest buffer it was ever assigned until the module unloads.
 TEST(Wire, TakingTheBytesHandsOverTheBufferRatherThanCopyingIt) {
   Writer out;
   out.PutBytes(std::vector<uint8_t>(4096, 7));
@@ -85,7 +83,7 @@ TEST(Wire, ReadingPastTheEndFailsRatherThanReadingGarbage) {
 TEST(Wire, ATruncatedStringIsRejected) {
   // A length prefix that outruns the payload is what a truncated postMessage looks like.
   Writer w;
-  w.PutI32(64);          // claims 64 bytes
+  w.PutI32(64);  // claims 64 bytes
   Reader r(w.bytes().data(), w.bytes().size());
   EXPECT_TRUE(r.GetString().empty());
   EXPECT_FALSE(r.ok());
@@ -100,8 +98,7 @@ TEST(Wire, ANegativeLengthIsRejected) {
 }
 
 TEST(Wire, AnAbsurdCountIsRejectedBeforeAnythingIsAllocated) {
-  // One corrupt length prefix must not become a multi-gigabyte allocation. On a phone that is
-  // not an exception, it is the tab dying.
+  // On a phone a multi-gigabyte allocation is the tab dying.
   Writer w;
   w.PutI32(1'000'000'000);
   Reader r(w.bytes().data(), w.bytes().size());
@@ -110,8 +107,7 @@ TEST(Wire, AnAbsurdCountIsRejectedBeforeAnythingIsAllocated) {
 }
 
 TEST(Wire, OnceFailedEveryFurtherReadIsANoOp) {
-  // Callers check ok() once at the end rather than after every field, so a failed reader must
-  // stay failed and keep returning zeroes instead of resynchronising onto garbage.
+  // Callers check `ok()` once, after the last field.
   Reader r(nullptr, 0);
   (void)r.GetI32();
   ASSERT_FALSE(r.ok());
@@ -126,24 +122,11 @@ TEST(Wire, AnEmptyPayloadIsSafeToRead) {
   EXPECT_FALSE(r.ok());
 }
 
-TEST(Wire, CountsAreCheckedAgainstBytesRemaining) {
-  Writer w;
-  w.PutCount(3);
-  w.PutI32(1);
-  Reader r = ReaderOver(w);
-  EXPECT_EQ(r.GetCount(4), 0u);   // claims 3 elements of 4 bytes, only 4 bytes follow
-  EXPECT_FALSE(r.ok());
-}
-
-
 TEST(Wire, CountIsCheckedWithoutMultiplyingSoItCannotWrap) {
-  // The bound was `count * minimumBytesPerElement > remaining`, and that product overflows.
-  // It matters most where it is hardest to see: size_t is 32 bits on wasm32, so with a 114-byte
-  // ImuSample a count of 37675152 multiplies to 2^32 + 32 and wraps to 32 — a 40-byte payload
-  // then passes the check and the vector is resized to 37 million samples.
-  //
-  // A native test cannot wrap at 114 bytes, so this passes a minimum large enough to overflow
-  // 64 bits too. Same defect, same fix, and it fails here without it.
+  // A bound of `count * minimumBytesPerElement` would overflow. Where size_t is 32 bits, as on
+  // wasm32, a count of 37675152 at 114 bytes wraps to 32, and a 40-byte payload would resize a
+  // vector to 37 million samples. The minimum here overflows 64 bits, so that a native build fails
+  // too.
   Writer w;
   w.PutCount(1000000);
   w.PutI32(0);
@@ -155,7 +138,7 @@ TEST(Wire, CountIsCheckedWithoutMultiplyingSoItCannotWrap) {
 }
 
 TEST(Wire, CountStillAcceptsWhatThePayloadCanActuallyHold) {
-  // The bound has to stay exact, not merely safe: two 8-byte elements in sixteen bytes is fine.
+  // The bound is exact: two 8-byte elements in sixteen bytes fit.
   Writer w;
   w.PutCount(2);
   w.PutF64(1.0);
@@ -179,14 +162,12 @@ TEST(Wire, CountIsRefusedWhenOneMoreByteWouldBeNeeded) {
   EXPECT_FALSE(r.ok());
 }
 
-
 TEST(Wire, AnIdIsOnlyValidWhenItIsAWholeNonNegativeNumberInRange) {
-  // Every id that arrives from JavaScript is a double, whatever door it came through: the facade
-  // decodes them, and so does the project-store port when it lists what IndexedDB holds. The
-  // predicate is shared so both doors agree on what a valid id is.
+  // Every id from JavaScript is a double, whether the facade decodes it or the project-store port
+  // lists what IndexedDB holds. Both ask this.
   EXPECT_TRUE(IsRepresentableId(0.0));
   EXPECT_TRUE(IsRepresentableId(1.0));
-  EXPECT_TRUE(IsRepresentableId(9007199254740992.0));   // 2^53, still exact as a double
+  EXPECT_TRUE(IsRepresentableId(9007199254740992.0));  // 2^53, still exact as a double
 
   EXPECT_FALSE(IsRepresentableId(std::numeric_limits<double>::quiet_NaN()));
   EXPECT_FALSE(IsRepresentableId(std::numeric_limits<double>::infinity()));
@@ -197,27 +178,20 @@ TEST(Wire, AnIdIsOnlyValidWhenItIsAWholeNonNegativeNumberInRange) {
 }
 
 TEST(Wire, ASignedTimestampIsOnlyValidWhenItIsAWholeNumberInsideInt64) {
-  // The third door, and the one that had no predicate. `ImuSample::timestampNs`,
-  // `PoseSample::timestampNs` and `FrameRef::timestampNs` are `int64_t`, so `GetInteger` cannot
-  // take them — `IsRepresentableInteger` static_asserts `sizeof(T) <= 4`, because a 32-bit type's
-  // bounds are exactly representable as doubles and a 64-bit one's are not. The generated codec
-  // therefore cast them straight from `GetF64()`, and so did the browser motion port reading
-  // samples out of the shared heap.
-  //
-  // The bound is `2^63` rather than `INT64_MAX`: converting `INT64_MAX` to a double rounds *up* to
-  // exactly `2^63`, so a `raw <= static_cast<double>(INT64_MAX)` test would accept a value one
-  // past the end. Strictly-less-than against the power of two is the comparison that is exact.
+  // `IsRepresentableInteger` takes 32-bit types only, because a 64-bit one's bounds are not all
+  // exact as doubles. `INT64_MAX` rounds up to `2^63`, so a test against it would accept a value
+  // one past the end. The bound is `2^63` itself, strictly.
   EXPECT_TRUE(IsRepresentableInt64(0.0));
   EXPECT_TRUE(IsRepresentableInt64(-1.0));
   EXPECT_TRUE(IsRepresentableInt64(1e18));
-  EXPECT_TRUE(IsRepresentableInt64(-9223372036854775808.0));   // -2^63, exactly INT64_MIN
+  EXPECT_TRUE(IsRepresentableInt64(-9223372036854775808.0));  // -2^63, exactly INT64_MIN
 
   EXPECT_FALSE(IsRepresentableInt64(std::numeric_limits<double>::quiet_NaN()));
   EXPECT_FALSE(IsRepresentableInt64(std::numeric_limits<double>::infinity()));
   EXPECT_FALSE(IsRepresentableInt64(-std::numeric_limits<double>::infinity()));
   EXPECT_FALSE(IsRepresentableInt64(0.5));
   EXPECT_FALSE(IsRepresentableInt64(1e300));
-  EXPECT_FALSE(IsRepresentableInt64(9223372036854775808.0));   // 2^63, one past INT64_MAX
+  EXPECT_FALSE(IsRepresentableInt64(9223372036854775808.0));  // 2^63, one past INT64_MAX
 }
 
 TEST(Wire, AnUnrepresentableTimestampFailsTheReaderRatherThanBeingCast) {
@@ -239,4 +213,4 @@ TEST(Wire, AnUnrepresentableTimestampFailsTheReaderRatherThanBeingCast) {
 }
 
 }  // namespace
-}  // namespace sphanorama
+}  // namespace sphanorama::wire

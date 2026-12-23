@@ -10,16 +10,30 @@ const NONE: LockReport = { exposure: false, whiteBalance: false, focus: false };
 function rig() {
   const camera = fakeDevice();
   const core = {
-    camera: null as CameraOpening | null, locks: NONE, refreshed: [] as CameraOpening[],
-    setCamera(opened: CameraOpening | null) { this.camera = opened; },
-    refreshCamera(opened: CameraOpening) { this.refreshed.push(opened); },
-    setLocks(held: LockReport) { this.locks = held; },
+    camera: null as CameraOpening | null,
+    locks: NONE,
+    refreshed: [] as CameraOpening[],
+    setCamera(opened: CameraOpening | null) {
+      this.camera = opened;
+    },
+    refreshCamera(opened: CameraOpening) {
+      this.refreshed.push(opened);
+    },
+    setLocks(held: LockReport) {
+      this.locks = held;
+    },
   };
   const screen = { stream: null as MediaStream | null, state: '', locks: '' };
   const hold = createCameraHold(camera.device, core, {
-    show: (stream) => { screen.stream = stream; },
-    state: (line) => { screen.state = line; },
-    locks: (line) => { screen.locks = line; },
+    show: (stream) => {
+      screen.stream = stream;
+    },
+    state: (line) => {
+      screen.state = line;
+    },
+    locks: (line) => {
+      screen.locks = line;
+    },
   });
   return { ...camera, core, screen, hold };
 }
@@ -182,8 +196,12 @@ describe('the locks of the next camera', () => {
 });
 
 describe('the locks row after a release', () => {
-  beforeEach(() => { vi.useFakeTimers(); });
-  afterEach(() => { vi.useRealTimers(); });
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
 
   it('still names the locks that were given back', async () => {
     const { hold, core, screen, writes } = rig();
@@ -205,8 +223,9 @@ describe('the locks row after a release', () => {
     hold.release();
     hold.close();
     await settle();
-    expect(screen.locks).toBe('exposure · white balance · focus'
-      + ' · the camera went before the locks could be given back');
+    expect(screen.locks).toBe(
+      'exposure · white balance · focus · the camera went before the locks could be given back',
+    );
   });
 
   it('tells a camera that will not let go from one that went away', async () => {

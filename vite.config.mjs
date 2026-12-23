@@ -1,14 +1,19 @@
 import { defineConfig } from 'vite';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { licences } from './tools/notices.mjs';
 
 /**
- * Which commit this bundle came from, so that a screenshot from a phone can be traced to one.
+ * Which version and commit this bundle came from, so that a screenshot from a phone can be traced to one.
  * `-dirty` says that uncommitted edits went in. An archive export has no git to ask, and still
  * builds.
  */
 function buildId() {
+  const { version } = JSON.parse(readFileSync(new URL('package.json', import.meta.url), 'utf8'));
+  return `${version} (${commit()})`;
+}
+
+function commit() {
   const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
   try {
     // Tracked files only: the deploy's own steps leave directories beside the sources, and a clean
@@ -29,13 +34,14 @@ function nameTheCore() {
   let base;
   return {
     name: 'name-the-core',
-    configResolved(config) { base = config.base; },
+    configResolved(config) {
+      base = config.base;
+    },
     transformIndexHtml: {
       order: 'post',
       handler() {
         const staged = new URL('shell/public/core/', import.meta.url);
-        const core = existsSync(staged)
-          && readdirSync(staged).find((name) => /^[0-9a-f]{16}$/.test(name));
+        const core = existsSync(staged) && readdirSync(staged).find((name) => /^[0-9a-f]{16}$/.test(name));
         if (!core) throw new Error('there is no core to load: npm run build:core');
         const href = `${base}core/${core}/sphanorama-core.js`;
         return [{ tag: 'link', attrs: { rel: 'modulepreload', id: 'core-module', href }, injectTo: 'head' }];
@@ -60,12 +66,17 @@ export default defineConfig({
   },
   // The kind that `vite dev` starts.
   worker: { format: 'es' },
-  plugins: [nameTheCore(), {
-    name: 'licences',
-    async generateBundle() {
-      this.emitFile({
-        type: 'asset', fileName: 'licences.txt', source: await licences(import.meta.dirname),
-      });
+  plugins: [
+    nameTheCore(),
+    {
+      name: 'licences',
+      async generateBundle() {
+        this.emitFile({
+          type: 'asset',
+          fileName: 'licences.txt',
+          source: await licences(import.meta.dirname),
+        });
+      },
     },
-  }],
+  ],
 });

@@ -1,26 +1,26 @@
-// The generated codec, TypeScript half.
-//
-// The round trips prove this emitter is self-consistent. The golden payload proves something
-// stronger and more useful: it is the exact hex the C++ suite produces in
-// core/test/codec_test.cpp, so the two generated halves are pinned to each other. If they ever
-// disagree about field order or widths, one of these two tests fails instead of a message
-// decoding into plausible nonsense in a browser.
+// The TypeScript half of the generated codec. The round trips show that it agrees with itself. The golden
+// payloads are the bytes that core/test/codec_test.cpp expects of the C++ half, so the two halves cannot
+// come to disagree about an order or a width without a failure here or there.
 import { describe, expect, it } from 'vitest';
 
 import {
-  decodeCaptureGuidance, decodeCapturePlan, decodeFoundGaps, decodeFramePreview,
-  encodeCaptureGuidance, encodeCapturePlan, encodeFoundGaps, encodeFramePreview,
+  decodeCaptureGuidance,
+  decodeCapturePlan,
+  decodeFoundGaps,
+  decodeFramePreview,
+  encodeCaptureGuidance,
+  encodeCapturePlan,
+  encodeFoundGaps,
+  encodeFramePreview,
 } from './codec.generated';
 import { Reader, Writer } from './wire';
 import type * as C from '../../../contracts/ts/contracts';
 
 const GOLDEN_CAPTURE_GUIDANCE =
-  '0000000000001c4000000000000029400000000000000ac0000000000000e03f'
-  + '010000000000000000000000000102000000';
+  '0000000000001c4000000000000029400000000000000ac0010000000000000000000000000102000000';
 
-// The one field kind that carries a length prefix, and the only one that carries pixels
-// (ADR 0038). A prefix the two halves disagreed about decodes into a plausible image of the wrong
-// size rather than into a failure, which is exactly the class of bug a golden exists to catch.
+// Pixels cross with their length in front (ADR 0038). Two halves that disagreed about it would decode a
+// picture of the wrong size, and not fail.
 const GOLDEN_FRAME_PREVIEW =
   '00000000000022400000000000000040000000000000f03f0100000008000000010203ff040506ff';
 
@@ -38,7 +38,6 @@ describe('cross-language wire format', () => {
     expect(guidance.targetNode).toBe(7);
     expect(guidance.angularErrorDeg).toBe(12.5);
     expect(guidance.rollErrorDeg).toBe(-3.25);
-    expect(guidance.stability).toBe(0.5);
     expect(guidance.aimKnown).toBe(false);
     expect(guidance.heldFraction).toBe(0);
     // Every field is read here, the last one included: one that is skipped is one the two halves may
@@ -54,7 +53,6 @@ describe('cross-language wire format', () => {
       targetNode: 7 as C.NodeId,
       angularErrorDeg: 12.5,
       rollErrorDeg: -3.25,
-      stability: 0.5,
       action: 'HoldStill',
       aimKnown: false,
       heldFraction: 0,
@@ -105,7 +103,6 @@ describe('round trips', () => {
       aimKnown: true,
       angularErrorDeg: 1.5,
       rollErrorDeg: 0,
-      stability: 0.25,
       action: 'Seek',
       heldFraction: 0.75,
       cameraStillLocked: false,
@@ -119,8 +116,18 @@ describe('round trips', () => {
     const writer = new Writer();
     const plan: C.CapturePlan = {
       nodes: [
-        { id: 1 as C.NodeId, targetOrientation: { w: 1, x: 0, y: 0, z: 0 }, acceptanceConeDeg: 4, ringIndex: 0 },
-        { id: 2 as C.NodeId, targetOrientation: { w: 0, x: 1, y: 0, z: 0 }, acceptanceConeDeg: 5, ringIndex: 1 },
+        {
+          id: 1 as C.NodeId,
+          targetOrientation: { w: 1, x: 0, y: 0, z: 0 },
+          acceptanceConeDeg: 4,
+          ringIndex: 0,
+        },
+        {
+          id: 2 as C.NodeId,
+          targetOrientation: { w: 0, x: 1, y: 0, z: 0 },
+          acceptanceConeDeg: 5,
+          ringIndex: 1,
+        },
       ],
       spec: {
         strategy: 'Geodesic',
@@ -136,14 +143,16 @@ describe('round trips', () => {
     expect(decodeCapturePlan(new Reader(writer.finish()))).toEqual(plan);
   });
 
-  it('round-trips a capture\'s counter past what a double holds', () => {
+  it("round-trips a capture's counter past what a double holds", () => {
     // A document's counter is a `uint64_t`, and crosses as eight raw bytes rather than a double so
     // that comparing it for equality needs no argument about its range (ADR 0086).
     const writer = new Writer();
     const found: C.FoundGaps = {
       gaps: [{ target: { w: 0.5, x: 0.5, y: -0.5, z: 0.5 }, solidAngleFraction: 0.125 }],
       judged: {
-        project: 4 as C.ProjectId, session: 7 as C.SessionId, nextCandidate: 2n ** 53n + 1n,
+        project: 4 as C.ProjectId,
+        session: 7 as C.SessionId,
+        nextCandidate: 2n ** 53n + 1n,
       },
     };
     encodeFoundGaps(writer, found);
@@ -157,8 +166,13 @@ describe('round trips', () => {
     const plan: C.CapturePlan = {
       nodes: [],
       spec: {
-        strategy: 'Rings', horizontalFovDeg: 0, verticalFovDeg: 0, overlapTarget: 0,
-        acceptanceConeDeg: 4, coverPoles: false, motion: 'None',
+        strategy: 'Rings',
+        horizontalFovDeg: 0,
+        verticalFovDeg: 0,
+        overlapTarget: 0,
+        acceptanceConeDeg: 4,
+        coverPoles: false,
+        motion: 'None',
       },
     };
     encodePlan(writer, plan);
@@ -166,14 +180,13 @@ describe('round trips', () => {
   });
 
   it('rejects a payload truncated inside the last field, not just inside an earlier one', () => {
-    // The existing case above drops four bytes, which lands inside `action` — so the reader fails
-    // on an i32 and never asks for the trailing `bool` at all. A `bool()` that ran off the end and
-    // answered a default `false` without recording the failure would pass every test in this file,
-    // and `false` is a meaningful value for `aimKnown`: it is what a phone with no motion sensor
-    // reports, and the page opens its shutter on it.
+    // One byte short, so every field before the last one is read as it should be.
     const writer = new Writer();
     encodeCaptureGuidance(writer, {
-      targetNode: 1 as C.NodeId, angularErrorDeg: 1, rollErrorDeg: 1, stability: 1, action: 'Seek',
+      targetNode: 1 as C.NodeId,
+      angularErrorDeg: 1,
+      rollErrorDeg: 1,
+      action: 'Seek',
       aimKnown: true,
       heldFraction: 0,
       cameraStillLocked: false,
@@ -188,7 +201,10 @@ describe('round trips', () => {
   it('rejects a truncated payload rather than half-decoding it', () => {
     const writer = new Writer();
     encodeCaptureGuidance(writer, {
-      targetNode: 1 as C.NodeId, angularErrorDeg: 1, rollErrorDeg: 1, stability: 1, action: 'Seek',
+      targetNode: 1 as C.NodeId,
+      angularErrorDeg: 1,
+      rollErrorDeg: 1,
+      action: 'Seek',
       aimKnown: true,
       heldFraction: 0,
       cameraStillLocked: false,

@@ -5,18 +5,16 @@
 namespace sphanorama {
 namespace {
 
-TEST_F(CaptureSession, BeginOpensTheCameraSoAPreviewCanStart) {
+TEST_F(CaptureSession, BeginOpensTheCameraAndStartsItsPreview) {
   Begin();
-  // Opening is the manager's job, not the client's: the client calls a use case, and everything
-  // that use case needs to happen is sequenced here. Preview too — a burst is peeks now, and a
-  // peek before StartPreview is a FailedPrecondition.
+  // Opening the camera and starting the preview is the manager's work. A peek before `StartPreview`
+  // is a `FailedPrecondition`.
   EXPECT_TRUE(camera->PeekPreviewFrame().ok());
 }
 
 TEST_F(CaptureSession, ACellIsStillCapturedWhenTheStoreHasNoSpillTier) {
-  // This fixture's store has no sink, which is the native build and any browser whose OPFS handle
-  // did not open. Spilling a committed cell is an optimisation, so a store that cannot do it must
-  // still capture: a refusal from the tier is not a refusal of the capture.
+  // This fixture's store has no sink, as in the native build and in a browser whose OPFS handle did
+  // not open. Spilling a committed cell is an optimisation, so without it the capture goes on.
   Begin();
   BurstSpec burst;
   burst.frameCount = 3;
@@ -30,11 +28,9 @@ TEST_F(CaptureSession, ACellIsStillCapturedWhenTheStoreHasNoSpillTier) {
   }
 }
 
-//
-// The other half of `Candidates`: a person choosing between five frames of the same wall has to
-// see them, and a `FrameRef` is no use to a page with no frame store to resolve one against
-// (ADR 0038). What the manager owns here is the lookup and the residency — the reduction itself
-// is the preview engine's, and its own suite is where the pixels are asserted.
+// A person choosing between five frames has to see them, and a page has no store to read a
+// `FrameRef` with (ADR 0038). The lookup and the residency are the manager's. The reduction is the
+// preview engine's, whose own tests check the pixels.
 
 TEST_F(CaptureSession, APreviewShowsTheFrameACandidateNames) {
   BoxFramePreviewEngine reducer{*store};
@@ -43,13 +39,12 @@ TEST_F(CaptureSession, APreviewShowsTheFrameACandidateNames) {
   const NodeId node = AimedNode(viewer);
   ASSERT_TRUE(FireBurstOn(viewer, clock, node, BurstSpec{}).ok());
   const std::vector<Candidate> ranked = viewer.Candidates(node).value;
-  ASSERT_FALSE(ranked.empty());
+  ASSERT_GT(ranked.size(), 1u);
 
-  auto preview = viewer.CandidatePreview(node, ranked.front().id, 128);
+  // Not the first, which a lookup that ignored the id would answer with.
+  auto preview = viewer.CandidatePreview(node, ranked.back().id, 128);
   ASSERT_TRUE(preview.ok()) << preview.status.detail;
-  // The frame it names, not merely a frame: a lookup that took the first candidate of the cell
-  // would pass every other assertion here while showing the wrong picture.
-  EXPECT_EQ(preview.value.frame.value, ranked.front().frame.id.value);
+  EXPECT_EQ(preview.value.frame.value, ranked.back().frame.id.value);
   EXPECT_EQ(preview.value.format, PixelFormat::RGBA8);
   EXPECT_GT(preview.value.width, 0);
   EXPECT_GT(preview.value.height, 0);
@@ -58,9 +53,8 @@ TEST_F(CaptureSession, APreviewShowsTheFrameACandidateNames) {
 }
 
 TEST_F(CaptureSession, APreviewOfACandidateTheCellNoLongerHoldsIsNotFound) {
-  // A replace-retake forgets a cell's frames, and a review client can be holding a strip it
-  // fetched a moment before that happened. `candidates.ts` already copes with a *selection* that
-  // outlives what it names; this is the same staleness one call further down.
+  // A replacing retake forgets a cell's frames, and a review client can hold a strip it fetched a
+  // moment before.
   BoxFramePreviewEngine reducer{*store};
   CaptureSessionManager viewer = Manager({.preview = &reducer});
   ASSERT_TRUE(viewer.Begin(kProject, Spec()).ok());
@@ -91,9 +85,8 @@ TEST_F(CaptureSession, APreviewWithoutASessionIsRefused) {
 }
 
 TEST_F(CaptureSessionUnderPressure, ACapturedCellsFramesLeaveTheHeap) {
-  // The moment a burst is ranked, its frames are cold: nothing looks at a captured cell's pixels
-  // again until the build or the review client asks, and both of those go through Pin, which
-  // faults them back in. Holding them in the heap until then is holding the whole sphere.
+  // Nothing looks at a captured cell's pixels until a build or the review client asks, and both go
+  // through `Pin`, which reads them back in.
   Begin();
   BurstSpec burst;
   burst.frameCount = 3;
@@ -106,16 +99,15 @@ TEST_F(CaptureSessionUnderPressure, ACapturedCellsFramesLeaveTheHeap) {
     EXPECT_EQ(store->ResidencyOf(candidate.frame).value, Residency::Spilled);
   }
   EXPECT_EQ(store->Budget().value.heapUsedBytes, 0);
-  // The bytes, not a relabelling — and the size the ceilings above were chosen from.
+  // The bytes are there, of the size the ceilings above were chosen from.
   ASSERT_TRUE(sink.Holds(captured.front().frame.id.value));
   EXPECT_EQ(sink.Held(captured.front().frame.id.value).size(),
             static_cast<size_t>(kPreviewFrameBytes));
 }
 
 TEST_F(CaptureSessionUnderPressure, ASphereLargerThanTheCeilingIsStillCaptured) {
-  // The one that matters. Six cells of three frames is more than twice what this store can hold
-  // at once, which is the phone's situation in miniature: without a policy the fourth cell's
-  // first allocation is refused and the capture stops halfway round with no way forward.
+  // Six cells of three frames are more than twice what this store can hold at once. Without
+  // spilling, the third cell's last frame would be refused and the capture would stop.
   Begin();
   BurstSpec burst;
   burst.frameCount = 3;
@@ -124,24 +116,22 @@ TEST_F(CaptureSessionUnderPressure, ASphereLargerThanTheCeilingIsStillCaptured) 
 
   int64_t captured = 0;
   for (size_t cell = 0; cell < 6; ++cell) {
-    // Turned to face each cell before shooting it, because a burst may only be armed at the cell
-    // the camera is on. Six cells is six places to stand, which is what capturing a sphere is.
+    // A burst may only be armed at the cell the camera is on.
     TurnTo(*manager, *sensor, aiming, nodes[cell].targetOrientation);
     const Status fired = FireBurst(nodes[cell].id, burst);
     ASSERT_TRUE(fired.ok()) << "cell " << cell << ": " << fired.detail;
     captured += kPreviewFrameBytes * burst.frameCount;
     EXPECT_LE(store->Budget().value.heapUsedBytes, kCeilingBytes);
   }
-  // Says out loud that the capture did not fit, so this cannot pass by the ceiling being roomy.
+  // The premise: the capture did not fit.
   EXPECT_GT(captured, kCeilingBytes);
   EXPECT_EQ(store->Budget().value.spilledBytes, captured);
 }
 
 TEST_F(CaptureSessionUnderPressure, ASinkThatRefusesTheWriteDoesNotCostTheCell) {
-  // A phone with no quota left. The cell is already ranked and committed by the time anything is
-  // sent to the sink, so a refusal there is a capture that could not be made cheaper — not a
-  // capture that failed. The frames stay in the heap and the session carries on until an
-  // allocation genuinely does not fit, which is the honest place to find out.
+  // A phone with no quota left. The cell is ranked and committed by the time anything is sent to
+  // the sink, so the frames stay in the heap and the session goes on until an allocation does not
+  // fit.
   sink.FailWrites(true);
   Begin();
   BurstSpec burst;
@@ -154,11 +144,9 @@ TEST_F(CaptureSessionUnderPressure, ASinkThatRefusesTheWriteDoesNotCostTheCell) 
 }
 
 TEST_F(CaptureSessionUnderPressure, ReadingAPreviewLeavesASpilledFrameSpilled) {
-  // The failure ADR 0023 named in advance and did not solve: "a review client faulting a sphere's
-  // frames back in to display them is a caller with no natural finished moment". Reading a
-  // preview goes through Pin, which faults the frame in; leaving it resident means a user who
-  // opens three cells has filled a phone's heap by browsing. The moment is knowable exactly — the
-  // reduced copy exists — and the session is what knows it, which is the same split as `Cool`.
+  // Reading a preview goes through `Pin`, which reads the frame into the heap. Left there, a user
+  // who opens cells would fill the heap by browsing (ADR 0023). The session knows when the reduced
+  // copy exists.
   BoxFramePreviewEngine reducer{*store};
   CaptureSessionManager viewer = Manager({.preview = &reducer});
   ASSERT_TRUE(viewer.Begin(kProject, Spec()).ok());
@@ -175,17 +163,12 @@ TEST_F(CaptureSessionUnderPressure, ReadingAPreviewLeavesASpilledFrameSpilled) {
   ASSERT_TRUE(preview.ok()) << preview.status.detail;
   EXPECT_EQ(store->ResidencyOf(captured.front().frame).value, Residency::Spilled)
       << "a frame faulted in to be looked at stayed in the heap";
-  // And the heap is genuinely back where it was, not merely relabelled.
   EXPECT_EQ(store->Budget().value.heapUsedBytes, 0);
 }
 
 TEST_F(CaptureSessionUnderPressure, ReadingAPreviewPutsAFrameBackInTheTierItCameFrom) {
-  // The two tests around this one cover the tiers `MemoryFrameStoreAccess` can actually be in.
-  // The contract promises more than that — "whatever residency a frame had before this call, it
-  // has after it" — and a restore written as `if it was spilled` keeps that promise only by
-  // coincidence, for as long as no store has a third tier. A `GpuTexture` frame would be faulted
-  // into the heap to be looked at and quietly left there, which is the same leak this whole
-  // mechanism exists to stop, in the one case nothing here can see.
+  // `MemoryFrameStoreAccess` has only the two tiers of the tests around this one. A restore written
+  // as "if it was spilled" would pass both, and leave a `GpuTexture` frame in the heap.
   RecordingFrameStoreAccess recording{*store};
   BoxFramePreviewEngine reducer{recording};
   CaptureSessionManager viewer = Manager({.preview = &reducer, .frames = &recording});
@@ -197,7 +180,7 @@ TEST_F(CaptureSessionUnderPressure, ReadingAPreviewPutsAFrameBackInTheTierItCame
   const std::vector<Candidate> captured = viewer.Candidates(node).value;
   ASSERT_FALSE(captured.empty());
 
-  // From here the store says every frame is in a tier this build has never produced.
+  // The store now says that every frame is in a tier this build never produces.
   recording.ClaimResidency(Residency::GpuTexture);
   const size_t before = recording.demotions().size();
   auto preview = viewer.CandidatePreview(node, captured.front().id, 64);
@@ -210,8 +193,8 @@ TEST_F(CaptureSessionUnderPressure, ReadingAPreviewPutsAFrameBackInTheTierItCame
 }
 
 TEST_F(CaptureSessionUnderPressure, ReadingAPreviewLeavesAResidentFrameResident) {
-  // What a preview restores is the residency it found, not the one it prefers. A frame the sink
-  // refused is resident, and looking at it is not a reason to try the sink again.
+  // What a preview restores is the tier it found. A frame the sink refused is in the heap, and
+  // looking at it is no reason to try the sink again.
   BoxFramePreviewEngine reducer{*store};
   CaptureSessionManager viewer = Manager({.preview = &reducer});
   ASSERT_TRUE(viewer.Begin(kProject, Spec()).ok());
@@ -222,10 +205,10 @@ TEST_F(CaptureSessionUnderPressure, ReadingAPreviewLeavesAResidentFrameResident)
   ASSERT_TRUE(FireBurstOn(viewer, clock, node, burst).ok());
   sink.FailWrites(false);
   const Candidate resident = viewer.Candidates(node).value.front();
-  ASSERT_EQ(store->ResidencyOf(resident.frame).value, Residency::HeapEncoded);
+  ASSERT_EQ(store->ResidencyOf(resident.frame).value, Residency::HeapUnpinned);
 
   ASSERT_TRUE(viewer.CandidatePreview(node, resident.id, 128).ok());
-  EXPECT_EQ(store->ResidencyOf(resident.frame).value, Residency::HeapEncoded);
+  EXPECT_EQ(store->ResidencyOf(resident.frame).value, Residency::HeapUnpinned);
 }
 
 TEST_F(CaptureSessionUnderPressure, ARetakeThatIsAbandonedLeavesNothingInTheHeap) {
@@ -239,7 +222,7 @@ TEST_F(CaptureSessionUnderPressure, ARetakeThatIsAbandonedLeavesNothingInTheHeap
 
   ASSERT_TRUE(real.RequestRetake(node, /*replace=*/false).ok());
   ASSERT_TRUE(real.ArmBurst(node, burst).ok());
-  clock.AdvanceMs(burst.settleMs);   // past the settle, so the tick below takes a frame
+  clock.AdvanceMs(burst.settleMs);  // past the settle, so the tick below takes a frame
   ASSERT_TRUE(real.OnMotion().ok());
   clock.AdvanceMs(burst.intervalMs);
   ASSERT_TRUE(real.OnMotion().ok());

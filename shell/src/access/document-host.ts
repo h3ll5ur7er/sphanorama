@@ -151,7 +151,7 @@ export async function createDocumentHost(
   let retryDelayMs = FIRST_RETRY_MS;
 
   const load = async (): Promise<void> => {
-    const loaded = await within(LOAD_MS, 'the browser\'s storage', store.loadAll());
+    const loaded = await within(LOAD_MS, "the browser's storage", store.loadAll());
     for (const key of [...resident.keys()]) if (!pending.has(key)) resident.delete(key);
     for (const [key, value] of Object.entries(loaded)) {
       const project = projectOf(key) ?? 0;

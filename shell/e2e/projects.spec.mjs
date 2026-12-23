@@ -27,14 +27,19 @@ test('a project written through the core survives a reload', async ({ page, serv
   expect(after.map((p) => p.id)).toContain(created);
 });
 
-test('a tab that loaded before another created a project does not create over it', async ({ page, context, server }) => {
+test('a tab that loaded before another created a project does not create over it', async ({
+  page,
+  context,
+  server,
+}) => {
   // Each tab sees only the documents it loaded, so an id counted from those would be the same in
   // both (ADR 0081).
-  const create = (tab, title) => tab.evaluate(async (name) => {
-    const result = await window.sphanoramaCore.project.create(name);
-    await window.sphanoramaHost.flush();
-    return result.ok ? result.value : null;
-  }, title);
+  const create = (tab, title) =>
+    tab.evaluate(async (name) => {
+      const result = await window.sphanoramaCore.project.create(name);
+      await window.sphanoramaHost.flush();
+      return result.ok ? result.value : null;
+    }, title);
 
   await openPage(page, server);
   const second = await context.newPage();
@@ -57,17 +62,23 @@ test('a store holding the last id a double holds creates no project', async ({ p
   // Past 2^53 two ids are one number (ADR 0081). Written from a page of the same origin outside the
   // app, so that it is on disk before the worker loads.
   await page.goto(new URL('/not-the-app', server.appUrl).href);
-  await page.evaluate(() => new Promise((resolve, reject) => {
-    const request = indexedDB.open('sphanorama', 1);
-    request.onupgradeneeded = () => request.result.createObjectStore('documents');
-    request.onerror = () => reject(request.error);
-    request.onsuccess = () => {
-      const transaction = request.result.transaction('documents', 'readwrite');
-      transaction.objectStore('documents').put('last', `${Number.MAX_SAFE_INTEGER}/title`);
-      transaction.oncomplete = () => { request.result.close(); resolve(undefined); };
-      transaction.onerror = () => reject(transaction.error);
-    };
-  }));
+  await page.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const request = indexedDB.open('sphanorama', 1);
+        request.onupgradeneeded = () => request.result.createObjectStore('documents');
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const transaction = request.result.transaction('documents', 'readwrite');
+          transaction.objectStore('documents').put('last', `${Number.MAX_SAFE_INTEGER}/title`);
+          transaction.oncomplete = () => {
+            request.result.close();
+            resolve(undefined);
+          };
+          transaction.onerror = () => reject(transaction.error);
+        };
+      }),
+  );
   await openPage(page, server);
 
   const refused = await page.evaluate(async () => {

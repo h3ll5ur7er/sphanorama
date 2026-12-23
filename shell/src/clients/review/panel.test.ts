@@ -3,11 +3,21 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
-  createReviewPanel, paintPreviewOnCanvas, previewIsDrawable, PREVIEW_MAX_EDGE,
-  type PaintPreview, type ReviewCore, type ReviewElements,
+  createReviewPanel,
+  paintPreviewOnCanvas,
+  previewIsDrawable,
+  PREVIEW_MAX_EDGE,
+  type PaintPreview,
+  type ReviewCore,
+  type ReviewElements,
 } from './panel';
 import type {
-  Candidate, CandidateId, CapturePlan, CoverageState, FramePreview, NodeId,
+  Candidate,
+  CandidateId,
+  CapturePlan,
+  CoverageState,
+  FramePreview,
+  NodeId,
 } from '../../../../contracts/ts/contracts';
 
 /**
@@ -16,14 +26,20 @@ import type {
 function elements(): ReviewElements {
   const make = () => document.createElement('div');
   return {
-    panel: make(), map: make(), stripHeading: make(), strip: make(),
+    panel: make(),
+    map: make(),
+    stripHeading: make(),
+    strip: make(),
     retake: document.createElement('button'),
   };
 }
 
 function candidate(id: number, node: number): Candidate {
   return {
-    id, node, frame: { id }, pose: { confidence: 1 },
+    id,
+    node,
+    frame: { id },
+    pose: { confidence: 1 },
     quality: { sharpness: id / 10, meanLuma: 128 },
   } as unknown as Candidate;
 }
@@ -82,44 +98,58 @@ function deferredCore() {
   // A core whose calls reject, as every call does once the worker is gone.
   let reads: 'answer' | 'reject' = 'answer';
   const core: ReviewCore = {
-    candidates: (node: NodeId) => new Promise((resolve, reject) => {
-      candidateCalls.push(node as number);
-      if (reads === 'reject') { reject(new Error('the worker is gone')); return; }
-      const staged = queued.get(node as number);
-      if (staged !== undefined) {
-        queued.delete(node as number);
-        resolve({ ok: true, value: staged });
-        return;
-      }
-      pending.set(node as number, (value) => resolve({ ok: true, value }));
-    }),
+    candidates: (node: NodeId) =>
+      new Promise((resolve, reject) => {
+        candidateCalls.push(node as number);
+        if (reads === 'reject') {
+          reject(new Error('the worker is gone'));
+          return;
+        }
+        const staged = queued.get(node as number);
+        if (staged !== undefined) {
+          queued.delete(node as number);
+          resolve({ ok: true, value: staged });
+          return;
+        }
+        pending.set(node as number, (value) => resolve({ ok: true, value }));
+      }),
     candidatePreview: (node: NodeId, candidate: CandidateId, maxEdge: number) =>
       new Promise((resolve, reject) => {
         previewCalls.push({
-          node: node as number, candidate: candidate as number, maxEdge,
+          node: node as number,
+          candidate: candidate as number,
+          maxEdge,
         });
-        if (reads === 'reject') { reject(new Error('the worker is gone')); return; }
+        if (reads === 'reject') {
+          reject(new Error('the worker is gone'));
+          return;
+        }
         const answer: Answered<FramePreview> = gone.has(candidate as number)
           ? { ok: false }
           : { ok: true, value: preview(candidate as number) };
         if (holdPreviews) previewsPending.set(candidate as number, resolve);
         else resolve(answer);
       }),
-    setSelection: (node: NodeId, candidate: CandidateId) => new Promise((resolve) => {
-      writes.push(() => {
-        // A write that never lands leaves the previous answer standing.
-        if (writesLand) recorded.set(node as number, candidate as number);
-        resolve(writesLand
-          ? { ok: true }
-          : { ok: false, status: { code: 'InvalidArgument', detail: 'refused by the test' } });
-      });
-    }),
-    selection: (node: NodeId) => (reads === 'reject'
-      ? Promise.reject(new Error('the worker is gone'))
-      : Promise.resolve(
-        selectionReadable
-          ? { ok: true as const, value: (recorded.get(node as number) ?? 0) as CandidateId }
-          : { ok: false as const })),
+    setSelection: (node: NodeId, candidate: CandidateId) =>
+      new Promise((resolve) => {
+        writes.push(() => {
+          // A write that never lands leaves the previous answer standing.
+          if (writesLand) recorded.set(node as number, candidate as number);
+          resolve(
+            writesLand
+              ? { ok: true }
+              : { ok: false, status: { code: 'InvalidArgument', detail: 'refused by the test' } },
+          );
+        });
+      }),
+    selection: (node: NodeId) =>
+      reads === 'reject'
+        ? Promise.reject(new Error('the worker is gone'))
+        : Promise.resolve(
+            selectionReadable
+              ? { ok: true as const, value: (recorded.get(node as number) ?? 0) as CandidateId }
+              : { ok: false as const },
+          ),
     retake: async () => ({ ok: true }),
   };
   async function releaseWrite(index: number): Promise<void> {
@@ -135,15 +165,27 @@ function deferredCore() {
     previewCalls,
     candidateCalls,
     /** Make every call reject, as a dead worker does. */
-    killWorker() { reads = 'reject'; },
+    killWorker() {
+      reads = 'reject';
+    },
     /** What the core already has recorded, as a reload would find it. */
-    record(node: number, candidate: number) { recorded.set(node, candidate); },
+    record(node: number, candidate: number) {
+      recorded.set(node, candidate);
+    },
     /** Make the next writes fail, as a core that refuses would. */
-    refuseWrites() { writesLand = false; },
+    refuseWrites() {
+      writesLand = false;
+    },
     /** Make reading a selection fail, which the strip has to survive. */
-    refuseReads() { selectionReadable = false; },
-    forget(candidate: number) { gone.add(candidate); },
-    holdPreviews() { holdPreviews = true; },
+    refuseReads() {
+      selectionReadable = false;
+    },
+    forget(candidate: number) {
+      gone.add(candidate);
+    },
+    holdPreviews() {
+      holdPreviews = true;
+    },
     releasePreview(candidate: number) {
       const release = previewsPending.get(candidate);
       if (release === undefined) throw new Error(`no preview in flight for ${candidate}`);
@@ -152,14 +194,21 @@ function deferredCore() {
     },
     answer(node: number, candidates: Candidate[]) {
       const release = pending.get(node);
-      if (release === undefined) { queued.set(node, candidates); return; }
+      if (release === undefined) {
+        queued.set(node, candidates);
+        return;
+      }
       pending.delete(node);
       release(candidates);
     },
     /** How many writes are waiting to be let through. */
-    writesInFlight() { return writes.length; },
+    writesInFlight() {
+      return writes.length;
+    },
     /** Lets the oldest in-flight SetSelection through, and waits for what it set off to settle. */
-    async recorded() { await releaseWrite(0); },
+    async recorded() {
+      await releaseWrite(0);
+    },
     /**
      * Lets one in-flight SetSelection through by position, oldest first. The worker answers in
      * order today, and the panel does not assume so.
@@ -172,22 +221,27 @@ function deferredCore() {
 function node(id: number, azimuthDeg: number) {
   const half = (azimuthDeg * Math.PI) / 360;
   return {
-    id, acceptanceConeDeg: 4, ringIndex: 0,
+    id,
+    acceptanceConeDeg: 4,
+    ringIndex: 0,
     targetOrientation: { w: Math.cos(half), x: 0, y: Math.sin(half), z: 0 },
   };
 }
 
 // Here rather than after each assertion: a `mockRestore()` below a failing `expect` never runs, and
 // a leaked `console.error` spy silences every test after it.
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 const plan = { nodes: [node(1, 0), node(2, 90)], spec: {} } as unknown as CapturePlan;
-const coverage = { nodesSatisfied: 0, holes: [], underOverlapped: [] } as unknown as CoverageState;
+const coverage = { nodesSatisfied: 0, holes: [] } as unknown as CoverageState;
 
 /** The cells the map marks as open, by the name a screen reader gives them. */
 function pressedCells(ui: ReviewElements): Array<string | null> {
-  return Array.from(ui.map.querySelectorAll('.cell[aria-pressed="true"]'),
-                    (dot) => dot.getAttribute('aria-label'));
+  return Array.from(ui.map.querySelectorAll('.cell[aria-pressed="true"]'), (dot) =>
+    dot.getAttribute('aria-label'),
+  );
 }
 
 describe('opening a cell', () => {
@@ -295,7 +349,7 @@ describe('opening a cell', () => {
     expect(pressed).toEqual([expect.stringContaining('#11')]);
   });
 
-  it('shows each candidate\'s frame rather than only what the core knows about it', async () => {
+  it("shows each candidate's frame rather than only what the core knows about it", async () => {
     const { core, answer, previewCalls } = deferredCore();
     const { paint, painted } = recordingPainter();
     const ui = elements();
@@ -309,13 +363,16 @@ describe('opening a cell', () => {
     // One picture per row, in the order the core ranked them.
     expect(painted.map((p) => p.candidate)).toEqual([10, 11]);
     expect(ui.strip.querySelectorAll('canvas.thumb')).toHaveLength(2);
-    expect(Array.from(ui.strip.querySelectorAll('canvas.thumb'),
-                      (c) => (c as HTMLElement).dataset.preview)).toEqual(['ready', 'ready']);
+    expect(
+      Array.from(ui.strip.querySelectorAll('canvas.thumb'), (c) => (c as HTMLElement).dataset.preview),
+    ).toEqual(['ready', 'ready']);
     // Asked for at the size the strip draws, not at whatever the frame happens to be.
     expect(previewCalls.map((call) => call.maxEdge)).toEqual([PREVIEW_MAX_EDGE, PREVIEW_MAX_EDGE]);
     // Which one the build takes, and not how the core came to it.
-    expect(Array.from(ui.strip.querySelectorAll('button'), (button) => button.textContent))
-      .toEqual(['#10 · best', '#11']);
+    expect(Array.from(ui.strip.querySelectorAll('button'), (button) => button.textContent)).toEqual([
+      '#10 · best',
+      '#11',
+    ]);
   });
 
   it('leaves a row readable when its frame has gone', async () => {
@@ -333,8 +390,9 @@ describe('opening a cell', () => {
     await opening;
 
     expect(painted.map((p) => p.candidate)).toEqual([11]);
-    expect(Array.from(ui.strip.querySelectorAll('canvas.thumb'),
-                      (c) => (c as HTMLElement).dataset.preview)).toEqual(['missing', 'ready']);
+    expect(
+      Array.from(ui.strip.querySelectorAll('canvas.thumb'), (c) => (c as HTMLElement).dataset.preview),
+    ).toEqual(['missing', 'ready']);
     expect(ui.strip.querySelectorAll('button')).toHaveLength(2);
   });
 
@@ -360,7 +418,7 @@ describe('opening a cell', () => {
     expect(painted.map((p) => p.candidate)).toEqual([20]);
   });
 
-  it('does not read a cell\'s pixels again to show a pick it just recorded', async () => {
+  it("does not read a cell's pixels again to show a pick it just recorded", async () => {
     // Asking for a preview again costs hundreds of milliseconds of file work, to redraw a picture
     // the page still holds.
     const { core, answer, recorded, previewCalls } = deferredCore();
@@ -458,7 +516,7 @@ describe('opening a cell', () => {
     const { core, answer, record } = deferredCore();
     const { paint } = recordingPainter();
     const ui = elements();
-    record(1, 11);   // chosen before this panel existed, as a reload would find it
+    record(1, 11); // chosen before this panel existed, as a reload would find it
 
     const panel = createReviewPanel(ui, core, paint);
     panel.show(plan, coverage);
@@ -466,8 +524,9 @@ describe('opening a cell', () => {
     answer(1, [candidate(10, 1), candidate(11, 1)]);
     await opening;
 
-    const pressed = [...ui.strip.querySelectorAll('button')]
-      .map((button) => button.getAttribute('aria-pressed'));
+    const pressed = [...ui.strip.querySelectorAll('button')].map((button) =>
+      button.getAttribute('aria-pressed'),
+    );
     // Not the ranking's own pick, so this cannot pass by falling back to the first.
     expect(pressed).toEqual(['false', 'true']);
   });
@@ -492,13 +551,15 @@ describe('opening a cell', () => {
     answer(1, [candidate(10, 1), candidate(11, 1)]);
     await recorded();
 
-    const pressed = [...ui.strip.querySelectorAll('button')]
-      .map((button) => button.getAttribute('aria-pressed'));
+    const pressed = [...ui.strip.querySelectorAll('button')].map((button) =>
+      button.getAttribute('aria-pressed'),
+    );
     expect(pressed).toEqual(['false', 'true']);
     // The screen cannot say why, so the console has to (ADR 0070).
     expect(logged).toHaveBeenCalledWith(
       'sphanorama review: the core refused a pick',
-      expect.objectContaining({ detail: 'refused by the test' }));
+      expect.objectContaining({ detail: 'refused by the test' }),
+    );
     // A panel that never refreshed would leave the same pick marked, so the read is asserted too.
     expect(candidateCalls).toEqual([1, 1]);
   });
@@ -519,12 +580,14 @@ describe('opening a cell', () => {
     answer(1, [candidate(10, 1), candidate(11, 1)]);
     await opening;
 
-    const pressed = [...ui.strip.querySelectorAll('button')]
-      .map((button) => button.getAttribute('aria-pressed'));
+    const pressed = [...ui.strip.querySelectorAll('button')].map((button) =>
+      button.getAttribute('aria-pressed'),
+    );
     expect(pressed).toEqual(['false', 'false']);
     // Exact, so that no wording around the two facts can invert them.
-    expect(ui.stripHeading.textContent)
-      .toBe('Cell 1: 2 photos, best first. Could not tell which one is in use.');
+    expect(ui.stripHeading.textContent).toBe(
+      'Cell 1: 2 photos, best first. Could not tell which one is in use.',
+    );
   });
 
   it('coalesces two quick picks into one refresh', async () => {
@@ -549,8 +612,9 @@ describe('opening a cell', () => {
 
     // The open, and one refresh — not two.
     expect(candidateCalls).toEqual([1, 1]);
-    const pressed = [...ui.strip.querySelectorAll('button')]
-      .map((button) => button.getAttribute('aria-pressed'));
+    const pressed = [...ui.strip.querySelectorAll('button')].map((button) =>
+      button.getAttribute('aria-pressed'),
+    );
     expect(pressed).toEqual(['false', 'true']);
   });
 
@@ -573,7 +637,8 @@ describe('opening a cell', () => {
     // and needs the rejection's own reason rather than a placeholder.
     expect(reported).toHaveBeenCalledWith(
       'sphanorama review: a call to the core did not answer',
-      expect.objectContaining({ message: 'the worker is gone' }));
+      expect.objectContaining({ message: 'the worker is gone' }),
+    );
   });
 
   it('keeps the rows it drew when the worker dies partway through the pictures', async () => {
@@ -593,8 +658,10 @@ describe('opening a cell', () => {
 
     expect(ui.stripHeading.textContent).toBe('Cell 1: 2 photos, best first.');
     expect(ui.strip.querySelectorAll('button')).toHaveLength(2);
-    expect([...ui.strip.querySelectorAll('canvas')].map((c) => c.dataset.preview))
-      .toEqual(['missing', 'missing']);
+    expect([...ui.strip.querySelectorAll('canvas')].map((c) => c.dataset.preview)).toEqual([
+      'missing',
+      'missing',
+    ]);
   });
 
   it('says only that nothing is captured when an empty cell also cannot be read', async () => {
@@ -661,17 +728,18 @@ describe('opening a cell', () => {
     await opening;
 
     const buttons = [...ui.strip.querySelectorAll('button')] as HTMLButtonElement[];
-    buttons[0].click();   // candidate 10, issued first
-    buttons[1].click();   // candidate 11, issued second
+    buttons[0].click(); // candidate 10, issued first
+    buttons[1].click(); // candidate 11, issued second
     expect(writesInFlight()).toBe(2);
 
     answer(1, [candidate(10, 1), candidate(11, 1)]);
-    await recordedAt(1);  // the later pick lands first: the core holds 11
+    await recordedAt(1); // the later pick lands first: the core holds 11
     answer(1, [candidate(10, 1), candidate(11, 1)]);
-    await recordedAt(0);  // the earlier pick lands last: the core holds 10
+    await recordedAt(0); // the earlier pick lands last: the core holds 10
 
-    const pressed = [...ui.strip.querySelectorAll('button')]
-      .map((button) => button.getAttribute('aria-pressed'));
+    const pressed = [...ui.strip.querySelectorAll('button')].map((button) =>
+      button.getAttribute('aria-pressed'),
+    );
     expect(pressed).toEqual(['true', 'false']);
   });
 
@@ -687,22 +755,23 @@ describe('opening a cell', () => {
     const first = panel.open(1 as NodeId);
     answer(1, [candidate(10, 1), candidate(11, 1)]);
     await first;
-    [...ui.strip.querySelectorAll('button')][1].click();   // cell 1 → 11, left in flight
+    [...ui.strip.querySelectorAll('button')][1].click(); // cell 1 → 11, left in flight
 
     const second = panel.open(2 as NodeId);
     answer(2, [candidate(20, 2), candidate(21, 2)]);
     await second;
-    [...ui.strip.querySelectorAll('button')][0].click();   // cell 2 → 20, also in flight
+    [...ui.strip.querySelectorAll('button')][0].click(); // cell 2 → 20, also in flight
 
     const back = panel.open(1 as NodeId);
     answer(1, [candidate(10, 1), candidate(11, 1)]);
     await back;
 
     answer(1, [candidate(10, 1), candidate(11, 1)]);
-    await recordedAt(0);   // cell 1's write lands, and cell 1 is what is on screen
+    await recordedAt(0); // cell 1's write lands, and cell 1 is what is on screen
 
-    const pressed = [...ui.strip.querySelectorAll('button')]
-      .map((button) => button.getAttribute('aria-pressed'));
+    const pressed = [...ui.strip.querySelectorAll('button')].map((button) =>
+      button.getAttribute('aria-pressed'),
+    );
     expect(pressed).toEqual(['false', 'true']);
   });
 
@@ -718,12 +787,12 @@ describe('opening a cell', () => {
     const first = panel.open(1 as NodeId);
     answer(1, [candidate(10, 1), candidate(11, 1)]);
     await first;
-    [...ui.strip.querySelectorAll('button')][1].click();   // cell 1, left in flight
+    [...ui.strip.querySelectorAll('button')][1].click(); // cell 1, left in flight
 
     const second = panel.open(2 as NodeId);
     answer(2, [candidate(20, 2)]);
     await second;
-    await recordedAt(0);                                   // lands off-cell: no refresh, but a release
+    await recordedAt(0); // lands off-cell: no refresh, but a release
 
     const back = panel.open(1 as NodeId);
     answer(1, [candidate(10, 1), candidate(11, 1)]);
@@ -747,7 +816,10 @@ describe('opening a cell', () => {
     const throwing: ReviewCore = {
       ...core,
       setSelection: ((node: NodeId, candidate: CandidateId) => {
-        if (!thrown) { thrown = true; throw new Error('not even a promise'); }
+        if (!thrown) {
+          thrown = true;
+          throw new Error('not even a promise');
+        }
         return core.setSelection(node, candidate);
       }) as ReviewCore['setSelection'],
     };
@@ -759,18 +831,19 @@ describe('opening a cell', () => {
     await opening;
 
     const buttons = () => [...ui.strip.querySelectorAll('button')] as HTMLButtonElement[];
-    buttons()[1].click();                                  // throws where a promise was expected
+    buttons()[1].click(); // throws where a promise was expected
     for (let turn = 0; turn < 4; turn += 1) await Promise.resolve();
 
     const before = candidateCalls.length;
-    buttons()[0].click();                                  // an ordinary pick, on the same cell
+    buttons()[0].click(); // an ordinary pick, on the same cell
     answer(1, [candidate(10, 1), candidate(11, 1)]);
     await recorded();
     expect(candidateCalls.length).toBe(before + 1);
     // The strip says nothing about a failed write, so the console is the only place to learn of it.
     expect(reported).toHaveBeenCalledWith(
       'sphanorama review: recording a pick did not answer',
-      expect.objectContaining({ message: 'not even a promise' }));
+      expect.objectContaining({ message: 'not even a promise' }),
+    );
   });
 
   it('still refreshes after a pick whose write rejects', async () => {
@@ -783,7 +856,10 @@ describe('opening a cell', () => {
     const rejecting: ReviewCore = {
       ...core,
       setSelection: ((node: NodeId, candidate: CandidateId) => {
-        if (!rejected) { rejected = true; return Promise.reject(new Error('the worker is gone')); }
+        if (!rejected) {
+          rejected = true;
+          return Promise.reject(new Error('the worker is gone'));
+        }
         return core.setSelection(node, candidate);
       }) as ReviewCore['setSelection'],
     };
@@ -805,7 +881,8 @@ describe('opening a cell', () => {
     expect(candidateCalls.length).toBe(before + 1);
     expect(reported).toHaveBeenCalledWith(
       'sphanorama review: recording a pick did not answer',
-      expect.objectContaining({ message: 'the worker is gone' }));
+      expect.objectContaining({ message: 'the worker is gone' }),
+    );
   });
 
   it('still draws the cell you asked for when the replies are in order', async () => {
@@ -875,7 +952,10 @@ describe('asking for a cell again', () => {
     const panel = createReviewPanel(ui, { ...core, retake }, recordingPainter().paint);
     panel.show(plan, coverage);
     const opening = panel.open(1 as NodeId);
-    answer(1, Array.from({ length: photos }, (_, i) => candidate(10 + i, 1)));
+    answer(
+      1,
+      Array.from({ length: photos }, (_, i) => candidate(10 + i, 1)),
+    );
     await opening;
     return { ui, panel, answer };
   }
@@ -896,7 +976,10 @@ describe('asking for a cell again', () => {
 
   it('asks for the cell whose photos are shown', async () => {
     const asked: NodeId[] = [];
-    const { ui, panel, answer } = await opened(2, async (node) => { asked.push(node); return { ok: true }; });
+    const { ui, panel, answer } = await opened(2, async (node) => {
+      asked.push(node);
+      return { ok: true };
+    });
     ui.retake.click();
     const opening = panel.open(2 as NodeId);
     ui.retake.click();
@@ -911,7 +994,12 @@ describe('asking for a cell again', () => {
 
   it('says so when the core will not, and can be pressed again', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    for (const no of [async () => ({ ok: false }), async () => { throw new Error('gone'); }]) {
+    for (const no of [
+      async () => ({ ok: false }),
+      async () => {
+        throw new Error('gone');
+      },
+    ]) {
       const { ui } = await opened(2, no);
       ui.retake.click();
       expect(ui.retake.disabled).toBe(true);
@@ -924,9 +1012,13 @@ describe('asking for a cell again', () => {
   it('does not say it over another cell', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     let refuse = () => {};
-    const { ui, panel, answer } = await opened(2, () => new Promise((resolve) => {
-      refuse = () => resolve({ ok: false });
-    }));
+    const { ui, panel, answer } = await opened(
+      2,
+      () =>
+        new Promise((resolve) => {
+          refuse = () => resolve({ ok: false });
+        }),
+    );
     ui.retake.click();
     const opening = panel.open(2 as NodeId);
     answer(2, [candidate(20, 2)]);
@@ -945,9 +1037,17 @@ describe('keeping the keyboard where it was', () => {
       let refuse = () => {};
       const { core, answer } = deferredCore();
       const ui = elements();
-      const panel = createReviewPanel(ui, {
-        ...core, retake: () => new Promise((resolve) => { refuse = () => resolve({ ok: false }); }),
-      }, recordingPainter().paint);
+      const panel = createReviewPanel(
+        ui,
+        {
+          ...core,
+          retake: () =>
+            new Promise((resolve) => {
+              refuse = () => resolve({ ok: false });
+            }),
+        },
+        recordingPainter().paint,
+      );
       document.body.replaceChildren(ui.retake, elsewhere);
       panel.show(plan, coverage);
       const opening = panel.open(1 as NodeId);
@@ -983,8 +1083,10 @@ describe('keeping the keyboard where it was', () => {
     panel.show(plan, { ...coverage, holes: [2] as NodeId[] });
 
     expect(document.activeElement).toBe(dot);
-    expect(Array.from(ui.map.querySelectorAll('.cell'), (cell) => cell.getAttribute('aria-label')))
-      .toEqual(['Cell 1, captured', 'Cell 2, not captured']);
+    expect(Array.from(ui.map.querySelectorAll('.cell'), (cell) => cell.getAttribute('aria-label'))).toEqual([
+      'Cell 1, captured',
+      'Cell 2, not captured',
+    ]);
     expect(dot.dataset.state).toBe('covered');
   });
 
@@ -1021,9 +1123,7 @@ describe('keeping the keyboard where it was', () => {
   });
 
   it('leaves nothing for the next session, whatever answers after it is over', async () => {
-    const {
-      core, answer, recorded, holdPreviews, releasePreview, candidateCalls,
-    } = deferredCore();
+    const { core, answer, recorded, holdPreviews, releasePreview, candidateCalls } = deferredCore();
     const { paint, painted } = recordingPainter();
     const ui = mounted();
     const panel = createReviewPanel(ui, core, paint);
@@ -1081,7 +1181,7 @@ describe('keeping the keyboard where it was', () => {
     const second = ui.strip.querySelectorAll('button')[1];
     second.focus();
     second.click();
-    answer(1, twoOf(20));   // the cell was shot again while the pick was in flight
+    answer(1, twoOf(20)); // the cell was shot again while the pick was in flight
     await recorded();
 
     expect(document.activeElement?.getAttribute('aria-label')).toBe('Cell 1, captured');

@@ -1,5 +1,6 @@
 {
   "name": "sphanorama",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "description": "On-device photo sphere capture PWA: a C++20/WebAssembly core behind a generated boundary, with a thin TypeScript shell.",
@@ -12,9 +13,12 @@
     "test:browser": "playwright test",
     "serve": "node tools/static_server.mjs",
     "typecheck": "tsc --noEmit",
+    "format": "biome check --write --linter-enabled=false && biome ci --error-on-warnings",
+    "format:check": "biome ci --error-on-warnings",
     "build:sw": "node tools/build_sw.mjs"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.12",
     "@playwright/test": "1.63.0",
     "happy-dom": "^21.0.4",
     "typescript": "^5.9.3",

@@ -43,6 +43,7 @@ The README says what to install.
 
 ```sh
 npm ci && node tools/fetch_core.mjs && npm run build:core && npm run dev   # the page, Node only
+tools/format.sh                     # lays the code out, and says what the linter finds
 tools/gate.sh                       # every check CI runs; read its last line
 tools/gate.sh rules                 # one part of it: rules, native, asan or web
 ```

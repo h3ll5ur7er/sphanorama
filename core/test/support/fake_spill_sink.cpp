@@ -10,8 +10,6 @@ constexpr const char* kComponent = "FakeSpillSink";
 Status FakeSpillSink::Write(uint64_t frame, std::span<const uint8_t> bytes, uint64_t hash) {
   if (open_ == 0) return Fail(StatusCode::FailedPrecondition, kComponent, "no project is open");
   if (fail_writes_) {
-    // Refused *and* stored nothing, which is the case worth modelling: a sink that half-wrote and
-    // reported failure would leave the store choosing between two wrong answers.
     if (lose_on_failed_write_) projects_[open_].erase(frame);
     return Fail(StatusCode::StorageQuotaExceeded, kComponent, write_refusal_);
   }
@@ -42,9 +40,7 @@ Result<bool> FakeSpillSink::Has(uint64_t frame, int64_t size) {
 }
 
 Status FakeSpillSink::Drop(uint64_t frame) {
-  // Refused before the erase, deliberately: a real handle that cannot free a slot still holds the
-  // bytes, and the store's own answer to that is to keep the entry so the budget keeps accounting
-  // for them. A fake that dropped the frame anyway would let that be true only here.
+  // Refused before the erase: a real handle that cannot free a slot still holds the bytes.
   if (fail_drops_) return Fail(StatusCode::Internal, kComponent, "the handle would not free this");
   ++drops_;
   projects_[open_].erase(frame);
@@ -60,7 +56,8 @@ Status FakeSpillSink::Open(ProjectId project) {
 
 Status FakeSpillSink::Remove(ProjectId project) {
   asked_.push_back("remove " + std::to_string(project.value));
-  if (fail_removes_) return Fail(remove_refusal_, kComponent, "this capture is open in another tab");
+  if (fail_removes_)
+    return Fail(remove_refusal_, kComponent, "this capture is open in another tab");
   projects_.erase(project.value);
   if (open_ == project.value) open_ = 0;
   return Status::Ok();

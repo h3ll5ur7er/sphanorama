@@ -90,8 +90,15 @@ npx playwright test                                                             
 
 The browser tests run against `dist/`, so run `npm run build` first.
 
-Before you push, run `tools/gate.sh`. It runs what CI runs and ends with `GREEN` or `RED`. To
-run one part, name it: `tools/gate.sh rules`, `native`, `asan` or `web`.
+Before you push, run `tools/format.sh`, which lays the code out, and `tools/gate.sh`, which runs what CI runs
+and ends with `GREEN` or `RED`. To run one part, name it: `tools/gate.sh rules`, `native`, `asan` or `web`.
+With Node alone, `npm run format` lays out the page's code, and CI checks the rest.
+
+## Release it
+
+Every merge to `main` that passes its checks is deployed. A release is a name for one of them: raise `version`
+in `package.json` in the pull request, and once its merge is deployed, tag that commit `v` and the version. The
+page shows both the version and the commit under Diagnostics.
 
 ## Read next
 

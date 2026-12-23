@@ -1,7 +1,6 @@
-// The loader is read against a dataset the renderer itself wrote and this repository commits, so it
-// is held to the format and not to its author's idea of it (ADR 0053). What is asked of it is what
-// would make a measurement wrong: a number in the wrong field, a pixel out of place, or a file that
-// is not what it claims taken for one that is.
+// Read against a dataset that the renderer wrote and this repository commits, so the loader is held
+// to the format (ADR 0053). Tested for what would make a measurement wrong: a number in the wrong
+// field, a pixel out of place, a file that is not what it claims.
 #include "support/synthetic_dataset.h"
 
 #include <gtest/gtest.h>
@@ -34,8 +33,7 @@ void Write(const fs::path& path, const std::string& bytes) {
   std::ofstream(path, std::ios::binary | std::ios::trunc) << bytes;
 }
 
-// The fixture's text with one piece of it changed. The piece has to be there, or the test damages
-// nothing and passes for a reason of its own.
+// The text with one piece changed. The piece has to be there, or the test damages nothing.
 std::string With(std::string text, const std::string& piece, const std::string& instead) {
   const size_t at = text.find(piece);
   EXPECT_NE(at, std::string::npos) << piece;
@@ -88,8 +86,8 @@ TEST_F(SyntheticDatasetLoader, ReadsBackWhatTheRendererWrote) {
 
   // A quarter turn about +y a frame. The last is written with a negative scalar part, and stays so.
   const double half = 0.7071067811865476;
-  const std::vector<Quat> expected = {{1, 0, 0, 0}, {half, 0, half, 0}, {0, 0, 1, 0},
-                                      {-half, 0, half, 0}};
+  const std::vector<Quat> expected = {
+      {1, 0, 0, 0}, {half, 0, half, 0}, {0, 0, 1, 0}, {-half, 0, half, 0}};
   ASSERT_EQ(loaded.value.frames.size(), expected.size());
   for (size_t i = 0; i < expected.size(); ++i) {
     const auto& [frame, turn] = loaded.value.frames[i];
@@ -104,8 +102,8 @@ TEST_F(SyntheticDatasetLoader, ReadsBackWhatTheRendererWrote) {
   }
 }
 
-// Every number different and none of them zero: the fixture's lens has no distortion and its ring
-// turns about one axis, so it cannot tell a field from its neighbour or from a default.
+// Every number different and none zero: the fixture's lens has no distortion and its ring turns
+// about one axis, so it cannot tell a field from its neighbour or from a default.
 TEST_F(SyntheticDatasetLoader, PutsEveryNumberInTheFieldItIsNamedFor) {
   Write(scratch_ / "truth.json", R"({
     "convention": {"rotation": "device -> world, unit quaternion, matching sphanorama::Quat"},

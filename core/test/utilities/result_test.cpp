@@ -1,5 +1,4 @@
-// The error model is load-bearing: no exceptions cross a layer boundary, so every fallible call
-// returns Result<T>. These tests pin the ergonomics that make that tolerable to write.
+// No exception crosses a layer boundary, so every call that can fail returns a `Result<T>`.
 #include <gtest/gtest.h>
 
 #include "sphanorama/types.h"
@@ -7,8 +6,12 @@
 namespace sphanorama {
 namespace {
 
-Result<int> Succeeds() { return Ok(7); }
-Result<int> Fails() { return Err<int>(StatusCode::NotFound, "test", "no such thing"); }
+Result<int> Succeeds() {
+  return Ok(7);
+}
+Result<int> Fails() {
+  return Err<int>(StatusCode::NotFound, "test", "no such thing");
+}
 
 TEST(Result, OkCarriesTheValueAndAnOkStatus) {
   auto r = Succeeds();
@@ -26,7 +29,7 @@ TEST(Result, ErrCarriesTheCodeComponentAndDetail) {
 }
 
 TEST(Result, AFailedStatusConvertsIntoAnyResultType) {
-  // This is what lets SPH_TRY propagate a failure out of a function with a different value type.
+  // What lets `SPH_TRY` propagate a failure out of a function with another value type.
   Result<double> r = Fail(StatusCode::Cancelled, "test");
   EXPECT_FALSE(r.ok());
   EXPECT_EQ(r.status.code, StatusCode::Cancelled);
@@ -89,8 +92,7 @@ TEST(SphTry, TwoUsesInOneScopeDoNotCollide) {
 }
 
 TEST(Id, DistinctTagsAreDistinctTypes) {
-  // A NodeId must never be passable where a FrameId is expected; if this ever compiles as a
-  // direct assignment the strong typedef has been weakened.
+  // Or a `NodeId` could pass for a `FrameId`.
   static_assert(!std::is_convertible_v<NodeId, FrameId>);
   NodeId n{4};
   EXPECT_TRUE(n.valid());

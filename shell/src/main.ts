@@ -13,9 +13,7 @@ import type { ExportedFile } from './access/export-host';
 import { createMotionSensorAccess } from './access/motion';
 import { createScreenWake } from './access/screen-wake';
 import { coreReadsThisPagesMotion, flattenImuSamples } from './access/capture-host';
-import {
-  canvasDrawTarget, createFrameSender, fitWithin, GRAB_MAX_EDGE,
-} from './access/preview-frame';
+import { canvasDrawTarget, createFrameSender, fitWithin, GRAB_MAX_EDGE } from './access/preview-frame';
 import { createStorageRoom } from './access/storage-room';
 import { readStoredCapture } from './access/stored-capture';
 import { toImuSample } from './access/orientation';
@@ -28,31 +26,43 @@ import { photoStorage, startOffer } from './clients/capture/resume';
 import { askForRoom, roomFor } from './clients/capture/room';
 import { createSession, type Session } from './clients/capture/session';
 import {
-  CORE_FROM_ANOTHER_UPDATE, describeDeleteRefusal, formatCapabilities, panelToggleLabel,
+  CORE_FROM_ANOTHER_UPDATE,
+  describeDeleteRefusal,
+  formatCapabilities,
+  panelToggleLabel,
 } from './clients/capture/status';
 import { createLibrary } from './clients/library/library';
 import { saveRecording } from './clients/library/recording';
 import { captureNeedsCore, createBuildClient, yieldWhile } from './clients/panorama/build';
 import { createExporter, sphereFileName } from './clients/panorama/export';
 import { createQuestion } from './clients/question';
-import {
-  createReviewPanel, paintPreviewOnCanvas, type ReviewPanel,
-} from './clients/review/panel';
+import { createReviewPanel, paintPreviewOnCanvas, type ReviewPanel } from './clients/review/panel';
 
-const el = <T extends Element = HTMLElement>(id: string) =>
-  document.getElementById(id) as unknown as T;
+const el = <T extends Element = HTMLElement>(id: string) => document.getElementById(id) as unknown as T;
+
+/**
+ * What the browser tests call the app by, past its buttons. A test asks for it before the page loads
+ * (e2e/phone.mjs), so a person's page has nothing on `window`.
+ */
+const hasHooks = 'sphanoramaHooks' in window;
+const offerHooks = (hooks: Record<string, unknown>) => {
+  if (hasHooks) Object.assign(window, hooks);
+};
 
 const stage = el('stage');
 /** Asked before a start, in place of its buttons. */
 const question = createQuestion({
-  instead: el('offers'), box: el('ask'), text: el('ask-text'), go: el('ask-go'), stay: el('ask-stay'),
+  instead: el('offers'),
+  box: el('ask'),
+  text: el('ask-text'),
+  go: el('ask-go'),
+  stay: el('ask-stay'),
 });
 const coreCaps = el('core-caps');
 const viewfinder = el<HTMLVideoElement>('viewfinder');
 
 // `define` replaces the identifier at build time (see vite.config.mjs), and `vite dev` does not.
-el('build').textContent =
-  typeof __SPHANORAMA_BUILD__ === 'string' ? __SPHANORAMA_BUILD__ : 'unknown';
+el('build').textContent = typeof __SPHANORAMA_BUILD__ === 'string' ? __SPHANORAMA_BUILD__ : 'unknown';
 
 /*
  * The panel covers most of the picture, so it folds when a capture starts, and the user has it from
@@ -68,6 +78,7 @@ function openPanel(open: boolean) {
   const folds = !open && panel.dataset.open === 'true';
   panel.dataset.open = String(open);
   panelToggle.setAttribute('aria-expanded', String(open));
+  panelToggle.dataset.saving = String(saving && photosKept);
   panelToggle.textContent = panelToggleLabel(open, saving && photosKept);
   // Everything else that can be pressed is in the panel.
   if (folds) panelToggle.focus();
@@ -85,7 +96,10 @@ function showSaving(now: boolean) {
   saving = now;
   if (shownCapabilities !== null) {
     coreCaps.textContent = formatCapabilities(
-      shownCapabilities.capabilities, shownCapabilities.canSpill, saving);
+      shownCapabilities.capabilities,
+      shownCapabilities.canSpill,
+      saving,
+    );
   }
   openPanel(panel.dataset.open === 'true');
 }
@@ -105,8 +119,11 @@ function startCore() {
  * The capture: the camera, the sensor, the loop over them, and what the page offers to press.
  * `list` is the captures there are, read again when the open one is another, or has stopped.
  */
-function wireCapture(core: SphanoramaCore, remote: RemoteCore,
-                     list: { refresh(): void; count(): number; hold(held: boolean): void }) {
+function wireCapture(
+  core: SphanoramaCore,
+  remote: RemoteCore,
+  list: { refresh(): void; count(): number; hold(held: boolean): void },
+) {
   const device = createCameraAccess(navigator.mediaDevices);
   const motion = createMotionSensorAccess(window);
   const storage = createStorageRoom(navigator.storage);
@@ -123,17 +140,24 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore,
       // The size a frame is stored at, or a camera answers with the browser's default, a quarter of
       // the pixels. And 4:3, the sensor's own shape: 16:9 is that picture with its top and bottom
       // cut off, and needs a third more cells for the same sphere.
-      open: () => device.open({
-        preferRearCamera: true,
-        preferredWidth: GRAB_MAX_EDGE,
-        preferredHeight: Math.round((GRAB_MAX_EDGE * 3) / 4),
-      }),
+      open: () =>
+        device.open({
+          preferRearCamera: true,
+          preferredWidth: GRAB_MAX_EDGE,
+          preferredHeight: Math.round((GRAB_MAX_EDGE * 3) / 4),
+        }),
     },
     remote,
     {
-      show: (stream) => { viewfinder.srcObject = stream; },
-      state: (line) => { cameraState.textContent = line; },
-      locks: (line) => { locks.textContent = line; },
+      show: (stream) => {
+        viewfinder.srcObject = stream;
+      },
+      state: (line) => {
+        cameraState.textContent = line;
+      },
+      locks: (line) => {
+        locks.textContent = line;
+      },
     },
   );
   remote.onCloseCamera(() => camera.close());
@@ -160,20 +184,31 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore,
     if (maxWidth > 0 && maxHeight > 0) photo = fitWithin(maxWidth, maxHeight, GRAB_MAX_EDGE);
   };
 
-  const callFailed = (reason: string) => { el('facade').textContent = `call failed: ${reason}`; };
+  const callFailed = (reason: string) => {
+    el('facade').textContent = `call failed: ${reason}`;
+  };
 
-  const view = createGuidanceView({
-    line: el('guidance'), aimOff: el('aim-off'), reticle: el('reticle'),
-    horizon: el('horizon-group'), cells: el('cell-layer'), arrow: el('target-arrow'),
-    picture: viewfinder,
-  }, () => performance.now());
+  const view = createGuidanceView(
+    {
+      line: el('guidance'),
+      aimOff: el('aim-off'),
+      reticle: el('reticle'),
+      horizon: el('horizon-group'),
+      cells: el('cell-layer'),
+      arrow: el('target-arrow'),
+      picture: viewfinder,
+    },
+    () => performance.now(),
+  );
 
   const armer = createBurstArmer({
     camera,
     arm: (node, burst) => core.captureSession.armBurst(node, burst),
     coreGone: () => loop.coreGone(),
     // An arm can be answered after its capture was closed.
-    say: (line) => { if (session.current() !== null) view.say(line); },
+    say: (line) => {
+      if (session.current() !== null) view.say(line);
+    },
     failed: callFailed,
   });
 
@@ -207,13 +242,22 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore,
     },
     clock: {
       now: () => performance.now(),
-      frame: (run) => { requestAnimationFrame(run); },
-      later: (run, ms) => { setTimeout(run, ms); },
+      frame: (run) => {
+        requestAnimationFrame(run);
+      },
+      later: (run, ms) => {
+        setTimeout(run, ms);
+      },
     },
   });
 
-  const { buildFor, endBuild } = wireBuild(core, remote, () => loop.canFill(), (plan) => session.grew(plan),
-    () => captureNeedsCore({ stopped: !loop.running(), saving: loop.saving(), ...armer.state() }));
+  const { buildFor, endBuild } = wireBuild(
+    core,
+    remote,
+    () => loop.canFill(),
+    (plan) => session.grew(plan),
+    () => captureNeedsCore({ stopped: !loop.running(), saving: loop.saving(), ...armer.state() }),
+  );
 
   const emptyGuidance = () => view.write('');
   const session = createSession({
@@ -249,8 +293,11 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore,
       measurePhoto();
       review = createReviewPanel(
         {
-          panel: el('review'), map: el('coverage-map'), stripHeading: el('strip-heading'),
-          retake: el('retake'), strip: el('strip'),
+          panel: el('review'),
+          map: el('coverage-map'),
+          stripHeading: el('strip-heading'),
+          retake: el('retake'),
+          strip: el('strip'),
         },
         {
           candidates: (node) => core.captureSession.candidates(node),
@@ -264,7 +311,8 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore,
             return asked;
           },
         },
-        paintPreviewOnCanvas);
+        paintPreviewOnCanvas,
+      );
       buildFor(project);
       list.refresh();
     },
@@ -282,13 +330,15 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore,
     openPanel,
     emptyGuidance,
     starting: (now) => list.hold(now),
-    pause: () => new Promise((resolve) => { setTimeout(resolve, 50); }),
+    pause: () =>
+      new Promise((resolve) => {
+        setTimeout(resolve, 50);
+      }),
     question,
     ui: { stage, motion: motionState, start: el('enable'), resume: el('resume') },
   });
 
-  // For the browser tests, which drive a capture the way the loop does. The page reads none of it.
-  Object.assign(window as unknown as Record<string, unknown>, {
+  offerHooks({
     sphanoramaCameraCapabilities: () => device.capabilities(),
     sphanoramaCapture: () => loop.capture(),
   });
@@ -296,33 +346,50 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore,
 }
 
 /** The build of the open capture, which goes when its session does. */
-function wireBuild(core: SphanoramaCore, remote: RemoteCore, canFill: () => boolean,
-                   filled: (plan: CapturePlan) => void, captureBusy: () => boolean) {
+function wireBuild(
+  core: SphanoramaCore,
+  remote: RemoteCore,
+  canFill: () => boolean,
+  filled: (plan: CapturePlan) => void,
+  captureBusy: () => boolean,
+) {
   const calm = yieldWhile(captureBusy);
   let project: ProjectId | null = null;
   const shares = canShareFiles();
   remote.setCanShare(shares);
   let received: ExportedFile | null = null;
-  remote.onFile((file) => { received = file; });
-  const exporter = createExporter({
-    box: el('build-keep'), button: el<HTMLButtonElement>('build-save'), note: el('build-save-note'),
-  }, async (build) => {
-    await calm();
-    const panorama = await core.panoramaBuild.panorama(build);
-    if (!panorama.ok) return panorama;
-    const written = await core.project.export(panorama.value, {
-      encode: {
-        format: 'Jpeg', quality: 92, attachGPanoXmp: true, fullPanoWidth: 0, fullPanoHeight: 0,
-      },
-      filename: sphereFileName(issuedAt(project!)),
-      share: true,
-    });
-    if (!written.ok) return written;
-    // It comes before the answer to the call that wrote it.
-    const file = received!;
-    received = null;
-    return { ok: true, value: { name: file.name, handOver: createHandOver(file) } };
-  }, shares);
+  remote.onFile((file) => {
+    received = file;
+  });
+  const exporter = createExporter(
+    {
+      box: el('build-keep'),
+      button: el<HTMLButtonElement>('build-save'),
+      note: el('build-save-note'),
+    },
+    async (build) => {
+      await calm();
+      const panorama = await core.panoramaBuild.panorama(build);
+      if (!panorama.ok) return panorama;
+      const written = await core.project.export(panorama.value, {
+        encode: {
+          format: 'Jpeg',
+          quality: 92,
+          attachGPanoXmp: true,
+          fullPanoWidth: 0,
+          fullPanoHeight: 0,
+        },
+        filename: sphereFileName(issuedAt(project!)),
+        share: true,
+      });
+      if (!written.ok) return written;
+      // It comes before the answer to the call that wrote it.
+      const file = received!;
+      received = null;
+      return { ok: true, value: { name: file.name, handOver: createHandOver(file) } };
+    },
+    shares,
+  );
   const ui = {
     button: el<HTMLButtonElement>('build-button'),
     status: el('build-status'),
@@ -345,27 +412,41 @@ function wireBuild(core: SphanoramaCore, remote: RemoteCore, canFill: () => bool
   return {
     buildFor(opened: ProjectId) {
       project = opened;
-      const client = createBuildClient(ui, {
-        // The widest preview the core draws: 8 MB of RGBA, held several times over while it crosses
-        // (ADR 0071). The other fields have one value each that the core builds, and it refuses the rest.
-        async start() {
-          const started = await core.panoramaBuild.start(opened, {
-            tier: 'Preview', projection: 'Equirectangular', outputWidth: 2048, ghostAware: false,
-          });
-          if (started.ok) latest = started.value;
-          return started;
+      const client = createBuildClient(
+        ui,
+        {
+          // The widest preview the core draws: 8 MB of RGBA, held several times over while it crosses
+          // (ADR 0071). The other fields have one value each that the core builds, and it refuses the rest.
+          async start() {
+            const started = await core.panoramaBuild.start(opened, {
+              tier: 'Preview',
+              projection: 'Equirectangular',
+              outputWidth: 2048,
+              ghostAware: false,
+            });
+            if (started.ok) latest = started.value;
+            return started;
+          },
+          async poll(build) {
+            // A cancelled build is not found, and so the client asks no further.
+            if (closing) await cancel();
+            return core.panoramaBuild.poll(build);
+          },
+          preview: (build) => core.panoramaBuild.panoramaPreview(build),
+          gaps: (build) => core.panoramaBuild.gaps(build),
+          fill: (found) => core.captureSession.fillGaps(found),
         },
-        async poll(build) {
-          // A cancelled build is not found, and so the client asks no further.
-          if (closing) await cancel();
-          return core.panoramaBuild.poll(build);
-        },
-        preview: (build) => core.panoramaBuild.panoramaPreview(build),
-        gaps: (build) => core.panoramaBuild.gaps(build),
-        fill: (found) => core.captureSession.fillGaps(found),
-      }, paintPreviewOnCanvas, calm, filled, canFill);
-      ui.button.onclick = () => { drawn = client.build(); };
-      ui.fill.onclick = () => { drawn = client.fill(); };
+        paintPreviewOnCanvas,
+        calm,
+        filled,
+        canFill,
+      );
+      ui.button.onclick = () => {
+        drawn = client.build();
+      };
+      ui.fill.onclick = () => {
+        drawn = client.fill();
+      };
     },
     async endBuild() {
       ui.button.onclick = null;
@@ -376,6 +457,7 @@ function wireBuild(core: SphanoramaCore, remote: RemoteCore, canFill: () => bool
       exporter.withdraw();
       await cancel();
       closing = false;
+      delete ui.status.dataset.build;
       ui.status.textContent = nothingBuilt;
       ui.progress.value = 0;
     },
@@ -403,7 +485,7 @@ function wireLibrary(core: SphanoramaCore, remote: RemoteCore, session: Session)
       open: (project, from) => session.open(project, from),
       async remove(project) {
         try {
-          if (!await session.release(project)) return;
+          if (!(await session.release(project))) return;
           const removed = await core.project.delete(project);
           await read(removed.ok);
           // What was asked before a start may have been about this one, or the room it took.
@@ -417,20 +499,34 @@ function wireLibrary(core: SphanoramaCore, remote: RemoteCore, session: Session)
       // For a developer: `?record` in the address (docs/05 §5.6).
       ...(new URLSearchParams(location.search).has('record') && {
         record(project: ProjectId) {
-          remote.flush()
+          remote
+            .flush()
             .then(() => readStoredCapture(project))
-            .then((stored) => { stage.textContent = saveRecording(project, stored); })
-            .catch((cause) => { stage.textContent = `That capture was not saved: ${String(cause)}`; });
+            .then((stored) => {
+              stage.textContent = saveRecording(project, stored);
+            })
+            .catch((cause) => {
+              stage.textContent = `That capture was not saved: ${String(cause)}`;
+            });
         },
       }),
-    });
+    },
+  );
   return {
     read,
     count: () => count,
     hold: (held: boolean) => library.hold(held),
     /** After something changed. A core that is gone lists nothing, and is reported elsewhere. */
-    refresh() { read(false).catch(() => library.show([], null)); },
+    refresh() {
+      read(false).catch(() => library.show([], null));
+    },
   };
+}
+
+/** Says why there is no core to work with, and marks which of the two it is for whoever waits to know. */
+function noCore(why: 'failed' | 'refused', line: string) {
+  stage.dataset.core = why;
+  stage.textContent = line;
 }
 
 async function main() {
@@ -448,7 +544,9 @@ async function main() {
     // whoever left to free some space should see saving resume now, not at the next retry.
     // Nobody waits for the answer: a failed save is on screen already, and a core that is gone has
     // nothing left to write.
-    const flush = () => { remote.flush().catch(() => {}); };
+    const flush = () => {
+      remote.flush().catch(() => {});
+    };
     const seen = (visible: boolean) => {
       session.seen(visible);
       flush();
@@ -460,7 +558,9 @@ async function main() {
     });
     // Not every browser sends the event above to a page that is being left or restored.
     window.addEventListener('pagehide', () => seen(false));
-    window.addEventListener('pageshow', (event) => { if (event.persisted) seen(true); });
+    window.addEventListener('pageshow', (event) => {
+      if (event.persisted) seen(true);
+    });
 
     shownCapabilities = {
       capabilities: await core.capabilities({
@@ -477,11 +577,7 @@ async function main() {
       showSaving(storageError === null && failing === null);
       session.savingChanged();
     });
-    // For the browser tests, which drive the boundary directly.
-    Object.assign(window as unknown as Record<string, unknown>, {
-      sphanoramaCore: core,
-      sphanoramaHost: { flush: () => remote.flush() },
-    });
+    offerHooks({ sphanoramaCore: core, sphanoramaHost: { flush: () => remote.flush() } });
 
     // Known from the boot, so nothing is asked of a core that this page would misread, and nothing
     // is offered: its own refusal would come after the camera was opened (ADR 0074).
@@ -501,11 +597,11 @@ async function main() {
       });
     } else {
       el('enable').hidden = true;
-      stage.textContent = CORE_FROM_ANOTHER_UPDATE;
+      noCore('refused', CORE_FROM_ANOTHER_UPDATE);
     }
   } catch (cause) {
     // The worker, the module inside it or the document store: the detail says which.
-    stage.textContent = 'The core failed to load.';
+    noCore('failed', 'The core failed to load.');
     // The row is the failure's now, and a later push about saving must not redraw it.
     shownCapabilities = null;
     coreCaps.textContent = String(cause);

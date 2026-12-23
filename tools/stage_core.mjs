@@ -18,7 +18,8 @@ try {
 } catch {
   console.error(
     `no core build at ${from}\n` +
-    `build it first:\n  source ~/emsdk/emsdk_env.sh\n  cmake --preset wasm-release && cmake --build build/wasm-release`);
+      `build it first:\n  source ~/emsdk/emsdk_env.sh\n  cmake --preset wasm-release && cmake --build build/wasm-release`,
+  );
   process.exit(1);
 }
 
@@ -28,18 +29,24 @@ const emitted = (await readdir(from))
   .sort();
 
 if (!emitted.includes('sphanorama-core.js') || !emitted.includes('sphanorama-core.wasm')) {
-  console.error(`${from} has no linked module — expected sphanorama-core.js and .wasm, found: ` +
-                `${emitted.join(', ') || '(nothing)'}`);
+  console.error(
+    `${from} has no linked module — expected sphanorama-core.js and .wasm, found: ` +
+      `${emitted.join(', ') || '(nothing)'}`,
+  );
   process.exit(1);
 }
 
 // OpenCV writes how it was built into the module, and cmake/opencv.cmake leaves out what differs in each
 // build. Left in, every deploy would be another core for every phone to download.
-const [byChance] = (await readFile(resolve(from, 'sphanorama-core.wasm'), 'latin1'))
-  .match(/^ *(Timestamp: +\S+|Host: +\S+ \d\S*)/m) ?? [];
+const [byChance] =
+  (await readFile(resolve(from, 'sphanorama-core.wasm'), 'latin1')).match(
+    /^ *(Timestamp: +\S+|Host: +\S+ \d\S*)/m,
+  ) ?? [];
 if (byChance) {
-  console.error(`the core says "${byChance.trim()}", so that no two builds of it are the same.\n`
-    + 'Build it again, or fetch one: node tools/fetch_core.mjs');
+  console.error(
+    `the core says "${byChance.trim()}", so that no two builds of it are the same.\n` +
+      'Build it again, or fetch one: node tools/fetch_core.mjs',
+  );
   process.exit(1);
 }
 

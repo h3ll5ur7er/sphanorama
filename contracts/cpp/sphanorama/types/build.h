@@ -21,15 +21,20 @@ struct BuildSpec {
 };
 
 enum class BuildStage : uint8_t {
-  Queued, Features, PairwiseMatching, GlobalSolve, CoverageCheck, ExposureCompensation,
-  GhostDetection, SeamFinding, Blending, Projecting, Complete, Failed
+  Queued,
+  Features,
+  PairwiseMatching,
+  GlobalSolve,
+  CoverageCheck,
+  Projecting,
+  Complete,
+  Failed
 };
 
 struct BuildProgress {
   BuildId id;
   BuildStage stage = BuildStage::Queued;
   double fraction = 0;
-  int32_t tilesReady = 0, tilesTotal = 0;
   Status failure;
   // Known once the solve is done, and zero until then. A frame no pair reached is placed by what
   // the sensor said, which is degrees out, and frames that do not join up are separate pieces.

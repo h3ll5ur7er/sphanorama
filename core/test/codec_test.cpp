@@ -1,9 +1,6 @@
-// The generated codec.
-//
-// A round trip inside one language proves the emitter is self-consistent, which is the weaker
-// half. The stronger half is the golden payload: a byte-for-byte constant that the TypeScript
-// suite decodes too, so the two generated halves are pinned to each other rather than merely to
-// their own emitter.
+// The generated codec. A round trip only shows that one language agrees with itself. The two
+// payloads spelled out as hex are decoded by `shell/src/bridge/codec.test.ts` too, which pins the
+// C++ half and the TypeScript half to each other.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -39,7 +36,6 @@ TEST(Codec, RoundTripsAFlatStruct) {
   guidance.targetNode = NodeId{7};
   guidance.angularErrorDeg = 12.5;
   guidance.rollErrorDeg = -3.25;
-  guidance.stability = 0.5;
   guidance.action = GuidanceAction::HoldStill;
 
   const CaptureGuidance decoded = RoundTrip(guidance);
@@ -105,14 +101,12 @@ TEST(Codec, ATruncatedPayloadIsRejectedRatherThanPartiallyDecoded) {
 }
 
 TEST(Codec, TheWireFormatIsPinnedAcrossLanguages) {
-  // This exact hex is decoded by shell/src/bridge/codec.test.ts. If the two generated halves
-  // ever disagree about field order or widths, one of the two tests fails here rather than a
-  // payload decoding into plausible nonsense in a browser.
+  // The same hex is in `shell/src/bridge/codec.test.ts`. If the two halves disagree about field
+  // order or widths, a test fails and not a payload in a browser.
   CaptureGuidance guidance;
   guidance.targetNode = NodeId{7};
   guidance.angularErrorDeg = 12.5;
   guidance.rollErrorDeg = -3.25;
-  guidance.stability = 0.5;
   guidance.action = GuidanceAction::HoldStill;
   guidance.aimKnown = false;
   guidance.heldFraction = 0.0;
@@ -123,15 +117,13 @@ TEST(Codec, TheWireFormatIsPinnedAcrossLanguages) {
   Writer writer;
   Encode(writer, guidance);
   EXPECT_EQ(Hex(writer.bytes()),
-            "0000000000001c4000000000000029400000000000000ac0000000000000e03f"
+            "0000000000001c4000000000000029400000000000000ac0"
             "010000000000000000000000000102000000");
 }
 
 TEST(Codec, RoundTripsABytePayload) {
-  // The first field in these contracts that is bytes rather than numbers, and it carries the one
-  // thing the boundary otherwise refuses to move: pixels (ADR 0038). A byte sequence is
-  // length-prefixed, so it is also the one field where a disagreement about the prefix decodes as
-  // a shorter image rather than as a failure.
+  // The one message that carries pixels (ADR 0038). A wrong length prefix decodes as a shorter
+  // image and not as a failure.
   FramePreview preview;
   preview.frame = FrameId{4};
   preview.width = 2;
@@ -151,9 +143,7 @@ TEST(Codec, RoundTripsABytePayload) {
 }
 
 TEST(Codec, TheByteFormatIsPinnedAcrossLanguagesToo) {
-  // The same discipline as the guidance golden above, over the one field kind that carries a
-  // length prefix. A prefix width or endianness the two halves disagreed about would decode into
-  // a plausible image of the wrong size rather than failing.
+  // As above, for the one kind of field with a length prefix.
   FramePreview preview;
   preview.frame = FrameId{9};
   preview.width = 2;
@@ -168,19 +158,17 @@ TEST(Codec, TheByteFormatIsPinnedAcrossLanguagesToo) {
 }
 
 TEST(Codec, AnIntegerFieldThatIsNotAnIntegerFailsTheDecode) {
-  // Every number crosses as a double, because JavaScript has no other kind, so an `int32_t` field
-  // arrives as one and has to become an integer again. `static_cast<int32_t>` of a NaN, an
-  // infinity or a 1e300 is undefined — the far side can present all three, whether through a bug,
-  // a hostile page or a document written by another build — and the codec used to do exactly that.
+  // Every number crosses as a double, because JavaScript has no other kind, and
+  // `static_cast<int32_t>` of a NaN, an infinity or 1e300 is undefined. The page can send all
+  // three.
   //
-  // The bytes are made by the encoder and then one field is overwritten, rather than assembled by
-  // hand, so this does not encode a second copy of the field order and cannot rot when the struct
-  // gains a member.
+  // The bytes are the encoder's with one field overwritten, so the test holds no second copy of the
+  // field order.
   FrameRef frame;
   frame.id = FrameId{1};
   frame.buffer = BufferId{1};
   frame.format = PixelFormat::RGBA8;
-  frame.width = 24680;          // a value nothing else in this struct holds
+  frame.width = 24680;  // a value nothing else in this struct holds
   frame.height = 8;
   frame.stride = 32;
 
@@ -192,7 +180,8 @@ TEST(Codec, AnIntegerFieldThatIsNotAnIntegerFailsTheDecode) {
   std::vector<uint8_t> pattern(sizeof(double));
   std::memcpy(pattern.data(), &sentinel, sizeof(double));
   const auto at = std::search(good.begin(), good.end(), pattern.begin(), pattern.end());
-  ASSERT_NE(at, good.end()) << "the width is not in the payload, so this test found nothing to bend";
+  ASSERT_NE(at, good.end())
+      << "the width is not in the payload, so this test found nothing to bend";
 
   for (const double raw : {std::numeric_limits<double>::quiet_NaN(),
                            std::numeric_limits<double>::infinity(), 1e300, 0.5}) {
@@ -203,8 +192,7 @@ TEST(Codec, AnIntegerFieldThatIsNotAnIntegerFailsTheDecode) {
     EXPECT_FALSE(Decode(reader, decoded)) << "a width of " << raw << " decoded into something";
   }
 
-  // And the untouched payload still decodes, or the assertions above would pass against a codec
-  // that had simply stopped working.
+  // The untouched payload decodes, so what failed above was the bent field.
   Reader reader(good.data(), good.size());
   FrameRef decoded{};
   ASSERT_TRUE(Decode(reader, decoded));

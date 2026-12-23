@@ -1,10 +1,19 @@
-// The back/forward cache, which the rest of the suite cannot see: Playwright launches Chromium with
-// `--disable-back-forward-cache`, and its headless shell never restores a page at all. So this file
-// runs the full Chromium build with the cache switched back on.
+// The back/forward cache, which the other files do not have: Playwright starts Chromium with
+// `--disable-back-forward-cache`. It takes the full browser, since the headless shell never restores a
+// page.
 import { existsSync } from 'node:fs';
 
 import { expect } from './phone.mjs';
-import { captureOneCell, dist, openPage, photosReadBack, shootACell, test, untilSaved } from './support.mjs';
+import {
+  captureOneCell,
+  dist,
+  openPage,
+  photosReadBack,
+  resume,
+  shootACell,
+  test,
+  untilSaved,
+} from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
 test.use({
@@ -35,7 +44,10 @@ async function leaveAndComeBack(page, server, meanwhile = async () => {}, open =
   await page.goBack({ waitUntil: 'commit' });
 }
 
-test('a page restored from the back/forward cache still has its photos and keeps the next', async ({ page, server }) => {
+test('a page restored from the back/forward cache still has its photos and keeps the next', async ({
+  page,
+  server,
+}) => {
   // It comes back with its worker, whose files stayed open.
   await leaveAndComeBack(page, server);
   await expect.poll(() => page.evaluate(() => window.__shows)).toEqual([false, true]);
@@ -45,23 +57,29 @@ test('a page restored from the back/forward cache still has its photos and keeps
   expect(await photosReadBack(page)).toEqual(Array(10).fill('ok'));
 });
 
-test('a page restored from the cache lists and opens a capture as another tab has left it',
-  async ({ page, context, server }) => {
+test('a page restored from the cache lists and opens a capture as another tab has left it', async ({
+  page,
+  context,
+  server,
+}) => {
   await openPage(page, server);
   await captureOneCell(page);
-  await leaveAndComeBack(page, server, async () => {
-    const other = await context.newPage();
-    await openPage(other, server);
-    await other.locator('#resume').click();
-    await expect(other.locator('#stage')).toContainText('resumed', { timeout: 15000 });
-    await shootACell(other);
-    await untilSaved(other);
-    await other.close();
-  }, openPage);
+  await leaveAndComeBack(
+    page,
+    server,
+    async () => {
+      const other = await context.newPage();
+      await openPage(other, server);
+      await resume(other);
+      await shootACell(other);
+      await untilSaved(other);
+      await other.close();
+    },
+    openPage,
+  );
   await expect.poll(() => page.evaluate(() => window.__shows)).toEqual([false, true]);
   await expect(page.locator('#library-list li')).toContainText('2 of');
-  await page.locator('#resume').click();
-  await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+  await resume(page);
   expect(await photosReadBack(page)).toEqual(Array(10).fill('ok'));
 });
 
@@ -70,8 +88,7 @@ test('a page in the cache gives its capture to a tab that asks for it', async ({
   await leaveAndComeBack(page, server, async () => {
     const other = await context.newPage();
     await openPage(other, server);
-    await other.locator('#resume').click();
-    await expect(other.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+    await resume(other);
     expect(await photosReadBack(other)).toEqual(Array(5).fill('ok'));
   });
   await expect.poll(() => page.evaluate(() => window.__shows)).toEqual([false]);

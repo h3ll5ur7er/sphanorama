@@ -1,15 +1,11 @@
-/**
- * **The registration table, measured in the browser's build.** The same ring, the same solve and
- * the same bounds as `TheRingSolvedWithItsClosingPairIsWithinTheStatedBound`, compiled for
- * WebAssembly with the WebAssembly OpenCV and run under node (ADR 0069). A native figure says what
- * the algorithm can do; this says what the module a phone downloads does, which is the one the
- * exit criterion is about and the one a SIMD path or an exception model could make differ.
- *
- * A program rather than a GoogleTest binary, because none is built for WebAssembly, and handed a
- * rendered dataset rather than rendering one: there is no shell to run the generator from here.
- * `tools/wasm_accuracy.sh` renders it, runs this under node, and counts its `[wasm-solved]` lines
- * against `--detectors`, so a run that measured nothing is a failure.
- */
+// The registration table in the browser's build: the ring, the solve and the bounds of
+// `TheRingSolvedWithItsClosingPairIsWithinTheStatedBound`, compiled for WebAssembly and run under
+// node (ADR 0069). It measures the module a phone downloads, which SIMD or another exception model
+// could make differ from the native one.
+//
+// A program and not a GoogleTest binary, because none is built for WebAssembly.
+// `tools/wasm_accuracy.sh` renders the dataset, runs this and counts the `[wasm-solved]` lines
+// against `--detectors`, so a run that measured nothing fails.
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -26,10 +22,9 @@ using namespace sphanorama;
 
 namespace {
 
-// The exception boundary ADR 0052 built, under WebAssembly's exceptions rather than native ones: a
-// one-pixel frame makes ORB throw out of `resize` and AKAZE out of `setSize`, and the engine has to
-// hand back OpenCV's own text as a refusal, where a failed conversion aborts the module. SIFT finds
-// nothing and does not throw. The same expectations as `AnswersADegenerateFrameRather...` natively.
+// That the engine turns OpenCV's exceptions into refusals (ADR 0052) under WebAssembly's exceptions
+// too, where a failure to do so aborts the module. A one-pixel frame makes ORB and AKAZE throw;
+// SIFT finds nothing. `AnswersADegenerateFrameRather...` asks the same natively.
 bool ConvertsOpenCvsThrows(MemoryFrameStoreAccess& store, FeatureDetector detector) {
   const int index = static_cast<int>(detector);
   const Result<FrameRef> onePixel = store.Allocate(1, 1, PixelFormat::RGBA8);
@@ -57,8 +52,7 @@ bool ConvertsOpenCvsThrows(MemoryFrameStoreAccess& store, FeatureDetector detect
   return held;
 }
 
-// One detector's solve and whether it held. Every frame and feature set is forgotten on the way out,
-// and the store is asked whether that left it empty, because a leak here is otherwise silent.
+// One detector's solve and whether it held, with everything it allocated forgotten.
 bool Measure(MemoryFrameStoreAccess& store, const SyntheticDataset& dataset,
              FeatureDetector detector) {
   FeatureRegistrationEngine engine{store, detector};
@@ -84,10 +78,11 @@ bool Measure(MemoryFrameStoreAccess& store, const SyntheticDataset& dataset,
       std::vector<Quat> truth;
       for (const SyntheticFrame& frame : dataset.frames) truth.push_back(frame.trueRotation);
       const test::RotationScore score = test::ScoreRotations(solved.value.rotations, truth);
-      std::printf("[wasm-solved] detector=%d edges=%d median=%.4f deg mean=%.4f max=%.4f "
-                  "fx=%.3f\n",
-                  index, solved.value.edgesUsed, score.medianDeg, score.meanDeg, score.maxDeg,
-                  solved.value.intrinsics.fx);
+      std::printf(
+          "[wasm-solved] detector=%d edges=%d median=%.4f deg mean=%.4f max=%.4f "
+          "fx=%.3f\n",
+          index, solved.value.edgesUsed, score.medianDeg, score.meanDeg, score.maxDeg,
+          solved.value.intrinsics.fx);
       const struct {
         bool ok;
         const char* what;
@@ -128,8 +123,7 @@ int main(int argc, char** argv) {
     std::printf("%d\n", static_cast<int>(kAllFeatureDetectors.size()));
     return 0;
   }
-  // The ring to render and the world to render it from, from the one place each is written, so
-  // the script holds no copy to drift.
+  // From the one place each is written, so the script holds no copy.
   if (argc == 2 && std::strcmp(argv[1], "--ring") == 0) {
     std::printf("%d %d %d %s\n", test::kSolvedRingFrames, test::kSolvedRingWidth,
                 test::kSolvedRingHeight, test::kPhotograph);
@@ -145,9 +139,8 @@ int main(int argc, char** argv) {
     std::printf("FAIL load: %s\n", dataset.status.detail.c_str());
     return 1;
   }
-  // A ring of another shape is a different measurement from the one the bounds were set on. Its
-  // world is not checked here: `truth.json` does not record the panorama, so what keeps it the
-  // photograph is that `--ring` is the only place the script learns which to render from.
+  // The bounds were set on this ring only. Its world cannot be checked: `truth.json` does not
+  // record the panorama, and the script learns it from `--ring` alone.
   bool held = dataset.value.frames.size() == static_cast<size_t>(test::kSolvedRingFrames) &&
               dataset.value.lens.width == test::kSolvedRingWidth &&
               dataset.value.lens.height == test::kSolvedRingHeight;

@@ -17,17 +17,22 @@ function run({ panorama = PANORAMA, solved = 3, exit = 0, runner = true } = {}) 
   dir = mkdtempSync(join(tmpdir(), 'wasm-accuracy-'));
   mkdirSync(join(dir, 'bin'));
   if (runner) {
-    writeFileSync(join(dir, 'bin', 'sphanorama_wasm_accuracy.cjs'), `
+    writeFileSync(
+      join(dir, 'bin', 'sphanorama_wasm_accuracy.cjs'),
+      `
       const arg = process.argv[2];
       if (arg === '--detectors') { console.log(3); process.exit(0); }
       if (arg === '--ring') { console.log('2 16 12 ${panorama}'); process.exit(0); }
       require('node:fs').accessSync(arg + '/truth.json');
       for (let i = 0; i < ${solved}; i += 1) console.log('[wasm-solved] detector=' + i);
       process.exit(${exit});
-    `);
+    `,
+    );
   }
-  const result = spawnSync('bash', [join(repoRoot, 'tools/wasm_accuracy.sh'), dir],
-                           { cwd: repoRoot, encoding: 'utf8' });
+  const result = spawnSync('bash', [join(repoRoot, 'tools/wasm_accuracy.sh'), dir], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+  });
   return { status: result.status, output: result.stdout + result.stderr };
 }
 

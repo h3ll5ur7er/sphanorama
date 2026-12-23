@@ -42,15 +42,21 @@ export function judge(spent, limits) {
     if (limit === undefined) return 'HAS NO LIMIT';
     return ran > limit ? 'OVER' : null;
   };
-  return Object.keys({ ...limits, ...spent }).map((what) =>
-    ({ what, ran: spent[what], limit: limits[what], fault: faultOf(spent[what], limits[what]) }));
+  return Object.keys({ ...limits, ...spent }).map((what) => ({
+    what,
+    ran: spent[what],
+    limit: limits[what],
+    fault: faultOf(spent[what], limits[what]),
+  }));
 }
 
 async function measure(build) {
-  const { module: { takeSphere } } = await runnerImport(
-    fileURLToPath(new URL('../bridge/test/sphere.mjs', import.meta.url)),
-    { configFile: false, logLevel: 'warn' },
-  );
+  const {
+    module: { takeSphere },
+  } = await runnerImport(fileURLToPath(new URL('../bridge/test/sphere.mjs', import.meta.url)), {
+    configFile: false,
+    logLevel: 'warn',
+  });
   const { default: factory } = await import(pathToFileURL(join(build, 'sphanorama-core.js')).href);
   const counting = countInstructions(readFileSync(join(build, 'sphanorama-core.wasm')));
 
@@ -88,8 +94,10 @@ async function main(build) {
     console.log(`  ${what}: ${ran.toFixed(1)} of ${limit} ${fault ?? 'ok'}${took}`);
   }
   if (results.every(({ fault }) => fault === null)) return;
-  console.error('\nBuilding a sphere takes more work than it may. Make it cheaper, or raise the limit in '
-    + 'tools/sphere_cost.mjs in the same commit, and say in its message what the work buys.');
+  console.error(
+    '\nBuilding a sphere takes more work than it may. Make it cheaper, or raise the limit in ' +
+      'tools/sphere_cost.mjs in the same commit, and say in its message what the work buys.',
+  );
   process.exitCode = 1;
 }
 

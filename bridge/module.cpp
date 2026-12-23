@@ -6,8 +6,7 @@
 
 namespace {
 
-// Field order is the ABI. It is published through sph_probe_field_name rather than duplicated in
-// JavaScript, so adding or reordering a field cannot desync the two sides.
+// Field order is the ABI, and `sph_probe_field_name` publishes it.
 enum ProbeField : int32_t {
   kSimd = 0,
   kThreads,
@@ -30,7 +29,9 @@ static_assert(sizeof(kProbeFieldNames) / sizeof(kProbeFieldNames[0]) == kProbeFi
 
 extern "C" {
 
-SPH_EXPORT int32_t sph_probe_field_count() { return kProbeFieldCount; }
+SPH_EXPORT int32_t sph_probe_field_count() {
+  return kProbeFieldCount;
+}
 
 SPH_EXPORT const char* sph_probe_field_name(int32_t index) {
   if (index < 0 || index >= kProbeFieldCount) return nullptr;

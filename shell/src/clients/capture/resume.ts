@@ -1,14 +1,8 @@
 /**
  * Whether there is a capture to come back to, and what to say when there was and it refused.
  *
- * The page must not find this out by trying. `ICaptureSessionManager::Resume` reads its document
- * before it touches anything, so a failed probe is cheap — but a *successful* one opens the
- * camera and starts tracking, which is a resume nobody asked for. So the question is answered
- * from `ProjectManager::List`, which reports it as a fact about the project and hands back no
- * session (ADR 0036).
- *
- * The functions here are decisions rather than rendering, which is why they are testable
- * separately from the page that calls them.
+ * Answered from `ProjectManager::List` and not by trying: a resume that succeeds opens the camera and
+ * starts to track, and nobody asked for that (ADR 0036).
  */
 import type { ProjectId, ProjectSummary, Result, Status } from '../../../../contracts/ts/contracts';
 import type { Question } from '../question';
@@ -48,12 +42,18 @@ export interface ResumeRefusal {
  * the app reads the capture that this one could not, and has to offer it (ADR 0039).
  */
 export function describeResumeRefusal(status: Status): ResumeRefusal {
-  const refusal = (why: string, offerAgain: boolean, offerFresh = true): ResumeRefusal =>
-    ({ message: `Could not resume that capture. ${why}`, offerAgain, offerFresh });
+  const refusal = (why: string, offerAgain: boolean, offerFresh = true): ResumeRefusal => ({
+    message: `Could not resume that capture. ${why}`,
+    offerAgain,
+    offerFresh,
+  });
   switch (status.code) {
     case 'Unsupported':
-      return refusal('It was made by another version of this app, and this one cannot read it. It is '
-        + 'kept for one that can.', false);
+      return refusal(
+        'It was made by another version of this app, and this one cannot read it. It is ' +
+          'kept for one that can.',
+        false,
+      );
     case 'NotFound':
       return refusal('It is not on this phone any more.', false);
     case 'FailedPrecondition':
@@ -63,8 +63,7 @@ export function describeResumeRefusal(status: Status): ResumeRefusal {
     case 'SensorUnavailable':
       return refusal(`${describeFailure(status)} The capture is kept.`, false, false);
     default:
-      return refusal(`${describeFailure(status)} The capture is kept: try again, or start a new one.`,
-                     true);
+      return refusal(`${describeFailure(status)} The capture is kept: try again, or start a new one.`, true);
   }
 }
 
@@ -79,8 +78,9 @@ export function photoStorage(remote: { canSpill(): boolean }): PhotoStorage {
 function questionBeforeNew(photos: PhotoStorage): Question | null {
   if (photos === 'kept') return null;
   return {
-    text: 'The app has no place to keep photos here, so this capture will be lost when the page closes. '
-      + 'A reload can help, but not in a private window.',
+    text:
+      'The app has no place to keep photos here, so this capture will be lost when the page closes. ' +
+      'A reload can help, but not in a private window.',
     go: 'Start anyway',
     stay: 'Not now',
   };
@@ -92,7 +92,8 @@ function questionBeforeNew(photos: PhotoStorage): Question | null {
  */
 export function askWhileNotSaving(question: Question | null, isOpen: boolean): Question {
   const lost = `Nothing is being saved on this page, so a new capture will be lost when it closes. ${
-    isOpen ? 'Do not reload it: the last photos of the open one may be lost too.' : 'Reload first.'}`;
+    isOpen ? 'Do not reload it: the last photos of the open one may be lost too.' : 'Reload first.'
+  }`;
   return question === null
     ? { text: lost, go: 'Start anyway', stay: 'Not now' }
     : { ...question, text: `${lost} ${question.text}` };
@@ -106,16 +107,18 @@ const RESUME_OR_NEW = 'Resume the last capture, or start a new one.';
  *
  * A listing that failed is not one with nothing in it, and the line says so (ADR 0078).
  */
-export function startOffer(listed: Result<ProjectSummary[]>, storageError: string | null,
-                           photos: PhotoStorage): {
+export function startOffer(
+  listed: Result<ProjectSummary[]>,
+  storageError: string | null,
+  photos: PhotoStorage,
+): {
   resume: ProjectId | null;
   message: string;
   question: Question | null;
 } {
   const question = questionBeforeNew(photos);
-  // A store that would not load lists nothing and fails nothing: the worker's host starts empty and
-  // keeps the app running, so an empty listing is all the core can report. Said as a failed
-  // listing is, since a capture may be waiting on disk all the same.
+  // A store that would not load lists nothing and fails nothing, and a capture may be waiting on the disk
+  // all the same. So it is said as a listing that failed.
   if (storageError !== null) {
     return {
       resume: null,
@@ -138,8 +141,9 @@ export function startOffer(listed: Result<ProjectSummary[]>, storageError: strin
   return {
     resume,
     question,
-    message: resume === null
-      ? 'Start a new capture. Your phone may ask to use its camera and motion sensors.'
-      : RESUME_OR_NEW,
+    message:
+      resume === null
+        ? 'Start a new capture. Your phone may ask to use its camera and motion sensors.'
+        : RESUME_OR_NEW,
   };
 }

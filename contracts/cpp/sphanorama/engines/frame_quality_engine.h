@@ -4,8 +4,8 @@
 
 namespace sphanorama {
 
-// V6 — what makes a frame the best of its burst. Expected to be the most-tuned component in the
-// system, which is why selection policy is a parameter rather than a compiled-in weighting.
+// V6 — what makes a frame the best of its burst. How much each measurement counts is a parameter,
+// since that is what is tuned most.
 class IFrameQualityEngine {
  public:
   virtual ~IFrameQualityEngine() = default;

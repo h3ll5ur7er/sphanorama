@@ -1,15 +1,10 @@
 /**
- * Browser implementation of ICameraAccess — the parts of it that are asynchronous.
+ * The camera, which only a page can open: the asynchronous half of `ICameraAccess`. The core reads what
+ * this settled on, the capabilities after `open` and the locks after `setLocks`, as resident state (ADR
+ * 0014, ADR 0022). The pictures go another way (preview-frame.ts).
  *
- * Opening a camera and applying a lock both return promises and both can be refused, so neither
- * fits a synchronous port. They live here, on the page, and what the core reads is the state they
- * established: capabilities after `open`, and which locks are actually held after `setLocks`
- * (ADR 0014, ADR 0022). Pixels take the same route by a different road — grabbed from the
- * viewfinder and transferred (ADR 0021).
- *
- * The mapping from getUserMedia's error names onto StatusCodes is the other substance of this
- * file. A user who declined and a device with no camera need different words on screen, and the
- * difference has to survive the trip to the core.
+ * It also turns the browser's names for a failure into StatusCodes, because a person who said no and a
+ * device with no camera have to be told different things.
  */
 import { err, ok, type Result } from './result';
 
@@ -29,11 +24,9 @@ export interface CameraCapabilities {
    * floor" under a burst's pace (ADR 0018, ADR 0032).
    */
   maxBurstFps: number;
-  supportsTorch: boolean;
   /**
-   * Whether the track offers a *manual* mode for each. Reported rather than assumed, because a
-   * lock this camera cannot take is one a burst would otherwise believe it had: candidates would
-   * be compared on sharpness while the camera kept metering between them (ADR 0022).
+   * Whether the track offers a mode that holds each still. A burst that took a lock for granted would
+   * compare photos that the camera had metered differently (ADR 0022).
    */
   supportsExposureLock: boolean;
   supportsWhiteBalanceLock: boolean;
@@ -48,12 +41,11 @@ export interface LockState {
 }
 
 /**
- * What the track said it can do for each control, as strings to show a reader.
+ * What the track said it can do for each control, to be shown and never consulted: what to ask the camera
+ * for is decided without it (ADR 0033).
  *
- * `null` is not an empty list. A camera that lists `["continuous"]` has said it has no lock to give; a
- * browser that has no `getCapabilities`, throws from it, or leaves the key out has said nothing, and
- * a refusal has to be read differently in each case. Never consulted: what to ask the camera for is
- * decided without it (ADR 0033).
+ * Null is not an empty list. A camera that lists `["continuous"]` has said that it has no lock to give. A
+ * browser without `getCapabilities`, or one that throws from it or leaves the key out, has said nothing.
  */
 export interface LockModes {
   exposure: readonly string[] | null;
@@ -62,8 +54,7 @@ export interface LockModes {
 }
 
 // Frozen because every camera that reports nothing hands out this same value.
-const NOTHING_REPORTED: LockModes =
-  Object.freeze({ exposure: null, whiteBalance: null, focus: null });
+const NOTHING_REPORTED: LockModes = Object.freeze({ exposure: null, whiteBalance: null, focus: null });
 
 export interface CameraAccess {
   open(spec: CameraOpenSpec): Promise<Result<CameraCapabilities>>;
@@ -93,11 +84,11 @@ export interface CameraAccess {
 }
 
 /**
- * The modes that mean "stop adapting", in the order worth asking for them (ADR 0022).
+ * The modes that stop the camera adapting, in the order worth asking for them (ADR 0022).
  *
- * `manual` fixes the value, but on Android it generally means "and I will tell you the number", so a
- * camera asked for it with nothing else in the set refuses. `single-shot` converges once and then holds.
- * Both are asked for whatever the capabilities say, because browsers under-report (ADR 0033).
+ * `manual` fixes the value, but on Android it mostly means that the value has to come with it, so a camera
+ * asked for it alone refuses. `single-shot` converges once and then holds. Both are asked for whatever the
+ * capabilities say, because browsers under-report (ADR 0033).
  */
 const HOLDING_MODES = ['manual', 'single-shot'] as const;
 const ADAPTING_MODE = 'continuous';
@@ -128,15 +119,18 @@ const MODE_OF: Record<keyof LockState, string> = {
 
 /** Whether the settings this track reports say the camera has stopped moving this control. */
 function holding(settings: Record<string, unknown>, key: keyof LockState): boolean {
-  return HOLDING_MODES.includes(settings[MODE_OF[key]] as typeof HOLDING_MODES[number]);
+  return HOLDING_MODES.includes(settings[MODE_OF[key]] as (typeof HOLDING_MODES)[number]);
 }
 
 /**
  * One constraint set: this lock, this mode, and whatever that mode needs. One lock to a set, because a
  * set is applied only if all of it can be: with the three in one, a refused exposure loses the focus.
  */
-function constraintFor(key: keyof LockState, mode: string,
-                       settings: Record<string, unknown>): Record<string, unknown> {
+function constraintFor(
+  key: keyof LockState,
+  mode: string,
+  settings: Record<string, unknown>,
+): Record<string, unknown> {
   const set: Record<string, unknown> = { [MODE_OF[key]]: mode };
   // What the camera is metering at now, which is the exposure the cell was framed at.
   if (key === 'exposure' && mode === 'manual' && typeof settings.exposureTime === 'number') {
@@ -154,7 +148,7 @@ function statusFor(name: string) {
     case 'NotFoundError':
     case 'OverconstrainedError':
       return 'CameraUnavailable' as const;
-    case 'NotReadableError':   // the camera exists but another app holds it
+    case 'NotReadableError': // the camera exists but another app holds it
       return 'Busy' as const;
     default:
       return 'Internal' as const;
@@ -162,15 +156,16 @@ function statusFor(name: string) {
 }
 
 /** One reading of a track, so `open` and `capabilities` cannot answer differently about a camera. */
-function describe(settings: Record<string, unknown>,
-                  capabilities: Record<string, unknown>): CameraCapabilities {
+function describe(
+  settings: Record<string, unknown>,
+  capabilities: Record<string, unknown>,
+): CameraCapabilities {
   const rate = settings.frameRate;
   return {
     maxWidth: (settings.width as number | undefined) ?? 0,
     maxHeight: (settings.height as number | undefined) ?? 0,
     // Not guessed at: an invented rate would slow every burst on a browser that does not answer.
     maxBurstFps: typeof rate === 'number' && Number.isFinite(rate) && rate > 0 ? rate : 0,
-    supportsTorch: 'torch' in capabilities,
     supportsExposureLock: offersManual(capabilities.exposureMode),
     supportsWhiteBalanceLock: offersManual(capabilities.whiteBalanceMode),
     supportsFocusLock: offersManual(capabilities.focusMode),
@@ -189,8 +184,11 @@ export function createCameraAccess(media: MediaDevices | undefined): CameraAcces
     async open(spec: CameraOpenSpec) {
       if (!media?.getUserMedia) {
         // No mediaDevices means an insecure origin far more often than a device without a camera.
-        return err<CameraCapabilities>('Unsupported', COMPONENT,
-          'no media devices — the page must be served over https');
+        return err<CameraCapabilities>(
+          'Unsupported',
+          COMPONENT,
+          'no media devices — the page must be served over https',
+        );
       }
 
       // `ideal` is scored rather than obeyed: getUserMedia picks the device with the best combined score.
@@ -244,8 +242,11 @@ export function createCameraAccess(media: MediaDevices | undefined): CameraAcces
         return ok(describe(settings as unknown as Record<string, unknown>, capabilities));
       } catch (cause) {
         const error = cause as { name?: string; message?: string };
-        return err<CameraCapabilities>(statusFor(error.name ?? ''), COMPONENT,
-          `${error.name ?? 'Error'}: ${error.message ?? String(cause)}`);
+        return err<CameraCapabilities>(
+          statusFor(error.name ?? ''),
+          COMPONENT,
+          `${error.name ?? 'Error'}: ${error.message ?? String(cause)}`,
+        );
       }
     },
 
@@ -256,9 +257,11 @@ export function createCameraAccess(media: MediaDevices | undefined): CameraAcces
       if (!track || !stillLive(track)) return describe({}, {});
       let offered: Record<string, unknown> = {};
       try {
-        offered = ((track as MediaStreamTrack & {
-          getCapabilities?: () => MediaTrackCapabilities;
-        }).getCapabilities?.() ?? {}) as Record<string, unknown>;
+        offered = ((
+          track as MediaStreamTrack & {
+            getCapabilities?: () => MediaTrackCapabilities;
+          }
+        ).getCapabilities?.() ?? {}) as Record<string, unknown>;
       } catch {
         // Nothing reported, as in `open`.
       }
@@ -279,9 +282,11 @@ export function createCameraAccess(media: MediaDevices | undefined): CameraAcces
     },
 
     async setLocks(wanted: LockState) {
-      const track = active?.getVideoTracks()[0] as (MediaStreamTrack & {
-        applyConstraints?(constraints: unknown): Promise<void>;
-      }) | undefined;
+      const track = active?.getVideoTracks()[0] as
+        | (MediaStreamTrack & {
+            applyConstraints?(constraints: unknown): Promise<void>;
+          })
+        | undefined;
       // The core asks for its locks back without knowing whether the camera is still there.
       if (!track || !stillLive(track)) {
         return err<LockState>('CameraUnavailable', COMPONENT, 'no live camera track');
@@ -315,8 +320,11 @@ export function createCameraAccess(media: MediaDevices | undefined): CameraAcces
       // of a second, and a track that ends meanwhile keeps the last lock's modes in its settings, so it
       // would report locks held by a camera that is gone.
       if (!stillLive(track)) {
-        return err<LockState>('CameraUnavailable', COMPONENT,
-                              'the camera went away while its locks were being written');
+        return err<LockState>(
+          'CameraUnavailable',
+          COMPONENT,
+          'the camera went away while its locks were being written',
+        );
       }
       const settled = track.getSettings() as Record<string, unknown>;
       return ok<LockState>({

@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { CaptureGuidance, NodeId } from '../../../../contracts/ts/contracts';
 import {
-  RETICLE_LOCKED_RADIUS, RETICLE_MAX_RADIUS, describeGuidance, reticleRadius,
+  RETICLE_LOCKED_RADIUS,
+  RETICLE_MAX_RADIUS,
+  describeGuidance,
+  reticleRadius,
   unwrapDegrees,
 } from './guidance';
 
@@ -9,7 +12,6 @@ const guidance = (over: Partial<CaptureGuidance> = {}): CaptureGuidance => ({
   targetNode: 7 as NodeId,
   angularErrorDeg: 12,
   rollErrorDeg: 0,
-  stability: 1,
   action: 'Seek',
   aimKnown: true,
   heldFraction: 0,
@@ -25,14 +27,14 @@ describe('reticleRadius', () => {
     for (const cone of [Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NaN, 0, -5]) {
       const radius = reticleRadius(90, cone);
       expect(Number.isFinite(radius), `a cone of ${cone} produced a radius of ${radius}`).toBe(true);
-      expect(radius, `the reticle locked onto a cell 90 degrees away, on a cone of ${cone}`)
-        .toBe(RETICLE_MAX_RADIUS);
+      expect(radius, `the reticle locked onto a cell 90 degrees away, on a cone of ${cone}`).toBe(
+        RETICLE_MAX_RADIUS,
+      );
     }
   });
 
   it('rests on the acceptance ring while the phone is aimed well enough', () => {
-    // Inside the cone the frame is acceptable, so the ring must stop moving: a reticle that
-    // keeps twitching invites the user to keep correcting an aim that is already good.
+    // Inside the cone the aim is good enough, and a ring that goes on moving asks for more.
     expect(reticleRadius(0, 4)).toBe(RETICLE_LOCKED_RADIUS);
     expect(reticleRadius(4, 4)).toBe(RETICLE_LOCKED_RADIUS);
   });
@@ -42,7 +44,7 @@ describe('reticleRadius', () => {
     const far = reticleRadius(30, 4);
     expect(near).toBeGreaterThan(RETICLE_LOCKED_RADIUS);
     expect(far).toBeGreaterThan(near);
-    // Bounded, or the ring leaves the viewBox and the user sees nothing at all when most lost.
+    // Bounded, or the ring leaves the picture when somebody is most lost.
     expect(reticleRadius(180, 4)).toBe(RETICLE_MAX_RADIUS);
   });
 
@@ -60,7 +62,6 @@ describe('reticleRadius', () => {
     expect(reticleRadius(4, 4)).toBe(RETICLE_LOCKED_RADIUS);
     expect(reticleRadius(200, 4)).toBe(RETICLE_MAX_RADIUS);
   });
-
 });
 
 describe('describeGuidance', () => {
@@ -76,8 +77,10 @@ describe('describeGuidance', () => {
     ['AlreadyCaptured', 'cell 7 · already captured · 5/32 done'],
     // Neither of these is about one cell. The first is still shown when guidance has moved on.
     ['TooFast', 'moved while capturing, nothing kept · 5/32 done'],
-    ['SensorSilent',
-      'the motion sensor stopped reporting, nothing kept · hold the phone in your hand · 5/32 done'],
+    [
+      'SensorSilent',
+      'the motion sensor stopped reporting, nothing kept · hold the phone in your hand · 5/32 done',
+    ],
     ['SphereDone', 'sphere complete · 5/32 done'],
   ] as const)('says %s in words', (action, line) => {
     expect(says({ action }).line).toBe(line);
@@ -89,8 +92,7 @@ describe('describeGuidance', () => {
     expect(line('Seek', 7)).toBe('retake cell 7 · 5/32 done');
     expect(line('Seek', 2)).toBe('cell 7 · 5/32 done');
     expect(line('AlreadyCaptured', 2)).toBe('cell 7 · already captured · retake cell 2 · 5/32 done');
-    expect(line('AlreadyCaptured', 2, 9))
-      .toBe('cell 7 · already captured · retake cells 2, 9 · 5/32 done');
+    expect(line('AlreadyCaptured', 2, 9)).toBe('cell 7 · already captured · retake cells 2, 9 · 5/32 done');
     // In front of a cell it says what to do there.
     expect(line('HoldStill', 7)).toBe('cell 7 · hold still · 5/32 done');
     expect(line('CellDone', 2)).toBe('cell 7 · captured · 5/32 done');
@@ -108,8 +110,9 @@ describe('describeGuidance', () => {
   });
 
   it('notes that the camera kept its settings locked, whatever else there is to say', () => {
-    expect(says({ action: 'CellDone', cameraStillLocked: true }).line)
-      .toBe('cell 7 · captured · 5/32 done · camera settings still locked, trying again');
+    expect(says({ action: 'CellDone', cameraStillLocked: true }).line).toBe(
+      'cell 7 · captured · 5/32 done · camera settings still locked, trying again',
+    );
   });
 });
 
@@ -120,17 +123,14 @@ describe('unwrapDegrees', () => {
   });
 
   it('takes the short way round the seam instead of the long way back', () => {
-    // rollErrorDeg comes back in (-180, 180], so rolling the phone past the seam is a 358-degree
-    // step in the number and two degrees of movement in the hand. Handed to the SVG as-is, the
-    // horizon spins a full turn the wrong way inside the 80ms transition — which is a marker
-    // travelling across the screen, the same complaint the rotation centre caused.
+    // The roll is in (-180, 180], so a phone rolled two degrees past the seam steps by 358 in the number.
+    // Drawn as it is, the horizon would spin a full turn the wrong way.
     expect(unwrapDegrees(179, -179)).toBe(181);
     expect(unwrapDegrees(-179, 179)).toBe(-181);
   });
 
   it('keeps counting past a full turn rather than snapping back', () => {
-    // Continuity is the whole point: an angle that resets to zero every revolution would flick
-    // the horizon once per turn, which is exactly what this exists to prevent.
+    // An angle that went back to zero after each turn would flick the horizon.
     let shown = 0;
     for (const step of [90, 180, -90, 0, 90, 180, -90, 0]) shown = unwrapDegrees(shown, step);
     expect(shown).toBe(720);

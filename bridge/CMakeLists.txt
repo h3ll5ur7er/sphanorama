@@ -1,5 +1,4 @@
-# The C++ side of the WASM boundary. Builds natively too — that is not a curiosity, it is how
-# the capability probe and (later) the facade's marshalling get tested without a browser.
+# The C++ side of the WASM boundary. It builds natively too, so that it can be tested without a browser.
 set(SPHANORAMA_BRIDGE_SOURCES capabilities.cpp facade.generated.cpp heap_budget.cpp module.cpp
                               runtime.cpp
                               resource_access/motion_sensor_access/motion_sample_layout.cpp)

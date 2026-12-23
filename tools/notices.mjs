@@ -19,9 +19,11 @@ export async function licences(root) {
     const version = (await readFile(join(root, file), 'utf8')).match(pin)?.[1];
     if (!version) throw new Error(`no version of ${name} in ${file}: correct tools/notices.mjs`);
     const notice = `third_party/notices/${name}-${version}.txt`;
-    texts.push(await readFile(join(root, notice), 'utf8').catch(() => {
-      throw new Error(`no ${notice}: read the notices of the version ${file} pins, and add it`);
-    }));
+    texts.push(
+      await readFile(join(root, notice), 'utf8').catch(() => {
+        throw new Error(`no ${notice}: read the notices of the version ${file} pins, and add it`);
+      }),
+    );
   }
   return texts.join(`\n${'='.repeat(80)}\n\n`);
 }

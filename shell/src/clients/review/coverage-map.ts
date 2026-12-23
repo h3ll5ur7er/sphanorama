@@ -1,9 +1,7 @@
 /**
- * The sphere as a flat map: where each planned cell sits, and which of them are still holes.
- *
- * Equirectangular, because the question is "have I got that one yet", and straight lines of azimuth
- * and elevation answer it at a glance. Whether a cell counts as covered is
- * `ICoveragePlannerEngine::Evaluate`'s answer, passed through untouched.
+ * The sphere as a flat map: where each planned cell sits, and which are still open. Equirectangular,
+ * because straight lines of azimuth and elevation show at a glance which one that is. Whether a cell is
+ * covered is `ICoveragePlannerEngine::Evaluate`'s answer.
  */
 import type { CapturePlan, CoverageState, NodeId } from '../../../../contracts/ts/contracts';
 import { aimOf } from '../spherical';
@@ -27,7 +25,7 @@ export function mapCoverage(plan: CapturePlan, coverage: CoverageState): MappedC
       // Ahead in the middle, so the seam falls behind the user. Counted *down* from 180 because
       // azimuth increases to the left in this project's convention: counting up draws the sphere
       // mirrored.
-      x: (((180 - azimuthDeg) % 360) + 360) % 360 / 360,
+      x: ((((180 - azimuthDeg) % 360) + 360) % 360) / 360,
       y: (90 - elevationDeg) / 180,
       state: isCovered(holes, node.id) ? 'covered' : 'hole',
     };

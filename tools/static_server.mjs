@@ -46,7 +46,9 @@ export async function startServer({ roots, port = 0, basePath = '/' }) {
       urlPath = urlPath.slice(mount.length) || '/';
     }
     // normalize() collapses ".." before it is joined to a root, so a request cannot climb out.
-    let relative = normalize(urlPath).replace(/^(\.\.[/\\])+/, '').replace(/^\//, '');
+    let relative = normalize(urlPath)
+      .replace(/^(\.\.[/\\])+/, '')
+      .replace(/^\//, '');
     // Directory requests get index.html, the way any static host serves a single-page app.
     // Without this the app under test is a 404 page, and assertions fail for the wrong reason.
     if (relative === '' || relative.endsWith('/')) relative += 'index.html';
@@ -93,7 +95,7 @@ export async function startServer({ roots, port = 0, basePath = '/' }) {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const args = process.argv.slice(2);
-  const roots = args.reduce((acc, arg, i) => (arg === '--root' ? [...acc, args[i + 1]] : acc), []);
+  const roots = args.filter((_arg, i) => args[i - 1] === '--root');
   const portIndex = args.indexOf('--port');
   const server = await startServer({
     roots: roots.length ? roots : ['.'],

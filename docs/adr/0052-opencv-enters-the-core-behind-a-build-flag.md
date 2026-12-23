@@ -2,7 +2,8 @@
 
 **Status:** accepted for the exception boundary; the flag and the null engine are superseded by
 [ADR 0088](0088-one-build-ships.md), after [ADR 0069](0069-opencv-is-cross-compiled-for-the-browser.md)
-and [ADR 0071](0071-the-browser-builds-a-preview-and-shows-it.md) had taken the browser out of both
+and [ADR 0071](0071-the-browser-builds-a-preview-and-shows-it.md) had taken the browser out of both;
+the exception boundary is extended by [0053](0053-the-harness-reads-its-own-datasets.md)
 
 ## Context
 

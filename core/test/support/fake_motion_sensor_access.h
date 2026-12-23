@@ -8,12 +8,8 @@
 
 namespace sphanorama {
 
-// Replays a recorded IMU trace. Real capture sessions are driven by whatever the phone reports,
-// so manager tests need a way to say "these exact samples, in this order" — otherwise a pose or
-// coverage test is really a test of the device it happened to run on.
-//
-// Also models the outcome that is easy to forget: iOS requires a user gesture for motion access
-// and the user may decline. Construct with MotionCapability::None to exercise that path.
+// Replays the samples it is given, in order, so that a test does not depend on a device. Construct
+// it with `MotionCapability::None` for a phone whose user declined motion access, as iOS lets them.
 class FakeMotionSensorAccess final : public IMotionSensorAccess {
  public:
   explicit FakeMotionSensorAccess(MotionCapability capability = MotionCapability::GyroAccel);
@@ -23,7 +19,6 @@ class FakeMotionSensorAccess final : public IMotionSensorAccess {
   Result<int32_t> Drain(std::span<ImuSample> out) override;
   Status Stop() override;
 
-  // Queue samples the session will observe. Timestamps are the caller's business.
   void Enqueue(const ImuSample& sample);
   void EnqueueSpin(int count, int64_t intervalNs, double radiansPerSecondYaw);
   // Whether a drain that finds nothing queued gets the last reading again, as a working sensor in a

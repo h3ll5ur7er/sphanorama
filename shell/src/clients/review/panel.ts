@@ -1,13 +1,14 @@
 /**
- * The review panel's DOM: the coverage map, the candidate strip, and the click that overrides a
- * pick.
- *
- * It decides nothing: where a cell sits comes from `mapCoverage`, the strip's order from the core's
- * ranking, and a click is a `SetSelection` (UC-3). The core arrives as a few functions rather than
- * the facade, so the panel can be driven without a worker and can call nothing else.
+ * The review panel's elements: the coverage map, the strip of a cell's photos, and the press that picks
+ * one. The order in the strip is the core's ranking, and a press is a `SetSelection` (UC-3).
  */
 import type {
-  Candidate, CandidateId, CapturePlan, CoverageState, FramePreview, NodeId,
+  Candidate,
+  CandidateId,
+  CapturePlan,
+  CoverageState,
+  FramePreview,
+  NodeId,
 } from '../../../../contracts/ts/contracts';
 import { candidateStrip } from './candidates';
 import { mapCoverage } from './coverage-map';
@@ -22,16 +23,11 @@ export interface ReviewElements {
 }
 
 /**
- * The long edge the strip asks the core for. A thumbnail sits in a 4rem box, so 128 covers it on a
- * 2x screen, and what crosses is uncompressed RGBA: a whole cell at 128 is 384 KB where its frames
- * are 39 MB (ADR 0038). How large the picture *looks* is CSS.
+ * The long edge the strip asks the core for: a thumbnail is 4rem wide, and 128 covers that on a 2x screen.
+ * What crosses is uncompressed RGBA, 384 KB for a cell of eight and 39 MB at full size (ADR 0038).
  */
 export const PREVIEW_MAX_EDGE = 128;
 
-/**
- * What the facade hands back. A union rather than optional fields, so `answered.value` cannot be
- * touched on the failing branch.
- */
 type Answered<T> = { readonly ok: true; readonly value: T } | { readonly ok: false };
 
 /**
@@ -48,11 +44,12 @@ function answering<T>(call: Promise<Answered<T>>): Promise<Answered<T>> {
 
 export interface ReviewCore {
   candidates(node: NodeId): Promise<Answered<Candidate[]>>;
-  candidatePreview(
-    node: NodeId, candidate: CandidateId, maxEdge: number): Promise<Answered<FramePreview>>;
+  candidatePreview(node: NodeId, candidate: CandidateId, maxEdge: number): Promise<Answered<FramePreview>>;
   /** A refusal carries the core's status, which goes to the console: the screen cannot say why. */
   setSelection(
-    node: NodeId, candidate: CandidateId): Promise<{ readonly ok: boolean; readonly status?: unknown }>;
+    node: NodeId,
+    candidate: CandidateId,
+  ): Promise<{ readonly ok: boolean; readonly status?: unknown }>;
   /** Leads the capture back to this cell. Its photos stay, beside the ones to come. */
   retake(node: NodeId): Promise<{ readonly ok: boolean; readonly status?: unknown }>;
   /** What the core has recorded for this cell. A zero candidate means nobody has chosen. */
@@ -72,9 +69,13 @@ export type PaintPreview = (canvas: HTMLCanvasElement, preview: FramePreview) =>
 export function previewIsDrawable(preview: FramePreview): boolean {
   // Whole numbers, not merely positive ones: `ImageData` truncates 1.5 to 1 before it compares the
   // size with the pixel count, so a payload that matched here would still throw there.
-  return Number.isInteger(preview.width) && Number.isInteger(preview.height)
-    && preview.width > 0 && preview.height > 0
-    && preview.pixels.length === preview.width * preview.height * 4;
+  return (
+    Number.isInteger(preview.width) &&
+    Number.isInteger(preview.height) &&
+    preview.width > 0 &&
+    preview.height > 0 &&
+    preview.pixels.length === preview.width * preview.height * 4
+  );
 }
 
 /**
@@ -116,7 +117,10 @@ const NO_CELL_OPEN = 'Pick a cell to see its photos.';
 const percent = (fraction: number) => `${(fraction * 100).toFixed(2)}%`;
 
 export function createReviewPanel(
-  elements: ReviewElements, core: ReviewCore, paint: PaintPreview): ReviewPanel {
+  elements: ReviewElements,
+  core: ReviewCore,
+  paint: PaintPreview,
+): ReviewPanel {
   let opened: NodeId | null = null;
   const dots = new Map<NodeId, HTMLButtonElement>();
   // The strip's rows, by the photo each one picks.
@@ -124,9 +128,8 @@ export function createReviewPanel(
   // Which open() call the strip belongs to. Every call crosses to the worker (ADR 0019), so two
   // quick taps are two answers in flight in no promised order, and only the newest may draw.
   let latest = 0;
-  // The open cell's previews, so that recording a pick does not read its pixels again: fetching a
-  // spilled cell of eight back costs around 350 ms of file work. Only what the strip is showing is
-  // kept, since the previews were reduced so that the page need not hold every frame.
+  // The open cell's previews, so that recording a pick does not read its photos from the disk again. Only
+  // of the cell in the strip: the page cannot hold those of every cell.
   let previewsFor: NodeId | null = null;
   const previews = new Map<CandidateId, FramePreview>();
   // How many picks are still in flight for each cell. The last to *land* refreshes the strip.
@@ -141,7 +144,9 @@ export function createReviewPanel(
    * has left costs nothing past the candidate being read.
    */
   async function fillPreviews(
-    node: NodeId, ticket: number, rows: ReadonlyMap<CandidateId, HTMLCanvasElement>,
+    node: NodeId,
+    ticket: number,
+    rows: ReadonlyMap<CandidateId, HTMLCanvasElement>,
   ): Promise<void> {
     for (const [candidate, canvas] of rows) {
       const held = previews.get(candidate);
@@ -149,8 +154,7 @@ export function createReviewPanel(
         paint(canvas, held);
         continue;
       }
-      const answered = await answering(
-        core.candidatePreview(node, candidate, PREVIEW_MAX_EDGE));
+      const answered = await answering(core.candidatePreview(node, candidate, PREVIEW_MAX_EDGE));
       // Checked before the cache is written, so a late answer cannot put one cell's frames among
       // another's.
       if (ticket !== latest) return;
@@ -169,7 +173,9 @@ export function createReviewPanel(
     const dot = document.createElement('button');
     dot.type = 'button';
     dot.className = 'cell';
-    dot.addEventListener('click', () => { void open(node); });
+    dot.addEventListener('click', () => {
+      void open(node);
+    });
     elements.map.append(dot);
     dots.set(node, dot);
     return dot;
@@ -198,8 +204,10 @@ export function createReviewPanel(
     // Before the await: the mark answers the tap, and the strip follows when the core does.
     markOpened();
     const ticket = ++latest;
-    const [answered, recorded] = await Promise.all(
-      [answering(core.candidates(node)), answering(core.selection(node))]);
+    const [answered, recorded] = await Promise.all([
+      answering(core.candidates(node)),
+      answering(core.selection(node)),
+    ]);
     if (ticket !== latest) return;
     // The rows are about to be replaced, and an element that is removed loses the focus to the
     // page. It goes back to the same photo's new row, or to the cell when that photo is gone.
@@ -212,7 +220,9 @@ export function createReviewPanel(
     elements.strip.replaceChildren();
     // Guidance leads to a cell without photos in any case.
     elements.retake.hidden = !answered.ok || answered.value.length === 0;
-    elements.retake.onclick = () => { void retake(node); };
+    elements.retake.onclick = () => {
+      void retake(node);
+    };
     if (!answered.ok) {
       elements.stripHeading.textContent = `Cell ${node} could not be read.`;
       restoreFocus();
@@ -233,12 +243,12 @@ export function createReviewPanel(
     for (const candidate of previews.keys()) {
       if (!entries.some((entry) => entry.candidate === candidate)) previews.delete(candidate);
     }
-    const counted = entries.length === 0
-      ? `Cell ${node}: nothing captured yet.`
-      : `Cell ${node}: ${entries.length} photo${entries.length === 1 ? '' : 's'}, best first.`;
-    elements.stripHeading.textContent = recorded.ok || entries.length === 0
-      ? counted
-      : `${counted} Could not tell which one is in use.`;
+    const counted =
+      entries.length === 0
+        ? `Cell ${node}: nothing captured yet.`
+        : `Cell ${node}: ${entries.length} photo${entries.length === 1 ? '' : 's'}, best first.`;
+    elements.stripHeading.textContent =
+      recorded.ok || entries.length === 0 ? counted : `${counted} Could not tell which one is in use.`;
 
     const rows = new Map<CandidateId, HTMLCanvasElement>();
     for (const entry of entries) {
@@ -308,7 +318,8 @@ export function createReviewPanel(
         dot.style.top = percent(cell.y);
         dot.setAttribute(
           'aria-label',
-          `Cell ${cell.node}, ${cell.state === 'hole' ? 'not captured' : 'captured'}`);
+          `Cell ${cell.node}, ${cell.state === 'hole' ? 'not captured' : 'captured'}`,
+        );
       }
       markOpened();
       // Its strip was read before the cell was captured, and would go on saying that nothing was.

@@ -40,7 +40,9 @@ uint64_t HashBytes(std::span<const uint8_t> bytes) {
   return hash >> 11;
 }
 
-bool IsHeapTier(Residency residency) { return residency != Residency::Spilled; }
+bool IsHeapTier(Residency residency) {
+  return residency != Residency::Spilled;
+}
 
 struct Layout {
   int64_t size = 0;
@@ -58,8 +60,8 @@ Result<Layout> LayoutOf(int32_t width, int32_t height, PixelFormat format) {
   // In int64, because a row of the widest frame does not fit an int32. A planar format's stride is its
   // luma row, and `BytesPerPixel` answers 0 for those.
   const int32_t perPixel = BytesPerPixel(format);
-  const int64_t stride = perPixel > 0 ? static_cast<int64_t>(width) * perPixel
-                                      : static_cast<int64_t>(width);
+  const int64_t stride =
+      perPixel > 0 ? static_cast<int64_t>(width) * perPixel : static_cast<int64_t>(width);
   if (stride > std::numeric_limits<int32_t>::max()) {
     return Err<Layout>(StatusCode::InvalidArgument, kComponent,
                        "a row of this frame does not fit a representable stride");
@@ -113,19 +115,13 @@ Result<FrameRef> MemoryFrameStoreAccess::Allocate(int32_t width, int32_t height,
   if (!layout.ok()) return layout.status;
   const int64_t size = layout.value.size;
   if (size > ceiling_ - heap_used_) {
-    // Refused, never attempted: an allocation that overruns on a phone is not an exception, it is
-    // a page the operating system kills. The caller is told before that happens.
-    //
-    // And told why, when the why is known. Frames that could not leave the heap are the reason it
-    // is full often enough to be worth naming, and nothing downstream can reconstruct it: the
-    // demotion that failed reported to a caller that had already captured the cell and had
-    // nothing to do about it.
+    // Refused and never attempted: on a phone an allocation past the limit is a page that the
+    // system kills. A spill that was refused is named, since frames that could not leave are often
+    // why the heap is full, and whoever was told of that has long gone on.
     std::string detail = "allocation would exceed the heap ceiling";
     if (spill_refusal_.has_value()) {
       detail += ", and the spill sink last refused a frame";
-      // A refusal that said nothing is still a refusal, and saying so is most of the value: it
-      // tells the reader which of two opposite problems they have, even when the sink cannot say
-      // which flavour of the first one.
+      // One that said nothing is named too.
       if (!spill_refusal_->empty()) detail += ": " + *spill_refusal_;
     }
     return Err<FrameRef>(StatusCode::FrameStoreExhausted, kComponent, detail);
@@ -146,31 +142,27 @@ Result<FrameRef> MemoryFrameStoreAccess::Allocate(int32_t width, int32_t height,
   entry.height = height;
   entry.format = format;
   entry.bytes.assign(static_cast<size_t>(size), 0);
-  entry.residency = Residency::HeapEncoded;
+  entry.residency = Residency::HeapUnpinned;
   entries_.emplace(frame.id.value, std::move(entry));
   heap_used_ += size;
   return Ok(frame);
 }
 
 Status MemoryFrameStoreAccess::FaultIn(Entry& entry, uint64_t id) {
-  // Nothing to bring back unless the frame left, and it cannot have left without a sink to leave
-  // to — Demote refuses that — so `spill_` is non-null for the rest of this.
+  // A spilled frame has a sink it went to, since `Demote` refuses to spill without one.
   if (entry.residency != Residency::Spilled) return Status::Ok();
 
-  // Spilling gave the budget back and something else may have taken it since. Reading without
-  // re-checking the ceiling is how a store that exists to model memory pressure quietly stops
-  // modelling it: the manager tests keep passing while the device is over its budget. Checked
-  // before the read, not after, because the bytes are in hand by then and the damage is done.
+  // Something else may have taken the room since the spill. Before the read, or the memory is
+  // already spent.
   if (entry.size > ceiling_ - heap_used_) {
     return Fail(StatusCode::FrameStoreExhausted, kComponent,
                 "faulting this frame in would exceed the heap ceiling");
   }
-  // Read into a buffer of its own, and the entry left alone until that is whole. A read that failed
-  // halfway would otherwise leave it holding memory the store does not charge itself for, on a device
-  // that spilled precisely because it had none.
+  // Into a buffer of its own, so that a read that fails halfway leaves the entry holding nothing
+  // that the store does not count.
   SPH_TRY(const bool packed, IsStoredPacked(entry, id));
-  std::vector<uint8_t> stored(static_cast<size_t>(
-      packed ? PackedPhotoBytes(entry.width, entry.height) : entry.size));
+  std::vector<uint8_t> stored(
+      static_cast<size_t>(packed ? PackedPhotoBytes(entry.width, entry.height) : entry.size));
   SPH_TRY(const uint64_t written, spill_->Read(id, std::span<uint8_t>(stored)));
   if (written != 0 && written != HashBytes(stored)) {
     // Given up, or every resume would offer this photo again and every build would fail on it.
@@ -205,9 +197,9 @@ Status MemoryFrameStoreAccess::Release(const FrameRef& frame) {
   if (entry->pins == 0) {
     return Fail(StatusCode::FailedPrecondition, kComponent, "frame is not pinned");
   }
-  // Nested pins are counted rather than collapsed: two engines may hold the same frame, and the
-  // first one to finish must not invalidate the other's span.
-  if (--entry->pins == 0) Reclassify(*entry, Residency::HeapEncoded);
+  // Counted, since two may hold the same frame, and the first to finish must not take the other's
+  // span.
+  if (--entry->pins == 0) Reclassify(*entry, Residency::HeapUnpinned);
   return Status::Ok();
 }
 
@@ -220,9 +212,7 @@ Result<Residency> MemoryFrameStoreAccess::ResidencyOf(const FrameRef& frame) {
 Status MemoryFrameStoreAccess::Demote(const FrameRef& frame, Residency target) {
   Entry* entry = Find(frame);
   if (entry == nullptr) return Fail(StatusCode::NotFound, kComponent, "no such frame");
-  // Not every residency is something a demotion can produce, and accepting them all made
-  // ResidencyOf report states that were not true. Pinned is the clearest: it meant the store
-  // claimed a mapping nothing had established, and the Release that followed failed.
+  // Pinned would claim a mapping that nobody took.
   if (target == Residency::HeapPinned) {
     return Fail(StatusCode::InvalidArgument, kComponent,
                 "pinning is what Pin is for; a demotion cannot produce it");
@@ -233,29 +223,20 @@ Status MemoryFrameStoreAccess::Demote(const FrameRef& frame, Residency target) {
   if (entry->pins > 0) {
     return Fail(StatusCode::FailedPrecondition, kComponent, "cannot demote a pinned frame");
   }
-  // No sink means no spill tier, and saying so is the only honest answer. It used to relabel:
-  // the entry moved from the heap total to the spilled total and kept its vector, so the store
-  // freed budget without freeing a byte and then let the next allocation take the room it had
-  // just pretended to release. On a phone the thing that notices is the operating system.
-  //
-  // Uniform rather than per-platform, because the store cannot know which platform it is and
-  // does not need to: a store holding a sink has somewhere to put the bytes, and a store without
-  // one does not. Natively there is no sink, so the native build has no spill tier either —
-  // which is true, and is a ceiling refusal on a desktop rather than a dead tab on a phone.
+  // Without this the frame would leave the heap's total and keep its bytes, and the next allocation
+  // would take room that nobody gave up.
   if (target == Residency::Spilled && spill_ == nullptr) {
     return Fail(StatusCode::Unsupported, kComponent,
                 "this store has no spill sink, so a frame has nowhere to spill to");
   }
 
   if (target == Residency::Spilled && entry->residency != Residency::Spilled) {
-    // A frame faulted in to be read and put back unchanged is already in the sink. Writing it
-    // again costs a write per read, and a sink may give up the old copy for a rewrite that it then
-    // refuses, so a caller that only read a frame could lose it to a full disk. And packing is not
-    // quite repeatable: a photo packed at every read would never stop changing.
+    // A frame that was only read is in the sink already. Writing it again costs a write a read, and
+    // could lose it to a full disk, since a sink may give up the old copy for a rewrite that it
+    // then refuses. And packing is not quite repeatable: a photo packed at every read would never
+    // stop changing.
     if (!(entry->readAs.has_value() && *entry->readAs == HashBytes(entry->bytes))) {
-      // The write comes first and the heap is freed only once it succeeds. A sink out of quota is
-      // the ordinary case on a phone, and a demotion that dropped the bytes and then reported
-      // failure would lose a captured cell to a full disk.
+      // Written first and freed only once that succeeds, or a full disk would cost the photo.
       std::vector<uint8_t> packed;
       std::span<const uint8_t> stored(entry->bytes);
       if (entry->format == PixelFormat::RGBA8) {
@@ -267,15 +248,12 @@ Status MemoryFrameStoreAccess::Demote(const FrameRef& frame, Residency target) {
         entry->readAs.reset();
         return written;
       }
-      // Whatever was wrong is not wrong now, so the next refusal should not still be blaming it.
       spill_refusal_.reset();
       entry->inSink = true;
     }
     std::vector<uint8_t>().swap(entry->bytes);
   } else if (target != Residency::Spilled && entry->residency == Residency::Spilled) {
-    // Demote is named for the direction it usually goes, and the contract lets a caller name any
-    // producible tier — including a heap one. Reclassifying without the bytes would leave a frame
-    // that reports itself resident and pins to nothing.
+    // A caller may name a heap tier, and the bytes have to come with it.
     if (auto faulted = FaultIn(*entry, frame.id.value); !faulted.ok()) return faulted;
   }
 
@@ -287,8 +265,9 @@ Status MemoryFrameStoreAccess::Adopt(const FrameRef& frame) {
   // The identity is the caller's here, out of a document, and `next_id_` is about to be stepped past
   // it: far enough up, the counter would wrap and issue this capture's own frames again.
   if (!IdentityWithHeadroom(frame.id.value) || !frame.buffer.valid()) {
-    return Fail(StatusCode::InvalidArgument, kComponent,
-                "a frame cannot be adopted without an identity, or under one too high to count past");
+    return Fail(
+        StatusCode::InvalidArgument, kComponent,
+        "a frame cannot be adopted without an identity, or under one too high to count past");
   }
 
   const Result<Layout> layout = LayoutOf(frame.width, frame.height, frame.format);
@@ -306,9 +285,7 @@ Status MemoryFrameStoreAccess::Adopt(const FrameRef& frame) {
                 "this store already holds a different frame under that identity");
   }
 
-  // A store with nowhere to spill has nowhere a frame could have come *from* either, and a frame
-  // adopted into one could never be pinned. Refusing here says so while the caller still has the
-  // document in hand, rather than at a fault-in that reads as a lost frame.
+  // Nowhere to spill to is nowhere a frame could come from.
   if (spill_ == nullptr) {
     return Fail(StatusCode::Unsupported, kComponent,
                 "this store has no spill tier, so there is nothing to adopt a frame out of");
@@ -324,9 +301,8 @@ Status MemoryFrameStoreAccess::Adopt(const FrameRef& frame) {
   entries_.emplace(frame.id.value, std::move(entry));
   spilled_ += size;
 
-  // Stepped over, because a resumed session keeps capturing and its new frames come from this
-  // counter. Two frames under one identity is a store that hands the wrong pixels to whoever asks
-  // second, and the ids in a restored document are exactly the ones a fresh store would reissue.
+  // Stepped over, because a resumed session keeps capturing, and its new frames must not take the
+  // identities of those a document names.
   if (frame.id.value >= next_id_) next_id_ = frame.id.value + 1;
   return Status::Ok();
 }
@@ -397,22 +373,13 @@ Status MemoryFrameStoreAccess::Forget(const FrameRef& frame) {
   Entry* entry = Find(frame);
   if (entry == nullptr) return Fail(StatusCode::NotFound, kComponent, "no such frame");
   if (entry->pins > 0) {
-    // Pin promises its span stays valid until Release. Erasing the entry under that promise is a
-    // use-after-free for whoever still holds the span, and the manager's rollback paths call
-    // Forget on frames they may not have released.
+    // `Pin` promises its span until `Release`.
     return Fail(StatusCode::FailedPrecondition, kComponent, "frame is still pinned");
   }
-  // Taken off whichever total was holding it. Going through Reclassify first would work and
-  // would read as a spill that is really a deletion.
   if (entry->inSink) {
-    // Nothing else ever will. The store is the only thing that knows this frame is down there,
-    // and a sphere's worth of abandoned bursts would fill the device's quota with bytes no code
-    // path can name. Asked of the copy rather than the residency, because selection spills a
-    // burst's candidates, faults each one in to look at it and discards most of them — every one
-    // of those is resident at the moment it is forgotten and has a slot in the file regardless.
-    //
-    // A refusal is reported rather than swallowed, and the entry stays, so the budget keeps
-    // accounting for what the sink still holds.
+    // Whether or not the frame is spilled, since one that was read back still has its copy, and
+    // nothing else knows of it. A refusal keeps the entry, so that what the sink still holds goes
+    // on being counted.
     if (auto dropped = spill_->Drop(frame.id.value); !dropped.ok()) return dropped;
   }
   if (IsHeapTier(entry->residency)) {
