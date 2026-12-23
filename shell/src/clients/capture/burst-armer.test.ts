@@ -15,7 +15,7 @@ async function rig(lens = LENS) {
   const open = camera.device.open;
   camera.device.open = async () => ((await open()).ok ? ok(lens) : refused('Internal'));
   const seen = {
-    said: [] as string[], locks: '', stopped: false,
+    said: [] as string[], locks: '', gone: false,
     /** Everything the core was told, in order. */
     core: [] as string[],
     armed: [] as BurstSpec[],
@@ -36,7 +36,7 @@ async function rig(lens = LENS) {
   const armer = createBurstArmer({
     camera: hold,
     arm: (node, burst) => core.arm(node, burst),
-    loopStopped: () => seen.stopped,
+    coreGone: () => seen.gone,
     say: (line) => { seen.said.push(line); },
   });
   return { ...camera, hold, core, armer, seen, last: () => seen.said[seen.said.length - 1] };
@@ -109,30 +109,30 @@ describe('arming a burst', () => {
     expect(armer.state()).toEqual({ arming: false, armed: false, firing: false });
   });
 
-  it('refuses at once over a camera that is gone or a loop that has stopped', async () => {
+  it('refuses at once over a camera or a core that is gone', async () => {
     const taken = await rig();
     taken.track().lose();
     expect(await taken.armer.arm(CELL)).toBe(false);
     expect(taken.last()).toMatch(/taken away/);
 
     const closed = await rig();
-    closed.hold.closed();
+    closed.hold.close();
     expect(await closed.armer.arm(CELL)).toBe(false);
     expect(closed.last()).toMatch(/closed/);
 
-    const stopped = await rig();
-    stopped.seen.stopped = true;
-    expect(await stopped.armer.arm(CELL)).toBe(false);
-    expect(stopped.last()).toMatch(/reload to start again/);
+    const gone = await rig();
+    gone.seen.gone = true;
+    expect(await gone.armer.arm(CELL)).toBe(false);
+    expect(gone.last()).toMatch(/reload to go on/);
 
-    for (const { writes, seen } of [taken, closed, stopped]) {
+    for (const { writes, seen } of [taken, closed, gone]) {
       expect(writes).toEqual([]);
       expect(seen.armed).toEqual([]);
     }
   });
 });
 
-describe('an arm whose camera or loop goes while it waits', () => {
+describe('an arm whose camera or core goes while it waits', () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });
 
@@ -176,12 +176,23 @@ describe('an arm whose camera or loop goes while it waits', () => {
   it('does not hand the core back a camera it closed', async () => {
     // With one, the next session would be planned for a lens nobody measured (ADR 0045).
     const { arming, answer, hold, seen, last } = await parkedOnTheLocks();
-    hold.closed();
+    hold.close();
     answer();
     expect(await arming).toBe(false);
     expect(seen.core).toEqual(['locks 0']);
     expect(last()).toMatch(/closed/);
     expect(seen.locks).toBe('the camera was closed mid-arm');
+  });
+
+  it('does not give the locks of one camera to the next', async () => {
+    // As when the page is hidden and shown again before the first one has answered.
+    const { arming, answer, hold, seen } = await parkedOnTheLocks();
+    hold.close();
+    await hold.open();
+    answer();
+    expect(await arming).toBe(false);
+    expect(seen.armed).toEqual([]);
+    expect(seen.core).toEqual(['locks 0']);
   });
 
   it('arms nothing on a camera that did not answer, which could change in the middle of a burst',
@@ -208,26 +219,26 @@ describe('an arm whose camera or loop goes while it waits', () => {
     expect(last()).toBe('the camera was taken away — not capturing');
   });
 
-  it('gives a live camera its locks back when the loop stops, since no tick will', async () => {
+  it('gives the camera its locks back when the core stops, since no tick will', async () => {
     const { arming, give, seen, writes, last } = await parkedInTheCore();
-    seen.stopped = true;
+    seen.gone = true;
     give(ok(undefined));
     expect(await arming).toBe(false);
     await settle();
     expect(writes).toEqual([ALL, NONE]);
     expect(seen.locks).toMatch(/released$/);
-    expect(last()).toMatch(/reload to start again/);
+    expect(last()).toMatch(/reload to go on/);
   });
 
-  it('says that the loop stopped, rather than what the call threw', async () => {
+  it('says that the core stopped, rather than what the call threw', async () => {
     const { arming, fail, seen, last } = await parkedInTheCore();
-    seen.stopped = true;
+    seen.gone = true;
     fail(new Error('core could not allocate 96 bytes'));
     expect(await arming).toBe(false);
-    expect(last()).toMatch(/reload to start again/);
+    expect(last()).toMatch(/reload to go on/);
   });
 
-  it('says what the call threw while the loop goes on, and can arm again', async () => {
+  it('says what the call threw while the core goes on, and can arm again', async () => {
     const { arming, fail, armer, core, last } = await parkedInTheCore();
     fail(new Error('core could not allocate 96 bytes'));
     expect(await arming).toBe(false);

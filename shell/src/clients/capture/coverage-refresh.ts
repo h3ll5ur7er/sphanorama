@@ -14,8 +14,6 @@
  */
 
 export interface CoverageRefreshPorts<S> {
-  /** Whether there is anything to refresh — no plan, no map, nothing to ask about. */
-  enabled: () => boolean;
   /** One read. `null` is a refusal, whatever produced it: a rejection, or a `Status` that said no. */
   read: () => Promise<S | null>;
   /** What an answer means: record it, draw it. Called only for answers. */
@@ -61,7 +59,6 @@ export function createCoverageRefresh<S>(ports: CoverageRefreshPorts<S>): Covera
   let askedAgain = false;
 
   const refresh = async (): Promise<void> => {
-    if (!ports.enabled()) return;
     if (inFlight) {
       // Deferred, not dropped. A `CellDone` arriving while an earlier read is still out is the one
       // refresh that *knows* something changed, and on the last cell of a sphere there is no later

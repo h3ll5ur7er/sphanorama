@@ -13,10 +13,10 @@ import type { CameraHold, HeldLocks } from './camera-hold';
 
 export interface ArmerPorts {
   camera: Pick<CameraHold,
-    'held' | 'takenAway' | 'lockable' | 'lock' | 'confirm' | 'record' | 'release'>;
+    'held' | 'takenAway' | 'current' | 'lockable' | 'lock' | 'confirm' | 'record' | 'release'>;
   arm(node: NodeId, burst: BurstSpec): Promise<Result<void>>;
-  /** Whether the capture loop has stopped. A burst advances on its ticks and on nothing else. */
-  loopStopped(): boolean;
+  /** Whether the core stopped answering, which no tick or press changes any more. */
+  coreGone(): boolean;
   /** Shows a line long enough to be read. */
   say(line: string): void;
 }
@@ -49,27 +49,27 @@ export function createBurstArmer(ports: ArmerPorts): BurstArmer {
   const now: BurstState = { arming: false, armed: false, firing: false };
 
   /**
-   * Why an arm must not go ahead, or null when it may: the most telling reason first, since a camera
-   * that was taken away is also closed, and either stops the loop.
+   * Why an arm on this camera must not go ahead, or null when it may: the most telling reason first,
+   * since each of them also closes the camera.
    *
-   * Asked of the camera as well as the loop, because an arm hands the core the camera's locks and
-   * capabilities, and landing those after a close would give it a camera that is not there.
+   * An arm hands the core the camera's locks and capabilities. Landing those after a close would give
+   * it a camera that is not there, and after the next opening, locks that the new one does not have.
    */
-  const cannotArm = (): { say: string; row: string } | null => {
+  const cannotArm = (on: MediaStream | null): { say: string; row: string } | null => {
+    if (ports.coreGone()) {
+      return {
+        say: 'the app stopped working — reload to go on',
+        row: 'the core stopped answering mid-arm',
+      };
+    }
     if (camera.takenAway()) {
       return {
         say: 'the camera was taken away — not capturing',
         row: 'the camera was taken away mid-arm',
       };
     }
-    if (!camera.held()) {
+    if (!camera.held() || camera.current() !== on) {
       return { say: 'the camera is closed — not capturing', row: 'the camera was closed mid-arm' };
-    }
-    if (ports.loopStopped()) {
-      return {
-        say: 'the core stopped answering — reload to start again',
-        row: 'the core stopped answering mid-arm',
-      };
     }
     return null;
   };
@@ -85,15 +85,15 @@ export function createBurstArmer(ports: ArmerPorts): BurstArmer {
     return false;
   };
 
-  const armOnce = async (node: NodeId): Promise<boolean> => {
+  const armOnce = async (node: NodeId, on: MediaStream | null): Promise<boolean> => {
     const wanted = camera.lockable();
     let held: HeldLocks;
     let answer: Result<void>;
     try {
       const write = await camera.lock(wanted);
-      // The camera and the loop can both have gone while the write was out, and nothing awaits
+      // The camera and the core can both have gone while the write was out, and nothing awaits
       // between here and the two calls to the core.
-      const gone = cannotArm();
+      const gone = cannotArm(on);
       if (gone !== null) return giveUp(gone.say, gone.row);
       if (!write.answered) {
         // The write is still on its way to the track, so a burst now would straddle whatever it
@@ -113,12 +113,12 @@ export function createBurstArmer(ports: ArmerPorts): BurstArmer {
         lockExposure: got.exposure, lockWhiteBalance: got.whiteBalance, lockFocus: got.focus,
       });
     } catch (cause) {
-      const gone = cannotArm();
+      const gone = cannotArm(on);
       return gone !== null ? giveUp(gone.say, gone.row)
         : giveUp(`arming failed: ${cause instanceof Error ? cause.message : String(cause)}`);
     }
     // The core has the burst, and no tick is coming that would finish it or release its locks.
-    const lost = cannotArm();
+    const lost = cannotArm(on);
     if (lost !== null) return giveUp(lost.say);
     if (!answer.ok) {
       // The detail too: one code covers a burst already in flight and a camera off the cell, and
@@ -136,7 +136,8 @@ export function createBurstArmer(ports: ArmerPorts): BurstArmer {
 
   return {
     async arm(node) {
-      const cannot = cannotArm();
+      const on = camera.current();
+      const cannot = cannotArm(on);
       if (cannot !== null) {
         say(cannot.say);
         return false;
@@ -149,7 +150,7 @@ export function createBurstArmer(ports: ArmerPorts): BurstArmer {
       }
       now.arming = true;
       try {
-        return await armOnce(node);
+        return await armOnce(node, on);
       } finally {
         now.arming = false;
       }

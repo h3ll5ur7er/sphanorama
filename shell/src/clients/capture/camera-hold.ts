@@ -43,8 +43,10 @@ export interface CameraHold {
   held(): boolean;
   /** Whether it went away without the core asking, which an orderly close is not. */
   takenAway(): boolean;
-  /** The core asked for the camera to be closed. */
-  closed(): void;
+  /** Which opening this is, so that whoever waited can tell whether the camera is still the same one. */
+  current(): MediaStream | null;
+  /** Switches the camera off, for the core or for the page. */
+  close(): void;
   /** The locks this camera says it can take. Asking for more costs the burst (ADR 0022). */
   lockable(): LockReport;
   /** Asks for these locks, in turn with every other write to the camera's locks. */
@@ -85,6 +87,7 @@ export function createCameraHold(
       const opened = await device.open();
       if (!opened.ok) {
         core.setCamera(null);
+        stream = null;
         lockable = NO_LOCKS;
         screen.state('unavailable');
         return opened;
@@ -118,11 +121,17 @@ export function createCameraHold(
 
     held: () => stream !== null && stream.getTracks().some((track) => track.readyState === 'live'),
     takenAway: () => taken,
+    current: () => stream,
 
-    closed() {
+    close() {
+      if (stream === null) return;
       stop(stream);
       stream = null;
       recorded = '';
+      core.setCamera(null);
+      screen.show(null);
+      // A camera that was taken away stays said to have been.
+      if (!taken) screen.state('off');
     },
 
     lockable: () => lockable,

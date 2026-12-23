@@ -5,7 +5,7 @@
 import type { RuntimeCapabilities, SphanoramaCore } from './bridge/core';
 import { connectCore, type RemoteCore } from './bridge/remote-core';
 import { type LockManagerLike, tierAccess, type TierAccess } from './bridge/tier-claim';
-import type { ProjectId, ProjectSummary, Result } from '../../contracts/ts/contracts';
+import type { CapturePlan, ProjectId, ProjectSummary, Result } from '../../contracts/ts/contracts';
 import { createCameraAccess } from './access/camera';
 import { createMotionSensorAccess } from './access/motion';
 import { coreReadsThisPagesMotion, flattenImuSamples } from './access/capture-host';
@@ -108,7 +108,7 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore) {
       locks: (line) => { locks.textContent = line; },
     },
   );
-  remote.onCloseCamera(() => camera.closed());
+  remote.onCloseCamera(() => camera.close());
   remote.onReleaseLocks(() => camera.release());
 
   // The capability is the core's word and the source is the browser's, and it takes both to explain
@@ -128,7 +128,7 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore) {
   const armer = createBurstArmer({
     camera,
     arm: (node, burst) => core.captureSession.armBurst(node, burst),
-    loopStopped: () => loop.stopped(),
+    coreGone: () => loop.coreGone(),
     say: (line) => view.say(line),
   });
 
@@ -147,7 +147,7 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore) {
     showAttitude: (attitude) => { orientation.textContent = describeAttitude(attitude); },
     showSensor,
     showCoverage: (plan, coverage) => review?.show(plan, coverage),
-    stage: (line) => { stage.textContent = line; },
+    ended: (why) => session.ended(why),
     clock: {
       now: () => performance.now(),
       frame: (run) => { requestAnimationFrame(run); },
@@ -155,8 +155,8 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore) {
     },
   });
 
-  const buildFor = wireBuild(core, loop,
-    () => captureNeedsCore({ stopped: loop.stopped(), ...armer.state() }));
+  const buildFor = wireBuild(core, () => loop.canFill(), (plan) => session.grew(plan),
+    () => captureNeedsCore({ stopped: !loop.running(), ...armer.state() }));
 
   const session = createSession({
     core: {
@@ -165,7 +165,11 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore) {
       resume: (project) => core.captureSession.resume(project),
       getPlan: () => core.captureSession.getPlan(),
     },
-    motion: { capabilities: () => motion.capabilities(), start: () => motion.start(60) },
+    motion: {
+      capabilities: () => motion.capabilities(),
+      start: () => motion.start(60),
+      stop: () => motion.stop(),
+    },
     tellMotion: (found) => remote.setMotion(found),
     showSensor(found) {
       capability = found;
@@ -190,11 +194,10 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore) {
         paintPreviewOnCanvas);
       buildFor(project);
     },
-    foldPanel: () => openPanel(false),
+    openPanel,
     ui: {
       stage, motion: motionState, offers: el('offers'), start: el('enable'), resume: el('resume'),
-      startFresh: el('new-capture'), ask: el('ask'), askText: el('ask-text'), askGo: el('ask-go'),
-      askStay: el('ask-stay'),
+      ask: el('ask'), askText: el('ask-text'), askGo: el('ask-go'), askStay: el('ask-stay'),
     },
   });
 
@@ -210,7 +213,8 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore) {
  * The build client, made for the first session and handed each later one's project. The core holds
  * one build, so the guard against a second has to outlive the session that started it.
  */
-function wireBuild(core: SphanoramaCore, loop: CaptureLoop, captureBusy: () => boolean) {
+function wireBuild(core: SphanoramaCore, canFill: () => boolean,
+                   filled: (plan: CapturePlan) => void, captureBusy: () => boolean) {
   let project: ProjectId | null = null;
   const ui = {
     button: el<HTMLButtonElement>('build-button'),
@@ -235,8 +239,7 @@ function wireBuild(core: SphanoramaCore, loop: CaptureLoop, captureBusy: () => b
       preview: (build) => core.panoramaBuild.panoramaPreview(build),
       gaps: (build) => core.panoramaBuild.gaps(build),
       fill: (found) => core.captureSession.fillGaps(found),
-    }, paintPreviewOnCanvas, yieldWhile(captureBusy), (plan) => loop.replan(plan),
-    () => loop.canFill());
+    }, paintPreviewOnCanvas, yieldWhile(captureBusy), filled, canFill);
     ui.button.onclick = () => { void client.build(); };
     ui.fill.onclick = () => { void client.fill(); };
   };
@@ -277,8 +280,16 @@ async function main() {
     // Nobody waits for the answer: a failed save is on screen already, and a core that is gone has
     // nothing left to write.
     const flush = () => { remote.flush().catch(() => {}); };
-    window.addEventListener('pagehide', flush);
-    document.addEventListener('visibilitychange', flush);
+    const seen = (visible: boolean) => {
+      session.seen(visible);
+      flush();
+    };
+    document.addEventListener('visibilitychange', () => {
+      seen(document.visibilityState === 'visible');
+    });
+    // Not every browser sends the event above to a page that is being left or restored.
+    window.addEventListener('pagehide', () => seen(false));
+    window.addEventListener('pageshow', (event) => { if (event.persisted) seen(true); });
 
     shownCapabilities = {
       capabilities: await core.capabilities({

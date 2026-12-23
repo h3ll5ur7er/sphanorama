@@ -98,7 +98,7 @@ test('a capture this version cannot read says so, is kept, and leaves a new one 
   await expect(page.locator('#stage')).toContainText('this build cannot read');
   await expect(page.locator('#resume')).toBeHidden();
 
-  await page.locator('#new-capture').click();
+  await page.locator('#enable').click();
   await expect(page.locator('#ask-text')).toContainText(/erases/);
   await page.locator('#ask-go').click();
   await expect(page.locator('#stage')).toContainText(/capturing.*cells planned/, { timeout: 15000 });

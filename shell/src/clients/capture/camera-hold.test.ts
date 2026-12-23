@@ -83,13 +83,35 @@ describe('the camera in hand', () => {
     expect(core.camera).toEqual(LENS);
   });
 
-  it('does not call a camera the core closed taken away', async () => {
-    const { hold, track } = rig();
+  it('switches off, says so to the core, and does not call that taken away', async () => {
+    const { hold, core, screen, track } = rig();
     await hold.open();
-    hold.closed();
+    hold.close();
     expect(track().readyState).toBe('ended');
     expect(hold.held()).toBe(false);
     expect(hold.takenAway()).toBe(false);
+    expect(core.camera).toBeNull();
+    expect(screen.stream).toBeNull();
+    expect(screen.state).toBe('off');
+  });
+
+  it('is still said to have been taken away after it is switched off', async () => {
+    const { hold, screen, track } = rig();
+    await hold.open();
+    track().lose();
+    hold.close();
+    expect(screen.state).toBe('taken away');
+    expect(hold.takenAway()).toBe(true);
+  });
+
+  it('holds nothing after an opening that was refused, whatever it held before', async () => {
+    const { hold, screen, device } = rig();
+    await hold.open();
+    device.open = async () => refused('SensorPermissionDenied');
+    await hold.open();
+    expect(hold.current()).toBeNull();
+    hold.close();
+    expect(screen.state).toBe('unavailable');
   });
 });
 
@@ -136,7 +158,7 @@ describe('the locks row after a release', () => {
     hold.confirm(ALL, ok(ALL));
     device.setLocks = async () => refused('CameraUnavailable', 'no live camera track');
     hold.release();
-    hold.closed();
+    hold.close();
     await settle();
     expect(screen.locks).toBe('exposure · white balance · focus'
       + ' · the camera went before the locks could be given back');

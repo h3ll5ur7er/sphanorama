@@ -3,7 +3,7 @@ import type {
   CaptureGuidance, CapturePlan, CoverageState, GuidanceAction, NodeId, Quat, Result,
 } from '../../../../contracts/ts/contracts';
 import type { BurstState } from './burst-armer';
-import { createCaptureLoop } from './capture-loop';
+import { createCaptureLoop, type Ending } from './capture-loop';
 import {
   covering, guidance, handClock, held, LEVEL, ok, planOf, refused, settle,
 } from './fakes';
@@ -17,7 +17,7 @@ function rig() {
   const seen = {
     /** What the loop did, in order, so that a test can say what came before what. */
     did: [] as string[],
-    line: '', stage: '', cleared: 0, sensor: '',
+    line: '', cleared: 0, sensor: '', ended: [] as Ending[],
     map: null as { plan: CapturePlan; coverage: CoverageState } | null,
     markers: null as { coverage: CoverageState; targetNode: NodeId } | null,
     progress: null as { cells: number; of: number } | null,
@@ -65,7 +65,7 @@ function rig() {
     showAttitude: () => {},
     showSensor: (lost) => { seen.sensor = lost; },
     showCoverage: (plan, coverage) => { seen.map = { plan, coverage }; },
-    stage: (line) => { seen.stage = line; },
+    ended: (why) => { seen.ended.push(why); },
     clock,
   });
   return {
@@ -85,7 +85,7 @@ const throws = async (): Promise<never> => { throw new Error('core could not all
 describe('what a tick does', () => {
   it('hands over what the sensor read before it asks where to go', async () => {
     const { loop, seen, sample } = rig();
-    loop.start(PLAN, true);
+    loop.start(PLAN);
     await sample();
     expect(seen.did).toEqual(['motion', 'ask']);
     expect(seen.line).toBe('Seek');
@@ -94,7 +94,7 @@ describe('what a tick does', () => {
 
   it('draws the whole plan as holes before anything is captured', async () => {
     const { loop, seen } = rig();
-    loop.start(PLAN, true);
+    loop.start(PLAN);
     await settle();
     expect(seen.map?.coverage.holes).toHaveLength(2);
   });
@@ -102,7 +102,7 @@ describe('what a tick does', () => {
   it('asks at once, and then only now and then while the sensor is quiet', async () => {
     // Without a reading the answer mostly cannot have moved, and each ask is a call into the core.
     const { loop, clock, world } = rig();
-    loop.start(PLAN, true);
+    loop.start(PLAN);
     await clock.paint();
     expect(world.asked).toBe(1);
     for (let i = 0; i < 10; i++) await clock.paint(16);
@@ -114,7 +114,7 @@ describe('what a tick does', () => {
   it('ticks on every paint while a burst fills, each with a picture ready before it', async () => {
     // A burst advances on these ticks and nothing else, with the camera's locks on (ADR 0018).
     const { loop, clock, seen, says } = rig();
-    loop.start(PLAN, true);
+    loop.start(PLAN);
     says('Firing');
     await clock.paint();
     seen.did.length = 0;
@@ -125,7 +125,7 @@ describe('what a tick does', () => {
 
   it('takes no picture while nothing is being captured', async () => {
     const { loop, seen, sample } = rig();
-    loop.start(PLAN, true);
+    loop.start(PLAN);
     await sample();
     await sample();
     expect(seen.did).not.toContain('frame');
@@ -133,7 +133,7 @@ describe('what a tick does', () => {
 
   it('arms at the cell the core fired at', async () => {
     const { loop, world, seen, sample } = rig();
-    loop.start(PLAN, true);
+    loop.start(PLAN);
     world.onMotion = async () => ok(guidance({ action: 'Fire', targetNode: 2 as NodeId }));
     await sample();
     expect(seen.armedAt).toEqual([2]);
@@ -142,7 +142,7 @@ describe('what a tick does', () => {
   it('can be asked to capture only once it has somewhere to aim', async () => {
     const { loop, seen, sample } = rig();
     expect(await loop.capture()).toBe(false);
-    loop.start(PLAN, true);
+    loop.start(PLAN);
     expect(await loop.capture()).toBe(false);
     await sample();
     expect(await loop.capture()).toBe(true);
@@ -152,7 +152,7 @@ describe('what a tick does', () => {
   it('says why no reading comes', async () => {
     const { loop, world, seen, clock } = rig();
     world.drained = refused('SensorUnavailable', 'no orientation events on this device');
-    loop.start(PLAN, true);
+    loop.start(PLAN);
     await clock.paint();
     expect(seen.sensor).toBe('no orientation events on this device');
   });
@@ -162,13 +162,13 @@ describe('starting again', () => {
   it('leaves one loop, however often it is started', async () => {
     // Two would drain one sensor between them, and each would see half of the turn.
     const { loop, seen, clock, sample } = rig();
-    loop.start(PLAN, true);
-    loop.start(PLAN, true);
+    loop.start(PLAN);
+    loop.start(PLAN);
     await sample();
     expect(clock.waiting()).toBe(1);
     expect(seen.did).toEqual(['motion', 'ask']);
     const grown = planOf(1, 2, 3);
-    loop.start(grown, true);
+    loop.start(grown);
     await sample();
     await sample();
     expect(clock.waiting()).toBe(1);
@@ -179,18 +179,18 @@ describe('starting again', () => {
     const { loop, world, seen, state, clock, sample } = rig();
     const samples = held<Drained>();
     world.drained = samples.answer;
-    loop.start(PLAN, true);
+    loop.start(PLAN);
     await clock.paint();
     const answer = held<Result<CaptureGuidance>>();
     world.onMotion = () => answer.answer;
     world.drained = null;
-    loop.start(PLAN, true);
+    loop.start(PLAN);
     samples.give(ok([SAMPLE]));
     await settle();
     expect(seen.did).toEqual([]);
     await sample();
     world.onMotion = async () => ok(guidance({ action: 'HoldStill' }));
-    loop.start(PLAN, true);
+    loop.start(PLAN);
     await sample();
     answer.give(ok(guidance({ action: 'Firing', targetNode: 2 as NodeId })));
     await settle();
@@ -200,10 +200,43 @@ describe('starting again', () => {
   });
 });
 
+describe('stopping and going on', () => {
+  it('ticks no more, and drops the burst that no tick would finish', async () => {
+    const { loop, world, seen, state, says, clock, sample } = rig();
+    loop.start(PLAN);
+    says('Firing');
+    await sample();
+    loop.stop();
+    expect(state.firing).toBe(false);
+    expect(seen.markers).toBeNull();
+    expect(loop.running()).toBe(false);
+    await sample();
+    await sample();
+    expect(world.asked).toBe(1);
+    expect(clock.waiting()).toBe(0);
+    expect(seen.ended).toEqual([]);
+  });
+
+  it('knows on the first tick what it had captured', async () => {
+    const { loop, world, seen, clock, sample } = rig();
+    world.coverage = async () => ok(covering(PLAN, 1));
+    loop.start(PLAN);
+    await sample();
+    loop.stop();
+    world.coverage = () => new Promise(() => {});
+    loop.goOn();
+    loop.goOn();
+    await sample();
+    expect(seen.progress).toEqual({ cells: 1, of: 2 });
+    expect(seen.markers).not.toBeNull();
+    expect(clock.waiting()).toBe(1);
+  });
+});
+
 describe('coverage', () => {
   it('is read when a cell finishes, and fills its marker without another reading', async () => {
     const { loop, world, seen, says, sample } = rig();
-    loop.start(PLAN, true);
+    loop.start(PLAN);
     await sample();
     world.coverage = async () => ok(covering(PLAN, 1));
     says('CellDone');
@@ -215,7 +248,7 @@ describe('coverage', () => {
   it('that was refused is asked for again, on a phone with nothing else to say', async () => {
     const { loop, world, seen, clock } = rig();
     world.coverage = async () => refused('Internal');
-    loop.start(PLAN, true);
+    loop.start(PLAN);
     await clock.paint();
     world.coverage = async () => ok(covering(PLAN));
     await clock.paint(500);
@@ -227,7 +260,7 @@ describe('coverage', () => {
   it('follows a plan a fill has grown, and draws no marker from the old one', async () => {
     const { loop, world, seen, clock, sample } = rig();
     world.coverage = async () => ok(covering(PLAN, 1, 2));
-    loop.start(PLAN, true);
+    loop.start(PLAN);
     await sample();
     expect(loop.canFill()).toBe(true);
     const grown = planOf(1, 2, 3);
@@ -249,7 +282,7 @@ describe('coverage', () => {
     const { loop, world, clock } = rig();
     expect(loop.canFill()).toBe(false);
     world.coverage = async () => ok(covering(PLAN, 1));
-    loop.start(PLAN, true);
+    loop.start(PLAN);
     await clock.paint();
     expect(loop.canFill()).toBe(false);
   });
@@ -258,7 +291,7 @@ describe('coverage', () => {
 describe('a tick that fails', () => {
   it('takes down what it drew, says so, and goes on', async () => {
     const { loop, world, seen, says, sample } = rig();
-    loop.start(PLAN, true);
+    loop.start(PLAN);
     await sample();
     world.onMotion = async () => refused('FailedPrecondition', 'no session');
     await sample();
@@ -272,7 +305,7 @@ describe('a tick that fails', () => {
 
   it('does not end the loop by throwing', async () => {
     const { loop, world, seen, says, sample } = rig();
-    loop.start(PLAN, true);
+    loop.start(PLAN);
     world.onMotion = throws;
     await sample();
     expect(seen.line).toMatch(/could not allocate/);
@@ -284,7 +317,7 @@ describe('a tick that fails', () => {
   it('keeps the burst going where the call never reached the core, and lets it go where it did',
      async () => {
     const { loop, world, state, says, clock, sample } = rig();
-    loop.start(PLAN, true);
+    loop.start(PLAN);
     says('Firing');
     await sample();
     world.onMotion = throws;
@@ -298,7 +331,7 @@ describe('a tick that fails', () => {
 
   it('still shows the cell it captured, and puts no marker back over the failure', async () => {
     const { loop, world, seen, sample } = rig();
-    loop.start(PLAN, true);
+    loop.start(PLAN);
     await sample();
     world.coverage = async () => ok(covering(PLAN, 1));
     world.onMotion = async () => refused('Internal', 'the locks would not come off');
@@ -312,19 +345,22 @@ describe('a tick that fails', () => {
 describe('a loop that ends', () => {
   it('ends when three calls in a row never reach the core, and not before', async () => {
     const { loop, world, seen, clock, says, sample } = rig();
-    loop.start(PLAN, true);
+    world.coverage = async () => ok(covering(PLAN, 1, 2));
+    loop.start(PLAN);
     for (let pair = 0; pair < 3; pair++) {
       world.onMotion = throws;
       await sample();
       await sample();
       says('Seek');
       await sample();
-      expect(loop.stopped()).toBe(false);
+      expect(loop.running()).toBe(true);
     }
+    expect(loop.canFill()).toBe(true);
     world.onMotion = throws;
     for (let i = 0; i < 3; i++) await sample();
-    expect(loop.stopped()).toBe(true);
-    expect(seen.stage).toMatch(/stopped answering — reload/);
+    expect(loop.running()).toBe(false);
+    expect(loop.coreGone()).toBe(true);
+    expect(seen.ended).toEqual(['core']);
     expect(seen.markers).toBeNull();
     // A dead worker is not fed pictures for the life of the page.
     expect(clock.waiting()).toBe(0);
@@ -334,7 +370,7 @@ describe('a loop that ends', () => {
   it('ends when the camera is taken away, before another picture of the past is captured',
      async () => {
     const { loop, world, seen, says, clock, sample } = rig();
-    loop.start(PLAN, true);
+    loop.start(PLAN);
     says('Firing');
     await sample();
     seen.did.length = 0;
@@ -342,15 +378,15 @@ describe('a loop that ends', () => {
     await sample();
     expect(seen.did).toEqual([]);
     expect(seen.line).toMatch(/taken away/);
-    expect(seen.stage).toMatch(/taken away/);
+    expect(seen.ended).toEqual(['camera']);
     expect(seen.markers).toBeNull();
-    expect(loop.stopped()).toBe(true);
+    expect(loop.running()).toBe(false);
     expect(clock.waiting()).toBe(0);
   });
 
   it('still maps the cell whose burst finished as the camera went', async () => {
     const { loop, world, seen, says, sample } = rig();
-    loop.start(PLAN, true);
+    loop.start(PLAN);
     await sample();
     const answer = held<Result<CoverageState>>();
     world.coverage = () => answer.answer;
@@ -364,9 +400,33 @@ describe('a loop that ends', () => {
     expect(seen.markers).toBeNull();
   });
 
+  it('ends when every cell is captured, and not before the map says so', async () => {
+    const { loop, world, seen, says, clock, sample } = rig();
+    world.coverage = async () => ok(covering(PLAN, 1));
+    loop.start(PLAN);
+    says('CellDone');
+    const answer = held<Result<CoverageState>>();
+    await sample();
+    world.coverage = () => answer.answer;
+    says('CellDone');
+    await sample();
+    says('SphereDone');
+    await sample();
+    expect(loop.running()).toBe(true);
+    answer.give(ok(covering(PLAN, 1, 2)));
+    await settle();
+    await sample();
+    expect(seen.ended).toEqual(['done']);
+    expect(seen.line).toBe('SphereDone');
+    expect(seen.markers).toBeNull();
+    expect(clock.waiting()).toBe(0);
+    // Which is when a fill has something to add to.
+    expect(loop.canFill()).toBe(true);
+  });
+
   it('survives a picture that could not be handed over', async () => {
     const { loop, world, says, sample } = rig();
-    loop.start(PLAN, true);
+    loop.start(PLAN);
     says('Firing');
     await sample();
     world.pushFrame = () => { throw new Error('the worker is gone'); };

@@ -47,10 +47,8 @@ function heldReads() {
 
 function refresher(core: ReturnType<typeof heldReads>, accepted: number[], options: {
   stopped?: () => boolean;
-  enabled?: () => boolean;
 } = {}) {
   return createCoverageRefresh<number>({
-    enabled: options.enabled ?? (() => true),
     read: core.read,
     accept: (state) => { accepted.push(state); },
     stopped: options.stopped ?? (() => false),
@@ -269,14 +267,5 @@ describe('the coverage refresh', () => {
     // The next ask must actually go out rather than being deferred behind a read that ended.
     void coverage.refresh();
     expect(core.asks, 'a rejected read wedged the in-flight flag').toBe(2);
-  });
-
-  it('asks nothing when there is no plan to ask about', async () => {
-    const core = heldReads();
-    const accepted: number[] = [];
-    const coverage = refresher(core, accepted, { enabled: () => false });
-
-    await coverage.refresh();
-    expect(core.asks).toBe(0);
   });
 });

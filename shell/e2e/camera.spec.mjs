@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 
 import { GRAB_MAX_EDGE } from '../src/access/preview-frame.ts';
 import {
-  aimAtACell, countCandidates, dist, openPage, startCapturing, test, viewfinderIsLive,
+  aimAtACell, countCandidates, dist, openPage, shootACell, startCapturing, test, viewfinderIsLive,
 } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
@@ -36,7 +36,8 @@ test('a declined camera explains itself, and can be asked for again', async ({ p
   await startCapturing(page);
 });
 
-test('a camera taken away in the middle of a capture captures nothing more', async ({ page, server }) => {
+test('a camera taken away captures nothing more, and the same capture goes on when it is back',
+  async ({ page, server }) => {
   // A `<video>` keeps its last picture after its track ends, so a burst would file copies of it.
   await openPage(page, server);
   await startCapturing(page);
@@ -52,4 +53,28 @@ test('a camera taken away in the middle of a capture captures nothing more', asy
   // Longer than a burst, which keeps its frames only at its end.
   await page.waitForTimeout(1000);
   expect(await countCandidates(page)).toBe(0);
+
+  await page.getByRole('button', { name: 'Go on' }).click();
+  await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
+  await shootACell(page);
+  expect(await countCandidates(page)).toBe(5);
+});
+
+test('the camera is off while the page is out of sight, and the capture goes on after',
+  async ({ page, server }) => {
+  await openPage(page, server);
+  await startCapturing(page);
+  await shootACell(page);
+  // A test's page never goes out of sight, so it is told that it did.
+  const show = (state) => page.evaluate((now) => {
+    window.__tracks ??= document.querySelector('video').srcObject.getTracks();
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => now });
+    document.dispatchEvent(new Event('visibilitychange'));
+    return window.__tracks.map((track) => track.readyState);
+  }, state);
+  expect(await show('hidden')).toEqual(['ended']);
+  await expect(page.locator('#camera-state')).toHaveText('off');
+  await show('visible');
+  await shootACell(page);
+  expect(await countCandidates(page)).toBe(10);
 });

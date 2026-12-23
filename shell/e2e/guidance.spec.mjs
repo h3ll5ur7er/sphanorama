@@ -145,3 +145,25 @@ test('the guidance line can be read while capturing, and says when the sphere is
   await expect(line).toContainText('sphere complete', { timeout: 15000 });
   await expectReadable(line);
 });
+
+test('a complete sphere switches the camera off and leads to the preview', async ({ page, server }) => {
+  await openPage(page, server);
+  // The last cell is minutes of aiming away, so the core's answers are given for it.
+  await page.evaluate(() => {
+    const session = window.sphanoramaCore.captureSession;
+    const { onMotion, coverage } = session;
+    session.onMotion = async (samples) => {
+      const answer = await onMotion(samples);
+      return answer.ok ? { ok: true, value: { ...answer.value, action: 'SphereDone' } } : answer;
+    };
+    session.coverage = async () => {
+      const answer = await coverage();
+      const { nodesTotal } = answer.value;
+      return { ok: true, value: { ...answer.value, nodesSatisfied: nodesTotal, holes: [] } };
+    };
+  });
+  await page.locator('#enable').click();
+  await expect(page.locator('#stage')).toContainText(/complete.*preview/, { timeout: 15000 });
+  await expect(page.locator('#camera-state')).toHaveText('off');
+  await expect(page.locator('#build-button')).toBeVisible();
+});

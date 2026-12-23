@@ -38,21 +38,26 @@ export interface LoopPorts<Sample extends { orientation: Quat }> {
   showSensor(lostReason: string): void;
   /** Draws the coverage map. */
   showCoverage(plan: CapturePlan, coverage: CoverageState): void;
-  stage(line: string): void;
+  /** The loop has stopped by itself. */
+  ended(why: Ending): void;
   clock: Clock;
 }
 
+/** Every planned cell is captured, the camera was taken away, or the core stopped answering. */
+export type Ending = 'done' | 'camera' | 'core';
+
 export interface CaptureLoop {
-  /**
-   * Starts ticking over a session's plan, in place of whatever was ticking. Without one there is no session, and the loop only keeps
-   * the sensor's readout alive under the reason why.
-   */
-  start(plan: CapturePlan | null, motionRunning: boolean): void;
-  /** Whether it has reached a state it does not come back from. */
-  stopped(): boolean;
+  /** Starts ticking over a new session's plan, in place of whatever was ticking. */
+  start(plan: CapturePlan): void;
+  /** Ticks again over the plan it had, with what is known of its coverage. */
+  goOn(): void;
+  stop(): void;
+  running(): boolean;
+  /** Whether the core stopped answering, which it does not come back from. */
+  coreGone(): boolean;
   /** Takes the plan a fill grew. It appends cells and moves none (ADR 0086). */
   replan(plan: CapturePlan): void;
-  /** Whether every planned cell is shot and there is a guide to lead to what a fill adds. */
+  /** Whether every planned cell is shot, and a core is there to add more. */
   canFill(): boolean;
   /** Arms a burst at the cell guidance last pointed at. */
   capture(): Promise<boolean>;
@@ -66,9 +71,7 @@ const COVERAGE_RETRY_MS = 1000;
 const UNREACHED_LIMIT = 3;
 
 interface Run {
-  /** Null where the loop started without a session. */
-  plan: CapturePlan | null;
-  readonly motionRunning: boolean;
+  plan: CapturePlan;
   readonly coverage: CoverageRefresh;
   /** The coverage the map was last drawn from, which the markers share. */
   covered: CoverageState | null;
@@ -80,7 +83,6 @@ interface Run {
   holding: number;
   /** Whether the last tick produced a pose. The markers are drawn relative to one. */
   aimed: boolean;
-  stopped: boolean;
   /** When guidance was last asked for, or null before the first time. */
   askedAtMs: number | null;
   /** Ticks in a row whose call never reached the core. */
@@ -92,25 +94,40 @@ export function createCaptureLoop<Sample extends { orientation: Quat }>(
 ): CaptureLoop {
   const { core, armer, view, clock } = ports;
   let current: Run | null = null;
+  let running = false;
+  let coreGone = false;
   // A tick holds the ticket it was started with, and does nothing more once another has been taken:
   // two loops would drain one sensor between them.
   let ticket = 0;
 
-  const cells = (run: Run) => run.plan?.nodes.length ?? 0;
-
   const markers = (run: Run) => {
     const { plan, covered, attitude, target } = run;
-    if (run.stopped || !run.aimed) return;
-    if (plan === null || covered === null || attitude === null || target === null) return;
+    if (!run.aimed || covered === null || attitude === null || target === null) return;
     view.markers({ plan, coverage: covered, attitude, targetNode: target, holding: run.holding });
   };
 
-  const stop = (run: Run, line: string, stage: string) => {
-    run.stopped = true;
-    run.aimed = false;
+  const goOn = (run: Run) => {
+    running = true;
+    ticket += 1;
+    const mine = ticket;
+    view.begin();
+    // Before anything is captured too: that is when the map tells you where to point.
+    void run.coverage.refresh();
+    clock.frame(() => { void step(run, mine); });
+  };
+
+  const stop = () => {
+    running = false;
+    ticket += 1;
+    if (current !== null) current.aimed = false;
+    // No tick is coming that would finish a burst.
+    armer.over();
     view.clear();
-    view.write(line);
-    ports.stage(stage);
+  };
+
+  const end = (why: Ending) => {
+    stop();
+    ports.ended(why);
   };
 
   /** Asks the core for guidance and shows it, or says why there is none. */
@@ -136,8 +153,14 @@ export function createCaptureLoop<Sample extends { orientation: Quat }>(
       run.holding = guidance.heldFraction;
       run.target = guidance.targetNode;
       armer.heard(guidance.action);
-      const cone = run.plan?.nodes.find((cell) => cell.id === run.target)?.acceptanceConeDeg ?? 0;
-      view.guide(guidance, cone, { cells: run.done, of: cells(run) });
+      const cells = run.plan.nodes;
+      const cone = cells.find((cell) => cell.id === run.target)?.acceptanceConeDeg ?? 0;
+      view.guide(guidance, cone, { cells: run.done, of: cells.length });
+      // Not before the map agrees: the answer that says so for the last cell can still be on its way.
+      if (guidance.action === 'SphereDone' && run.covered !== null && run.done >= cells.length) {
+        end('done');
+        return;
+      }
       markers(run);
       if (guidance.action === 'CellDone') void run.coverage.refresh();
       // The dwell is the core's to count, so this tick is what presses the shutter (ADR 0043).
@@ -148,8 +171,9 @@ export function createCaptureLoop<Sample extends { orientation: Quat }>(
       // The core never ran, so its burst is still in flight and still needs a frame on every tick.
       run.unreached += 1;
       if (run.unreached >= UNREACHED_LIMIT) {
-        stop(run, 'the core stopped answering',
-             'the core stopped answering — reload to start again');
+        coreGone = true;
+        view.write('the app stopped working');
+        end('core');
         return;
       }
     } else {
@@ -166,11 +190,12 @@ export function createCaptureLoop<Sample extends { orientation: Quat }>(
 
   const step = async (run: Run, mine: number): Promise<void> => {
     if (mine !== ticket) return;
-    // Not for a run without a plan, which can have had no camera from the start.
-    if (run.plan !== null && ports.cameraTakenAway()) {
+    if (ports.cameraTakenAway()) {
       // The `<video>` keeps its last picture after its track ends, so a burst armed now would file
       // copies of it.
-      stop(run, 'the camera was taken away', 'the camera was taken away — reload to start again');
+      view.write('the camera was taken away');
+      end('camera');
+      // The last tick can have captured a cell.
       void run.coverage.refresh();
       return;
     }
@@ -183,7 +208,7 @@ export function createCaptureLoop<Sample extends { orientation: Quat }>(
       ports.showAttitude(run.attitude);
     }
     // On every tick, because the source can change and a sensor can die in the middle of a session.
-    if (run.motionRunning) ports.showSensor(drained.ok ? '' : drained.status.detail);
+    ports.showSensor(drained.ok ? '' : drained.status.detail);
     if (run.coverage.isDue()) void run.coverage.refresh();
 
     const burst = armer.state();
@@ -199,22 +224,21 @@ export function createCaptureLoop<Sample extends { orientation: Quat }>(
     // Without a new sample guidance cannot have moved, so it is asked for only now and then, however
     // the samples stopped. A burst is the exception: it advances here.
     const now = clock.now();
-    if (run.plan !== null && (samples.length > 0 || bursting || run.askedAtMs === null
-                              || now - run.askedAtMs > QUIET_MS)) {
+    if (samples.length > 0 || bursting || run.askedAtMs === null
+        || now - run.askedAtMs > QUIET_MS) {
       run.askedAtMs = now;
       await guide(run, mine);
-      if (run.stopped) return;
+      if (mine !== ticket) return;
     }
     clock.frame(() => { void step(run, mine); });
   };
 
   return {
-    start(plan, motionRunning) {
+    start(plan) {
       const run: Run = {
-        plan, motionRunning, covered: null, done: 0, attitude: null, target: null, holding: 0,
-        aimed: true, stopped: false, askedAtMs: null, unreached: 0,
+        plan, covered: null, done: 0, attitude: null, target: null, holding: 0,
+        aimed: false, askedAtMs: null, unreached: 0,
         coverage: createCoverageRefresh<CoverageState>({
-          enabled: () => run.plan !== null,
           read: async () => {
             const state = await core.coverage().catch(() => null);
             return state !== null && state.ok ? state.value : null;
@@ -222,39 +246,39 @@ export function createCaptureLoop<Sample extends { orientation: Quat }>(
           accept(state) {
             run.covered = state;
             run.done = state.nodesSatisfied;
-            // The map whatever state the loop is in, since a captured cell stays captured. The
+            // The map whether or not the loop still runs, since a captured cell stays captured. The
             // markers look at that themselves.
-            if (run.plan !== null) ports.showCoverage(run.plan, state);
+            ports.showCoverage(run.plan, state);
             markers(run);
           },
-          stopped: () => run.stopped,
+          stopped: () => !running,
           now: () => clock.now(),
           later: (again, ms) => clock.later(again, ms),
           retryMs: COVERAGE_RETRY_MS,
         }),
       };
       current = run;
-      armer.over();
-      view.begin();
-      // Before anything is captured too: that is when the map tells you where to point.
-      void run.coverage.refresh();
-      ticket += 1;
-      const mine = ticket;
-      clock.frame(() => { void step(run, mine); });
+      goOn(run);
     },
 
-    stopped: () => current?.stopped ?? true,
+    goOn() {
+      if (current !== null) goOn(current);
+    },
+
+    stop,
+    running: () => running,
+    coreGone: () => coreGone,
 
     replan(plan) {
-      if (current === null || current.plan === null) return;
+      if (current === null) return;
       current.plan = plan;
       // The old coverage has the new cells in no hole, so they would read as captured.
       current.covered = null;
       void current.coverage.refresh();
     },
 
-    canFill: () => current !== null && !current.stopped && current.plan !== null
-      && current.covered !== null && current.done >= cells(current),
+    canFill: () => !coreGone && current !== null && current.covered !== null
+      && current.done >= current.plan.nodes.length,
 
     async capture() {
       if (current === null || current.target === null) return false;
