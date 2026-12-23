@@ -369,6 +369,108 @@ class ContractHeaderTest(LayerFixture):
         self.assertEqual(layer_check.check(self.repo.root), [])
 
 
+class PageTest(unittest.TestCase):
+    """shell/src: clients reach the core through the bridge, and never a resource access."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.repo = Repo(Path(self._tmp.name))
+        for path in ("contracts/ts/contracts.d.ts", "shell/src/access/camera.ts",
+                     "shell/src/access/result.ts", "shell/src/bridge/core.ts",
+                     "shell/src/bridge/stores.ts", "shell/src/bridge/worker.ts",
+                     "shell/src/clients/spherical.ts", "shell/src/clients/capture/status.ts",
+                     "shell/src/clients/capture/capture.css", "shell/src/text.ts",
+                     "shell/src/main.ts", "tools/helper.mjs"):
+            self.repo.write(path)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def judged(self, path, body):
+        self.repo.write(path, body + "\n")
+        return [str(v) for v in layer_check.check(self.repo.root)]
+
+    def assertRefused(self, path, body, substring):
+        found = self.judged(path, body)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn(substring, found[0])
+
+    CLIENT = "shell/src/clients/capture/resume.ts"
+
+    def test_a_client_may_not_import_a_resource_access(self):
+        self.assertRefused(self.CLIENT, "import { open } from '../../access/camera';", "camera")
+
+    def test_a_type_is_an_edge_too(self):
+        self.assertRefused(self.CLIENT, "import type { Status } from '../../access/result';",
+                           "result")
+
+    def test_every_spelling_of_an_import_is_judged(self):
+        for body in ("import '../../access/camera';",
+                     'import {\n  open,\n  close,\n} from "../../access/camera";',
+                     "export * from '../../access/camera';",
+                     "export type { Status } from '../../access/camera.ts';",
+                     "const c = await import('../../access/camera');",
+                     "const c = await import(/* @vite-ignore */ '../../access/camera');",
+                     "type C = import('../../access/camera').Camera;",
+                     "new Worker(new URL('../../access/camera.ts', import.meta.url));",
+                     "import a from './status'; import b from '../../access/camera';"):
+            with self.subTest(body=body):
+                self.assertRefused(self.CLIENT, body, "camera")
+
+    def test_a_client_may_import_what_it_needs(self):
+        self.assertEqual(self.judged(
+            self.CLIENT,
+            "import type { Result } from '../../../../contracts/ts/contracts';\n"
+            "import type { Core } from '../../bridge/core';\n"
+            "import { aim } from '../spherical';\n"
+            "import { say } from './status';\n"
+            "import { words } from '../../text';\n"
+            "import './capture.css';\n"
+            "import styles from './capture.css?inline';\n"
+            "import { test } from 'a-package';"), [])
+
+    def test_a_client_may_not_import_the_files_that_wire_the_page(self):
+        # Each holds the resource accesses, so importing one is a way round the rule above.
+        for name in ("../../main", "../../bridge/stores", "../../bridge/worker"):
+            with self.subTest(name=name):
+                self.assertRefused(self.CLIENT, f"import {{ x }} from '{name}';", name[6:])
+
+    def test_a_shared_module_may_not_carry_the_edge(self):
+        self.assertRefused("shell/src/text.ts", "export * from './access/result';", "result")
+
+    def test_nothing_reaches_out_of_the_page_but_to_the_contracts(self):
+        self.assertRefused(self.CLIENT, "import { x } from '../../../../tools/helper.mjs';",
+                           "helper")
+
+    def test_a_resource_access_may_not_reach_up(self):
+        for target in ("../clients/spherical", "../bridge/core"):
+            with self.subTest(target=target):
+                self.assertRefused("shell/src/access/motion.ts",
+                                   f"import {{ x }} from '{target}';", target[3:])
+
+    def test_a_resource_access_may_share_with_its_neighbours(self):
+        self.assertEqual(self.judged("shell/src/access/motion.ts",
+                                     "import { ok } from './result';"), [])
+
+    def test_the_bridge_may_hold_an_access_but_not_a_client(self):
+        self.assertEqual(self.judged("shell/src/bridge/protocol.ts",
+                                     "import type { Camera } from '../access/camera';"), [])
+        self.assertRefused("shell/src/bridge/protocol.ts",
+                           "import { aim } from '../clients/spherical';", "spherical")
+
+    def test_the_page_wiring_may_name_everything(self):
+        self.assertEqual(self.judged("shell/src/main.ts",
+                                     "import { open } from './access/camera';\n"
+                                     "import { aim } from './clients/spherical';"), [])
+
+    def test_a_unit_test_may_import_anything(self):
+        self.assertEqual(self.judged("shell/src/clients/capture/resume.test.ts",
+                                     "import { open } from '../../access/camera';"), [])
+
+    def test_an_import_that_resolves_nowhere_is_reported(self):
+        self.assertRefused(self.CLIENT, "import { x } from './gone';", "gone")
+
+
 class CommandLineTest(unittest.TestCase):
     """CI depends on the exit code, so it is part of the contract."""
 
