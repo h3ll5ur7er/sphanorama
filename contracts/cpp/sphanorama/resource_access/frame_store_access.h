@@ -4,74 +4,68 @@
 
 namespace sphanorama {
 
-// V11 — where pixel bytes live. The only component that knows how much memory exists, and the
-// reason a 15 GB sphere of bursts fits on a phone.
+// V11 — where pixel bytes live. The only component that knows how much memory there is, and the
+// reason a sphere of bursts, near a gigabyte, fits on a phone.
 //
-// Not marked as a boundary: this contract moves bytes through the shared heap rather than
-// through marshalled values, so its TypeScript adapter is written against the shared-heap
-// protocol rather than mirroring this signature. See ADR 0009.
+// Not mirrored for the page: `Pin` answers a span of the core's own memory, which does not cross as
+// a value.
 class IFrameStoreAccess {
  public:
   virtual ~IFrameStoreAccess() = default;
 
   virtual Result<FrameRef> Allocate(int32_t width, int32_t height, PixelFormat) = 0;
 
-  // Pin promotes to HeapPinned, faulting in from spill if needed, and guarantees the mapping
-  // until Release. Engines read pixels only between Pin and Release.
+  // Brings a frame into memory if it is spilled, and keeps it at that address until `Release`.
+  // Engines read pixels only in between.
   //
-  // Refused with `FrameStoreExhausted` where the frame would no longer fit in memory.
+  // `FrameStoreExhausted` where the frame would no longer fit, and `Internal` for a stored photo
+  // whose bytes are damaged, which is given up.
   virtual Result<std::span<uint8_t>> Pin(const FrameRef&) = 0;
   virtual Status Release(const FrameRef&) = 0;
 
-  // Residency is store state rather than frame identity, so it is queried, never carried on
-  // the handle: a FrameRef copied before a spill would otherwise lie about where its bytes are.
+  // Asked of the store and never carried on the handle: a `FrameRef` copied before a spill would go
+  // on saying that the bytes are in memory.
   virtual Result<Residency> ResidencyOf(const FrameRef& frame) = 0;
 
-  // Moves a frame to a cheaper tier. Only tiers a demotion can actually produce are accepted:
-  // `HeapPinned` is what Pin establishes and not something a store may assert on its own, and a
-  // store with no GPU tier refuses `GpuTexture` rather than pretending. Taking any value would
-  // have ResidencyOf reporting a state that was never true.
+  // Moves a frame to another tier. Not to `HeapPinned`, which only `Pin` gives.
   //
-  // `StorageQuotaExceeded` where the device has no room for a spilled frame, and `FailedPrecondition`
-  // where no project is open to keep it for. It then stays in memory.
+  //   StorageQuotaExceeded  the device has no room for a spilled frame, which then stays in memory
+  //   FailedPrecondition    the frame is pinned, or no project is open to keep it for
+  //   Unsupported           a tier this store does not have
   //
-  // A photo that is spilled comes back slightly changed, once: an opaque `RGBA8` frame is stored with its
-  // colour at half the resolution each way (ADR 0103). From then on every `Pin` gives the same bytes, on
-  // this page and on later ones, until somebody writes to them. Any other frame comes back bit for bit.
+  // A photo comes back from the disk slightly changed, once: an opaque `RGBA8` frame is stored with
+  // its colour at half the resolution each way (ADR 0103). From then on every `Pin` gives the same
+  // bytes, on this page and on later ones, until somebody writes to them. Any other frame comes
+  // back bit for bit.
   virtual Status Demote(const FrameRef&, Residency target) = 0;
-  // Takes back a frame this store never allocated, whose bytes are already in the sink.
+  // Takes back a spilled frame this store never allocated, under the identity a document names it
+  // by: a store dies with its tab, and the documents are what is left. It arrives `Spilled`, and
+  // `Pin` faults it in.
   //
-  // The identity comes from the caller, which is the whole point of it: a store dies with its
-  // tab, and after a reload the only thing left naming the frames a capture took is the session
-  // document. The frame arrives `Spilled` and a later `Pin` faults it in exactly as it would one
-  // this store had demoted itself.
-  //
-  // The handle comes from a document, which can be damaged. Refused are a shape `Allocate` would not
-  // make, a frame larger than the whole heap, and an identity too high for the store to count past.
-  //
-  // It does not check that the bytes are down there: `Has` does, so that a caller can give up one lost
-  // frame rather than the capture.
+  // A document can be damaged. Refused are a shape `Allocate` would not make, a frame larger than
+  // the whole heap, and an identity too high for the store to count past. Whether the bytes are
+  // there is `Has`'s to say, so that a caller can give up one lost frame and not the capture.
   virtual Status Adopt(const FrameRef& frame) = 0;
 
-  // Whether this frame's bytes can be read back, asked without reading them: true for a frame in
-  // memory, and for a spilled one whose whole copy is still stored. False for one this store does not
-  // know. It is how a resumed capture finds the cells whose photos are gone, since `Adopt` does not
-  // check. Bytes that changed on the disk show only when they are read, and count as lost from then on.
-  // Fallible, since storage can be there and unable to answer.
+  // Whether this frame's bytes can be read back, asked without reading them: true in memory, and
+  // for a spilled frame whose whole copy is stored, and false for one this store does not know.
+  // Bytes that changed on the disk show only when they are read, and count as lost from then on. A
+  // storage that cannot answer is a failure, and not a no.
   virtual Result<bool> Has(const FrameRef&) = 0;
 
   virtual Status Forget(const FrameRef&) = 0;
 
-  // From here on the spilled frames are this project's: what is demoted is stored with its photos, and
-  // what is adopted is looked for among them (ADR 0097). Until the first `Open` nothing can be spilled.
+  // From here on the spilled frames are this project's: what is demoted is stored with its photos,
+  // and what is adopted is looked for among them (ADR 0097). Until the first `Open` nothing can be
+  // spilled. Every frame held for another project is forgotten, so one that was not spilled is
+  // gone. Opening the project that is open changes nothing.
   //
-  // Every frame held for another project is forgotten, with no stored byte of any project touched, so
-  // one that was not spilled is gone. Opening the project that is open changes nothing. Refused, with
-  // nothing changed, while a frame is pinned, since Pin promises its mapping until Release; `Busy`
-  // while another tab has this project open; and `StorageQuotaExceeded` where not even an empty file fits.
+  //   FailedPrecondition    a frame is still pinned
+  //   Busy                  another tab has this project open
+  //   StorageQuotaExceeded  not even an empty file fits
   //
-  // No frame identity is issued twice, by this store or by the store of another page: a `FrameRef` or a
-  // document that outlives its frame then finds nothing, rather than a photo of another capture.
+  // No identity is issued twice, by this store or by another page's, so a `FrameRef` or a document
+  // that outlives its frame finds nothing, and never a photo of another capture.
   virtual Status Open(ProjectId project) = 0;
 
   // Deletes every photo stored for a project, and is a success where there is none. Where that project

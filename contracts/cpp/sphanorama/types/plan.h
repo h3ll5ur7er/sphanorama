@@ -39,9 +39,9 @@ struct PlacedFrame {
   Intrinsics lens;   // as the frame was held, `LensForFrame` of the solve's lens
 };
 
-// Part of the sphere no placed frame covers with a margin of about 2.5 degrees to spare, and where to
-// aim to fill it. A gap wider than one frame is answered as several, each of which a frame aimed
-// anywhere in the plan's cone around `target` covers (ADR 0084).
+// Part of the sphere that no placed frame covers with about 2.5 degrees to spare, and where to aim
+// to fill it. A gap wider than one frame is answered as several: a frame aimed anywhere in the
+// plan's cone around `target` covers its own (ADR 0084).
 struct CoverageGap {
   // Looking at the gap, level: nothing about a gap says which way up to hold the phone.
   Quat target;
@@ -51,9 +51,9 @@ struct CoverageGap {
 };
 
 // Which state of a capture something was judged against, as its session document said. Every frame
-// taken steps the counter, so two equal ones have taken none since. A build's gaps can be filled only
-// while the capture is still the one it read (ADR 0086). The project is here because sessions are
-// counted per core, and another tab's can share a number.
+// taken steps the counter, so two equal ones have taken none since, and a build's gaps can be
+// filled only until then (ADR 0086). The project is here because sessions are counted per core, and
+// another tab's can share a number.
 struct CaptureRevision {
   ProjectId project;
   SessionId session;

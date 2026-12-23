@@ -36,20 +36,21 @@ class ICompositionEngine {
  public:
   virtual ~ICompositionEngine() = default;
 
-  // One more piece of the whole sphere as a small equirectangular `RGBA8` picture, twice as wide as
-  // high and no wider than `maxWidth`, in the convention of `utilities/equirect.h`. Alpha is 0 where no
-  // frame sees a direction.
+  // One more piece of the whole sphere as an equirectangular `RGBA8` picture, twice as wide as high
+  // and no wider than `maxWidth`, in the convention of `utilities/equirect.h`. Alpha is 0 where no
+  // frame looks.
   //
-  // Called with an empty draft and then again, everything else the same, until the draft is `finished`.
-  // Each call settles which frame colours each pixel of the next `rows` rows, and, once that is settled
-  // for them all, paints one frame. So it is no more calls than those rows take and one for each frame,
-  // and a frame is read once (ADR 0098). Between two calls nothing is pinned, and a frame is in the tier
-  // it was found in.
+  // Called with an empty draft and then again, everything else the same, until the draft is
+  // `finished`. Each call settles which frame colours the pixels of the next `rows` rows, and once
+  // all are settled, paints one frame, so a frame is read once (ADR 0098). Between two calls
+  // nothing is pinned, and every frame is in the tier it was found in.
   //
-  // `InvalidArgument` for frames, a lens or a draft that do not fit the solution, `Unsupported` for a
-  // frame that is not `RGBA8`, else the store's own status, for a frame that is gone since the last call
-  // among others. After a refusal the frame being read may still be pinned, or out of its tier, where
-  // the store would not take it back: that is the caller's to put right.
+  //   InvalidArgument  frames, a lens or a draft that do not fit the solution
+  //   Unsupported      a frame that is not `RGBA8`
+  //
+  // Otherwise the store's own status, for one where a frame is gone since the last call. After a
+  // refusal the frame being read may still be pinned, or out of its tier: that is the caller's to
+  // put right.
   virtual Status PaintPreview(const GlobalSolution&, std::span<const FrameRef> frames,
                               int32_t maxWidth, int32_t rows, PreviewDraft& draft) = 0;
 };

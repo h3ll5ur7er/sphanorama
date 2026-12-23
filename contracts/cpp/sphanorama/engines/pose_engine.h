@@ -11,12 +11,12 @@ class IPoseEngine {
  public:
   virtual ~IPoseEngine() = default;
 
-  // The state a session starts from. Returned rather than stored: an engine that remembered it
-  // would be holding session state, which rule 4 in docs/03 §3.3 forbids (ADR 0016).
+  // The state a session starts from. Returned and not stored, because an engine holds no state
+  // (ADR 0016).
   virtual Result<PoseState> Initial(PoseMode, MotionCapability) = 0;
 
-  // Folds a batch of samples into the prior state. Pure — the same prior and the same samples
-  // give the same answer, which is what makes a fusion filter replayable against a recorded log.
+  // Folds a batch of samples into the prior state. The same prior and samples give the same answer,
+  // so a filter can be judged by replaying a recorded log.
   virtual Result<PoseState> Integrate(const PoseState& prior, std::span<const ImuSample>) = 0;
 
   virtual Result<double> Stability(std::span<const ImuSample>) = 0;   // [0,1]

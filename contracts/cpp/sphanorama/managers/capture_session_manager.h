@@ -4,11 +4,9 @@
 
 namespace sphanorama {
 
-// V1 — how a capture session is sequenced. Holds the live session: the plan, the per-cell
-// candidate sets, the current pose estimate.
-//
-// It decides *when* to ask each engine, never *how*: it does not decide what "best" means (V6),
-// where a reticle sits (V4), or how bytes are stored (V11).
+// V1 — how a capture session is sequenced. Holds the live session: its plan, each cell's candidates
+// and the current pose estimate. It decides when to ask each engine and never how: what "best"
+// means is V6's, where a reticle sits V4's, and where bytes are kept V11's.
 //
 // What each code means here. A refusal by a port or a store keeps its own code.
 //
@@ -77,16 +75,15 @@ class ICaptureSessionManager {
   virtual Result<FramePreview> CandidatePreview(NodeId node, CandidateId candidate,
                                                 int32_t maxEdge) const = 0;
 
-  // Makes a cell ready to be shot again, dropping a burst in flight on it.
+  // Makes a cell a hole again, which guidance leads back to until a burst fills it, and drops a
+  // burst in flight on it.
   //
-  // The cell is a hole that guidance leads back to, until a burst fills it. With `replace` its photos
-  // are deleted, which is written down first, so a store that will not write it keeps them. Without
-  // `replace` they stay until that burst, which is then kept whole: a cell holds eight photos, so the
-  // worst of the old ones go, but never the one that was picked. The session forgets such a request when
-  // it ends.
+  // With `replace` its photos are deleted, which is written down first, so a store that will not
+  // write it keeps them. Without, they stay until that burst, which is then kept whole: a cell
+  // holds eight photos, so the worst of the old ones go, but never the picked one. `End` forgets
+  // such a request.
   //
-  // A camera that would not give its locks back is reported in place of all that. The burst is gone, and
-  // asking again does the rest.
+  // A camera that would not give its locks back is reported in place of all that. Ask again.
   virtual Status RequestRetake(NodeId node, bool replace) = 0;
 
   // Appends a cell at each gap's target, so guidance leads there, writes the plan down and answers

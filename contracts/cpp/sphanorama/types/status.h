@@ -60,9 +60,8 @@ struct Result {
 };
 
 
-// Constructing results. `Ok(v)` and `Err<T>(...)` keep call sites readable; SPH_TRY unwraps a
-// Result or propagates its Status, which is what makes a chain of fallible calls tolerable
-// without exceptions.
+// `Ok(v)` and `Err<T>(...)` keep call sites readable. SPH_TRY unwraps a Result or returns its
+// Status.
 template <typename T>
 inline Result<T> Ok(T value) { return Result<T>{Status::Ok(), std::move(value)}; }
 
