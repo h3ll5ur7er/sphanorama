@@ -189,17 +189,18 @@ TEST_P(Accuracy, ConsecutiveFramesOfARingRegisterToWithinTheStatedBound) {
       truth.push_back(dataset.value.frames[at].trueRotation);
       continue;
     }
-    // The matches carried are the inliers counted, each within the engine's 3-pixel inlier gate of
-    // where the returned rotation puts it — so a `Refine` refitting from them refits this pair and
-    // not some other set (ADR 0066). The thousandth covers the matches being floats.
+    // The matches carried are the inliers counted, each within the engine's inlier gate of where the
+    // returned rotation puts it — so a `Refine` refitting from them refits this pair and not some
+    // other set (ADR 0066). The ten-thousandth covers the matches being floats.
     EXPECT_EQ(pair.value.inlierMatches.size(), static_cast<size_t>(pair.value.inliers)) << at;
     for (const PixelMatch& match : pair.value.inlierMatches) {
       const UnprojectedDirection from = Unproject(dataset.value.lens, Pixel{match.ax, match.ay});
-      ASSERT_TRUE(from.valid) << at;
-      const ProjectedPixel landed =
-          Project(dataset.value.lens, Rotate(pair.value.relativeRotation, from.direction));
-      ASSERT_TRUE(landed.valid) << at;
-      EXPECT_LE(std::hypot(landed.pixel.x - match.bx, landed.pixel.y - match.by), 3.001) << at;
+      const UnprojectedDirection to = Unproject(dataset.value.lens, Pixel{match.bx, match.by});
+      ASSERT_TRUE(from.valid && to.valid) << at;
+      const Vec3 landed = Rotate(pair.value.relativeRotation, from.direction);
+      const double apart = std::hypot(landed.x - to.direction.x, landed.y - to.direction.y,
+                                      landed.z - to.direction.z);
+      EXPECT_LE(apart * 180.0 / std::numbers::pi, 0.3501) << at;
     }
     estimated.push_back(Chain(estimated.back(), pair.value.relativeRotation));
     truth.push_back(dataset.value.frames[at].trueRotation);

@@ -736,39 +736,21 @@ constexpr double kLoweRatio = 0.75;
 constexpr size_t kMinimumCorrespondences = 8;
 // More than a fit needs to settle. A match going back and forth across the gate could keep one from it.
 constexpr int kMostRefits = 10;
-// The inlier gate, in pixels of reprojection error. Generous on purpose, per the skill's advice for
-// a first bound: a bound that exists and is loose beats a precise one that does not.
-constexpr double kInlierPx = 3.0;
+// How far from where a rotation puts it a match may lie and still agree with it. In degrees, because a
+// thing a little too near, a lens a little wrong and a detector's own scatter are all angles: a gate
+// in pixels is twice as tight on a frame with twice the pixels. This is three pixels of a frame 640
+// across.
+constexpr double kInlierDeg = 0.35;
 /**
- * The share of correspondences that must agree before an answer is `accepted`.
+ * The share of correspondences that must agree before an answer is `accepted` (ADR 0056).
  *
- * **Set by the gap it has to straddle, not by what was measured.** A wrong correspondence lands
- * within `kInlierPx` of the right pixel by chance with probability about `pi * 3^2 / (640 * 480)`,
- * which is one in ten thousand — so agreement at any percentage at all is *structure* rather than
- * luck, and the question is how much structure to demand.
+ * A wrong match lands within the gate by chance once in ten thousand, so any share at all is structure
+ * and not luck. The right rotation of a ring's pairs draws between 0.08 and 0.38 of them, by detector.
+ * A fifth lets by the pairs a detector registers well and declines the ones where nine matches in ten
+ * are wrong. It is not what stops a lookalike, which can gather a majority: the prior's bound is.
  *
- * The measurement it is checked against, taken by counting inliers under the *truth* rotation
- * rather than the estimated one: on a twelve-frame ring the correct rotation draws between 0.08 and
- * 0.38 of the correspondences, detector depending. (An earlier version of this paragraph said 0.31
- * to 0.46 and was quoting the arrangement that handed the estimator the exact truth as its prior —
- * so those were inlier counts of a rotation that had been given to it, on the pairs where it
- * answered at all. The low end is what that arrangement hid.)
- *
- * A fifth therefore sits inside the spread rather than below it, and that is the honest position:
- * it accepts the pairs a detector registers well and declines the ones where nine matches in ten
- * are wrong, which on this dataset is three of eleven ORB pairs — two of them answered and declined,
- * the third refused for want of any consensus at all. They are not a failure of the estimator: on
- * the two that answer, RANSAC returns as many inliers as the truth rotation itself does. Their
- * support really is a minority, and saying so is what `accepted` is for.
- *
- * **It is also the RANSAC search budget's floor**, so lowering it costs cubically: see
- * `RansacSampleBudget`. At 0.2 a call is about twenty milliseconds and at 0.01 it is fifteen
- * seconds.
- *
- * It is deliberately not set to the middle of the measured spread: a threshold set to the
- * observation is a threshold the next dataset moves. And it is not the gate that catches a
- * half-turn alias — those gather a real minority following, and the prior's bound is what excludes
- * them. Different failures, different gates.
+ * It is also the floor of the search's budget, so lowering it makes every hard pair slower: see
+ * `RansacSampleBudget`.
  */
 constexpr double kInlierFraction = 0.2;
 // How sure the search is of having drawn two matches that are both right, for a pair at the gate.
@@ -933,10 +915,14 @@ Result<PairwiseResult> FitRotation(const std::vector<Vec3>& from, const std::vec
     const double dy = landed.pixel.y - observed[at].y;
     return std::sqrt(dx * dx + dy * dy);
   };
+  const double near = std::cos(kInlierDeg * std::numbers::pi / 180.0);
   const auto countInliers = [&](const cv::Matx33d& r, std::vector<size_t>* keep) {
     keep->clear();
     for (size_t at = 0; at < from.size(); ++at) {
-      if (residualPx(r, at) <= kInlierPx) keep->push_back(at);
+      const Vec3 landed = Rotate(r, from[at]);
+      if (landed.x * to[at].x + landed.y * to[at].y + landed.z * to[at].z >= near) {
+        keep->push_back(at);
+      }
     }
   };
 
@@ -1011,15 +997,8 @@ Result<PairwiseResult> FitRotation(const std::vector<Vec3>& from, const std::vec
     std::swap(bestInliers, candidate);
   }
 
-  // **Over the inliers, and bounded by `kInlierPx` by construction** — they are exactly the rows at
-  // or under it. So this describes how *tightly* the accepted model fits its own support, which is
-  // worth reporting, and it says nothing about whether that support is large enough, which is why
-  // it is no longer part of `accepted` below.
-  //
-  // Taking it over *every* correspondence was the first attempt at fixing that and was worse: the
-  // matcher leaves a majority of junk matches by design — measured at 181 correspondences to 60
-  // inliers on a clean pair — so the all-correspondence median is an outlier's residual, around 300
-  // pixels, and gating on it refused every step of a ring that registers perfectly well.
+  // Over the inliers: how tightly the rotation fits what backs it, and nothing of how much that is. Over
+  // every correspondence it would be a wrong match's error, since most of them are wrong.
   std::vector<double> residuals;
   residuals.reserve(bestInliers.size());
   for (size_t at : bestInliers) residuals.push_back(residualPx(best, at));

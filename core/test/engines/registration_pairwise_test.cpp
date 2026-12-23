@@ -164,6 +164,20 @@ TEST_F(Matching, TheAnswerIsTheFitToEveryMatchThatAgrees) {
   }
 }
 
+// How far a match may be off is an angle, so the frame's size does not decide which of them count.
+TEST_F(Matching, AMatchIsAsFarOffAtAnyFrameSize) {
+  for (const int32_t across : {480, 960, 1920}) {
+    a_.clear();
+    b_.clear();
+    const Intrinsics lens = LensFromFieldOfView(51.9455, 66.0, across, across * 4 / 3);
+    Agree(kStep, 40, lens, 0.3);
+    Mismatch(20, lens);
+    const Result<PairwiseResult> pair = Estimate(kStep, lens);
+    ASSERT_TRUE(pair.ok()) << pair.status.detail;
+    EXPECT_NEAR(pair.value.inliers, 40, 2) << across;
+  }
+}
+
 // A share of right matches at the gate is found 99 times in 100, whatever order they come in.
 TEST_F(Matching, APairAtTheGateIsFoundAsOftenAsTheBudgetPromises) {
   const Quat sensor = Normalize(Multiply(kStep, Turn(Vec3{1, 0, 0}, 5)));
