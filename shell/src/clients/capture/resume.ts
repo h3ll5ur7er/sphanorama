@@ -52,74 +52,42 @@ export function resumableProject(projects: readonly ProjectSummary[]): ProjectId
 }
 
 /**
- * What a refused resume leaves behind: the sentence to show, and whether to offer it again.
- *
- * The two travel together because they are the same judgement. A message telling the user to try
- * again beside a button that is gone — or a button still up under a sentence saying it will never
- * work — is the pair disagreeing, and they can only disagree if something classifies the refusal
- * twice.
+ * What a refused resume leaves behind. The sentence and the buttons come from one place, so that a
+ * line saying "try again" never stands beside a button that is gone.
  */
 export interface ResumeRefusal {
-  /** For the stage line: what the core said, and what there is to do about it. */
+  /** What went wrong, and what there is to do about it. */
   message: string;
-  /** Whether to put the resume offer back up, so a second press is possible. */
+  /** Whether another press could succeed. */
   offerAgain: boolean;
-  /**
-   * Whether starting a *different* capture could work, which is not the same question.
-   *
-   * Most refusals are about this project — a document this build cannot read, frames the tier
-   * lost — and a fresh sphere is unaffected, so the way out stays on offer. `SensorUnavailable`
-   * is about the device: nothing on this page load can capture anything, so offering a new
-   * capture invites a press that fails exactly as the resume just did. That was the case the
-   * "two dead buttons" reasoning was written for and did not cover, because only the resume
-   * offer was ever taken down.
-   */
+  /** Whether a new capture could start, which only a device that cannot capture at all rules out. */
   offerFresh: boolean;
 }
 
 /**
- * A refused resume, in words, naming what it was and whether pressing again could change it.
- *
- * `describeFailure` rather than a second wording of the same codes: it is the shell's one place
- * for turning a `Status` into a sentence, and a resume can refuse with codes it already covers.
- * What is added is the subject — the same status arriving from a resume and from a fresh capture
- * means different things to do next, and the line has to say which one just failed.
- *
- * The offer comes back for every refusal except `Unsupported` and `SensorUnavailable`, and the
- * asymmetry is the answer to the question ADR 0035 and ADR 0036 left between them (ADR 0039). Most
- * refusals are statements about this attempt: a store that would not take the frames back, a camera
- * another tab has. (A tier this device does not hold was one; since ADR 0083 such a capture is not
- * offered at all.) Those can be different on the next press or the next load, and a capture that is
- * still on disk must not be made to look gone. `Unsupported` is the core's word for "this build
- * does not read that", and no press changes which build is running.
- *
- * Read off the code rather than the component on purpose. The camera adapter's `Unsupported` is
- * the secure-origin one, which is equally not fixable by pressing again — the origin belongs to
- * the page — so the one component that means something different by the code still belongs on
- * the same side of this line.
- *
- * And withdrawn for *this tab* rather than remembered, which is the load-bearing half. The only
- * thing that turns an unreadable document into a readable one is a new version of the app, and a
- * refusal written down anywhere durable would survive into exactly that version and suppress the
- * offer it was finally able to honour. So the core is not asked to record it and the page does
- * not persist it: the offer is rebuilt from `hasSession` on every load, and a build that can read
- * the document simply resumes it.
+ * A refused resume, in words. Withdrawn for this page only, and never written down: a newer version of
+ * the app reads the capture that this one could not, and has to offer it (ADR 0039).
  */
 export function describeResumeRefusal(status: Status): ResumeRefusal {
-  // No press changes either of these: another version of the app does, or a setting and a reload,
-  // which builds the offer from `hasSession` again (ADR 0044).
-  const stuck = status.code === 'Unsupported' || status.code === 'SensorUnavailable';
-  // Only this one says nothing else can start either. `Unsupported` is a fact about the stored
-  // document, so a new sphere is untouched by it and the way out stays on offer.
-  const deviceCannotCapture = status.code === 'SensorUnavailable';
-  const next = status.code === 'Unsupported'
-    ? 'this version cannot pick it up — the capture is kept for one that can'
-    : deviceCannotCapture
-      ? 'the capture is kept until this device can place its frames'
-      : 'try again, or start a new one';
-  return { message: `Could not resume that capture — ${describeFailure(status)} · ${next}`,
-           offerAgain: !stuck,
-           offerFresh: !deviceCannotCapture };
+  const refusal = (why: string, offerAgain: boolean, offerFresh = true): ResumeRefusal =>
+    ({ message: `Could not resume that capture. ${why}`, offerAgain, offerFresh });
+  switch (status.code) {
+    case 'Unsupported':
+      return refusal('It was made by another version of this app, and this one cannot read it. It is '
+        + 'kept for one that can.', false);
+    case 'NotFound':
+      return refusal('It is not on this phone any more.', false);
+    case 'FailedPrecondition':
+      return refusal('Its photos cannot be reached from this page. Close any other tab of this app, '
+        + 'then try again.', true);
+    case 'Busy':
+      return refusal('It is open in another tab of this app. Close that tab, then try again.', true);
+    case 'SensorUnavailable':
+      return refusal(`${describeFailure(status)} The capture is kept.`, false, false);
+    default:
+      return refusal(`${describeFailure(status)} The capture is kept: try again, or start a new one.`,
+                     true);
+  }
 }
 
 /**
@@ -231,9 +199,9 @@ export function startOffer(listed: Result<ProjectSummary[]>, storageError: strin
       resume: null,
       question: questionBeforeNew('unknown', photos),
       message:
-        'The app could not tell whether a capture is waiting: ' +
-        `${describeFailure(listed.status)} — reload to try again; a new capture would clear one ` +
-        'that is',
+        'The app could not tell whether a capture is waiting. ' +
+        `${describeFailure(listed.status)} Reload to try again: a new capture would clear one ` +
+        'that is.',
     };
   }
   const resume = resumableProject(listed.value);

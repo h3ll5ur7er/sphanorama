@@ -11,7 +11,9 @@ import type {
 import type { CameraHold } from './camera-hold';
 import type { CaptureLoop, Ending } from './capture-loop';
 import { askWhileNotSaving, describeResumeRefusal, type StartQuestion } from './resume';
-import { describeFailure, SENSOR_SILENT } from './status';
+import {
+  describeCameraRefusal, describeFailure, describeMotionRefusal, NO_MOTION_SENSOR,
+} from './status';
 
 export interface SessionElements {
   stage: Element;
@@ -170,14 +172,10 @@ export function createSession(ports: SessionPorts): Session {
     switchOff();
   };
 
-  /** `slow` is a sensor that has not answered, which a laptop's and one that is waking up look like. */
-  const noSensor = (detail: string, slow = false): Missing => {
-    ui.motion.textContent = `unavailable · ${detail}`;
-    return {
-      line: slow ? SENSOR_SILENT
-        : describeFailure({ code: 'SensorUnavailable', component: 'MotionSensorAccess', detail }),
-      again: slow,
-    };
+  /** `why` is for Diagnostics, `line` for the person. */
+  const noSensor = (why: string, line: string, again = false): Missing => {
+    ui.motion.textContent = `unavailable · ${why}`;
+    return { line, again };
   };
 
   /**
@@ -190,12 +188,15 @@ export function createSession(ports: SessionPorts): Session {
     const startingMotion = motion.start();
     const found = await motion.capabilities();
     const capability = found.ok ? found.value : 'unknown';
-    if (capability === 'None') return noSensor('no motion sensors on this device');
+    if (capability === 'None') {
+      return noSensor('no motion sensors on this device', NO_MOTION_SENSOR);
+    }
     const started = await startingMotion;
     if (!started.ok) {
       const { code, detail } = started.status;
-      return code === 'Cancelled' ? { line: null, again: true }
-        : noSensor(detail || code, code === 'SensorUnavailable');
+      if (code === 'Cancelled') return { line: null, again: true };
+      return noSensor(detail || code, describeMotionRefusal(started.status),
+                      code === 'SensorUnavailable');
     }
     ports.tellMotion(capability);
     ports.showSensor(capability);
@@ -206,7 +207,7 @@ export function createSession(ports: SessionPorts): Session {
     switchOff();
     return {
       line: opened.ok ? 'The camera was taken away before the capture could start.'
-        : describeFailure(opened.status),
+        : describeCameraRefusal(opened.status),
       again: true,
     };
   };

@@ -202,7 +202,7 @@ describe('a start that comes to nothing', () => {
     r.world.startMotion = async () => refused('SensorPermissionDenied', 'permission denied');
     r.session.offer({ resume: null, question: null });
     await r.press(r.ui.start);
-    expect(r.stage()).toMatch(/declined the motion permission/);
+    expect(r.stage()).toMatch(/permission to use them was declined/);
     expect(r.offered()).toEqual([]);
   });
 
@@ -224,7 +224,7 @@ describe('a start that comes to nothing', () => {
     r.world.plan = async () => refused('Internal', 'no plan.');
     r.session.offer({ resume: null, question: null });
     await r.press(r.ui.start);
-    expect(r.stage()).toBe('no plan. Reload to start again.');
+    expect(r.stage()).toMatch(/no plan\. Reload to start again\.$/);
     expect(r.offered()).toEqual([]);
     expect(r.on()).toEqual(ALL_OFF);
   });
@@ -233,7 +233,7 @@ describe('a start that comes to nothing', () => {
     r.world.create = async () => refused('Internal', 'the store did not answer');
     r.session.offer({ resume: null, question: null });
     await r.press(r.ui.start);
-    expect(r.stage()).toBe('the store did not answer');
+    expect(r.stage()).toMatch(/the store did not answer/);
     expect(r.offered()).toEqual(['Try again']);
     r.world.create = async () => ok(MADE);
     await r.press(r.ui.start);
@@ -260,7 +260,7 @@ describe('a start that comes to nothing', () => {
     r.device.open = async () => refused('SensorPermissionDenied');
     r.session.offer({ resume: STORED, question: null });
     await r.press(r.ui.resume);
-    expect(r.stage()).toMatch(/permission/i);
+    expect(r.stage()).toMatch(/camera permission was declined/i);
     expect(r.offered()).toEqual(['Try again', 'Start']);
     expect(r.on()).toEqual(ALL_OFF);
     r.device.open = open;
@@ -315,7 +315,7 @@ describe('picking a capture back up', () => {
 
   it('stays on offer after a refusal another press could clear, on the camera already open',
      async () => {
-    r.world.resume = async () => refused('FailedPrecondition', 'the store would not take it back');
+    r.world.resume = async () => refused('Internal', 'the store would not take it back');
     r.session.offer({ resume: STORED, question: null });
     await r.press(r.ui.resume);
     expect(r.stage()).toMatch(/would not take it back.*try again/);

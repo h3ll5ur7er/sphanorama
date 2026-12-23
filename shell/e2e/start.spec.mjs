@@ -95,7 +95,7 @@ test('a capture this version cannot read says so, is kept, and leaves a new one 
 
   await page.locator('#resume').click();
   await expect(page.locator('#stage')).toContainText('Could not resume', { timeout: 15000 });
-  await expect(page.locator('#stage')).toContainText('this build cannot read');
+  await expect(page.locator('#stage')).toContainText('another version of this app');
   await expect(page.locator('#resume')).toBeHidden();
 
   await page.locator('#enable').click();

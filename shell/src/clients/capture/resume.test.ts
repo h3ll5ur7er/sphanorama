@@ -3,7 +3,7 @@
 // say when the core refuses to give it back.
 import { describe, expect, it } from 'vitest';
 
-import type { ProjectId, ProjectSummary } from '../../../../contracts/ts/contracts';
+import type { ProjectId, ProjectSummary, StatusCode } from '../../../../contracts/ts/contracts';
 import {
   askWhileNotSaving, describeResumeRefusal, photoStorage, resumableProject, startOffer,
 } from './resume';
@@ -82,97 +82,44 @@ describe('resumableProject', () => {
 });
 
 describe('describeResumeRefusal', () => {
-  const unreadable = {
-    code: 'Unsupported' as const,
-    component: 'CaptureSessionManager',
-    detail: "this project's session document is from a shape this build cannot read",
-  };
-  const wrongTier = {
-    code: 'FailedPrecondition' as const,
-    component: 'CaptureSessionManager',
-    detail: "this project's session was captured into a spill tier this device no longer holds",
-  };
-
-  it('says what the core said rather than a sentence about https', () => {
-    // `Unsupported` is the core's word for "this build does not read that shape" and the camera
-    // adapter's word for "this page is not on a secure origin". A refusal rewritten into the
-    // second would send someone after a certificate for a document that simply cannot be parsed.
-    const { message } = describeResumeRefusal(unreadable);
-    expect(message).toContain('shape this build cannot read');
-    expect(message).not.toMatch(/https/i);
-  });
+  const said = (code: StatusCode, detail = 'the raw detail') =>
+    describeResumeRefusal({ code, component: 'X', detail });
 
   it('names the resume, so the reason is not read as a failure of whatever comes next', () => {
-    const { message } = describeResumeRefusal({
-      code: 'FrameStoreExhausted', component: 'MemoryFrameStoreAccess', detail: 'no room',
-    });
-    expect(message).toMatch(/resume/i);
-    // And still the sentence the shell already gives that code, rather than a second wording of
-    // it that would drift from the first.
-    expect(message).toMatch(/out of memory/i);
+    for (const code of ['Unsupported', 'Busy', 'NotFound', 'Internal', 'SensorUnavailable'] as const) {
+      expect(said(code).message).toMatch(/^Could not resume that capture\. /);
+    }
   });
 
-  it('keeps the offer up for a refusal another attempt could clear', () => {
-    // A `FailedPrecondition` is a statement about this attempt rather than about those frames: a
-    // store that would not take them back, or a tier that changed between the listing and the
-    // press. Withdrawing the offer would make a device that is momentarily wrong look like a
-    // capture that is gone. Since ADR 0083 a tier mismatch is not offered in the first place, but
-    // the code is classified the same whatever said it.
-    const refusal = describeResumeRefusal(wrongTier);
-    expect(refusal.offerAgain).toBe(true);
-    expect(refusal.message).toMatch(/try again/i);
+  it('says what each refusal means to whoever holds the phone, not what the core calls it', () => {
+    expect(said('Unsupported').message).toMatch(/another version of this app.*kept/i);
+    expect(said('Busy').message).toMatch(/open in another tab.*close that tab/i);
+    expect(said('NotFound').message).toMatch(/not on this phone any more/i);
+    expect(said('FailedPrecondition').message).toMatch(/photos.*cannot be reached.*other tab/i);
+    for (const code of ['Unsupported', 'Busy', 'NotFound', 'FailedPrecondition'] as const) {
+      expect(said(code).message).not.toMatch(/raw detail/);
+    }
+    // What nobody expected is said as it came, and that nothing is lost by it.
+    expect(said('Internal').message).toMatch(/raw detail.*kept/);
   });
 
-  it('takes the offer down when this device cannot place the frames at all', () => {
-    // ADR 0044. A resume needs a motion sensor and the host is told the capability once, inside
-    // `enable`, so a second press of either button re-runs the same refusal against the same
-    // answer — two dead controls under a sentence that had just said to change a setting and
-    // reload. What clears it is the reload, which rebuilds the offer from `hasSession` anyway.
-    const refusal = describeResumeRefusal({
-      code: 'SensorUnavailable', component: 'CaptureSessionManager',
-      detail: 'this device reports no motion sensors',
-    });
-    expect(refusal.offerAgain).toBe(false);
-    expect(refusal.message).not.toMatch(/try again/i);
-    // And the capture is still there. `Resume` refuses before it touches the document, so the
-    // sentence that ends the offer must not read as "your sphere was thrown away".
-    expect(refusal.message).toMatch(/kept/i);
-    // And neither is a fresh capture on offer, which is the half the first version of this missed:
-    // the refusal is about the device rather than the document, so `Begin` fails exactly as
-    // `Resume` just did and a way out that leads nowhere is one dead button instead of two.
-    expect(refusal.offerFresh).toBe(false);
+  it('keeps the offer up exactly where the sentence says to try again', () => {
+    // A document this build cannot read, a capture that was deleted, and a device that cannot tell
+    // where it points are the three that no press changes (ADR 0039, ADR 0044).
+    for (const code of ['Unsupported', 'NotFound', 'SensorUnavailable'] as const) {
+      expect(said(code).offerAgain).toBe(false);
+      expect(said(code).message).not.toMatch(/try again/i);
+    }
+    for (const code of ['Busy', 'FailedPrecondition', 'StorageQuotaExceeded', 'Internal'] as const) {
+      expect(said(code).offerAgain).toBe(true);
+      expect(said(code).message).toMatch(/try again/i);
+    }
   });
 
-  it('still offers a fresh capture for a refusal that is only about this document', () => {
-    // The distinction `offerFresh` exists for. Nothing a press can do makes this build read that
-    // document — so the resume offer goes — but a new sphere on the same device is untouched, and
-    // taking that away too would strand a user who has a working camera and a working sensor.
-    const refusal = describeResumeRefusal(unreadable);
-    expect(refusal.offerAgain).toBe(false);
-    expect(refusal.offerFresh).toBe(true);
-  });
-
-  it('takes the offer down for a refusal only a new build can change', () => {
-    // Nothing the user can do in this tab reads a document shape this build does not know, so an
-    // offer left up is one that fails identically every time it is pressed. It is withdrawn for
-    // this tab and no longer, which is the whole reason the page decides it rather than the core:
-    // a remembered refusal that outlived the build would suppress the offer in the one version
-    // that could finally honour it.
-    const refusal = describeResumeRefusal(unreadable);
-    expect(refusal.offerAgain).toBe(false);
-    expect(refusal.message).not.toMatch(/try again/i);
-    // And says the capture is still there. `Resume` keeps the document it cannot parse, so the
-    // sentence that ends the offer must not read as "your sphere was thrown away".
-    expect(refusal.message).toMatch(/kept/i);
-  });
-
-  it('reads the code rather than the component to decide whether pressing again helps', () => {
-    // The camera adapter's `Unsupported` is the secure-origin one, which a second press does not
-    // fix either — the origin is the page's own. Classifying by component would make this the
-    // exception, and the exception would be wrong.
-    expect(describeResumeRefusal({
-      code: 'Unsupported', component: 'CameraAccess', detail: 'insecure origin',
-    }).offerAgain).toBe(false);
+  it('still offers a new capture, except on a device that can make none', () => {
+    expect(said('Unsupported').offerFresh).toBe(true);
+    expect(said('SensorUnavailable').offerFresh).toBe(false);
+    expect(said('SensorUnavailable').message).toMatch(/kept/i);
   });
 });
 
@@ -336,7 +283,7 @@ describe('startOffer', () => {
     // Named the way every other failure on the page is, not as a raw code.
     expect(offer.message).toContain(describeFailure(status));
     expect(offer.message).not.toContain('StorageQuotaExceeded');
-    expect(offer.message).toContain('reload');
+    expect(offer.message).toMatch(/reload/i);
     expect(offer.message).not.toBe(NEW_ONLY);
   });
 

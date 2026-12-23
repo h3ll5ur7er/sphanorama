@@ -430,8 +430,9 @@ so the cells already captured keep counting (ADR 0029).
 
 The two calls answer different questions: the first whether to offer, the second is the only one
 that hands back a session. When `Resume` refuses, the page says why. Most reasons can change by the
-next press, such as another tab holding the camera or the photos. Two cannot change while the page is
-open: a document from a newer version of the app, and a missing sensor (ADR 0039). No refusal touches
+next press, such as another tab holding the camera or the photos. Three cannot change while the page is
+open: a document from a newer version of the app, a capture that was deleted, and a missing sensor
+(ADR 0039). No refusal touches
 the stored capture.
 
 A session outlives its camera. When the camera is taken away, the page goes out of sight or the sphere
