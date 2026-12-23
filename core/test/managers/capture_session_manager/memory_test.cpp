@@ -38,8 +38,7 @@ TEST_F(CaptureSession, ACellIsStillCapturedWhenTheStoreHasNoSpillTier) {
 
 TEST_F(CaptureSession, APreviewShowsTheFrameACandidateNames) {
   BoxFramePreviewEngine reducer{*store};
-  CaptureSessionManager viewer(planner, pose, quality, reducer, *camera, *sensor, *store,
-                               *projects, clock);
+  CaptureSessionManager viewer = Manager({.preview = &reducer});
   ASSERT_TRUE(viewer.Begin(kProject, Spec()).ok());
   const NodeId node = AimedNode(viewer);
   ASSERT_TRUE(FireBurstOn(viewer, clock, node, BurstSpec{}).ok());
@@ -63,8 +62,7 @@ TEST_F(CaptureSession, APreviewOfACandidateTheCellNoLongerHoldsIsNotFound) {
   // fetched a moment before that happened. `candidates.ts` already copes with a *selection* that
   // outlives what it names; this is the same staleness one call further down.
   BoxFramePreviewEngine reducer{*store};
-  CaptureSessionManager viewer(planner, pose, quality, reducer, *camera, *sensor, *store,
-                               *projects, clock);
+  CaptureSessionManager viewer = Manager({.preview = &reducer});
   ASSERT_TRUE(viewer.Begin(kProject, Spec()).ok());
   const NodeId node = AimedNode(viewer);
   ASSERT_TRUE(FireBurstOn(viewer, clock, node, BurstSpec{}).ok());
@@ -77,8 +75,7 @@ TEST_F(CaptureSession, APreviewOfACandidateTheCellNoLongerHoldsIsNotFound) {
 
 TEST_F(CaptureSession, APreviewOfACellThatIsNotInThePlanIsNotFound) {
   BoxFramePreviewEngine reducer{*store};
-  CaptureSessionManager viewer(planner, pose, quality, reducer, *camera, *sensor, *store,
-                               *projects, clock);
+  CaptureSessionManager viewer = Manager({.preview = &reducer});
   ASSERT_TRUE(viewer.Begin(kProject, Spec()).ok());
 
   auto preview = viewer.CandidatePreview(NodeId{9999}, CandidateId{1}, 128);
@@ -87,8 +84,7 @@ TEST_F(CaptureSession, APreviewOfACellThatIsNotInThePlanIsNotFound) {
 
 TEST_F(CaptureSession, APreviewWithoutASessionIsRefused) {
   BoxFramePreviewEngine reducer{*store};
-  CaptureSessionManager viewer(planner, pose, quality, reducer, *camera, *sensor, *store,
-                               *projects, clock);
+  CaptureSessionManager viewer = Manager({.preview = &reducer});
 
   auto preview = viewer.CandidatePreview(NodeId{1}, CandidateId{1}, 128);
   EXPECT_EQ(preview.status.code, StatusCode::FailedPrecondition);
@@ -164,8 +160,7 @@ TEST_F(CaptureSessionUnderPressure, ReadingAPreviewLeavesASpilledFrameSpilled) {
   // opens three cells has filled a phone's heap by browsing. The moment is knowable exactly — the
   // reduced copy exists — and the session is what knows it, which is the same split as `Cool`.
   BoxFramePreviewEngine reducer{*store};
-  CaptureSessionManager viewer(rings, aiming, quality, reducer, *camera, *sensor, *store, *projects,
-                               clock);
+  CaptureSessionManager viewer = Manager({.preview = &reducer});
   ASSERT_TRUE(viewer.Begin(kProject, Spec()).ok());
   BurstSpec burst;
   burst.frameCount = 3;
@@ -193,8 +188,7 @@ TEST_F(CaptureSessionUnderPressure, ReadingAPreviewPutsAFrameBackInTheTierItCame
   // mechanism exists to stop, in the one case nothing here can see.
   RecordingFrameStoreAccess recording{*store};
   BoxFramePreviewEngine reducer{recording};
-  CaptureSessionManager viewer(rings, aiming, quality, reducer, *camera, *sensor, recording,
-                               *projects, clock);
+  CaptureSessionManager viewer = Manager({.preview = &reducer, .frames = &recording});
   ASSERT_TRUE(viewer.Begin(kProject, Spec()).ok());
   BurstSpec burst;
   burst.frameCount = 2;
@@ -219,8 +213,7 @@ TEST_F(CaptureSessionUnderPressure, ReadingAPreviewLeavesAResidentFrameResident)
   // What a preview restores is the residency it found, not the one it prefers. A frame the sink
   // refused is resident, and looking at it is not a reason to try the sink again.
   BoxFramePreviewEngine reducer{*store};
-  CaptureSessionManager viewer(rings, aiming, quality, reducer, *camera, *sensor, *store, *projects,
-                               clock);
+  CaptureSessionManager viewer = Manager({.preview = &reducer});
   ASSERT_TRUE(viewer.Begin(kProject, Spec()).ok());
   const NodeId node = AimedNode(viewer);
   BurstSpec burst;
@@ -243,8 +236,7 @@ TEST_F(CaptureSessionUnderPressure, ARetakeThatIsAbandonedStillCoolsWhatItFaulte
   // session. Which is the allocation failure the whole policy exists to prevent, arriving by the
   // one path that skips the policy.
   SharpnessFrameQualityEngine sharp{*store};
-  CaptureSessionManager real(rings, aiming, sharp, preview, *camera, *sensor, *store, *projects,
-                             clock);
+  CaptureSessionManager real = Manager({.quality = &sharp});
   ASSERT_TRUE(real.Begin(kProject, Spec()).ok());
   BurstSpec burst;
   burst.frameCount = 3;
@@ -276,8 +268,7 @@ TEST_F(CaptureSessionUnderPressure, ARetakeIsScoredAgainstEvidenceThatLeftTheHea
   // quietly lossy: siblings that cannot be read are skipped rather than reported, so a broken
   // fault-in would show up as exposure agreement silently computed against nothing.
   SharpnessFrameQualityEngine sharp{*store};
-  CaptureSessionManager real(rings, aiming, sharp, preview, *camera, *sensor, *store, *projects,
-                             clock);
+  CaptureSessionManager real = Manager({.quality = &sharp});
   ASSERT_TRUE(real.Begin(kProject, Spec()).ok());
   BurstSpec burst;
   burst.frameCount = 3;

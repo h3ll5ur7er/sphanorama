@@ -24,8 +24,7 @@ TEST_F(CaptureSession, ArmingACellTheCameraIsNotAimedAtIsRefused) {
   RingsCoveragePlannerEngine rings;
   // A measured pose, because the rule under test only applies to one — see `AimablePoseEngine`.
   AimablePoseEngine aiming;
-  CaptureSessionManager aimed(rings, aiming, quality, preview, *camera, *sensor, *store, *projects,
-                              clock);
+  CaptureSessionManager aimed = Manager({.planner = &rings, .pose = &aiming});
   CapturePlanSpec spec;
   spec.horizontalFovDeg = 66.0;
   spec.verticalFovDeg = 50.0;
@@ -79,8 +78,7 @@ TEST_F(CaptureSession, TheCellAtTheUnmeasuredIdentityIsRefusedToo) {
   // measured. Two tests that fail only together are one test with extra steps.
   RingsCoveragePlannerEngine rings;
   OrientationPoseEngine tracking;
-  CaptureSessionManager manager(rings, tracking, quality, preview, *camera, *sensor, *store,
-                                *projects, clock);
+  CaptureSessionManager manager = Manager({.planner = &rings, .pose = &tracking});
   CapturePlanSpec spec;
   spec.horizontalFovDeg = 66.0;
   spec.verticalFovDeg = 50.0;
@@ -188,8 +186,7 @@ TEST_F(CaptureSession, ABurstThatCannotBeRankedIsRolledBackToo) {
   // end up holding candidates the selection engine had failed on while the burst reported
   // success. Picking the best of a burst is the point; an unrankable burst is not a capture.
   UnrankableFrameQualityEngine unrankable;
-  CaptureSessionManager manager(planner, pose, unrankable, preview, *camera, *sensor, *store,
-                                *projects, clock);
+  CaptureSessionManager manager = Manager({.quality = &unrankable});
   ASSERT_TRUE(manager.Begin(kProject, Spec()).ok());
   const NodeId node = AimedNode(manager);
 
@@ -203,8 +200,7 @@ TEST_F(CaptureSession, ABurstThatCannotBeRankedIsRolledBackToo) {
 
 TEST_F(CaptureSession, ARetakeThatRollsBackLeavesTheFramesTheCellAlreadyHad) {
   ReversedQualityEngine ranking;
-  CaptureSessionManager manager(planner, pose, ranking, preview, *camera, *sensor, *store,
-                                *projects, clock);
+  CaptureSessionManager manager = Manager({.quality = &ranking});
   ASSERT_TRUE(manager.Begin(kProject, Spec()).ok());
   const NodeId node = AimedNode(manager);
   BurstSpec burst;
@@ -229,8 +225,7 @@ TEST_F(CaptureSession, AFailedScoreDoesNotBecomeACandidateWithAZeroScore) {
   // reports a cell complete that nothing ever judged. Selection would later pick a "best" frame
   // from a set where every score is a placeholder.
   RefusingFrameQualityEngine refusing;
-  CaptureSessionManager manager(planner, pose, refusing, preview, *camera, *sensor, *store,
-                                *projects, clock);
+  CaptureSessionManager manager = Manager({.quality = &refusing});
   ASSERT_TRUE(manager.Begin(kProject, Spec()).ok());
   const NodeId node = AimedNode(manager);
 
@@ -249,8 +244,7 @@ TEST_F(CaptureSession, AFailedBurstReleasesTheFramesItAlreadyTook) {
   // leaves a burst pinned in the store with nothing holding the handles — and a full sphere of
   // those is the memory ceiling this whole design is arranged around.
   RefusingFrameQualityEngine refusing;
-  CaptureSessionManager manager(planner, pose, refusing, preview, *camera, *sensor, *store,
-                                *projects, clock);
+  CaptureSessionManager manager = Manager({.quality = &refusing});
   ASSERT_TRUE(manager.Begin(kProject, Spec()).ok());
   const NodeId node = AimedNode(manager);
 
@@ -445,13 +439,10 @@ struct AimedSession {
   CoverageNode home;
 };
 
-std::unique_ptr<AimedSession> BeginAimed(IFrameQualityEngine& quality,
-                                         IFramePreviewEngine& preview, ICameraAccess& camera,
-                                         IMotionSensorAccess& sensor, IFrameStoreAccess& store,
-                                         IProjectStoreAccess& projects, IClock& clock) {
+std::unique_ptr<AimedSession> BeginAimed(const ManagerParts& rest) {
   auto session = std::make_unique<AimedSession>();
-  session->manager = std::make_unique<CaptureSessionManager>(
-      session->rings, session->aiming, quality, preview, camera, sensor, store, projects, clock);
+  session->manager.reset(new CaptureSessionManager(
+      BuildManager({.planner = &session->rings, .pose = &session->aiming}, rest)));
   CapturePlanSpec spec;
   spec.horizontalFovDeg = 66.0;
   spec.verticalFovDeg = 50.0;
@@ -479,7 +470,7 @@ TEST_F(CaptureSession, ABurstWhoseCameraLeavesTheCellIsDroppedRatherThanFiledThe
   // second a burst takes filed what it turned to under the cell it left, and the build placed those
   // frames where they really looked, which leaves the cell's own direction to whatever overlaps it.
   // A field capture had gaps, and turning during the burst widened them (ADR 0075).
-  const auto session = BeginAimed(quality, preview, *camera, *sensor, *store, *projects, clock);
+  const auto session = BeginAimed(Parts());
   CaptureSessionManager& real = *session->manager;
   const int64_t before = store->Budget().value.heapUsedBytes;
 
@@ -526,7 +517,7 @@ TEST_F(CaptureSession, ADroppedBurstWhoseLocksAreRefusedFailsTheTickAndKeepsNoth
   // The camera left locked wins over the edge, as it does on the tick a burst fills: a caller told
   // only that the burst was dropped would have no reason to look at the locks. What the edge would
   // have carried is still true, so a caller has nothing to undo either way.
-  const auto session = BeginAimed(quality, preview, *camera, *sensor, *store, *projects, clock);
+  const auto session = BeginAimed(Parts());
   CaptureSessionManager& real = *session->manager;
   const int64_t before = store->Budget().value.heapUsedBytes;
   BurstSpec burst;
@@ -555,7 +546,7 @@ TEST_F(CaptureSession, ADroppedBurstWhoseLocksAreRefusedFailsTheTickAndKeepsNoth
 TEST_F(CaptureSession, ABurstWhoseCameraWandersInsideTheCellIsKept) {
   // The other side of the rule, so it cannot be met by dropping every burst whose pose moved at
   // all: a hand holding a phone still is not still, and the cone is how far it may wander.
-  const auto session = BeginAimed(quality, preview, *camera, *sensor, *store, *projects, clock);
+  const auto session = BeginAimed(Parts());
   CaptureSessionManager& real = *session->manager;
   BurstSpec burst;
   burst.frameCount = 3;
@@ -578,7 +569,7 @@ TEST_F(CaptureSession, ABurstWhoseCameraWandersInsideTheCellIsKept) {
 TEST_F(CaptureSession, ABurstWhoseCameraTurnsOntoAnotherCellIsDropped) {
   // Inside a cell is not enough: the frame is filed under the armed one. A turn onto a neighbour
   // lands inside *its* cone, which a check asking "is the camera in a cell" would accept.
-  const auto session = BeginAimed(quality, preview, *camera, *sensor, *store, *projects, clock);
+  const auto session = BeginAimed(Parts());
   CaptureSessionManager& real = *session->manager;
   // Kept, because `neighbour` points into it for the rest of the test.
   const CapturePlan plan = real.GetPlan().value;
@@ -612,7 +603,7 @@ TEST_F(CaptureSession, ABurstArmedOffTheCellsCentreIsJudgedFromTheCell) {
   // The cone is about the cell, not about where the arm happened to find the camera: armed four
   // degrees to one side, a frame four degrees to the other is eight from the arm and four from the
   // cell, and it is the cell's.
-  const auto session = BeginAimed(quality, preview, *camera, *sensor, *store, *projects, clock);
+  const auto session = BeginAimed(Parts());
   CaptureSessionManager& real = *session->manager;
   TurnTo(real, *sensor, session->aiming, TurnedBy(session->home.targetOrientation, 4.0));
   BurstSpec burst;
@@ -634,7 +625,7 @@ TEST_F(CaptureSession, ABurstWhoseFirstFrameWouldBeOffTheCellTakesNone) {
   // The settle is part of the burst: a phone that turns away while the camera converges on its
   // locks is off the cell when the first frame falls due, and that frame is no more the cell's
   // than any later one.
-  const auto session = BeginAimed(quality, preview, *camera, *sensor, *store, *projects, clock);
+  const auto session = BeginAimed(Parts());
   CaptureSessionManager& real = *session->manager;
   BurstSpec burst;
   burst.frameCount = 2;
@@ -698,8 +689,7 @@ TEST_F(CaptureSession, ATickThatFailsBeforeTheBurstStillGivesTheLocksBack) {
   // Left armed, the exposure stays locked — and the client stops ticking once a call fails, so
   // nothing would ever reach the cleanup. The lock would outlive the session.
   UnlocatablePlannerEngine unlocatable;
-  CaptureSessionManager manager(unlocatable, pose, quality, preview, *camera, *sensor, *store,
-                                *projects, clock);
+  CaptureSessionManager manager = Manager({.planner = &unlocatable});
   ASSERT_TRUE(manager.Begin(kProject, Spec()).ok());
   // Asked of the plan rather than of guidance, because this planner refuses to locate — there is
   // nothing to ask. Its plan is the fixture's, a single cell straight ahead, so the camera is on it.
@@ -722,8 +712,7 @@ TEST_F(CaptureSession, ATickWhosePoseFailsAlsoGivesTheLocksBack) {
   // other, and they are separate lines. A sabotage of the pose guard passed every test until this
   // one existed, which is the whole argument for writing it.
   UnintegrablePoseEngine unintegrable;
-  CaptureSessionManager manager(planner, unintegrable, quality, preview, *camera, *sensor, *store,
-                                *projects, clock);
+  CaptureSessionManager manager = Manager({.pose = &unintegrable});
   ASSERT_TRUE(manager.Begin(kProject, Spec()).ok());
   const NodeId node = AimedNode(manager);
 
@@ -770,8 +759,7 @@ TEST_F(CaptureSession, ATickThatFailsWhileTheUnlockAlsoFailsReportsBothRatherTha
   // what this used to do — and the client stops ticking once a call fails, so the lock would
   // outlive the session with nothing anywhere holding the knowledge that it had been taken.
   UnintegrablePoseEngine unintegrable;
-  CaptureSessionManager manager(planner, unintegrable, quality, preview, *camera, *sensor, *store,
-                                *projects, clock);
+  CaptureSessionManager manager = Manager({.pose = &unintegrable});
   ASSERT_TRUE(manager.Begin(kProject, Spec()).ok());
   const NodeId node = AimedNode(manager);
 

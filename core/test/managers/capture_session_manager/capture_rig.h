@@ -220,6 +220,30 @@ class ReversedQualityEngine final : public IFrameQualityEngine {
   bool repeat_ = false;
 };
 
+// What a manager is built from. A test names the parts it is about, and its fixture has the rest.
+struct ManagerParts {
+  ICoveragePlannerEngine* planner = nullptr;
+  IPoseEngine* pose = nullptr;
+  IFrameQualityEngine* quality = nullptr;
+  IFramePreviewEngine* preview = nullptr;
+  ICameraAccess* camera = nullptr;
+  IMotionSensorAccess* sensor = nullptr;
+  IFrameStoreAccess* frames = nullptr;
+  IProjectStoreAccess* projects = nullptr;
+  IClock* clock = nullptr;
+};
+
+inline CaptureSessionManager BuildManager(const ManagerParts& named, const ManagerParts& rest) {
+  const auto either = [](auto* one, auto* other) -> auto& { return one ? *one : *other; };
+  return CaptureSessionManager(either(named.planner, rest.planner), either(named.pose, rest.pose),
+                               either(named.quality, rest.quality),
+                               either(named.preview, rest.preview),
+                               either(named.camera, rest.camera), either(named.sensor, rest.sensor),
+                               either(named.frames, rest.frames),
+                               either(named.projects, rest.projects),
+                               either(named.clock, rest.clock));
+}
+
 class CaptureSession : public ::testing::Test {
  protected:
   void SetUp() override {
@@ -231,8 +255,15 @@ class CaptureSession : public ::testing::Test {
     // Begin conjure it is the point of the test below.
     (void)projects->WriteDocument(kProject, "title", "test project");
 
-    manager = std::make_unique<CaptureSessionManager>(planner, pose, quality, preview, *camera,
-                                                      *sensor, *store, *projects, clock);
+    manager.reset(new CaptureSessionManager(Manager()));
+  }
+
+  ManagerParts Parts() {
+    return {&planner, &pose, &quality, &preview, camera.get(), sensor.get(),
+            store.get(), projects.get(), &clock};
+  }
+  CaptureSessionManager Manager(const ManagerParts& named = {}) {
+    return BuildManager(named, Parts());
   }
 
   Status FireBurst(NodeId node, const BurstSpec& burst) {
@@ -376,8 +407,15 @@ class CaptureSessionUnderPressure : public ::testing::Test {
     sensor = std::make_unique<FakeMotionSensorAccess>();
     projects = std::make_unique<FakeProjectStoreAccess>();
     (void)projects->WriteDocument(kProject, "title", "test project");
-    manager = std::make_unique<CaptureSessionManager>(rings, aiming, quality, preview, *camera,
-                                                      *sensor, *store, *projects, clock);
+    manager.reset(new CaptureSessionManager(Manager()));
+  }
+
+  ManagerParts Parts() {
+    return {&rings, &aiming, &quality, &preview, camera.get(), sensor.get(),
+            store.get(), projects.get(), &clock};
+  }
+  CaptureSessionManager Manager(const ManagerParts& named = {}) {
+    return BuildManager(named, Parts());
   }
 
   Status FireBurst(NodeId node, const BurstSpec& burst) {

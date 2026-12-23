@@ -189,13 +189,13 @@ class CaptureSessionRetakes : public CaptureSession {
   ForgetfulQualityEngine forgetful;
 
   std::unique_ptr<CaptureSessionManager> Rebuilt() {
-    return std::make_unique<CaptureSessionManager>(planner, pose, newestFirst, preview, *camera,
-                                                   *sensor, *store, *projects, clock);
+    return std::unique_ptr<CaptureSessionManager>(
+        new CaptureSessionManager(Manager({.quality = &newestFirst})));
   }
 
   std::unique_ptr<CaptureSessionManager> RebuiltForgetful() {
-    return std::make_unique<CaptureSessionManager>(planner, pose, forgetful, preview, *camera,
-                                                   *sensor, *store, *projects, clock);
+    return std::unique_ptr<CaptureSessionManager>(
+        new CaptureSessionManager(Manager({.quality = &forgetful})));
   }
 };
 
@@ -515,8 +515,7 @@ TEST_F(CaptureSessionRetakes, AFrameTheStoreNoLongerHasLosesItsCandidateAnyway) 
 
 TEST_F(CaptureSession, CandidatesComeBackRankedRatherThanInCaptureOrder) {
   ReversedQualityEngine reversed;
-  CaptureSessionManager ranked(planner, pose, reversed, preview, *camera, *sensor, *store,
-                               *projects, clock);
+  CaptureSessionManager ranked = Manager({.quality = &reversed});
   ASSERT_TRUE(ranked.Begin(kProject, Spec()).ok());
   BurstSpec burst;
   burst.frameCount = 3;
@@ -534,8 +533,7 @@ TEST_F(CaptureSession, CandidatesComeBackRankedRatherThanInCaptureOrder) {
 // rather than through `Candidates`, which is the manager's memory and not what a reload has.
 TEST_F(CaptureSession, TheDocumentListsACellsCandidatesRankedToo) {
   ReversedQualityEngine reversed;
-  CaptureSessionManager ranked(planner, pose, reversed, preview, *camera, *sensor, *store,
-                               *projects, clock);
+  CaptureSessionManager ranked = Manager({.quality = &reversed});
   ASSERT_TRUE(ranked.Begin(kProject, Spec()).ok());
   BurstSpec burst;
   burst.frameCount = 3;
@@ -566,8 +564,7 @@ TEST_F(CaptureSession, ARankingThatNamesACandidateTwiceDoesNotDuplicateIt) {
   // shows both in force, and cooling and forgetting each run twice over one frame.
   ReversedQualityEngine reversed;
   reversed.RepeatTheBest(true);
-  CaptureSessionManager ranked(planner, pose, reversed, preview, *camera, *sensor, *store,
-                               *projects, clock);
+  CaptureSessionManager ranked = Manager({.quality = &reversed});
   ASSERT_TRUE(ranked.Begin(kProject, Spec()).ok());
   BurstSpec burst;
   burst.frameCount = 3;

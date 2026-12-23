@@ -81,8 +81,8 @@ TEST_F(CaptureSession, FillingGapsAppendsACellAtEachTarget) {
   ScatteredCoveragePlannerEngine scattered;
   auto frames = std::make_shared<MemoryFrameStoreAccess>(1 << 22);
   FakeCameraAccess filling_camera(frames);
-  CaptureSessionManager filling(scattered, pose, quality, preview, filling_camera, *sensor,
-                                *frames, *projects, clock);
+  CaptureSessionManager filling = Manager({.planner = &scattered, .camera = &filling_camera,
+                                           .frames = frames.get()});
   ASSERT_TRUE(filling.Begin(kProject, Spec()).ok());
   ShootEveryCell(filling, *sensor, pose, clock);
   const CapturePlan before = filling.GetPlan().value;
@@ -131,8 +131,8 @@ TEST_F(CaptureSession, GapsFromADocumentBehindTheCaptureAreRefusedAndTheDocument
   ScatteredCoveragePlannerEngine scattered;
   auto frames = std::make_shared<MemoryFrameStoreAccess>(1 << 22);
   FakeCameraAccess filling_camera(frames);
-  CaptureSessionManager filling(scattered, pose, quality, preview, filling_camera, *sensor,
-                                *frames, *projects, clock);
+  CaptureSessionManager filling = Manager({.planner = &scattered, .camera = &filling_camera,
+                                           .frames = frames.get()});
   ASSERT_TRUE(filling.Begin(kProject, Spec()).ok());
   const std::vector<CoverageNode> cells = filling.GetPlan().value.nodes;
   ShootCell(filling, *sensor, pose, clock, cells[0]);
@@ -169,8 +169,8 @@ TEST_F(CaptureSession, GapsFromABuildStartedBeforeTheLastFrameAreRefused) {
   ScatteredCoveragePlannerEngine scattered;
   auto frames = std::make_shared<MemoryFrameStoreAccess>(1 << 22);
   FakeCameraAccess filling_camera(frames);
-  CaptureSessionManager filling(scattered, pose, quality, preview, filling_camera, *sensor,
-                                *frames, *projects, clock);
+  CaptureSessionManager filling = Manager({.planner = &scattered, .camera = &filling_camera,
+                                           .frames = frames.get()});
   ASSERT_TRUE(filling.Begin(kProject, Spec()).ok());
   const std::vector<CoverageNode> cells = filling.GetPlan().value.nodes;
   ShootCell(filling, *sensor, pose, clock, cells[0]);
@@ -411,8 +411,7 @@ TEST_F(CaptureSession, APlanWithNoRoomPastItsCellsIsNotFilled) {
                                  std::pair{uint64_t{7}, std::numeric_limits<int32_t>::max()}}) {
     CarelessCoveragePlannerEngine topmost(Spec().acceptanceConeDeg);
     topmost.FileAs(NodeId{id}, ring);
-    CaptureSessionManager manager(topmost, pose, quality, preview, *camera, *sensor, *store,
-                                  *projects, clock);
+    CaptureSessionManager manager = Manager({.planner = &topmost});
     ASSERT_TRUE(manager.Begin(kProject, Spec()).ok()) << id << " " << ring;
     // While its cell is unshot the capture is what refuses, ahead of the argument.
     EXPECT_EQ(manager.FillGaps(Found({GapAt(90.0, 0.0)})).status.code,
@@ -436,8 +435,7 @@ TEST_F(CaptureSession, APlanWithNoRoomPastItsCellsIsNotFilled) {
 TEST_F(ResumedSession, FilledCellsKeepTheCandidatesAndSurviveAResume) {
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
-  CaptureSessionManager first(planner, pose, quality, preview, first_camera, *sensor, *first_store,
-                              *projects, clock);
+  CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
   ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
   const NodeId shot = first.GetPlan().value.nodes.front().id;
   ASSERT_TRUE(FireBurstOn(first, clock, shot, BurstSpec{}).ok());
@@ -454,8 +452,7 @@ TEST_F(ResumedSession, FilledCellsKeepTheCandidatesAndSurviveAResume) {
   ASSERT_TRUE(first.End().ok());
 
   FakeCameraAccess second_camera(first_store);
-  CaptureSessionManager second(planner, pose, quality, preview, second_camera, *sensor,
-                               *first_store, *projects, clock);
+  CaptureSessionManager second = Manager({.camera = &second_camera, .frames = first_store.get()});
   const auto resumed = second.Resume(kProject);
   ASSERT_TRUE(resumed.ok()) << resumed.status.detail;
   auto plan = second.GetPlan();
@@ -476,8 +473,7 @@ TEST_F(ResumedSession, FilledCellsKeepTheCandidatesAndSurviveAResume) {
 TEST_F(ResumedSession, AFillTheStoreCannotCheckOrWriteDownIsRefused) {
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
-  CaptureSessionManager first(planner, pose, quality, preview, first_camera, *sensor, *first_store,
-                              *projects, clock);
+  CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
   ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
   ASSERT_TRUE(FireBurstOn(first, clock, first.GetPlan().value.nodes.front().id, BurstSpec{}).ok());
   const size_t cells = first.GetPlan().value.nodes.size();
