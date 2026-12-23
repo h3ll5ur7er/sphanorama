@@ -50,7 +50,7 @@ TEST_F(CaptureSession, ArmingACellTheCameraIsNotAimedAtIsRefused) {
   BurstSpec burst;
   burst.frameCount = 2;
   burst.intervalMs = 10;
-  EXPECT_EQ(aimed.ArmBurst(elsewhere->id, burst).code, StatusCode::FailedPrecondition);
+  EXPECT_EQ(aimed.ArmBurst(elsewhere->id, burst).code, StatusCode::NotAimed);
   // And the cell it *is* aimed at still arms, so this is a rule about aim rather than a manager
   // that stopped arming.
   EXPECT_TRUE(aimed.ArmBurst(here->id, burst).ok());
@@ -108,7 +108,7 @@ TEST_F(CaptureSession, TheCellAtTheUnmeasuredIdentityIsRefusedToo) {
   BurstSpec burst;
   burst.frameCount = 2;
   burst.intervalMs = 10;
-  EXPECT_EQ(manager.ArmBurst(atIdentity->id, burst).code, StatusCode::FailedPrecondition)
+  EXPECT_EQ(manager.ArmBurst(atIdentity->id, burst).code, StatusCode::NotAimed)
       << "the cell sitting at an orientation nobody measured was armed, " << closest
       << " degrees from an identity nothing chose";
 
@@ -295,7 +295,7 @@ TEST_F(CaptureSession, APoseTheSolveWouldRefuseNeitherArmsNorKeepsABurst) {
   // without making one, and an engine that reports a zero orientation at full confidence is read
   // as facing the identity: armed on, it took the locks and was abandoned on its first frame, every
   // dwell, and one that recovered after the arm filed a burst under a cell the phone never faced.
-  // A broken collaborator, like a broken plan, so `FailedPrecondition`.
+  // `Internal`, since no turn of the phone would help.
   //
   // Guidance holds no cell on such a pose, so the arm is asked at the one the phone faced a tick
   // earlier — which is the page's own path when the pose breaks between a `Fire` and its arm. The
@@ -318,7 +318,7 @@ TEST_F(CaptureSession, APoseTheSolveWouldRefuseNeitherArmsNorKeepsABurst) {
     pose.Claim(confidence);
     TurnTo(*manager, *sensor, pose, orientation);
     const Status armed = manager->ArmBurst(node, BurstSpec{});
-    EXPECT_EQ(armed.code, StatusCode::FailedPrecondition) << confidence << ": " << armed.detail;
+    EXPECT_EQ(armed.code, StatusCode::Internal) << confidence << ": " << armed.detail;
     EXPECT_NE(armed.detail.find("pose engine"), std::string::npos) << armed.detail;
     EXPECT_FALSE(camera->ExposureLocked()) << "refused before the locks";
   }
@@ -346,7 +346,7 @@ TEST_F(CaptureSession, APoseTheSolveWouldRefuseNeitherArmsNorKeepsABurst) {
     pose.Claim(confidence);
     sensor->Enqueue(sample);
     const Result<CaptureGuidance> tick = manager->OnMotion();
-    EXPECT_EQ(tick.status.code, StatusCode::FailedPrecondition)
+    EXPECT_EQ(tick.status.code, StatusCode::Internal)
         << confidence << ": " << tick.status.detail;
     EXPECT_FALSE(camera->ExposureLocked());
     EXPECT_TRUE(manager->Candidates(facing).value.empty());
@@ -517,7 +517,7 @@ TEST_F(CaptureSession, RefusesASecondBurstWhileOneIsStillInFlight) {
   burst.frameCount = 3;
   const NodeId node = FirstNode();
   ASSERT_TRUE(manager->ArmBurst(node, burst).ok());
-  EXPECT_EQ(manager->ArmBurst(node, burst).code, StatusCode::FailedPrecondition);
+  EXPECT_EQ(manager->ArmBurst(node, burst).code, StatusCode::Busy);
 
   // The refusal left the burst already in flight alone rather than disarming it on the way out:
   // it still fills on the ticks that follow.

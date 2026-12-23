@@ -323,8 +323,7 @@ TEST_F(CaptureSession, FillingIsRefusedWithoutASessionOrDuringABurst) {
   const std::vector<CoverageGap> gaps{GapAt(90.0, 0.0)};
   EXPECT_EQ(manager->FillGaps(Found(gaps)).status.code, StatusCode::FailedPrecondition);
   Begin();
-  // A retake of a shot cell, so the burst is all that stands in the way: armed on a cell still to
-  // shoot, the unshot refusal would answer with the same code.
+  // A retake of a shot cell, so the burst is all that stands in the way.
   ASSERT_TRUE(FireBurst(FirstNode(), BurstSpec{}).ok());
   ASSERT_TRUE(manager->RequestRetake(FirstNode(), /*replace=*/false).ok());
   BurstSpec burst;
@@ -332,8 +331,7 @@ TEST_F(CaptureSession, FillingIsRefusedWithoutASessionOrDuringABurst) {
   ASSERT_TRUE(manager->ArmBurst(FirstNode(), burst).ok());
   const size_t cells = manager->GetPlan().value.nodes.size();
   auto refused = manager->FillGaps(Found(gaps));
-  EXPECT_EQ(refused.status.code, StatusCode::FailedPrecondition);
-  EXPECT_EQ(refused.status.detail, "a burst is under way; fill once it is done");
+  EXPECT_EQ(refused.status.code, StatusCode::Busy) << refused.status.detail;
   EXPECT_EQ(manager->GetPlan().value.nodes.size(), cells);
 }
 

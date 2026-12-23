@@ -513,7 +513,7 @@ Status CaptureSessionManager::ArmBurst(NodeId node, const BurstSpec& burst) {
   }
   // The burst in flight holds the locks and frames it has not committed.
   if (session_->burst) {
-    return Fail(StatusCode::FailedPrecondition, kComponent, "a burst is already in flight");
+    return Fail(StatusCode::Busy, kComponent, "a burst is already in flight");
   }
 
   // A burst files whatever the camera sees under this cell, so the camera has to be on it: the
@@ -523,11 +523,11 @@ Status CaptureSessionManager::ArmBurst(NodeId node, const BurstSpec& burst) {
   // whichever cell is there (ADR 0044). A broken pose is asked about before that, since it is a
   // defect and not a reading still to come (ADR 0065).
   if (const std::optional<std::string_view> defect = PoseSampleDefect(session_->pose.pose)) {
-    return Fail(StatusCode::FailedPrecondition, kComponent,
+    return Fail(StatusCode::Internal, kComponent,
                 "the pose engine reported a pose with " + std::string(*defect));
   }
   if (!(session_->pose.pose.confidence > 0.0)) {
-    return Fail(StatusCode::FailedPrecondition, kComponent,
+    return Fail(StatusCode::NotAimed, kComponent,
                 "nothing has measured where the camera is pointing yet");
   }
   if (SensorIsSilent()) {
@@ -541,8 +541,7 @@ Status CaptureSessionManager::ArmBurst(NodeId node, const BurstSpec& burst) {
   // A plain comparison, since `PlanDefect` has held every cell of the plan to a usable cone and
   // target.
   if (offBy > aimed->acceptanceConeDeg) {
-    return Fail(StatusCode::FailedPrecondition, kComponent,
-                "the camera is not aimed at that cell");
+    return Fail(StatusCode::NotAimed, kComponent, "the camera is not aimed at that cell");
   }
 
   // One exposure for the whole burst, or selection compares brightness rather than sharpness.
@@ -675,7 +674,7 @@ Result<CaptureSessionManager::BurstTick> CaptureSessionManager::AdvanceBurst() {
 
   // A pose that broke since the arm would file frames no `Refine` could use (ADR 0065).
   if (const std::optional<std::string_view> defect = PoseSampleDefect(session_->pose.pose)) {
-    return Abandon(Fail(StatusCode::FailedPrecondition, kComponent,
+    return Abandon(Fail(StatusCode::Internal, kComponent,
                         "the pose engine reported a pose with " + std::string(*defect)));
   }
 
@@ -831,7 +830,7 @@ Result<CapturePlan> CaptureSessionManager::FillGaps(const FoundGaps& found) {
   if (Status session = RequireSession(); !session.ok()) return session;
   // A burst's frames are judged against its cell and the ones around it.
   if (session_->burst) {
-    return Err<CapturePlan>(StatusCode::FailedPrecondition, kComponent,
+    return Err<CapturePlan>(StatusCode::Busy, kComponent,
                             "a burst is under way; fill once it is done");
   }
   uint64_t highest = 0;
