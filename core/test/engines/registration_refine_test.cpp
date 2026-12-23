@@ -280,6 +280,37 @@ TEST_F(Refine, APairCountsForWhatItsMatchesFix) {
   EXPECT_GT(more, 31);
 }
 
+/**
+ * Matches all in one place say nothing of a turn about it, so their pair counts for next to nothing
+ * beside one that fixes the whole turn, and refuses no solve. In several places, because it is
+ * rounding that decides what a sum over such matches looks like.
+ */
+TEST_F(Refine, APairWhoseMatchesAreAllInOnePlaceHardlyCounts) {
+  Intrinsics folded = Lens();
+  folded.k1 = -0.6;
+  const Pixel past{640, 480};
+  ASSERT_FALSE(Unproject(folded, past).valid) << "the premise: the lens folds before the corner";
+  std::vector<std::pair<Intrinsics, Pixel>> places{{folded, past}};
+  for (double x = 7.3; x < 640; x += 90.1) {
+    for (double y = 5.9; y < 480; y += 90.1) places.push_back({Lens(), Pixel{x, y}});
+  }
+  // Frame 1 has no prior, so it is placed through the pairs alone.
+  const std::vector<FramePrior> priors{Prior(0, AboutY(0)), NoPrior(1)};
+  for (const auto& [lens, place] : places) {
+    for (const int32_t count : {1, 10, 40}) {
+      PairwiseResult crowded = Pair(0, 1, {AboutY(0), AboutY(38)}, count);
+      const PixelMatch match{static_cast<float>(place.x), static_cast<float>(place.y),
+                             static_cast<float>(place.x), static_cast<float>(place.y)};
+      crowded.inlierMatches.assign(static_cast<size_t>(count), match);
+      const Result<GlobalSolution> solved = engine_.Refine(
+          std::vector{Pair(0, 1, {AboutY(0), AboutY(30)}), crowded}, priors, lens);
+      ASSERT_TRUE(solved.ok()) << solved.status.detail << " at " << place.x << ", " << place.y;
+      EXPECT_NEAR(SeparationDeg(solved.value.rotations.at(0), solved.value.rotations.at(1)), 30, 0.01)
+          << count << " at " << place.x << ", " << place.y;
+    }
+  }
+}
+
 // A ring whose frames are each paired with the next and the one after, so every pair is crossed by
 // others and what one of them says can be checked against the rest.
 std::vector<PairwiseResult> CrossedRingPairs(const std::vector<Quat>& truth) {

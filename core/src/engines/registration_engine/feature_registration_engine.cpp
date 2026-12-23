@@ -959,7 +959,9 @@ constexpr double kMostAPairCounts = 5.0;
 double WhatAPairCounts(const PairwiseResult& pair, const Intrinsics& lensB) {
   double fixed = static_cast<double>(pair.inliers);
   if (!pair.inlierMatches.empty()) {
-    cv::Matx33d information = cv::Matx33d::zeros();
+    // A trace of every axis to begin with. Matches all in one place fix nothing of the turn about it, and
+    // without the trace rounding would decide what the inverse is, or its sign.
+    cv::Matx33d information = 1e-6 * cv::Matx33d::eye();
     for (const PixelMatch& match : pair.inlierMatches) {
       const UnprojectedDirection at = Unproject(lensB, Pixel{match.bx, match.by});
       if (!at.valid) continue;
