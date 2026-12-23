@@ -95,31 +95,19 @@ FetchContent_Declare(opencv
   GIT_SHALLOW    TRUE
   GIT_PROGRESS   TRUE
 )
-# OpenCV's SIMD lookup-table gathers are exempt from the alignment check, and nothing else is.
+# Two flags reach OpenCV's sources and stop there, because the flags are restored below.
 #
-# `hlineResizeCn` — the bit-exact 8-bit linear resize that `cv::ORB::detectAndCompute` uses to build
-# its pyramid — reads a pair of source pixels through `v_lut_pairs(const uchar* tab, const int* idx)`,
-# which does `*(const short*)(tab + idx[k])`. `idx[k]` is a *pixel* index into an 8-bit row, so that
-# address is odd for half of all inputs no matter how the row's base is aligned: this is not a
-# misalignment we could fix by allocating differently, and the read is in bounds — ASan reports
-# nothing, only `-fsanitize=alignment` does. Undefined by the letter of the standard, and fine on
-# both instruction sets this is built for: x86-64, where unaligned loads are architectural, and
-# WebAssembly, whose loads carry an alignment *hint* an engine may not fault on. Measured there
-# too: the ring registers under `-sSAFE_HEAP=1`, which the `wasm-debug` preset links (ADR 0069).
+# `-w`: its warnings are not ours to fix, and 47,000 of them hide one that is.
 #
-# It is scoped by saving and restoring CMAKE_CXX_FLAGS around the `add_subdirectory` that
-# FetchContent performs, so the exemption reaches OpenCV's translation units and stops there. Our own
-# code keeps the check, which matters: the flag is appended rather than the check dropped from the
-# preset precisely so that a misaligned load *we* write still aborts the run — the check is a runtime
-# one, so what it fails is the sanitizer job, not the compile. The alignment check is the only one
-# lifted; ASan, and every other UBSan check, still cover OpenCV.
-#
-# It is appended unconditionally rather than only under the sanitizer preset, so there is one
-# rule instead of a branch: OpenCV is always compiled with this check off, and in a tree with no
-# sanitizers on — `native-debug` — the flag simply does nothing.
+# `-fno-sanitize=alignment`: its SIMD table lookups (`v_lut_pairs`, which ORB's pyramid uses) read a
+# pair of bytes at any address. That is undefined by the letter of the standard and fine on x86-64
+# and WebAssembly. Our own code keeps the check, and OpenCV keeps every other one.
+set(SPHANORAMA_C_FLAGS_BEFORE_OPENCV "${CMAKE_C_FLAGS}")
 set(SPHANORAMA_CXX_FLAGS_BEFORE_OPENCV "${CMAKE_CXX_FLAGS}")
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-sanitize=alignment")
+set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -w")
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -w -fno-sanitize=alignment")
 FetchContent_MakeAvailable(opencv)
+set(CMAKE_C_FLAGS "${SPHANORAMA_C_FLAGS_BEFORE_OPENCV}")
 set(CMAKE_CXX_FLAGS "${SPHANORAMA_CXX_FLAGS_BEFORE_OPENCV}")
 
 # What was actually checked out, rather than what was asked for. A pin nobody verifies is a wish:

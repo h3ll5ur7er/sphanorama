@@ -2,7 +2,8 @@
 # manual dates to 3.25 — so 3.24 could configure this project by hand and not by preset, which is
 # the only way anything here is built.
 cmake_minimum_required(VERSION 3.25)
-project(sphanorama LANGUAGES CXX)
+# C is for OpenCV's zlib. Named here so that its flags exist before cmake/opencv.cmake adds to them.
+project(sphanorama LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
