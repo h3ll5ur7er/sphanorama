@@ -39,7 +39,7 @@ export function resumableProject(projects: readonly ProjectSummary[]): ProjectId
   let newest: ProjectSummary | null = null;
   let newestUnreadable: ProjectSummary | null = null;
   for (const project of projects) {
-    if (!project.hasSession || project.sessionInAnotherTier) continue;
+    if (!project.hasSession || project.photosMissing) continue;
     if (project.sessionUnreadable) {
       if (newestUnreadable === null || (project.id as number) > (newestUnreadable.id as number)) {
         newestUnreadable = project;
@@ -243,7 +243,7 @@ export function startOffer(listed: Result<ProjectSummary[]>, storageError: strin
   const question = questionBeforeNew(offered === undefined || holdsNone ? 'none' : 'one', photos);
   const readableOffered = offered !== undefined && !offered.sessionUnreadable;
   if (!readableOffered && photos === 'own'
-      && listed.value.some((project) => project.hasSession && project.sessionInAnotherTier)) {
+      && listed.value.some((project) => project.hasSession && project.photosMissing)) {
     // An unreadable capture is still offered, and the line names that press first, apart from the
     // hint, so the hint does not read as what the resume button reaches.
     return {

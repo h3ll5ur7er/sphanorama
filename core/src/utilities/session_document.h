@@ -25,9 +25,6 @@ inline constexpr const char* kSessionDocumentKey = "session";
 struct SessionDocument {
   uint64_t session = 0;
   uint64_t nextCandidate = 1;
-  // The tier the frames below are in, which a frame's own identity does not say, since those start
-  // again at 1 with every page (ADR 0035). Zero is a store with no tier, not "unset".
-  uint64_t generation = 0;
   CapturePlanSpec spec;
   // The plan the candidates below were captured against. Taken as it stands, since a cell's
   // identity means nothing in the plan a later build would lay (ADR 0077). Empty only in a

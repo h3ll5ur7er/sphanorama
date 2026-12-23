@@ -13,13 +13,14 @@ namespace sphanorama {
 // What each code means here. A refusal by a port or a store keeps its own code.
 //
 //   FailedPrecondition   no session is open; for `Begin` and `Resume`, one is
-//                        `Resume`: the photos on disk are another capture's by now
+//                        `Resume`: none of the capture's photos are on this device
 //                        `FillGaps`: a cell is still to shoot, or the capture has changed since the
 //                        build that found the gaps
 //   NotFound             no such project, no capture to resume, no such cell, no such candidate
 //   SensorUnavailable    `Begin`, `Resume`: nothing here says which way the phone points (ADR 0044)
 //   NotAimed             `ArmBurst`: the camera is off the cell, or no recent reading says where it is
 //   Busy                 `ArmBurst`, `FillGaps`: a burst is under way
+//                        `Begin`, `Resume`: another tab has this capture open
 //   InvalidArgument      a plan spec, burst spec or gap that means nothing
 //   Unsupported          `Resume`: a document no capture could have written, which is kept
 //   Internal             an engine answered a plan or a pose that nothing could use
@@ -29,7 +30,8 @@ class ICaptureSessionManager {
   virtual ~ICaptureSessionManager() = default;
 
   // Opens a session on a project that already exists, and turns on the camera and the sensor. A
-  // refusal turns them off again and leaves the last capture as it was; success ends it.
+  // refusal turns them off again and leaves the project as it was; success replaces the capture the
+  // project held, and no other project's (ADR 0097).
   //
   // It never issues a candidate identity that a recorded pick of this plan names (ADR 0070).
   virtual Result<SessionId> Begin(ProjectId project, const CapturePlanSpec& spec) = 0;

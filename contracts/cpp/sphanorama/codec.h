@@ -476,7 +476,7 @@ inline void Encode(Writer& out, const ProjectSummary& value) {
   out.PutF64(static_cast<double>(value.nodesTotal));
   out.PutF64(static_cast<double>(value.nodesSatisfied));
   out.PutBool(value.hasSession);
-  out.PutBool(value.sessionInAnotherTier);
+  out.PutBool(value.photosMissing);
   out.PutBool(value.sessionUnreadable);
 }
 
@@ -486,7 +486,7 @@ inline bool Decode(Reader& in, ProjectSummary& value) {
   value.nodesTotal = in.GetInteger<int32_t>();
   value.nodesSatisfied = in.GetInteger<int32_t>();
   value.hasSession = in.GetBool();
-  value.sessionInAnotherTier = in.GetBool();
+  value.photosMissing = in.GetBool();
   value.sessionUnreadable = in.GetBool();
   return in.ok();
 }

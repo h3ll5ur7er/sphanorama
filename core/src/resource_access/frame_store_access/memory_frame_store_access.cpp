@@ -15,7 +15,8 @@ constexpr const char* kComponent = "MemoryFrameStoreAccess";
 
 // A word at a time, because every frame is hashed when it is spilled and again each time it is read.
 // Each step is one-to-one, so a change within one word always shows. The shift is there for changes in
-// two: a multiply only carries upwards, so without it their top bits could cancel.
+// two: a multiply only carries upwards, so without it their top bits could cancel. The top 53 bits,
+// which every bit below them has reached, so that a sink can keep it as a double.
 uint64_t HashBytes(std::span<const uint8_t> bytes) {
   uint64_t hash = bytes.size();
   const auto mix = [&hash](uint64_t word) {
@@ -35,7 +36,7 @@ uint64_t HashBytes(std::span<const uint8_t> bytes) {
     std::memcpy(&rest, bytes.data() + at, bytes.size() - at);
     mix(rest);
   }
-  return hash;
+  return hash >> 11;
 }
 
 bool IsHeapTier(Residency residency) { return residency != Residency::Spilled; }
@@ -68,8 +69,9 @@ Result<Layout> LayoutOf(int32_t width, int32_t height, PixelFormat format) {
 
 }  // namespace
 
-MemoryFrameStoreAccess::MemoryFrameStoreAccess(int64_t heapCeilingBytes, ISpillSink* spill)
-    : spill_(spill), ceiling_(heapCeilingBytes) {}
+MemoryFrameStoreAccess::MemoryFrameStoreAccess(int64_t heapCeilingBytes, ISpillSink* spill,
+                                               uint64_t firstFrame)
+    : spill_(spill), ceiling_(heapCeilingBytes), next_id_(firstFrame) {}
 
 MemoryFrameStoreAccess::Entry* MemoryFrameStoreAccess::Find(const FrameRef& frame) {
   const auto it = entries_.find(frame.id.value);
@@ -161,12 +163,19 @@ Status MemoryFrameStoreAccess::FaultIn(Entry& entry, uint64_t id) {
   // by hand is a line nothing can observe and everything depends on; not creating the state is
   // better than remembering to undo it.
   std::vector<uint8_t> bytes(static_cast<size_t>(entry.size));
-  if (auto read = spill_->Read(id, std::span<uint8_t>(bytes)); !read.ok()) return read;
+  SPH_TRY(const uint64_t written, spill_->Read(id, std::span<uint8_t>(bytes)));
+  const uint64_t hash = HashBytes(bytes);
+  if (written != 0 && written != hash) {
+    // Given up, or every resume would offer this photo again and every build would fail on it.
+    (void)spill_->Drop(id);
+    return Fail(StatusCode::Internal, kComponent,
+                "a stored photo is damaged; open this capture again to retake it");
+  }
   // A whole read is what vouches for the sink's copy: it holds exactly these bytes. Recorded so
   // that putting the frame back unchanged skips the write, which matters most for an adopted
   // frame — its document carries no hash, and without this every frame of a resumed sphere would
   // go through the rewrite that loses the only copy when the sink refuses it.
-  entry.spilledHash = HashBytes(bytes);
+  entry.spilledHash = hash;
   entry.sinkCopyIntact = true;
   entry.bytes = std::move(bytes);
   return Status::Ok();
@@ -240,7 +249,8 @@ Status MemoryFrameStoreAccess::Demote(const FrameRef& frame, Residency target) {
       // The write comes first and the heap is freed only once it succeeds. A sink out of quota is
       // the ordinary case on a phone, and a demotion that dropped the bytes and then reported
       // failure would lose a captured cell to a full disk.
-      if (auto written = spill_->Write(frame.id.value, std::span<const uint8_t>(entry->bytes));
+      if (auto written =
+              spill_->Write(frame.id.value, std::span<const uint8_t>(entry->bytes), hash);
           !written.ok()) {
         spill_refusal_ = written.detail;
         entry->sinkCopyIntact = false;
@@ -271,13 +281,6 @@ Status MemoryFrameStoreAccess::Adopt(const FrameRef& frame) {
                 "a frame cannot be adopted without an identity, or under one too high to count past");
   }
 
-  // A store with nowhere to spill has nowhere a frame could have come *from* either, and a frame
-  // adopted into one could never be pinned. Refusing here says so while the caller still has the
-  // document in hand, rather than at a fault-in that reads as a lost frame.
-  if (spill_ == nullptr) {
-    return Fail(StatusCode::Unsupported, kComponent,
-                "this store has no spill tier, so there is nothing to adopt a frame out of");
-  }
   const Result<Layout> layout = LayoutOf(frame.width, frame.height, frame.format);
   if (!layout.ok()) return layout.status;
   const int64_t size = layout.value.size;
@@ -285,19 +288,20 @@ Status MemoryFrameStoreAccess::Adopt(const FrameRef& frame) {
     return Fail(StatusCode::FrameStoreExhausted, kComponent,
                 "this frame is larger than the whole heap, so it could never be pinned");
   }
-  if (auto existing = entries_.find(frame.id.value); existing != entries_.end()) {
-    // Idempotent for the frame it already has. A restore that failed partway leaves frames taken
-    // back under the identities their document gave them, and the next attempt asks for exactly
-    // those again — the alternative to accepting them is a caller that has to undo its own
-    // adoptions, and undoing one means forgetting it, which takes the sink's copy of the capture
-    // with it. Same identity, same size, still in the sink: that is the same frame, not a second
-    // one, and this is the answer the caller wanted.
-    const Entry& held = existing->second;
-    if (held.residency == Residency::Spilled && held.inSink && held.size == size) {
-      return Status::Ok();
-    }
+  if (const Entry* held = Find(frame); held != nullptr) {
+    // No identity is issued twice, so this is the frame itself: a restore tried again after it failed
+    // partway, or a capture resumed in the tab that ended it, which may still have it in memory.
+    if (held->size == size) return Status::Ok();
     return Fail(StatusCode::FailedPrecondition, kComponent,
                 "this store already holds a different frame under that identity");
+  }
+
+  // A store with nowhere to spill has nowhere a frame could have come *from* either, and a frame
+  // adopted into one could never be pinned. Refusing here says so while the caller still has the
+  // document in hand, rather than at a fault-in that reads as a lost frame.
+  if (spill_ == nullptr) {
+    return Fail(StatusCode::Unsupported, kComponent,
+                "this store has no spill tier, so there is nothing to adopt a frame out of");
   }
 
   Entry entry;
@@ -321,45 +325,57 @@ Result<bool> MemoryFrameStoreAccess::Has(const FrameRef& frame) {
   return spill_->Has(frame.id.value, entry->size);
 }
 
-Status MemoryFrameStoreAccess::Clear() {
-  // Both refusals come before anything is dropped, so a refused clear is a clear that did not
-  // happen rather than one that got halfway. The caller's next move — Begin declining to start a
-  // session — is only safe if "refused" and "unchanged" are the same state.
+Status MemoryFrameStoreAccess::RequireUnpinned() const {
   for (const auto& held : entries_) {
     if (held.second.pins > 0) {
       return Fail(StatusCode::FailedPrecondition, kComponent,
                   "a frame is still pinned; the mapping Pin promised outlives this call");
     }
   }
-  if (spill_ != nullptr) {
-    // Asked of the sink even when this store has spilled nothing, which is the whole point: the
-    // frames that make a clear necessary belong to a process that is gone, and this store has
-    // never heard of them. A sink that has nothing to drop reports success.
-    if (auto cleared = spill_->Clear(); !cleared.ok()) {
-      // Refused is not the same as untouched down there — the browser's refuses when its handle
-      // has gone — so no copy is counted on to spare a write any more.
-      for (auto& held : entries_) held.second.sinkCopyIntact = false;
-      return cleared;
-    }
-  }
-  entries_.clear();
-  heap_used_ = 0;
-  spilled_ = 0;
-  // next_id_ deliberately stays where it is; see the contract.
-  spill_refusal_.reset();
   return Status::Ok();
 }
 
-Result<uint64_t> MemoryFrameStoreAccess::TierGeneration() {
-  if (spill_ == nullptr) return Ok<uint64_t>(0);
-  // Asked every time rather than cached: the file that holds the answer outlives this store.
-  Result<uint64_t> held = spill_->Generation();
-  if (held.ok() && held.value == 0) {
-    // Zero is what the line above says, and `Adopt` takes frames where it is not true.
-    return Err<uint64_t>(StatusCode::Internal, kComponent,
-                         "the spill tier answered zero, which is for having no tier");
+void MemoryFrameStoreAccess::ForgetAll() {
+  // next_id_ stays where it is: see `Open` in the contract.
+  entries_.clear();
+  heap_used_ = 0;
+  spilled_ = 0;
+  spill_refusal_.reset();
+}
+
+Status MemoryFrameStoreAccess::Open(ProjectId project) {
+  if (!project.valid()) {
+    return Fail(StatusCode::InvalidArgument, kComponent, "photos are stored for a project");
   }
-  return held;
+  if (project == open_) return Status::Ok();
+  if (Status unpinned = RequireUnpinned(); !unpinned.ok()) return unpinned;
+  if (spill_ != nullptr) {
+    if (Status opened = spill_->Open(project); !opened.ok()) return opened;
+  }
+  ForgetAll();
+  open_ = project;
+  return Status::Ok();
+}
+
+Status MemoryFrameStoreAccess::Remove(ProjectId project) {
+  const bool isOpen = project.valid() && project == open_;
+  if (isOpen) {
+    if (Status unpinned = RequireUnpinned(); !unpinned.ok()) return unpinned;
+  }
+  if (spill_ != nullptr) {
+    if (Status removed = spill_->Remove(project); !removed.ok()) return removed;
+  }
+  if (isOpen) {
+    ForgetAll();
+    open_ = ProjectId{};
+  }
+  return Status::Ok();
+}
+
+Result<bool> MemoryFrameStoreAccess::HasPhotosOf(ProjectId project) {
+  if (project.valid() && project == open_ && !entries_.empty()) return Ok(true);
+  if (spill_ == nullptr) return Ok(false);
+  return spill_->HasPhotosOf(project);
 }
 
 Status MemoryFrameStoreAccess::Forget(const FrameRef& frame) {

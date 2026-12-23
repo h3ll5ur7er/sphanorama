@@ -318,8 +318,9 @@ class VastFrameStore final : public IFrameStoreAccess {
   Status Demote(const FrameRef&, Residency) override { return Status::Ok(); }
   Status Adopt(const FrameRef&) override { return Status::Ok(); }
   Status Forget(const FrameRef&) override { return Status::Ok(); }
-  Status Clear() override { return Status::Ok(); }
-  Result<uint64_t> TierGeneration() override { return Ok(uint64_t{1}); }
+  Status Open(ProjectId) override { return Status::Ok(); }
+  Status Remove(ProjectId) override { return Status::Ok(); }
+  Result<bool> HasPhotosOf(ProjectId) override { return Ok(false); }
   Result<bool> Has(const FrameRef&) override { return Ok(true); }
 
  private:

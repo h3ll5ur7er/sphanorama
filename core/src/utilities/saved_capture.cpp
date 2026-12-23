@@ -25,8 +25,4 @@ Result<SessionDocument> ReadCapture(ProjectId project, const Result<std::string>
   return Ok(std::move(capture));
 }
 
-bool TierHolds(uint64_t tier, const SessionDocument& capture) {
-  return capture.generation == tier && (tier != 0 || capture.candidates.empty());
-}
-
 }  // namespace sphanorama

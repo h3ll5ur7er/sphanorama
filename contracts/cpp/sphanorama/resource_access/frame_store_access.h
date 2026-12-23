@@ -45,59 +45,34 @@ class IFrameStoreAccess {
   virtual Status Adopt(const FrameRef& frame) = 0;
 
   // Whether this frame's bytes can be read back, asked without reading them: true for a frame in
-  // memory, and for a spilled one whose whole copy the tier still has. False for one this store does
-  // not know. It is how a resumed capture finds the cells whose photos are gone, since `Adopt` does
-  // not check. Fallible for the same reason `TierGeneration` is.
+  // memory, and for a spilled one whose whole copy is still stored. False for one this store does not
+  // know. It is how a resumed capture finds the cells whose photos are gone, since `Adopt` does not
+  // check. Bytes that changed on the disk show only when they are read, and count as lost from then on.
+  // Fallible, since storage can be there and unable to answer.
   virtual Result<bool> Has(const FrameRef&) = 0;
 
   virtual Status Forget(const FrameRef&) = 0;
 
-  // Forgets every frame, and takes the spill tier's copies with it.
+  // From here on the spilled frames are this project's: what is demoted is stored with its photos, and
+  // what is adopted is looked for among them (ADR 0097). Until the first `Open` nothing can be spilled.
   //
-  // The counterpart of Adopt, and it exists for the same reason: the tier outlives the process
-  // that filled it, while frame identities restart at 1 in the next one. A capture beginning
-  // against a tier somebody else's session document still names would write over those frames at
-  // the identities it reissues — a read that succeeds with the wrong pixels, which is the one
-  // failure the fault-in on Pin cannot catch. So a new session empties the tier and a resumed one
-  // does not (ADR 0034).
+  // Every frame held for another project is forgotten, with no stored byte of any project touched, so
+  // one that was not spilled is gone. Opening the project that is open changes nothing. Refused, with
+  // nothing changed, while a frame is pinned, since Pin promises its mapping until Release; and `Busy`
+  // while another tab has this project open.
   //
-  // Refused while any frame is pinned: Pin guarantees its mapping until Release, and a span into
-  // a freed buffer still looks like a span. Refused, too, when the tier will not let go — with
-  // nothing forgotten, so that the caller's choice is between declining to start and starting on
-  // a tier it knows is stale, rather than between two states it cannot tell apart.
-  //
-  // It does not wind the identity counter back. A handle is a plain value that outlives the frame
-  // it names; reissuing one would turn a stale handle from dangling into a handle on somebody
-  // else's pixels.
-  virtual Status Clear() = 0;
+  // No frame identity is issued twice, by this store or by the store of another page: a `FrameRef` or a
+  // document that outlives its frame then finds nothing, rather than a photo of another capture.
+  virtual Status Open(ProjectId project) = 0;
 
-  // Which capture the spill tier is holding, as an opaque token.
-  //
-  // The counterpart of Clear, and the reason it exists is what Clear cannot do: a session
-  // document belonging to another project still names the identities a cleared tier is about to
-  // reissue, and this store cannot see that document — the manager above it reads documents by
-  // project id and the project store has no listing. So the tier says which capture it holds,
-  // whoever writes a document records that answer, and a resume compares the two (ADR 0035).
-  //
-  // Compared for equality and never ordered. A token is minted fresh on every clear rather than
-  // counted up, because the tier's own index is a file that can be lost — and a counter that
-  // restarted from 1 after losing it would reissue an epoch some surviving document still names,
-  // which is the failure at the level above the one this exists to fix.
-  //
-  // **Zero means there is no durable tier at all** — a store with no sink, which is a desktop or
-  // a browser with no origin private file system. That is a real answer rather than an absent
-  // one: such a store has no pixels that can outlive it, so no document can be matched to the
-  // wrong ones *through `Adopt`*, which refuses every frame of it, saying there is no tier. A
-  // document written against it records zero and matches zero later. **Zero does not vouch for an
-  // identity**, though: this store's identities restart with every process, so a reader that looks
-  // an old document's frames up by id finds whatever the current process allocated under them.
-  // `PanoramaBuildManager` refuses zero for that reason (ADR 0070). A tier that answers zero itself is
-  // refused.
-  //
-  // Fallible because a sink can be there and unable to answer — a page whose worker script is
-  // older than its module. A store that cannot say which capture its tier holds must not have a
-  // document written against it, and the manager's checkpoint declines to write one.
-  virtual Result<uint64_t> TierGeneration() = 0;
+  // Deletes every photo stored for a project, and is a success where there is none. Where that project
+  // is the open one its frames are forgotten too, and nothing can be spilled until the next `Open`.
+  // Refused as `Open` is.
+  virtual Status Remove(ProjectId project) = 0;
+
+  // Whether this store has any photo of a project: stored on the device, whether or not the project is
+  // open, or still in memory for the open one.
+  virtual Result<bool> HasPhotosOf(ProjectId project) = 0;
 };
 
 }  // namespace sphanorama

@@ -16,16 +16,21 @@ namespace sphanorama {
 // failure, and a sink that cannot fail would let the store's recovery paths go untested.
 class FakeSpillSink final : public ISpillSink {
  public:
-  Status Write(uint64_t frame, std::span<const uint8_t> bytes) override;
-  Status Read(uint64_t frame, std::span<uint8_t> bytes) override;
+  Status Write(uint64_t frame, std::span<const uint8_t> bytes, uint64_t hash) override;
+  Result<uint64_t> Read(uint64_t frame, std::span<uint8_t> bytes) override;
   Result<bool> Has(uint64_t frame, int64_t size) override;
   Status Drop(uint64_t frame) override;
-  Status Clear() override;
-  Result<uint64_t> Generation() override;
+  Status Open(ProjectId project) override;
+  Status Remove(ProjectId project) override;
+  Result<bool> HasPhotosOf(ProjectId project) override;
 
-  // Test affordances.
-  bool Holds(uint64_t frame) const { return held_.count(frame) != 0; }
-  const std::vector<uint8_t>& Held(uint64_t frame) const { return held_.at(frame); }
+  // Test affordances, and what they say of a frame is about the open project's, as the calls are.
+  bool Holds(uint64_t frame) const { return Files().count(frame) != 0; }
+  const std::vector<uint8_t>& Held(uint64_t frame) const { return Files().at(frame).bytes; }
+  // One bit of a stored photo, changed behind everybody's back.
+  void Damage(uint64_t frame) { projects_[open_].at(frame).bytes.front() ^= 1; }
+  // A photo stored before hashes were.
+  void ForgetHash(uint64_t frame) { projects_[open_].at(frame).hash = 0; }
   int Writes() const { return writes_; }
   int Drops() const { return drops_; }
   // The detail carried by a refused write, settable to nothing on purpose: `Fail`'s detail
@@ -40,26 +45,46 @@ class FakeSpillSink final : public ISpillSink {
   void LoseCopyOnFailedWrite(bool lose) { lose_on_failed_write_ = lose; }
   void FailReads(bool fail) { fail_reads_ = fail; }
   void FailDrops(bool fail) { fail_drops_ = fail; }
-  void FailClears(bool fail) { fail_clears_ = fail; }
-  void AnswerGeneration(uint64_t generation) { generation_ = generation; }
-  // A tier that cannot say which capture it holds, which is a page whose worker script is older
-  // than the module calling it — the same half-updated page the browser sink's `clear` guards
-  // against. Without it the store's and the manager's answers to that are unreachable.
-  // The code is the test's, so a refusal of the caller's own choosing cannot pass for the tier's.
-  void FailGenerations(bool fail, StatusCode code = StatusCode::Unsupported) {
-    fail_generations_ = fail;
-    generation_refusal_ = code;
+  // What a project's files answer while another tab holds them, among others.
+  void FailOpens(bool fail, StatusCode code = StatusCode::Busy) {
+    fail_opens_ = fail;
+    open_refusal_ = code;
   }
-  // A host too old to have the question, which the browser's refuses the same way.
+  void FailRemoves(bool fail, StatusCode code = StatusCode::Busy) {
+    fail_removes_ = fail;
+    remove_refusal_ = code;
+  }
+  // The code is the test's, so a refusal of the caller's own choosing cannot pass for the sink's.
+  void FailHasPhotos(bool fail, StatusCode code = StatusCode::Internal) {
+    fail_has_photos_ = fail;
+    has_photos_refusal_ = code;
+  }
   void FailHas(bool fail) { fail_has_ = fail; }
-  // How many frames are still down here. `Holds` answers about one frame; a clear is about all of
-  // them, and a test that only checked the frame it knew about could not tell a sink that dropped
-  // everything from one that dropped the entry it was asked about last.
-  size_t HeldCount() const { return held_.size(); }
-  int Clears() const { return clears_; }
+  // Of the open project, and of any.
+  size_t HeldCount() const { return Files().size(); }
+  size_t HeldCount(ProjectId project) const {
+    const auto it = projects_.find(project.value);
+    return it == projects_.end() ? 0 : it->second.size();
+  }
+  // What the store has asked for, in order: "open 3", "remove 3".
+  const std::vector<std::string>& Asked() const { return asked_; }
 
  private:
-  std::map<uint64_t, std::vector<uint8_t>> held_;
+  struct File {
+    std::vector<uint8_t> bytes;
+    uint64_t hash = 0;
+  };
+  const std::map<uint64_t, File>& Files() const {
+    static const std::map<uint64_t, File> none;
+    const auto it = projects_.find(open_);
+    return it == projects_.end() ? none : it->second;
+  }
+
+  std::map<uint64_t, std::map<uint64_t, File>> projects_;
+  // Open on a project from the start, for the many tests of components that only read frames. Zero is
+  // none open, which `Remove` leaves behind.
+  uint64_t open_ = 1;
+  std::vector<std::string> asked_;
   int writes_ = 0;
   int drops_ = 0;
   bool fail_writes_ = false;
@@ -68,14 +93,12 @@ class FakeSpillSink final : public ISpillSink {
   bool fail_reads_ = false;
   bool fail_has_ = false;
   bool fail_drops_ = false;
-  int clears_ = 0;
-  bool fail_clears_ = false;
-  // Counted rather than random, unlike the browser's: a test wants two tokens it can tell apart,
-  // and the property under test is that a clear changes this — never what the number is. It
-  // starts at 1 because zero is the store's answer for a tier that does not exist.
-  uint64_t generation_ = 1;
-  bool fail_generations_ = false;
-  StatusCode generation_refusal_ = StatusCode::Unsupported;
+  bool fail_opens_ = false;
+  StatusCode open_refusal_ = StatusCode::Busy;
+  bool fail_removes_ = false;
+  StatusCode remove_refusal_ = StatusCode::Busy;
+  bool fail_has_photos_ = false;
+  StatusCode has_photos_refusal_ = StatusCode::Internal;
 };
 
 }  // namespace sphanorama

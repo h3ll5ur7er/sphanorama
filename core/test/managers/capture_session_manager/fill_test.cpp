@@ -465,8 +465,8 @@ TEST_F(ResumedSession, FilledCellsKeepTheCandidatesAndSurviveAResume) {
   ASSERT_TRUE(second.End().ok());
 }
 
-// The other two ways the store refuses: a pick it cannot read, and a tier that cannot say which
-// capture it holds, without which nothing is written down. Each refuses the fill with the store's
+// The other two ways the store refuses: a pick it cannot read, and a title it cannot read, without
+// which the project may be gone and nothing is written down. Each refuses the fill with the store's
 // status and leaves the plan as it was.
 TEST_F(ResumedSession, AFillTheStoreCannotCheckOrWriteDownIsRefused) {
   auto first_store = NewStore();
@@ -482,10 +482,10 @@ TEST_F(ResumedSession, AFillTheStoreCannotCheckOrWriteDownIsRefused) {
   EXPECT_EQ(first.GetPlan().value.nodes.size(), cells);
   projects->RefuseReadsOf("");
 
-  sink.FailGenerations(true, StatusCode::Unsupported);
-  EXPECT_EQ(first.FillGaps(Found(gaps)).status.code, StatusCode::Unsupported);
+  projects->RefuseReadsOf("title", StatusCode::CodecFailure);
+  EXPECT_EQ(first.FillGaps(Found(gaps)).status.code, StatusCode::CodecFailure);
   EXPECT_EQ(first.GetPlan().value.nodes.size(), cells);
-  sink.FailGenerations(false);
+  projects->RefuseReadsOf("");
 
   auto taken = first.FillGaps(Found(gaps));
   EXPECT_TRUE(taken.ok()) << taken.status.detail;

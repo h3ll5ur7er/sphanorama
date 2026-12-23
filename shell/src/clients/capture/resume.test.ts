@@ -10,14 +10,14 @@ import {
 import { describeFailure } from './status';
 
 function project(id: number, hasSession: boolean, title = `sphere ${id}`,
-                 sessionInAnotherTier = false, sessionUnreadable = false): ProjectSummary {
+                 photosMissing = false, sessionUnreadable = false): ProjectSummary {
   return {
     id: id as ProjectId,
     title,
     nodesTotal: 0,
     nodesSatisfied: 0,
     hasSession,
-    sessionInAnotherTier,
+    photosMissing,
     sessionUnreadable,
   };
 }
