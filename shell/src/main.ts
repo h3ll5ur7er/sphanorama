@@ -420,6 +420,8 @@ async function main() {
     const seen = (visible: boolean) => {
       session.seen(visible);
       flush();
+      // Another tab may have captured or deleted since.
+      if (visible) list.refresh();
     };
     document.addEventListener('visibilitychange', () => {
       seen(document.visibilityState === 'visible');

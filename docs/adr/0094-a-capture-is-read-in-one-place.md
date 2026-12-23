@@ -3,7 +3,8 @@
 **Status:** accepted; amends [0036](0036-a-resumable-capture-is-visible-in-the-project-listing.md),
 [0070](0070-a-build-reads-the-capture-and-is-paced-by-poll.md),
 [0087](0087-an-export-is-a-jpeg-the-core-writes-and-tags-as-a-sphere.md) and
-[0089](0089-contracts-declare-only-what-is-called.md)
+[0089](0089-contracts-declare-only-what-is-called.md); amended by
+[0097](0097-each-capture-has-its-own-files.md), which marks a photo that the disk did not take
 
 ## Context
 

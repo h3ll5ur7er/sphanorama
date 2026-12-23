@@ -409,6 +409,7 @@ Status CaptureSessionManager::WriteSessionDocument() const {
     stored.candidates.insert(stored.candidates.end(), backlog.displaced.begin(),
                              backlog.displaced.end());
   }
+  for (const FrameRef& frame : backlog.refused) stored.unsaved.insert(frame.id.value);
   return projects_.WriteDocument(session_->project, kSessionDocumentKey,
                                  EncodeSessionDocument(stored));
 }
@@ -439,10 +440,11 @@ void CaptureSessionManager::SaveSome() {
   if (backlog.document && (retry || !backlog.documentRefused)) {
     (void)Save();
   } else if (retry && !backlog.refused.empty()) {
-    // The next one follows on the next tick for as long as the tier takes them.
+    // The document that says so, and then the next one, follow a tick each for as long as the tier takes
+    // them.
     if (Spill(backlog.refused.front()).ok()) {
       backlog.refused.pop_front();
-      if (backlog.refused.empty() && !backlog.displaced.empty()) backlog.document = true;
+      backlog.document = true;
     } else {
       backlog.retryNs = clock_.MonotonicNs() + kSaveRetryNs;
     }

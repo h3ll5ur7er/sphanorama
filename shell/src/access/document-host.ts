@@ -21,10 +21,21 @@ export interface DocumentStore {
 }
 
 export interface DocumentHost {
+  /** In the order they were made, since ids ascend (ADR 0081). */
   projectIds(): number[];
   read(project: number, key: string): string | undefined;
   write(project: number, key: string, value: string): void;
   remove(project: number): boolean;
+  /**
+   * Reads the documents again, which other tabs may have written since. What waits here to be saved
+   * stays: whoever holds a capture's files is the only one who writes it (capture-files.ts).
+   *
+   * Rejects where the store does not answer. A `project` whose title is still waiting is in no other
+   * tab, and so it is not asked about.
+   */
+  refresh(project?: number): Promise<void>;
+  /** Settles once nothing written or removed here for this project waits any more, which may be never. */
+  saved(project: number): Promise<void>;
   /**
    * An id for a new project, or null when there is none a double holds exactly. Creates nothing.
    *
@@ -33,6 +44,8 @@ export interface DocumentHost {
    * so a page's ids ascend however its clock moves (ADR 0081).
    */
   issueProjectId(): number | null;
+  /** Whether this host issued that project's id, so that no earlier page can have stored anything of it. */
+  madeHere(project: number): boolean;
   /**
    * Tries now to save everything waiting, once: whether it went through is `persistFailing()`. The
    * page asks for it when it is hidden or unloaded.
@@ -64,7 +77,7 @@ const LONGEST_RETRY_MS = 30_000;
 const LOAD_MS = 10_000;
 
 /** What the core calls a project's name. It lists no project without one. */
-const TITLE = 'title';
+export const TITLE = 'title';
 
 const DRAWN_BITS = 20;
 
@@ -102,6 +115,7 @@ export async function createDocumentHost(
   // Boxed, so a value written while another is being put is told from it even when they are equal.
   const pending = new Map<string, { value: string }>();
   const removed = new Set<number>();
+  const issued = new Set<number>();
   let loadError: string | null = null;
   // The highest id issued, loaded or written, removed or not: what an issued id must be above.
   let highest = 0;
@@ -123,15 +137,24 @@ export async function createDocumentHost(
     }
   }
   let saving: Promise<void> | null = null;
+  /** Who waits for a project to be saved, asked again after each round of saves. */
+  let waiters: Array<() => void> = [];
+  const isWaiting = (project: number) =>
+    removed.has(project) || [...pending.keys()].some((key) => projectOf(key) === project);
   let retry: ReturnType<typeof setTimeout> | null = null;
   let retryDelayMs = FIRST_RETRY_MS;
 
-  try {
+  const load = async (): Promise<void> => {
     const loaded = await within(LOAD_MS, 'the browser\'s storage', store.loadAll());
+    for (const key of [...resident.keys()]) if (!pending.has(key)) resident.delete(key);
     for (const [key, value] of Object.entries(loaded)) {
-      resident.set(key, value);
-      highest = Math.max(highest, projectOf(key) ?? 0);
+      const project = projectOf(key) ?? 0;
+      highest = Math.max(highest, project);
+      if (!pending.has(key) && !removed.has(project)) resident.set(key, value);
     }
+  };
+  try {
+    await load();
   } catch (cause) {
     // Private browsing, blocked storage, a corrupt database: running without remembering beats not
     // running.
@@ -201,6 +224,9 @@ export async function createDocumentHost(
     }
     // A loss stays the reason: what follows from it says less about why than it does.
     setFailing(lost ?? failure);
+    const asking = waiters;
+    waiters = [];
+    asking.forEach((ask) => ask());
   }
 
   /** One save at a time, always: a slow older put landing after a newer one restores stale data. */
@@ -219,7 +245,7 @@ export async function createDocumentHost(
         const project = Number(key.slice(0, key.indexOf('/')));
         if (Number.isFinite(project)) ids.add(project);
       }
-      return [...ids];
+      return [...ids].sort((a, b) => a - b);
     },
 
     read(project: number, key: string): string | undefined {
@@ -256,6 +282,22 @@ export async function createDocumentHost(
       return found;
     },
 
+    async refresh(project?: number): Promise<void> {
+      if (loadError !== null) return;
+      if (project !== undefined && pending.has(documentKey(project, TITLE))) return;
+      await load();
+    },
+
+    saved(project: number): Promise<void> {
+      return new Promise((resolve) => {
+        const ask = () => {
+          if (isWaiting(project)) waiters.push(ask);
+          else resolve();
+        };
+        ask();
+      });
+    },
+
     issueProjectId(): number | null {
       const drawn = draw();
       const timed = Math.floor(now() / 1000) * 2 ** DRAWN_BITS + drawn;
@@ -266,7 +308,12 @@ export async function createDocumentHost(
       if (id > Number.MAX_SAFE_INTEGER) id = highest + 1;
       if (id > Number.MAX_SAFE_INTEGER) return null;
       highest = id;
+      issued.add(id);
       return id;
+    },
+
+    madeHere(project: number): boolean {
+      return issued.has(project);
     },
 
     flush(): Promise<void> {

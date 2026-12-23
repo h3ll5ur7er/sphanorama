@@ -43,13 +43,15 @@ Frames are most of the memory, so one component decides where their bytes are: t
 - **The spill file survives a reload,** with an index beside it that says where each frame is (ADR 0030).
   Each project has its own, which stays until the project is deleted. One tab at a time has a project's file
   open, and the worker opens it before it hands the core a `Begin`, a `Resume` or a `Delete` (ADR 0097).
+  When the app starts it deletes what is left of projects without a title, which nothing lists.
 - **The page looks for room before a new capture.** It compares every photo of the plan, at the size the core
   says it stores one, with what the browser says is left, and asks whether to start where that is less. It
   does not refuse, because the browser's number is an estimate, and Chromium's does not go down as the app
   stores more (ADR 0104). It also asks the browser not to clear what is stored.
 - **A browser without that kind of file still captures and builds,** up to what fits in memory, and loses it
   all when the tab closes or another capture takes its place. The native build is the same, with a fixed
-  ceiling.
+  ceiling. A browser that has them and does not answer is told from it: what was captured before is listed
+  there, and neither opened nor deleted (ADR 0097).
 
 Where the bytes of a spilled frame go is a constructor argument of the store, `ISpillSink`, so the rules
 above exist once (ADR 0020).
@@ -65,6 +67,10 @@ A project has:
   format. `CaptureSessionManager` writes it, and all three managers read it.
   `core/src/utilities/saved_capture` says whether a project exists and what its capture holds (ADR 0094);
 - one **pick** for each cell where the user chose a photo.
+
+The worker holds a copy of every document in memory, because the core reads and writes without waiting
+(ADR 0014). It reads them again when a page gets a capture's files, and when the captures are listed, since
+another tab may have written them. It keeps the files until its own writes are in the database (ADR 0097).
 
 The session is written after every burst, once its photos are in the spill file, and not at the end,
 because a tab that the browser killed never reaches the end. So continuing after a reload means reading a document and finding the frames again as

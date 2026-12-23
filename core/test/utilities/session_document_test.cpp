@@ -64,6 +64,7 @@ SessionDocument Full() {
   candidate.frame.id = FrameId{103};
   candidate.pose.confidence = 0.0;
   document.candidates.push_back(candidate);
+  document.unsaved = {103};
   return document;
 }
 
@@ -80,7 +81,7 @@ constexpr const char* kText =
     " -0.5 0.25 0.125 0.75 0 1145.5 117.25 1 0 0 0\n"
     "candidate 29 11 103 202 4 1280 960 5120 -7000000001 0 9000000002"
     " 0.18181818181818182 0.36363636363636365 -0.090909090909090912 0.90909090909090906"
-    " -0.5 0.25 0.125 0 0 1145.5 117.25 1 0 0 0\n";
+    " -0.5 0.25 0.125 0 1 1145.5 117.25 1 0 0 0\n";
 
 void ExpectSame(const Quat& read, const Quat& written) {
   EXPECT_EQ(read.w, written.w);
@@ -106,6 +107,7 @@ void ExpectSame(const SessionDocument& read, const SessionDocument& written) {
     ExpectSame(read.nodes[i].targetOrientation, written.nodes[i].targetOrientation);
     EXPECT_EQ(read.nodes[i].acceptanceConeDeg, written.nodes[i].acceptanceConeDeg) << i;
   }
+  EXPECT_EQ(read.unsaved, written.unsaved);
   ASSERT_EQ(read.candidates.size(), written.candidates.size());
   for (size_t i = 0; i < read.candidates.size(); ++i) {
     const Candidate& back = read.candidates[i];
@@ -159,18 +161,20 @@ TEST(SessionDocument, GivesADoubleBackBitForBit) {
   ExpectSame(read, written);
 }
 
-// What a build before this one wrote, with a value in every place: the camera's size and six in each
-// photo are read by nothing, and the one after the sharpness was a blur no build measured. That is
-// where the brightness goes, so an older photo reads as zero, which is "nobody measured it".
+// What a build before this one wrote, with a value in every place that one could have had one: the camera's
+// size and five in each photo are read by nothing, and the one after the sharpness was a blur no build
+// measured. That is where the brightness goes, so an older photo reads as zero, which is "nobody measured
+// it". Which photos were unsaved it did not say.
 TEST(SessionDocument, ReadsAnEarlierBuildsDocument) {
   std::string older = Replaced(kText, "lens 0 0\n", "lens 4000 3000\n");
   older = Replaced(older, " -7000000001 0 ", " -7000000001 18446744073709551615 ");
-  older = Replaced(older, " 0.75 0 1145.5 117.25 1 0 0 0\n", " 0.75 1 1145.5 0 0.625 4.5 5.5 6.5\n");
-  older = Replaced(older, " 0 0 1145.5 117.25 1 0 0 0\n", " 0 1 1145.5 0 -nan nan inf -inf\n");
+  older = Replaced(older, " 0.75 0 1145.5 117.25 1 0 0 0\n", " 0.75 0 1145.5 0 0.625 4.5 5.5 6.5\n");
+  older = Replaced(older, " 0 1 1145.5 117.25 1 0 0 0\n", " 0 0 1145.5 0 -nan nan inf -inf\n");
   SessionDocument read;
   ASSERT_TRUE(DecodeSessionDocument(older, read));
   SessionDocument expected = Full();
   expected.candidates[0].quality.meanLuma = expected.candidates[1].quality.meanLuma = 0.0;
+  expected.unsaved.clear();
   ExpectSame(read, expected);
 }
 

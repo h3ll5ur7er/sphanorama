@@ -11,7 +11,8 @@ namespace sphanorama {
 struct ProjectSummary {
   ProjectId id;
   std::string title;
-  // The cells of its capture's plan, and how many of them hold a photo. A total of zero is "not
+  // The cells of its capture's plan, and how many of them hold a photo. One that the device had no room
+  // for is not counted, since it goes with the tab that has it in memory. A total of zero is "not
   // known", never "empty": there is no capture, this build cannot read it, or it was saved before
   // the cells were.
   int32_t nodesTotal = 0, nodesSatisfied = 0;

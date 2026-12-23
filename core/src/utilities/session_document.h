@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -33,6 +34,9 @@ struct SessionDocument {
   // Each cell's candidates best first. A build takes the first whose pose was measured, where
   // nobody picked one (ADR 0070).
   std::vector<Candidate> candidates;
+  // The frames of these that the disk had not taken when this was written. They are named all the same,
+  // so that a build in this tab has them, and a tab that comes later does not find them.
+  std::set<uint64_t> unsaved;
 };
 
 // Two bounds, a gap apart, because a counter stepped past the last identity one admits must not

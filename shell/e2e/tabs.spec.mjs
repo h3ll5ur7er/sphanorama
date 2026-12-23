@@ -2,10 +2,13 @@ import { expect } from '@playwright/test';
 import { existsSync } from 'node:fs';
 
 import {
-  captureOneCell, countCandidates, dist, openPage, reload, shootACell, storedFiles, test, untilSaved,
+  captureOneCell, countCandidates, dist, lookAt, openPage, reload, shootACell, startCapturing, storedFiles,
+  test, untilSaved,
 } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
+
+const rows = (page) => page.locator('#library-list li');
 
 const lastProject = (page) => page.evaluate(async () =>
   Math.max(...(await window.sphanoramaCore.project.list()).value.map((project) => project.id)));
@@ -80,16 +83,80 @@ test('a capture that another tab has open is neither resumed nor deleted, and sa
   const deleted = await second.evaluate((id) => window.sphanoramaCore.project.delete(id), project);
   expect(deleted.status.code).toBe('Busy');
 
-  // The first has lost nothing by it, and once it is gone the second can have the capture.
+  // The first has lost nothing by it, and once it is gone the second has the capture as that one left it.
   await page.bringToFront();
   await shootACell(page);
   await untilSaved(page);
   expect(await countCandidates(page)).toBe(10);
   await page.close();
-  await reload(second);
   await second.locator('#resume').click();
   await expect(second.locator('#stage')).toContainText('resumed', { timeout: 15000 });
   expect(await countCandidates(second)).toBe(10);
+});
+
+test('a tab lists what another has captured since, and leaves it so when it opens it and starts another',
+  async ({ page, context, server }) => {
+  await openPage(page, server);
+  await captureOneCell(page);
+  const older = await context.newPage();
+  await openPage(older, server);
+  await expect(rows(older)).toContainText('1 of');
+  await shootACell(page);
+  await untilSaved(page);
+  await page.close();
+
+  await lookAt(older);
+  await expect(rows(older)).toContainText('2 of');
+  await rows(older).getByRole('button', { name: 'Open' }).click();
+  await expect(older.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+  expect(await countCandidates(older)).toBe(10);
+  // Without a photo taken: leaving a capture saves it all the same.
+  await older.evaluate(() => document.querySelector('video').srcObject.getTracks()
+    .forEach((track) => track.dispatchEvent(new Event('ended'))));
+  await startCapturing(older);
+  await untilSaved(older);
+  await reload(older);
+  await expect(rows(older).nth(1)).toContainText('2 of');
+});
+
+test('a tab that opens a capture again has what another added to it meanwhile',
+  async ({ page, context, server }) => {
+  await openPage(page, server);
+  await captureOneCell(page);
+  await reload(page);
+  await startCapturing(page);
+  const second = await context.newPage();
+  await openPage(second, server);
+  await rows(second).nth(1).getByRole('button', { name: 'Open' }).click();
+  await expect(second.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+  await shootACell(second);
+  await untilSaved(second);
+  await second.close();
+
+  await page.locator('#panel-toggle').click();
+  await rows(page).nth(1).getByRole('button', { name: 'Open' }).click();
+  await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+  expect(await countCandidates(page)).toBe(10);
+});
+
+test('a capture that another tab has deleted is not opened from what this one remembers',
+  async ({ page, context, server }) => {
+  await openPage(page, server);
+  await captureOneCell(page);
+  const second = await context.newPage();
+  await openPage(second, server);
+  await page.evaluate(async (id) => {
+    await window.sphanoramaCore.captureSession.end();
+    await window.sphanoramaCore.project.delete(id);
+    await window.sphanoramaHost.flush();
+  }, await lastProject(page));
+
+  await second.locator('#resume').click();
+  await expect(second.locator('#stage')).toContainText('not on this phone any more', { timeout: 15000 });
+  await lookAt(second);
+  await expect(second.locator('#library')).toBeHidden();
+  await expect.poll(async () => (await storedFiles(second)).map(({ name }) => name))
+    .toEqual(['sphanorama-probe']);
 });
 
 test('a reload waits for a worker that is slow to let go of the photos', async ({ page, context, server }) => {
