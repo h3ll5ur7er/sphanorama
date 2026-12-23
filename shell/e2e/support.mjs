@@ -1,9 +1,9 @@
-// What the browser tests share: serving the built bundle, aiming the phone at a cell, and waiting for
-// the viewfinder.
+// What the browser tests share: serving the built bundle, starting a capture, aiming the phone at a
+// cell, and waiting for the viewfinder.
 //
 // The tests run against dist/, not the dev server: what ships is what is tested. Chromium's fake
 // media device stands in for a camera, so the enable path runs for real.
-import { expect } from '@playwright/test';
+import { test as base, expect } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { startServer } from '../../tools/static_server.mjs';
@@ -13,9 +13,8 @@ export const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..'
 
 export const dist = resolve(repoRoot, 'dist');
 
-// The same base the bundle was built with, so the suite exercises the mount the deploy will
-// actually use: Pages serves a project site from /<repo>/, and a bundle built for that prefix
-//404s every asset when served at /. Verifying a deploy against the wrong mount verifies nothing.
+// The base the bundle was built with: Pages serves a project site from /<repo>/, and a bundle built
+// for that prefix finds none of its files when it is served at /.
 export const basePath = process.env.SPHANORAMA_BASE ?? '/';
 
 export async function serve() {
@@ -23,12 +22,58 @@ export async function serve() {
 }
 
 /**
- * Every candidate the session holds, across every cell.
- *
- * Summed rather than short-circuited on the first non-empty cell: "did this capture bank anything
- * at all" is the question both callers are asking, and a loop that returns the first cell's count
- * answers a narrower one.
+ * A server for each test, and a phone that answers with one reading as soon as the page listens, as
+ * a phone in a hand does. This machine has no sensor, and a sensor that never reads is refused.
  */
+export const test = base.extend({
+  server: async ({}, use) => {
+    const server = await serve();
+    await use(server);
+    await server.close();
+  },
+  context: async ({ context }, use) => {
+    await context.addInitScript(() => {
+      const listen = window.addEventListener;
+      window.addEventListener = function (type, ...rest) {
+        listen.call(this, type, ...rest);
+        if (type !== 'deviceorientation') return;
+        setTimeout(() => window.dispatchEvent(new DeviceOrientationEvent('deviceorientation',
+          { alpha: 0, beta: 90, gamma: 0 })), 0);
+      };
+    });
+    await use(context);
+  },
+});
+
+/** Waits until the page has something to press. The button is there from the start, disabled. */
+export async function untilReady(page) {
+  await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
+}
+
+export async function openPage(page, server) {
+  await page.goto(server.appUrl);
+  await untilReady(page);
+}
+
+export async function reload(page) {
+  await page.reload();
+  await untilReady(page);
+}
+
+/** Starts a new capture on a page that is ready. */
+export async function startCapturing(page) {
+  await page.locator('#enable').click();
+  await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
+}
+
+/** One reading of the sensor. */
+export async function hold(page, { alpha, beta, gamma }) {
+  await page.evaluate((angles) => {
+    window.dispatchEvent(new DeviceOrientationEvent('deviceorientation', angles));
+  }, { alpha, beta, gamma });
+}
+
+/** Every candidate the session holds, over all cells: whether a capture kept anything at all. */
 export async function countCandidates(page) {
   return page.evaluate(async () => {
     const plan = await window.sphanoramaCore.captureSession.getPlan();
@@ -44,20 +89,15 @@ export async function countCandidates(page) {
 export const RAD_TO_DEG = 180 / Math.PI;
 
 /**
- * The device-orientation triple that would make the viewfinder look along `target`.
+ * The device-orientation triple that would make the viewfinder look along `target`, the inverse of
+ * the adapter's own conversion, so that a test can point the phone at a cell the plan has.
  *
- * The inverse of the adapter's own conversion, and it exists so a test can point the phone at a
- * cell the plan actually has instead of guessing angles until one sticks. `toCoreFrame` composes
- * `EARTH_TO_CORE ⊗ device ⊗ screen`; `screen.orientation.angle` is 0 on this runner, so the
- * device attitude is `EARTH_TO_CORE⁻¹ ⊗ target` and what is left is reading intrinsic Z-X'-Y''
- * angles back out of it — the same decomposition `DeviceOrientationEvent` is defined by.
- *
- * The caller checks the result against the real conversion rather than trusting this, which is
- * what keeps a wrong sign here from becoming a fifteen-second timeout somewhere else.
+ * `toCoreFrame` composes `EARTH_TO_CORE ⊗ device ⊗ screen`, and the screen's angle is 0 here. So the
+ * device's attitude is `EARTH_TO_CORE⁻¹ ⊗ target`, read out as the Z-X'-Y'' angles that
+ * `DeviceOrientationEvent` is defined by.
  */
 export function deviceOrientationLookingAt(target) {
-  // EARTH_TO_CORE⁻¹ ⊗ target. Written out because importing a quaternion library to conjugate one
-  // constant is more machinery than the constant.
+  // EARTH_TO_CORE⁻¹ ⊗ target.
   const h = Math.SQRT1_2;
   const q = {
     w: h * (target.w - target.x),
@@ -75,27 +115,10 @@ export function deviceOrientationLookingAt(target) {
 
   const beta = Math.asin(Math.max(-1, Math.min(1, m21)));
 
-  // Gimbal lock, and on this plan it is not an edge case — it is the horizon.
-  //
-  // At `beta = ±90°` the Z and Y rotations act about the same axis, so only their sum (or
-  // difference) is determined and `atan2(-m01, m11)` reads `atan2(0, 0)`: the azimuth is thrown
-  // away and every cell on the ring maps to the same triple. `Math.asin`'s clamp does not help —
-  // it guards against drifting *past* 1, not against being at it.
-  //
-  // Elevation zero is exactly `beta = 90°` in this frame, so the whole horizon ring is degenerate.
-  // A reviewer measured it: azimuth 45° round-trips to |dot| 0.9239, 90° to 0.7071, 180° to
-  // 0.0000, and cells 13-19 of the shipped plan fail the check below. It had not bitten only
-  // because `aimAtACell` walks the plan in order and the rings engine emits a pole first.
-  //
-  // The convention out is the usual one: fold the free rotation into `alpha` and take `gamma` as
-  // zero. Roll about the view axis is what `gamma` contributes here, and the tests that aim do
-  // not care how the phone is rolled — the ones that do care dispatch their own triples.
+  // Gimbal lock, which here is the horizon. At `beta = 90°` the Z and Y rotations turn about the same
+  // axis, and `atan2(-m01, m11)` reads `atan2(0, 0)`, so the heading is folded into `alpha`. A plan's
+  // elevations stop at 90 degrees, so the other pole of this is never reached.
   if (m21 > 1 - 1e-7) {
-    // One sign, not two. `m21` works out to the cosine of the cell's elevation, and a plan's
-    // elevations live in [-90°, 90°], so it is never negative — a `beta = -90°` branch was
-    // written here and could not be reached by any plan, which a reviewer showed by deleting it
-    // with every browser test still green. A branch no input reaches is not defence, it is a
-    // second thing to keep true.
     const m00 = 1 - 2 * (q.y * q.y + q.z * q.z);
     const m02 = 2 * (q.x * q.z + q.w * q.y);
     return { alpha: Math.atan2(m02, m00) * RAD_TO_DEG, beta: beta * RAD_TO_DEG, gamma: 0 };
@@ -109,25 +132,17 @@ export function deviceOrientationLookingAt(target) {
 }
 
 /**
- * Points the phone at a cell that still needs shooting, and waits for the core to agree.
+ * Points the phone at the first cell that nothing was captured in, and waits for the core to agree.
  *
- * One event, not a stream, and that is deliberate: an attitude anchors the pose and guidance
- * starts naming the cell the camera is inside, while the dwell stays at zero because it only
- * advances on ticks a sample arrived on (ADR 0043). So a test that wants to arm a burst itself
- * still can, and only a test that keeps dispatching gets one fired for it.
+ * One reading, not a stream: the dwell only counts ticks that a reading arrived on (ADR 0043), so a
+ * test that wants to arm a burst itself still can.
  *
- * The cell is read from the plan the core made and the candidates it holds, so calling this again
- * after a burst aims at a different cell rather than back at the one just filled.
+ * With `offAxis`, at the cell nearest thirty degrees off the horizon and a quarter turn round, where
+ * a frame that is turned, flipped either way or drawn at the image's middle lands somewhere else.
+ * The first cell is a pole's, and any cell on the horizon is its own reflection top to bottom.
  */
-// The first cell nothing was captured in, or with `offAxis` the one whose centre is nearest thirty
-// degrees off the horizon, a quarter turn round: where a frame turned about the vertical, flipped
-// either way, or drawn at the image's middle lands somewhere else. The first cell is a pole's, the
-// plan's first horizon cell looks straight down -Z, which is the middle of the image, and any cell
-// on the horizon is its own reflection top to bottom.
 export async function aimAtACell(page, { offAxis = false } = {}) {
-  // The listener has to be installed before an event can reach it, and it is installed several
-  // worker round trips after `#stage` says the session started. Without this wait the dispatch
-  // below lands in an empty room and the assertion that follows waits out its whole timeout.
+  // A reading before the page listens is lost, and it listens after `#stage` says it is capturing.
   await expect(page.locator('#motion-state')).toContainText('DeviceOrientation', {
     timeout: 15000,
   });
@@ -156,21 +171,16 @@ export async function aimAtACell(page, { offAxis = false } = {}) {
     : empty[0];
 
   const { alpha, beta, gamma } = deviceOrientationLookingAt(target.orientation);
-  // Checked against the adapter's own conversion, not assumed. A sign error in the inverse would
-  // otherwise show up as whichever assertion came next timing out, fifteen seconds later and in
-  // a test about something else entirely.
+  // Against the adapter's own conversion: a wrong sign here would show as a timeout somewhere else.
   const round = quaternionFromDeviceOrientation(alpha, beta, gamma, 0);
   const dot = round.w * target.orientation.w + round.x * target.orientation.x
     + round.y * target.orientation.y + round.z * target.orientation.z;
   expect(Math.abs(dot), `aimed at ${JSON.stringify(target.orientation)}`).toBeGreaterThan(0.9999);
 
-  await page.evaluate(({ alpha: a, beta: b, gamma: g }) => {
-    window.dispatchEvent(new DeviceOrientationEvent('deviceorientation',
-      { alpha: a, beta: b, gamma: g }));
-  }, { alpha, beta, gamma });
-  await expect(page.locator('#guidance')).toContainText(/hold still/, { timeout: 15000 });
-  // The angles come back with the cell so a caller can keep dispatching the same attitude — which
-  // is what maturing a dwell takes, since it only advances on ticks a sample arrived on.
+  await hold(page, { alpha, beta, gamma });
+  await expect(page.locator('#guidance'))
+    .toContainText(`cell ${target.id} · hold still`, { timeout: 15000 });
+  // The angles come back with the cell so that a caller can keep holding it.
   return { id: target.id, alpha, beta, gamma, orientation: target.orientation };
 }
 
@@ -187,25 +197,8 @@ export function rotate(q, v) {
 }
 
 /**
- * Waits for the viewfinder to be delivering frames, which is not the same as being able to aim.
- *
- * Guidance says `HoldStill` once the camera is inside a cell's cone — a fact about where the
- * camera is pointing, not about whether it is producing frames. The grabber refuses a video with no data or no dimensions and the loop only grabs at all
- * once a burst is armed, so a burst armed before the first frame arrives spends its whole settle
- * (ADR 0032) waiting for one that is not there and then fails with `CameraUnavailable`. On a loaded
- * runner that window is wide enough to fail a test, which is how this was found: one job, one
- * assertion, "the page has not grabbed a frame yet".
- *
- * The same condition the grabber itself checks (`preview-frame.ts`'s `createFrameGrabber`, both
- * guards), so this waits for the thing that actually has to be true rather than for a length of
- * time.
- *
- * It is usually satisfied the moment it is asked: this runner has the video at `readyState 4` and
- * its full size by the time `#stage` says `capturing`, so the wait returns in single-digit
- * milliseconds and no assertion here depends on it. That is what it is for. `srcObject` is
- * assigned several worker round trips before the stage text changes, so the ordering is not
- * guaranteed by anything, and the failure it prevents — `CameraUnavailable`, the page has not
- * grabbed a frame yet — is one CI has actually produced on a branch that touched none of this.
+ * Waits for the viewfinder to have a picture, by the same condition the frame grabber checks. A burst
+ * armed before that waits out its settle and then fails for want of a frame.
  */
 export async function viewfinderIsLive(page) {
   await page.waitForFunction(() => {
@@ -216,10 +209,8 @@ export async function viewfinderIsLive(page) {
 }
 
 /**
- * Leaves the origin a database newer than the build asks for, committed before the app loads, so
- * the worker's open fails with a VersionError. From a page of the same origin outside the app,
- * so nothing of it is running yet: an init script's open and the worker's are on different
- * threads, and nothing made the page's reach the database first.
+ * Leaves a database newer than the build asks for, so that the app's own open fails. From a page of
+ * the same origin outside the app, because an init script would race the worker for it.
  */
 export async function commitNewerDatabase(page, server) {
   await page.goto(new URL('/not-the-app', server.appUrl).href);
@@ -230,15 +221,21 @@ export async function commitNewerDatabase(page, server) {
   }));
 }
 
-/** Starts a capture on a freshly loaded page, shoots one cell and writes it to disk. */
-export async function captureOneCell(page) {
-  await page.locator('#enable').click();
-  await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
-  await aimAtACell(page);
+/** Shoots one cell of a running capture, and returns where it was aimed. */
+export async function shootACell(page, options) {
+  const aimed = await aimAtACell(page, options);
   await viewfinderIsLive(page);
   expect(await page.evaluate(() => window.sphanoramaCapture())).toBe(true);
   await expect(page.locator('#guidance')).toContainText(/captured/, { timeout: 15000 });
+  return aimed;
+}
+
+/** Starts a capture on a freshly loaded page, shoots one cell and writes it to disk. */
+export async function captureOneCell(page) {
+  await startCapturing(page);
+  const aimed = await shootACell(page);
   await page.evaluate(() => window.sphanoramaHost.flush());
+  return aimed;
 }
 
 /**
@@ -247,17 +244,11 @@ export async function captureOneCell(page) {
  */
 export async function expectReadable(locator) {
   const seen = await locator.evaluate((element) => {
-    // The page's own layers let presses through, and `elementFromPoint` looks through those. A
-    // constructed sheet, because the page's policy refuses a `<style>`.
-    const solid = new CSSStyleSheet();
-    solid.replaceSync('* { pointer-events: auto !important; }');
-    document.adoptedStyleSheets.push(solid);
     const box = element.getBoundingClientRect();
     const covered = [[0.1, 0.5], [0.5, 0.2], [0.5, 0.5], [0.5, 0.8], [0.9, 0.5]].some(([x, y]) => {
       const top = document.elementFromPoint(box.left + x * box.width, box.top + y * box.height);
       return top === null || !element.contains(top);
     });
-    document.adoptedStyleSheets.pop();
     return {
       hasSize: box.width > 0 && box.height > 0,
       onScreen: box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight,

@@ -1,0 +1,238 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { BurstSpec, NodeId, Result } from '../../../../contracts/ts/contracts';
+import type { LockReport } from '../../bridge/protocol';
+import { createBurstArmer } from './burst-armer';
+import { createCameraHold } from './camera-hold';
+import { fakeDevice, held, LENS, ok, refused, settle } from './fakes';
+import { LOCK_WRITE_TIMEOUT_MS } from './lock-writes';
+
+const CELL = 7 as NodeId;
+const ALL: LockReport = { exposure: true, whiteBalance: true, focus: true };
+const NONE: LockReport = { exposure: false, whiteBalance: false, focus: false };
+
+async function rig(lens = LENS) {
+  const camera = fakeDevice();
+  const open = camera.device.open;
+  camera.device.open = async () => ((await open()).ok ? ok(lens) : refused('Internal'));
+  const seen = {
+    said: [] as string[], locks: '', stopped: false,
+    /** Everything the core was told, in order. */
+    core: [] as string[],
+    armed: [] as BurstSpec[],
+  };
+  const hold = createCameraHold(camera.device, {
+    setCamera: () => {},
+    refreshCamera: () => { seen.core.push('refresh'); },
+    setLocks: (locks) => { seen.core.push(`locks ${Object.values(locks).filter(Boolean).length}`); },
+  }, { show: () => {}, state: () => {}, locks: (line) => { seen.locks = line; } });
+  await hold.open();
+  const core = {
+    arm: async (_node: NodeId, burst: BurstSpec): Promise<Result<void>> => {
+      seen.core.push('arm');
+      seen.armed.push(burst);
+      return ok(undefined);
+    },
+  };
+  const armer = createBurstArmer({
+    camera: hold,
+    arm: (node, burst) => core.arm(node, burst),
+    loopStopped: () => seen.stopped,
+    say: (line) => { seen.said.push(line); },
+  });
+  return { ...camera, hold, core, armer, seen, last: () => seen.said[seen.said.length - 1] };
+}
+
+describe('arming a burst', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('locks the camera and tells the core before it asks for the burst', async () => {
+    const { armer, seen, writes } = await rig();
+    expect(await armer.arm(CELL)).toBe(true);
+    expect(writes).toEqual([ALL]);
+    expect(seen.core).toEqual(['locks 3', 'refresh', 'arm']);
+    expect(seen.armed[0]).toMatchObject({
+      frameCount: 5, lockExposure: true, lockWhiteBalance: true, lockFocus: true,
+    });
+    expect(armer.state()).toMatchObject({ arming: false, armed: true });
+  });
+
+  it('asks only for the locks this camera has', async () => {
+    const { armer, seen, writes } = await rig({ ...LENS, supportsExposureLock: false });
+    expect(await armer.arm(CELL)).toBe(true);
+    expect(writes).toEqual([{ ...ALL, exposure: false }]);
+    expect(seen.said).toEqual([]);
+  });
+
+  it('captures without a lock the camera would not give, and says so', async () => {
+    const { armer, seen, device, last } = await rig();
+    device.setLocks = async () => ok({ ...ALL, whiteBalance: false });
+    expect(await armer.arm(CELL)).toBe(true);
+    expect(seen.armed[0]).toMatchObject({ lockExposure: true, lockWhiteBalance: false });
+    expect(last()).toBe('capturing without white balance lock');
+  });
+
+  it('arms one burst at a time, and says so to the second', async () => {
+    // Applying the locks again would meter a burst that is running, which nothing could see later.
+    const { armer, writes, last } = await rig();
+    const first = armer.arm(CELL);
+    expect(await armer.arm(CELL)).toBe(false);
+    expect(last()).toMatch(/still arming that cell/);
+    expect(await first).toBe(true);
+    // And not while it fills either.
+    expect(await armer.arm(CELL)).toBe(false);
+    armer.heard('Firing');
+    expect(await armer.arm(CELL)).toBe(false);
+    expect(writes).toHaveLength(1);
+    armer.heard('CellDone');
+    expect(await armer.arm(CELL)).toBe(true);
+  });
+
+  it('keeps a burst that was just armed through a tick that was already on its way', async () => {
+    const { armer } = await rig();
+    await armer.arm(CELL);
+    armer.heard('Seek');
+    expect(armer.state().armed).toBe(true);
+    armer.heard('Firing');
+    expect(armer.state()).toMatchObject({ armed: false, firing: true });
+  });
+
+  it('gives the locks back when the core refuses, and says why', async () => {
+    const { armer, core, seen, writes, last } = await rig();
+    core.arm = async () => refused('FailedPrecondition', 'the camera is not aimed at that cell');
+    expect(await armer.arm(CELL)).toBe(false);
+    await settle();
+    expect(last()).toMatch(/not aimed at that cell/);
+    expect(writes).toEqual([ALL, NONE]);
+    expect(seen.core[seen.core.length - 1]).toBe('locks 0');
+    expect(seen.locks).toBe('exposure · white balance · focus · released');
+    expect(armer.state()).toEqual({ arming: false, armed: false, firing: false });
+  });
+
+  it('refuses at once over a camera that is gone or a loop that has stopped', async () => {
+    const taken = await rig();
+    taken.track().lose();
+    expect(await taken.armer.arm(CELL)).toBe(false);
+    expect(taken.last()).toMatch(/taken away/);
+
+    const closed = await rig();
+    closed.hold.closed();
+    expect(await closed.armer.arm(CELL)).toBe(false);
+    expect(closed.last()).toMatch(/closed/);
+
+    const stopped = await rig();
+    stopped.seen.stopped = true;
+    expect(await stopped.armer.arm(CELL)).toBe(false);
+    expect(stopped.last()).toMatch(/reload to start again/);
+
+    for (const { writes, seen } of [taken, closed, stopped]) {
+      expect(writes).toEqual([]);
+      expect(seen.armed).toEqual([]);
+    }
+  });
+});
+
+describe('an arm whose camera or loop goes while it waits', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  /** An arm waiting for the camera to answer the lock request. */
+  const parkedOnTheLocks = async () => {
+    const made = await rig();
+    const answer = held<Result<LockReport>>();
+    const setLocks = made.device.setLocks;
+    let first = true;
+    made.device.setLocks = (wanted) => {
+      if (!first) return setLocks(wanted);
+      first = false;
+      return answer.answer;
+    };
+    const arming = made.armer.arm(CELL);
+    await settle();
+    return { ...made, arming, answer: () => answer.give(ok(ALL)) };
+  };
+
+  /** An arm waiting for the core to take the burst, with the locks on. */
+  const parkedInTheCore = async () => {
+    const made = await rig();
+    const answer = held<Result<void>>();
+    made.core.arm = () => answer.answer;
+    const arming = made.armer.arm(CELL);
+    await settle();
+    return { ...made, arming, ...answer };
+  };
+
+  it('arms nothing over a camera taken away while it was asked for its locks', async () => {
+    const { arming, answer, track, seen, last } = await parkedOnTheLocks();
+    track().lose();
+    answer();
+    expect(await arming).toBe(false);
+    await settle();
+    expect(seen.armed).toEqual([]);
+    expect(last()).toMatch(/taken away/);
+    expect(seen.locks).toMatch(/^the camera was taken away mid-arm/);
+  });
+
+  it('does not hand the core back a camera it closed', async () => {
+    // With one, the next session would be planned for a lens nobody measured (ADR 0045).
+    const { arming, answer, hold, seen, last } = await parkedOnTheLocks();
+    hold.closed();
+    answer();
+    expect(await arming).toBe(false);
+    expect(seen.core).toEqual(['locks 0']);
+    expect(last()).toMatch(/closed/);
+    expect(seen.locks).toBe('the camera was closed mid-arm');
+  });
+
+  it('arms nothing on a camera that did not answer, which could change in the middle of a burst',
+     async () => {
+    const { arming, answer, seen, writes, last } = await parkedOnTheLocks();
+    await vi.advanceTimersByTimeAsync(LOCK_WRITE_TIMEOUT_MS);
+    expect(await arming).toBe(false);
+    expect(seen.armed).toEqual([]);
+    expect(last()).toMatch(/not answering/);
+    expect(seen.locks).toBe('the camera did not answer the lock request');
+    // The write lands after all, and the release that was queued behind it undoes it.
+    answer();
+    await settle();
+    expect(writes).toEqual([NONE]);
+    expect(seen.locks).toBe('the camera did not answer the lock request · released');
+  });
+
+  it('has the camera going as its last word, and not what it would have said of the burst',
+     async () => {
+    const { arming, give, track, last } = await parkedInTheCore();
+    track().lose();
+    give(refused('FailedPrecondition', 'the camera is not aimed at that cell'));
+    expect(await arming).toBe(false);
+    expect(last()).toBe('the camera was taken away — not capturing');
+  });
+
+  it('gives a live camera its locks back when the loop stops, since no tick will', async () => {
+    const { arming, give, seen, writes, last } = await parkedInTheCore();
+    seen.stopped = true;
+    give(ok(undefined));
+    expect(await arming).toBe(false);
+    await settle();
+    expect(writes).toEqual([ALL, NONE]);
+    expect(seen.locks).toMatch(/released$/);
+    expect(last()).toMatch(/reload to start again/);
+  });
+
+  it('says that the loop stopped, rather than what the call threw', async () => {
+    const { arming, fail, seen, last } = await parkedInTheCore();
+    seen.stopped = true;
+    fail(new Error('core could not allocate 96 bytes'));
+    expect(await arming).toBe(false);
+    expect(last()).toMatch(/reload to start again/);
+  });
+
+  it('says what the call threw while the loop goes on, and can arm again', async () => {
+    const { arming, fail, armer, core, last } = await parkedInTheCore();
+    fail(new Error('core could not allocate 96 bytes'));
+    expect(await arming).toBe(false);
+    expect(last()).toMatch(/could not allocate/);
+    core.arm = async () => ok(undefined);
+    expect(await armer.arm(CELL)).toBe(true);
+  });
+});

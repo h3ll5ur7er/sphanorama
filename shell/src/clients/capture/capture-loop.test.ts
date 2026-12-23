@@ -1,0 +1,334 @@
+import { describe, expect, it } from 'vitest';
+import type {
+  CaptureGuidance, CapturePlan, CoverageState, GuidanceAction, NodeId, Quat, Result,
+} from '../../../../contracts/ts/contracts';
+import type { BurstState } from './burst-armer';
+import { createCaptureLoop } from './capture-loop';
+import {
+  covering, guidance, handClock, held, LEVEL, ok, planOf, refused, settle,
+} from './fakes';
+
+const PLAN = planOf(1, 2);
+const SAMPLE = { orientation: LEVEL };
+
+function rig() {
+  const clock = handClock();
+  const seen = {
+    /** What the loop did, in order, so that a test can say what came before what. */
+    did: [] as string[],
+    line: '', stage: '', cleared: 0, sensor: '',
+    map: null as { plan: CapturePlan; coverage: CoverageState } | null,
+    markers: null as { coverage: CoverageState; targetNode: NodeId } | null,
+    progress: null as { cells: number; of: number } | null,
+    armedAt: [] as NodeId[],
+  };
+  const state: BurstState = { arming: false, armed: false, firing: false };
+  const world = {
+    samples: [] as { orientation: Quat }[],
+    lost: false,
+    drained: null as Result<{ orientation: Quat }[]> | null,
+    /** Answers `onMotion`, and is counted. */
+    onMotion: async (): Promise<Result<CaptureGuidance>> => ok(guidance()),
+    coverage: async (): Promise<Result<CoverageState>> => ok(covering(PLAN)),
+    pushFrame: () => {},
+    asked: 0,
+  };
+  const loop = createCaptureLoop<{ orientation: Quat }>({
+    core: {
+      onMotion: () => { world.asked += 1; seen.did.push('ask'); return world.onMotion(); },
+      coverage: () => world.coverage(),
+    },
+    async drain() {
+      if (world.drained !== null) return world.drained;
+      const samples = world.samples;
+      world.samples = [];
+      return ok(samples);
+    },
+    pushMotion: () => { seen.did.push('motion'); },
+    pushFrame: () => { seen.did.push('frame'); world.pushFrame(); },
+    cameraTakenAway: () => world.lost,
+    armer: {
+      arm: async (node) => { seen.armedAt.push(node); return true; },
+      state: () => state,
+      heard: (action) => { state.firing = action === 'Firing'; state.armed = false; },
+      over: () => { state.firing = false; state.armed = false; },
+    },
+    view: {
+      begin: () => {},
+      say: (line) => { seen.line = line; },
+      write: (line) => { seen.line = line; },
+      guide: (said, _cone, progress) => { seen.line = said.action; seen.progress = progress; },
+      markers: (sighted) => { seen.markers = sighted; },
+      clear: () => { seen.cleared += 1; seen.markers = null; },
+    },
+    showAttitude: () => {},
+    showSensor: (lost) => { seen.sensor = lost; },
+    showCoverage: (plan, coverage) => { seen.map = { plan, coverage }; },
+    stage: (line) => { seen.stage = line; },
+    clock,
+  });
+  return {
+    loop, clock, world, seen, state,
+    says(action: GuidanceAction) { world.onMotion = async () => ok(guidance({ action })); },
+    /** One reading from the sensor, and the paint that finds it. */
+    async sample(ms = 16) {
+      world.samples = [SAMPLE];
+      await clock.paint(ms);
+    },
+  };
+}
+
+/** A worker that is gone, or that had no memory for the call: the call throws. */
+const throws = async (): Promise<never> => { throw new Error('core could not allocate 64 bytes'); };
+
+describe('what a tick does', () => {
+  it('hands over what the sensor read before it asks where to go', async () => {
+    const { loop, seen, sample } = rig();
+    loop.start(PLAN, true);
+    await sample();
+    expect(seen.did).toEqual(['motion', 'ask']);
+    expect(seen.line).toBe('Seek');
+    expect(seen.markers?.targetNode).toBe(1);
+  });
+
+  it('draws the whole plan as holes before anything is captured', async () => {
+    const { loop, seen } = rig();
+    loop.start(PLAN, true);
+    await settle();
+    expect(seen.map?.coverage.holes).toHaveLength(2);
+  });
+
+  it('asks at once, and then only now and then while the sensor is quiet', async () => {
+    // Without a reading the answer mostly cannot have moved, and each ask is a call into the core.
+    const { loop, clock, world } = rig();
+    loop.start(PLAN, true);
+    await clock.paint();
+    expect(world.asked).toBe(1);
+    for (let i = 0; i < 10; i++) await clock.paint(16);
+    expect(world.asked).toBe(1);
+    await clock.paint(100);
+    expect(world.asked).toBe(2);
+  });
+
+  it('ticks on every paint while a burst fills, each with a picture ready before it', async () => {
+    // A burst advances on these ticks and nothing else, with the camera's locks on (ADR 0018).
+    const { loop, clock, seen, says } = rig();
+    loop.start(PLAN, true);
+    says('Firing');
+    await clock.paint();
+    seen.did.length = 0;
+    await clock.paint();
+    await clock.paint();
+    expect(seen.did).toEqual(['frame', 'ask', 'frame', 'ask']);
+  });
+
+  it('takes no picture while nothing is being captured', async () => {
+    const { loop, seen, sample } = rig();
+    loop.start(PLAN, true);
+    await sample();
+    await sample();
+    expect(seen.did).not.toContain('frame');
+  });
+
+  it('arms at the cell the core fired at', async () => {
+    const { loop, world, seen, sample } = rig();
+    loop.start(PLAN, true);
+    world.onMotion = async () => ok(guidance({ action: 'Fire', targetNode: 2 as NodeId }));
+    await sample();
+    expect(seen.armedAt).toEqual([2]);
+  });
+
+  it('can be asked to capture only once it has somewhere to aim', async () => {
+    const { loop, seen, sample } = rig();
+    expect(await loop.capture()).toBe(false);
+    loop.start(PLAN, true);
+    expect(await loop.capture()).toBe(false);
+    await sample();
+    expect(await loop.capture()).toBe(true);
+    expect(seen.armedAt).toEqual([1]);
+  });
+
+  it('says why no reading comes', async () => {
+    const { loop, world, seen, clock } = rig();
+    world.drained = refused('SensorUnavailable', 'no orientation events on this device');
+    loop.start(PLAN, true);
+    await clock.paint();
+    expect(seen.sensor).toBe('no orientation events on this device');
+  });
+});
+
+describe('coverage', () => {
+  it('is read when a cell finishes, and fills its marker without another reading', async () => {
+    const { loop, world, seen, says, sample } = rig();
+    loop.start(PLAN, true);
+    await sample();
+    world.coverage = async () => ok(covering(PLAN, 1));
+    says('CellDone');
+    await sample();
+    expect(seen.map?.coverage.nodesSatisfied).toBe(1);
+    expect(seen.markers?.coverage.nodesSatisfied).toBe(1);
+  });
+
+  it('that was refused is asked for again, on a phone with nothing else to say', async () => {
+    const { loop, world, seen, clock } = rig();
+    world.coverage = async () => refused('Internal');
+    loop.start(PLAN, true);
+    await clock.paint();
+    world.coverage = async () => ok(covering(PLAN));
+    await clock.paint(500);
+    expect(seen.map).toBeNull();
+    await clock.paint(600);
+    expect(seen.map).not.toBeNull();
+  });
+
+  it('follows a plan a fill has grown, and draws no marker from the old one', async () => {
+    const { loop, world, seen, clock, sample } = rig();
+    world.coverage = async () => ok(covering(PLAN, 1, 2));
+    loop.start(PLAN, true);
+    await sample();
+    expect(loop.canFill()).toBe(true);
+    const grown = planOf(1, 2, 3);
+    const answer = held<Result<CoverageState>>();
+    world.coverage = () => answer.answer;
+    loop.replan(grown);
+    seen.markers = null;
+    await sample();
+    expect(seen.markers).toBeNull();
+    expect(seen.progress).toEqual({ cells: 2, of: 3 });
+    expect(loop.canFill()).toBe(false);
+    answer.give(ok(covering(grown, 1, 2)));
+    await clock.paint();
+    expect(seen.map?.plan).toBe(grown);
+    expect(seen.markers).not.toBeNull();
+  });
+
+  it('allows a fill only once every planned cell is shot', async () => {
+    const { loop, world, clock } = rig();
+    expect(loop.canFill()).toBe(false);
+    world.coverage = async () => ok(covering(PLAN, 1));
+    loop.start(PLAN, true);
+    await clock.paint();
+    expect(loop.canFill()).toBe(false);
+  });
+});
+
+describe('a tick that fails', () => {
+  it('takes down what it drew, says so, and goes on', async () => {
+    const { loop, world, seen, says, sample } = rig();
+    loop.start(PLAN, true);
+    await sample();
+    world.onMotion = async () => refused('FailedPrecondition', 'no session');
+    await sample();
+    expect(seen.line).toMatch(/guidance failed/);
+    expect(seen.markers).toBeNull();
+    says('HoldStill');
+    await sample();
+    expect(seen.line).toBe('HoldStill');
+    expect(seen.markers).not.toBeNull();
+  });
+
+  it('does not end the loop by throwing', async () => {
+    const { loop, world, seen, says, sample } = rig();
+    loop.start(PLAN, true);
+    world.onMotion = throws;
+    await sample();
+    expect(seen.line).toMatch(/could not allocate/);
+    says('Seek');
+    await sample();
+    expect(seen.line).toBe('Seek');
+  });
+
+  it('keeps the burst going where the call never reached the core, and lets it go where it did',
+     async () => {
+    const { loop, world, state, says, clock, sample } = rig();
+    loop.start(PLAN, true);
+    says('Firing');
+    await sample();
+    world.onMotion = throws;
+    await clock.paint();
+    expect(state.firing).toBe(true);
+    // The core disarms its burst before it fails a tick.
+    world.onMotion = async () => refused('CameraUnavailable');
+    await clock.paint();
+    expect(state.firing).toBe(false);
+  });
+
+  it('still shows the cell it captured, and puts no marker back over the failure', async () => {
+    const { loop, world, seen, sample } = rig();
+    loop.start(PLAN, true);
+    await sample();
+    world.coverage = async () => ok(covering(PLAN, 1));
+    world.onMotion = async () => refused('Internal', 'the locks would not come off');
+    await sample();
+    await settle();
+    expect(seen.map?.coverage.nodesSatisfied).toBe(1);
+    expect(seen.markers).toBeNull();
+  });
+});
+
+describe('a loop that ends', () => {
+  it('ends when three calls in a row never reach the core, and not before', async () => {
+    const { loop, world, seen, clock, says, sample } = rig();
+    loop.start(PLAN, true);
+    for (let pair = 0; pair < 3; pair++) {
+      world.onMotion = throws;
+      await sample();
+      await sample();
+      says('Seek');
+      await sample();
+      expect(loop.stopped()).toBe(false);
+    }
+    world.onMotion = throws;
+    for (let i = 0; i < 3; i++) await sample();
+    expect(loop.stopped()).toBe(true);
+    expect(seen.stage).toMatch(/stopped answering — reload/);
+    expect(seen.markers).toBeNull();
+    // A dead worker is not fed pictures for the life of the page.
+    expect(clock.waiting()).toBe(0);
+    expect(loop.canFill()).toBe(false);
+  });
+
+  it('ends when the camera is taken away, before another picture of the past is captured',
+     async () => {
+    const { loop, world, seen, says, clock, sample } = rig();
+    loop.start(PLAN, true);
+    says('Firing');
+    await sample();
+    seen.did.length = 0;
+    world.lost = true;
+    await sample();
+    expect(seen.did).toEqual([]);
+    expect(seen.line).toMatch(/taken away/);
+    expect(seen.stage).toMatch(/taken away/);
+    expect(seen.markers).toBeNull();
+    expect(loop.stopped()).toBe(true);
+    expect(clock.waiting()).toBe(0);
+  });
+
+  it('still maps the cell whose burst finished as the camera went', async () => {
+    const { loop, world, seen, says, sample } = rig();
+    loop.start(PLAN, true);
+    await sample();
+    const answer = held<Result<CoverageState>>();
+    world.coverage = () => answer.answer;
+    says('CellDone');
+    await sample();
+    world.lost = true;
+    await sample();
+    answer.give(ok(covering(PLAN, 1)));
+    await settle();
+    expect(seen.map?.coverage.nodesSatisfied).toBe(1);
+    expect(seen.markers).toBeNull();
+  });
+
+  it('survives a picture that could not be handed over', async () => {
+    const { loop, world, says, sample } = rig();
+    loop.start(PLAN, true);
+    says('Firing');
+    await sample();
+    world.pushFrame = () => { throw new Error('the worker is gone'); };
+    await sample();
+    await sample();
+    expect(world.asked).toBe(3);
+  });
+});
