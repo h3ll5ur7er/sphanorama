@@ -14,7 +14,8 @@ import { TITLE, type DocumentHost } from './document-host';
 import { createSpillHost, writeFirstIndex, type SpillFile, type SpillHost } from './spill-host';
 import { within } from './within';
 
-export type FilesAnswer = 'ok' | 'busy' | 'failed';
+/** `full` is a phone with no room for even an empty file. */
+export type FilesAnswer = 'ok' | 'busy' | 'full' | 'failed';
 
 /** What the core calls: the open project's photos, and which project that is. */
 export interface SpillSink extends Pick<SpillHost, 'read' | 'has' | 'drop'> {
@@ -119,6 +120,10 @@ const orHeld = (cause: unknown): never => {
   throw HELD_NAMES.includes(nameOf(cause)) ? new Held(String(cause)) : cause;
 };
 
+/** No room, which freeing some mends and a reload does not. */
+class Full extends Error {}
+const isFull = (cause: unknown) => cause instanceof Full || nameOf(cause) === 'QuotaExceededError';
+
 function letGo(handle: SyncAccessHandle): void {
   try {
     handle.close();
@@ -181,6 +186,8 @@ interface Ready {
   said: FilesAnswer;
   /** Null where there are no files. */
   host: SpillHost | null;
+  /** The earlier version's photos and their index, where those are what is to be deleted. */
+  oldPair: SyncAccessHandle[];
   unlink: boolean;
 }
 
@@ -239,8 +246,8 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
   try {
     letGo(await lock(PROBE, true));
   } catch (cause) {
-    // Another tab's probe, a moment ago.
-    if (!(cause instanceof Held)) throw cause;
+    // Another tab's probe, a moment ago; or no room for one, and then deleting has to work all the more.
+    if (!(cause instanceof Held || isFull(cause))) throw cause;
   }
 
   /** What `hasPhotosOf` answers, apart from the open project, whose files can say. */
@@ -324,36 +331,45 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
     }));
   };
 
+  /** The old pair, locked, and what its index says. Null where it is not the one with this number any more. */
+  const lockOld = async (token: number): Promise<{ pair: SyncAccessHandle[]; index: OldIndex } | null> => {
+    const pair = await lockAll([OLD_PHOTOS, OLD_INDEX], false);
+    let index: OldIndex | null = null;
+    try {
+      const bytes = new Uint8Array(pair[1].getSize());
+      pair[1].read(bytes, { at: 0 });
+      const found = parseOldIndex(new TextDecoder().decode(bytes));
+      // A tab on the earlier version may have begun another capture in it since.
+      if (found?.g === token) index = found;
+    } finally {
+      if (index === null) pair.forEach(letGo);
+    }
+    return index && { pair, index };
+  };
+
   /**
    * Makes the old pair `project`'s own files. The photos move last and in one step, so until then a
-   * tab that is killed leaves the pair as it was. Without an index they are only good for deleting,
-   * which a disk with no room for one must not stop.
+   * tab that is killed leaves the pair as it was.
    */
-  const adoptOld = async (token: number, project: number, withIndex: boolean): Promise<void> => {
+  const adoptOld = async (token: number, project: number): Promise<void> => {
+    const old = await lockOld(token);
+    if (old === null) return;
     const [photosName, ...indexNames] = filesOf(project);
-    const held = await lockAll([OLD_PHOTOS, OLD_INDEX], false);
     try {
-      const bytes = new Uint8Array(held[1].getSize());
-      held[1].read(bytes, { at: 0 });
-      const index = parseOldIndex(new TextDecoder().decode(bytes));
-      // A tab on the earlier version has begun another capture in it since.
-      if (index?.g !== token) return;
-      if (withIndex) {
-        const copies = await lockAll(indexNames, true);
-        try {
-          const slots = index.slots.map(([frame, offset, length]) =>
-            [frame, offset, length, 0] as [number, number, number, number]);
-          const free = index.free.flatMap(([length, offsets]) =>
-            offsets.map((offset) => [offset, length] as [number, number]));
-          if (!copies.every((copy) => writeFirstIndex(fileOver(copy), index.end, slots, free))) {
-            throw new Error('no room for the index of an earlier capture');
-          }
-        } finally {
-          copies.forEach(letGo);
+      const copies = await lockAll(indexNames, true);
+      try {
+        const slots = old.index.slots.map(([frame, offset, length]) =>
+          [frame, offset, length, 0] as [number, number, number, number]);
+        const free = old.index.free.flatMap(([length, offsets]) =>
+          offsets.map((offset) => [offset, length] as [number, number]));
+        if (!copies.every((copy) => writeFirstIndex(fileOver(copy), old.index.end, slots, free))) {
+          throw new Full('no room for the index of an earlier capture');
         }
+      } finally {
+        copies.forEach(letGo);
       }
     } finally {
-      held.forEach(letGo);
+      old.pair.forEach(letGo);
     }
     const photos = await answered(OLD_PHOTOS, root.getFileHandle(OLD_PHOTOS));
     if (!photos.move) throw new Error('this browser cannot rename a file');
@@ -362,7 +378,9 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
   };
 
   const prepare = async (project: number, create: boolean): Promise<Ready> => {
-    const got: Ready = { project, said: 'ok', host: leaving.get(project) ?? null, unlink: false };
+    const got: Ready = {
+      project, said: 'ok', host: leaving.get(project) ?? null, oldPair: [], unlink: false,
+    };
     if (leaving.delete(project)) return got;
     let handles: SyncAccessHandle[] = [];
     try {
@@ -373,8 +391,13 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
           sayWhoseOldIs();
         }
         if (old !== null && namesOld.get(project) === old) {
-          await adoptOld(old, project, create);
-          old = null;
+          if (create) {
+            await adoptOld(old, project);
+            old = null;
+          } else {
+            // Deleted where it is, since its new name is longer, and a full disk has no room for that.
+            got.oldPair = (await lockOld(old))?.pair ?? [];
+          }
         }
       } catch (cause) {
         // Another tab has made them this capture's own, and may have those open.
@@ -389,7 +412,7 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
       if (got.host === null) handles.forEach(letGo);
       // Deleting a capture takes no more than having its files to oneself, or finding none.
       if (!create && (handles.length > 0 || isMissing(cause))) return got;
-      got.said = cause instanceof Held ? 'busy' : 'failed';
+      got.said = cause instanceof Held ? 'busy' : isFull(cause) ? 'full' : 'failed';
       console.warn(`sphanorama files: the photos of project ${project} are not available —`, String(cause));
     }
     return got;
@@ -419,9 +442,13 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
   };
 
   /** Closes what the core did not take, and deletes what is deleted or was never used. */
-  const tidy = ({ project, host, unlink: isGone }: Ready): void => {
+  const tidy = ({ project, host, oldPair, unlink: isGone }: Ready): void => {
+    oldPair.forEach(letGo);
+    if (oldPair.length > 0 && isGone) old = null;
     if (host) letGoOf(project, host, isGone || host.empty());
-    else if (isGone) void inTurn(() => unlink(filesOf(project)));
+    else if (isGone) {
+      void inTurn(() => unlink([...(oldPair.length > 0 ? [OLD_PHOTOS, OLD_INDEX] : []), ...filesOf(project)]));
+    }
   };
 
   const sink: SpillSink = {
@@ -446,12 +473,19 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
 
     remove(project) {
       const isOpen = current?.project === project;
-      if (isOpen) ready = { project, said: 'ok', host: current!.host, unlink: false };
+      if (isOpen) ready = { project, said: 'ok', host: current!.host, oldPair: [], unlink: false };
       if (ready?.project !== project) return 'failed';
       if (ready.said !== 'ok') return ready.said;
       if (ready.host && !ready.host.clear()) {
         // Still the open one, with what is left of it.
         if (isOpen) ready = null;
+        return 'failed';
+      }
+      try {
+        // Without its index the pair is deleted at the next start, should this one end before it goes.
+        ready.oldPair[1]?.truncate(0);
+        ready.oldPair[1]?.flush();
+      } catch {
         return 'failed';
       }
       if (isOpen) current = null;

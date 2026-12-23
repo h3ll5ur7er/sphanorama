@@ -16,7 +16,7 @@ export interface FakeDisk {
   names(): string[];
   bytes(name: string): Uint8Array;
   put(name: string, bytes: Uint8Array): void;
-  /** Bytes in all files together that a write may not go past. */
+  /** Bytes in all files together that a write may not go past. Where they are used up, no name can grow. */
   setRoom(bytes: number): void;
   /** Lets this many more changes through, does part of the next, and nothing after it. */
   dieAfter(changes: number): void;
@@ -59,6 +59,10 @@ export function fakeDisk(heldAs = HELD_AS[0], from: Map<string, Bytes> = new Map
     return next;
   };
   const used = () => [...files.values()].reduce((sum, file) => sum + file.now.length, 0);
+  /** Chromium counts names as room too: a new file, and a longer name for one. */
+  const makeRoomForName = () => {
+    if (used() >= room) throw domError('QuotaExceededError');
+  };
 
   const handle = (name: string) => {
     if (open.has(name)) throw domError(heldAs);
@@ -118,6 +122,7 @@ export function fakeDisk(heldAs = HELD_AS[0], from: Map<string, Bytes> = new Map
         async getFileHandle(name, options) {
           if (!files.has(name)) {
             if (!options?.create) throw domError('NotFoundError');
+            makeRoomForName();
             if (!change()) throw new Error('the worker is gone');
             files.set(name, { now: new Uint8Array(0), kept: new Uint8Array(0) });
           }
@@ -129,6 +134,7 @@ export function fakeDisk(heldAs = HELD_AS[0], from: Map<string, Bytes> = new Map
             },
             async move(_: CaptureDirectory, to: string) {
               if (open.has(name) || open.has(to)) throw domError(heldAs);
+              if (to.length > name.length) makeRoomForName();
               if (!change()) throw new Error('the worker is gone');
               files.set(to, files.get(name)!);
               files.delete(name);

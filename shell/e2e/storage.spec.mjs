@@ -310,10 +310,67 @@ async function leaveTheApp(page, server) {
   await page.goto(new URL('/not-the-app', server.appUrl).href);
 }
 
+/**
+ * Stores the only capture as the version before did: in one pair of files, with a number that only the
+ * session document repeats (ADR 0097), and the photos at four bytes a pixel (ADR 0103). Answers how many
+ * bytes they take.
+ */
+function storeAsTheVersionBefore(page) {
+  return page.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    const names = [];
+    for await (const name of root.keys()) names.push(name);
+    const photos = names.find((name) => /^sphanorama-capture-\d+$/.test(name));
+    const project = photos.split('-').at(-1);
+
+    let newest = null;
+    for (const copy of [`${photos}.index-a`, `${photos}.index-b`]) {
+      const text = (await (await (await root.getFileHandle(copy)).getFile()).text()).trimEnd();
+      const index = text === '' ? null : JSON.parse(text.slice(8));
+      if (index !== null && index.n > (newest?.n ?? 0)) newest = index;
+      await root.removeEntry(copy);
+    }
+    const packed = new Uint8Array(await (await (await root.getFileHandle(photos)).getFile()).arrayBuffer());
+    await root.removeEntry(photos);
+    const spill = await (await root.getFileHandle('sphanorama-spill-resident', { create: true }))
+      .createWritable();
+    const slots = [];
+    let end = 0;
+    for (const [frame, offset, length] of newest.slots) {
+      const pixels = length / 1.5;
+      const raw = new Uint8Array(pixels * 4).fill(255);
+      // The brightness comes first, a byte a pixel.
+      for (let at = 0; at < pixels; ++at) raw.fill(packed[offset + at], 4 * at, 4 * at + 3);
+      await spill.write(raw);
+      slots.push([frame, end, raw.length]);
+      end += raw.length;
+    }
+    await spill.close();
+    const index = await (await root.getFileHandle('sphanorama-spill-resident.index', { create: true }))
+      .createWritable();
+    await index.write(JSON.stringify({
+      v: 2, g: 4711, end, slots, free: [],
+    }).padEnd(16384));
+    await index.close();
+
+    await new Promise((resolve, reject) => {
+      const request = indexedDB.open('sphanorama', 1);
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const documents = request.result.transaction('documents', 'readwrite').objectStore('documents');
+        documents.get(`${project}/session`).onsuccess = ({ target }) => {
+          if (!/^tier 0$/m.test(target.result)) reject(new Error('no tier line'));
+          documents.put(target.result.replace(/^tier 0$/m, 'tier 4711'), `${project}/session`);
+        };
+        documents.transaction.oncomplete = () => { request.result.close(); resolve(undefined); };
+        documents.transaction.onabort = () => reject(documents.transaction.error);
+      };
+    });
+    return end;
+  });
+}
+
 test('a capture from the version before this one is resumed with its photos', async ({ page }) => {
-  // That version kept the last capture in one pair of files, with a number that only the session
-  // document repeats (ADR 0097), and its photos at four bytes a pixel (ADR 0103). Rebuilt here out of a
-  // capture by this one.
   const server = await serve();
   try {
     await openPage(page, server);
@@ -321,58 +378,7 @@ test('a capture from the version before this one is resumed with its photos', as
     await shootACell(page);
     await untilSaved(page);
     await leaveTheApp(page, server);
-    const size = await page.evaluate(async () => {
-      const root = await navigator.storage.getDirectory();
-      const names = [];
-      for await (const name of root.keys()) names.push(name);
-      const photos = names.find((name) => /^sphanorama-capture-\d+$/.test(name));
-      const project = photos.split('-').at(-1);
-
-      let newest = null;
-      for (const copy of [`${photos}.index-a`, `${photos}.index-b`]) {
-        const text = (await (await (await root.getFileHandle(copy)).getFile()).text()).trimEnd();
-        const index = text === '' ? null : JSON.parse(text.slice(8));
-        if (index !== null && index.n > (newest?.n ?? 0)) newest = index;
-        await root.removeEntry(copy);
-      }
-      const packed = new Uint8Array(await (await (await root.getFileHandle(photos)).getFile()).arrayBuffer());
-      await root.removeEntry(photos);
-      const spill = await (await root.getFileHandle('sphanorama-spill-resident', { create: true }))
-        .createWritable();
-      const slots = [];
-      let end = 0;
-      for (const [frame, offset, length] of newest.slots) {
-        const pixels = length / 1.5;
-        const raw = new Uint8Array(pixels * 4).fill(255);
-        // The brightness comes first, a byte a pixel.
-        for (let at = 0; at < pixels; ++at) raw.fill(packed[offset + at], 4 * at, 4 * at + 3);
-        await spill.write(raw);
-        slots.push([frame, end, raw.length]);
-        end += raw.length;
-      }
-      await spill.close();
-      const index = await (await root.getFileHandle('sphanorama-spill-resident.index', { create: true }))
-        .createWritable();
-      await index.write(JSON.stringify({
-        v: 2, g: 4711, end, slots, free: [],
-      }).padEnd(16384));
-      await index.close();
-
-      await new Promise((resolve, reject) => {
-        const request = indexedDB.open('sphanorama', 1);
-        request.onerror = () => reject(request.error);
-        request.onsuccess = () => {
-          const documents = request.result.transaction('documents', 'readwrite').objectStore('documents');
-          documents.get(`${project}/session`).onsuccess = ({ target }) => {
-            if (!/^tier 0$/m.test(target.result)) reject(new Error('no tier line'));
-            documents.put(target.result.replace(/^tier 0$/m, 'tier 4711'), `${project}/session`);
-          };
-          documents.transaction.oncomplete = () => { request.result.close(); resolve(undefined); };
-          documents.transaction.onabort = () => reject(documents.transaction.error);
-        };
-      });
-      return end;
-    });
+    const size = await storeAsTheVersionBefore(page);
 
     await openPage(page, server);
     await page.locator('#resume').click();
@@ -389,6 +395,38 @@ test('a capture from the version before this one is resumed with its photos', as
     const files = await storedFiles(page);
     expect(files.filter(({ name }) => name.startsWith('sphanorama-spill-'))).toEqual([]);
     expect(Math.max(...files.map((file) => file.size))).toBe(size * 11 / 8);
+  } finally {
+    await server.close();
+  }
+});
+
+test('a phone with no room left can make some by deleting what the version before left', async ({ page }) => {
+  // The first start after the update: nothing of this version is on the disk, and nothing fits.
+  const server = await serve();
+  try {
+    await openPage(page, server);
+    await startCapturing(page);
+    await shootACell(page);
+    await untilSaved(page);
+    await leaveTheApp(page, server);
+    await storeAsTheVersionBefore(page);
+    const used = await page.evaluate(async () => {
+      await (await navigator.storage.getDirectory()).removeEntry('sphanorama-probe');
+      return (await navigator.storage.estimate()).usage;
+    });
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Storage.overrideQuotaForOrigin',
+                   { origin: new URL(server.appUrl).origin, quotaSize: used });
+
+    await openPage(page, server);
+    await page.locator('#enable').click();
+    await expect(page.locator('#stage')).toContainText('There is no room for more photos', { timeout: 15000 });
+    const capture = page.locator('#library-list li');
+    await expect(capture).toContainText('1 of');
+    await capture.getByRole('button', { name: 'Delete' }).click();
+    await capture.locator('.capture-ask').getByRole('button', { name: 'Delete' }).click();
+    await expect(page.locator('#library')).toBeHidden();
+    await expect.poll(() => storedFiles(page)).toEqual([]);
   } finally {
     await server.close();
   }

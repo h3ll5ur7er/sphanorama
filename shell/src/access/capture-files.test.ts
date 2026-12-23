@@ -6,8 +6,9 @@ import {
 } from './capture-files';
 import { fakeDisk, fromALaterVersion, hashOf, HELD_AS, photo, type FakeDisk } from './fake-files';
 
-const KITCHEN = 1001;
-const GARDEN = 1002;
+/** As long as the ids that the app issues, and so is a file named after one. */
+const KITCHEN = 1_871_000_000_001_001;
+const GARDEN = 1_871_000_000_001_002;
 
 const filesOf = (project: number) =>
   ['', '.index-a', '.index-b'].map((end) => `sphanorama-capture-${project}${end}`);
@@ -32,6 +33,10 @@ const at = async (disk: FakeDisk, options: CaptureFilesOptions = {}, known = doc
   await settled();
   return files;
 };
+
+/** Leaves the disk no more room than its files take. */
+const fill = (disk: FakeDisk) =>
+  disk.setRoom(disk.names().reduce((sum, name) => sum + disk.bytes(name).length, 0));
 
 /** Lets what goes on behind a call end. */
 const settled = () => new Promise((done) => setTimeout(done, 0));
@@ -429,7 +434,7 @@ describe('deleting a project', () => {
     await begin(files, KITCHEN);
     put(files, 1, 0xa1);
     await begin(files, GARDEN);
-    disk.setRoom(disk.names().reduce((sum, name) => sum + disk.bytes(name).length, 0));
+    fill(disk);
     expect(await remove(files, KITCHEN)).toBe('ok');
     expect(disk.names()).not.toEqual(expect.arrayContaining([filesOf(KITCHEN)[0]]));
   });
@@ -876,9 +881,49 @@ describe('a capture from the version before', () => {
       const disk = withPair();
       const files = await after(disk);
       if (opened) await resume(files, KITCHEN);
-      disk.setRoom(disk.names().reduce((sum, name) => sum + disk.bytes(name).length, 0));
+      fill(disk);
       expect(await remove(files, KITCHEN), `opened: ${opened}`).toBe('ok');
       expect(disk.names()).toEqual(['sphanorama-probe']);
+      expect(disk.held()).toEqual([]);
+      await files.look();
+      expect(files.sink.hasPhotosOf(KITCHEN)).toBe(false);
+    }
+  });
+
+  it('stays, with no file of it left open, where the core does not delete it after all', async () => {
+    const disk = withPair();
+    const files = await after(disk);
+    await files.around(KITCHEN, false, async () => {});
+    await settled();
+    expect(disk.held()).toEqual([]);
+    expect(await resume(files, KITCHEN)).toBe('ok');
+    expect(get(files, 1)).toBe(0xa1);
+  });
+
+  it('is gone for good once the core deleted it, though the tab dies before its files go', async () => {
+    const disk = withPair();
+    const files = await after(disk);
+    await files.around(KITCHEN, false, async () => {
+      files.sink.remove(KITCHEN);
+      disk.dieAfter(0);
+    });
+    await settled();
+    for (const found of disk.afterwards()) {
+      const next = await after(found);
+      expect(next.sink.hasPhotosOf(KITCHEN)).toBe(false);
+      expect(found.names()).toEqual(['sphanorama-probe']);
+    }
+  });
+
+  it('is kept where there is no room to take it over, and says so', async () => {
+    for (const forNames of [false, true]) {
+      const disk = withPair();
+      const files = await after(disk);
+      disk.setRoom(64 + 1024 + (forNames ? 1 : 0));
+      expect(await resume(files, KITCHEN), `for names: ${forNames}`).toBe('full');
+      disk.setRoom(Infinity);
+      expect(await resume(files, KITCHEN), `for names: ${forNames}`).toBe('ok');
+      expect(get(files, 1)).toBe(0xa1);
     }
   });
 
@@ -926,6 +971,7 @@ describe('a capture from the version before', () => {
     })));
     await files.around(KITCHEN, true, async () => {
       expect(files.sink.hasPhotosOf(KITCHEN)).toBe(false);
+      expect(disk.held()).toEqual(filesOf(KITCHEN));
     });
     expect(disk.names()).toEqual(expect.arrayContaining(PAIR));
   });
@@ -951,6 +997,36 @@ describe('a page whose browser does not answer about files', () => {
     expect([sink.open(GARDEN), sink.hasPhotosOf(GARDEN), sink.remove(GARDEN)]).toEqual(['failed', null, 'failed']);
     expect(sink.write(1, photo(1), hashOf(photo(1)))).toBe('nowhere');
     expect([sink.has(1, 1), sink.read(1, new Uint8Array(1)), sink.drop(1)]).toEqual([false, null, true]);
+  });
+});
+
+describe('a phone with no room left at all', () => {
+  it('still opens and deletes what is there, at the first start of the app too', async () => {
+    const disk = fakeDisk();
+    const before = await at(disk);
+    await begin(before, KITCHEN);
+    put(before, 1, 0xa1);
+    await begin(before, GARDEN);
+    put(before, 2, 0xb2);
+    disk.endWorkers();
+    await disk.directory().removeEntry('sphanorama-probe');
+    fill(disk);
+
+    const files = await at(disk);
+    expect(files.sink.hasPhotosOf(KITCHEN)).toBe(true);
+    expect(await resume(files, KITCHEN)).toBe('ok');
+    expect(get(files, 1)).toBe(0xa1);
+    expect(await remove(files, GARDEN)).toBe('ok');
+    expect(disk.names()).toEqual(filesOf(KITCHEN));
+  });
+
+  it('is what a new capture hears, and not that the browser keeps its files back', async () => {
+    const disk = fakeDisk();
+    const files = await at(disk);
+    disk.setRoom(0);
+    expect(await begin(files, KITCHEN)).toBe('full');
+    disk.setRoom(Infinity);
+    expect(await begin(files, KITCHEN)).toBe('ok');
   });
 });
 
