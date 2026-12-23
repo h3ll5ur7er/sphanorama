@@ -443,7 +443,10 @@ Result<CaptureGuidance> CaptureSessionManager::OnMotion() {
 
   // Every failure from here on goes through `Abandon`: a client may stop ticking once calls fail,
   // and a burst left armed would hold the camera's locks for good.
+  bool interrupted = false;
   if (!batch.empty()) {
+    // By the readings' own clock, since a slow tick delivers late what was measured in time.
+    interrupted = batch.front().timestampNs - session_->pose.pose.timestampNs > kLongestSilenceNs;
     auto advanced = pose_.Integrate(session_->pose, batch);
     if (!advanced.ok()) return Abandon(advanced.status);
     session_->pose = advanced.value;
@@ -477,7 +480,7 @@ Result<CaptureGuidance> CaptureSessionManager::OnMotion() {
     // The armed cell, not the nearest: a burst that followed the user would mix two cells in one
     // set.
     guidance.targetNode = session_->burst->node;
-    SPH_TRY(const BurstTick advanced, AdvanceBurst());
+    SPH_TRY(const BurstTick advanced, AdvanceBurst(interrupted));
     guidance.action = advanced == BurstTick::Filled    ? GuidanceAction::CellDone
                       : advanced == BurstTick::Dropped ? GuidanceAction::TooFast
                                                        : GuidanceAction::Firing;
@@ -686,11 +689,12 @@ void CaptureSessionManager::Trim(std::vector<Candidate>& cell, size_t judged) {
   cell.swap(kept);
 }
 
-Result<CaptureSessionManager::BurstTick> CaptureSessionManager::AdvanceBurst() {
+Result<CaptureSessionManager::BurstTick> CaptureSessionManager::AdvanceBurst(bool interrupted) {
   Burst& burst = *session_->burst;
   const int64_t now = clock_.MonotonicNs();
-  // One deadline for both waits: arming sets it a settle ahead, each frame an interval ahead.
-  if (now < burst.nextFrameNs) return Ok(BurstTick::Filling);
+  // One deadline for both waits: arming sets it a settle ahead, each frame an interval ahead. An
+  // interruption is noticed on its own tick or not at all.
+  if (now < burst.nextFrameNs && !interrupted) return Ok(BurstTick::Filling);
 
   // A pose that broke since the arm would file frames no `Refine` could use (ADR 0065).
   if (const std::optional<std::string_view> defect = PoseSampleDefect(session_->pose.pose)) {
@@ -699,8 +703,9 @@ Result<CaptureSessionManager::BurstTick> CaptureSessionManager::AdvanceBurst() {
   }
 
   // The arm's conditions, asked of every frame (ADR 0075, ADR 0093). Answered rather than failed: a
-  // failed tick reads on the page as guidance having stopped working.
-  if (SensorIsSilent() || !OnArmedCell()) {
+  // failed tick reads on the page as guidance having stopped working. Readings that stopped and came
+  // back end it too: the camera may have been off meanwhile, its locks gone and its last picture old.
+  if (interrupted || SensorIsSilent() || !OnArmedCell()) {
     (void)Disarm(true);
     return Ok(BurstTick::Dropped);
   }

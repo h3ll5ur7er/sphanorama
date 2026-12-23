@@ -480,6 +480,77 @@ TEST_F(CaptureSession, ABurstOutlastsAGapBetweenReadings) {
   EXPECT_EQ(action, GuidanceAction::CellDone);
 }
 
+TEST_F(CaptureSession, ABurstDoesNotOutliveABreakInTheReadings) {
+  // The page went out of sight with a burst armed, turned the camera and the sensor off, and is back
+  // on the same session: the phone faces the cell again, and the burst still knows nothing of its
+  // locks being gone. With the real engine, whose readings carry the time that passed.
+  RingsCoveragePlannerEngine rings;
+  OrientationPoseEngine attitude;
+  CaptureSessionManager real = Manager({.planner = &rings, .pose = &attitude});
+  ASSERT_TRUE(real.Begin(kProject, Spec()).ok());
+  const CoverageNode home = real.GetPlan().value.nodes.front();
+  sensor->Stream(false);
+  const auto read = [&] {
+    ImuSample reading;
+    reading.timestampNs = clock.MonotonicNs();
+    reading.hasOrientation = true;
+    reading.orientation = home.targetOrientation;
+    sensor->Enqueue(reading);
+    return real.OnMotion();
+  };
+  for (const bool readingFirst : {true, false}) {
+    clock.AdvanceMs(100);
+    ASSERT_TRUE(read().ok());
+    ASSERT_TRUE(real.ArmBurst(home.id, BurstSpec{}).ok());
+    clock.AdvanceMs(BurstSpec{}.settleMs);
+    ASSERT_EQ(read().value.action, GuidanceAction::Firing);
+
+    clock.AdvanceMs(120'000);
+    const auto back = readingFirst ? read() : real.OnMotion();
+    ASSERT_TRUE(back.ok()) << back.status.detail;
+    EXPECT_EQ(back.value.action, GuidanceAction::TooFast);
+    EXPECT_EQ(camera->Held(), FakeCameraAccess::Locks{});
+    EXPECT_TRUE(real.Candidates(home.id).value.empty());
+    EXPECT_EQ(store->Budget().value.heapUsedBytes, 0);
+  }
+
+  // And the session goes on: an ordinary tick, a dwell, and a burst.
+  clock.AdvanceMs(120'000);
+  EXPECT_EQ(read().value.action, GuidanceAction::HoldStill);
+  clock.AdvanceMs(16);
+  EXPECT_EQ(read().value.action, GuidanceAction::HoldStill);
+  EXPECT_TRUE(real.ArmBurst(home.id, BurstSpec{}).ok());
+}
+
+TEST_F(CaptureSession, ASlowTickIsNotABreakInTheReadings) {
+  // A phone can take longer over a tick than the bound. The sensor went on reading meanwhile.
+  RingsCoveragePlannerEngine rings;
+  OrientationPoseEngine attitude;
+  CaptureSessionManager real = Manager({.planner = &rings, .pose = &attitude});
+  ASSERT_TRUE(real.Begin(kProject, Spec()).ok());
+  const CoverageNode home = real.GetPlan().value.nodes.front();
+  sensor->Stream(false);
+  ImuSample reading;
+  reading.hasOrientation = true;
+  reading.orientation = home.targetOrientation;
+  const auto readFor = [&](int64_t ms) {
+    for (int64_t passed = 0; passed < ms; passed += 20) {
+      clock.AdvanceMs(20);
+      reading.timestampNs = clock.MonotonicNs();
+      sensor->Enqueue(reading);
+    }
+    return real.OnMotion();
+  };
+  ASSERT_TRUE(readFor(20).ok());
+  ASSERT_TRUE(real.ArmBurst(home.id, BurstSpec{}).ok());
+  CaptureGuidance guided;
+  for (int32_t taken = 1; taken <= BurstSpec{}.frameCount; ++taken) {
+    guided = readFor(400).value;
+    ASSERT_NE(guided.action, GuidanceAction::TooFast) << "frame " << taken;
+  }
+  EXPECT_EQ(guided.action, GuidanceAction::CellDone);
+}
+
 TEST_F(CaptureSession, NoBurstIsArmedOnASilentSensor) {
   Begin();
   ASSERT_TRUE(manager->OnMotion().ok());

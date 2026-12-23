@@ -111,7 +111,8 @@ class CaptureSessionManager final : public ICaptureSessionManager {
   int64_t BurstSettleNs() const;
   enum class BurstTick { Filling, Filled, Dropped };
   // Takes at most one frame, and only with the sensor reporting the camera on the armed cell.
-  Result<BurstTick> AdvanceBurst();
+  // `interrupted` is readings that had stopped, and started again with this tick.
+  Result<BurstTick> AdvanceBurst(bool interrupted);
   bool SensorIsSilent() const;
   bool OnArmedCell() const;
   // Ends a burst and releases the camera's locks. Every way out of a burst comes through here, and
