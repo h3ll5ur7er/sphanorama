@@ -1,29 +1,20 @@
 #!/usr/bin/env bash
-# Install the Emscripten SDK used to build the WASM core.
+# Installs the Emscripten SDK that builds the WASM core. CI runs this too, so the version is written
+# only here. It is pinned because a toolchain that moves turns somebody else's release into a red
+# build on a day nobody touched this repository.
 #
-# Idempotent: re-running is a no-op once the requested version is active. The version is pinned
-# rather than tracking "latest", because a toolchain that moves under you turns an unrelated
-# upstream release into a red build on a day nobody touched this repo.
-#
-# Usage:  tools/setup_emsdk.sh [version]
-#         source ~/emsdk/emsdk_env.sh     # to put emcc on PATH afterwards
+# Usage:  tools/setup_emsdk.sh
+#         source ~/emsdk/emsdk_env.sh     # puts emcc on PATH
 set -euo pipefail
 
-EMSDK_VERSION="${1:-${EMSDK_VERSION:-6.0.9}}"
+EMSDK_VERSION=6.0.9
 EMSDK_DIR="${EMSDK_DIR:-$HOME/emsdk}"
 
-if [ ! -d "$EMSDK_DIR" ]; then
-  echo "cloning emsdk into $EMSDK_DIR"
-  git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$EMSDK_DIR"
-fi
-
+# An emsdk checkout can only install the releases it knows, so an older one has to move first.
+git init --quiet "$EMSDK_DIR"
 cd "$EMSDK_DIR"
-git fetch --depth 1 origin main 2>/dev/null || true
+git fetch --quiet --depth 1 https://github.com/emscripten-core/emsdk.git "refs/tags/$EMSDK_VERSION"
+git checkout --quiet --detach FETCH_HEAD
 
-echo "installing emscripten $EMSDK_VERSION"
 ./emsdk install "$EMSDK_VERSION"
 ./emsdk activate "$EMSDK_VERSION"
-
-# shellcheck disable=SC1091
-source ./emsdk_env.sh
-echo "resolved: $(emcc --version | head -1)"
