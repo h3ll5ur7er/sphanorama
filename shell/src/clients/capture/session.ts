@@ -149,6 +149,8 @@ export function createSession(ports: SessionPorts): Session {
   let project: ProjectId | null = null;
   /** That session's, or null where it could not be read. */
   let plan: CapturePlan | null = null;
+  /** The same as it was laid, so without the cells that a fill adds. A new capture gets one like it. */
+  let laid: CapturePlan | null = null;
   /** Why a session is not capturing at the moment. */
   let resting: Ending | 'hidden' | null = null;
   let starting = false;
@@ -314,18 +316,8 @@ export function createSession(ports: SessionPorts): Session {
     put({});
   };
 
-  /**
-   * Asks whether to start all the same. Nothing is open and nothing is switched on until the answer,
-   * which may never come.
-   */
-  const askAboutRoom = async (short: Question, made: ProjectId) => {
-    switchOff();
-    await core.end();
-    project = null;
-    await core.deleteProject(made);
-    offerAgain();
+  const askAboutRoom = (short: Question) =>
     ports.question.ask(short, () => change('start', null, true), () => ui.start.focus());
-  };
 
   /**
    * A session, and the loop over its plan. No `pressed` is a press in the list of captures, and `anyway`
@@ -354,10 +346,17 @@ export function createSession(ports: SessionPorts): Session {
     // Only the core lays a plan, and only for a session, so this cannot be asked before one begins.
     const short = resume !== null || anyway ? null : await ports.shortOfRoom(planned.value);
     if (short !== null) {
-      await askAboutRoom(short, begun);
+      // Nothing is open and nothing is switched on until the answer, which may never come.
+      switchOff();
+      await core.end();
+      project = null;
+      await core.deleteProject(begun);
+      offerAgain();
+      askAboutRoom(short);
       return;
     }
     plan = planned.value;
+    laid = plan;
     capturing(resume === null ? 'capturing' : 'resumed', plan);
     ports.openPanel(false);
     ports.began(begun);
@@ -433,9 +432,20 @@ export function createSession(ports: SessionPorts): Session {
     // A press in the list goes past it.
     ports.question.drop();
     attempt(pressed, async () => {
+      const replaces = project !== null;
+      if (replaces && laid !== null && resume === null && !anyway) {
+        // Before the open one is touched, so that the answer can be no.
+        const short = await ports.shortOfRoom(laid);
+        if (short !== null) {
+          ui.start.disabled = false;
+          ui.resume.disabled = false;
+          askAboutRoom(short);
+          return;
+        }
+      }
       // Without a wait where there is nothing to leave: `begin` asks for the sensor inside the press.
-      const kept = project === null || await leave();
-      await begin(pressed, resume, anyway);
+      const kept = !replaces || await leave();
+      await begin(pressed, resume, anyway || replaces);
       if (!kept) stage(`${ui.stage.textContent?.replace(/\.$/, '')}. ${LOST_SOME}`);
     });
     ports.keepStorage();

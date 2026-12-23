@@ -142,6 +142,16 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore,
     write(motionState, `${capability} · ${motion.source()}${lostReason ? ` · ${lostReason}` : ''}`);
   };
 
+  /**
+   * How large one is stored, by the last camera that said, since none is open while a capture is at rest.
+   * Zero until one does, which needs no room.
+   */
+  let photo = { width: 0, height: 0 };
+  const measurePhoto = () => {
+    const { maxWidth, maxHeight } = device.capabilities();
+    if (maxWidth > 0 && maxHeight > 0) photo = fitWithin(maxWidth, maxHeight, GRAB_MAX_EDGE);
+  };
+
   const callFailed = (reason: string) => { el('facade').textContent = `call failed: ${reason}`; };
 
   const view = createGuidanceView({
@@ -222,14 +232,13 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore,
     saving: () => saving,
     photos: () => (photosKept || !remote.canSpill() ? photoStorage(remote) : 'refused'),
     async shortOfRoom(plan) {
-      // Zero from a camera that does not say how large its pictures are, which needs no room.
-      const { maxWidth, maxHeight } = device.capabilities();
-      const photo = fitWithin(maxWidth, maxHeight, GRAB_MAX_EDGE);
+      measurePhoto();
       const needed = roomFor(plan, photo, shownCapabilities?.capabilities.photoBytesPerMegapixel ?? 0);
       return askForRoom(needed, await storage.free(), list.count());
     },
     keepStorage: () => storage.keep(),
     began(project) {
+      measurePhoto();
       review = createReviewPanel(
         {
           panel: el('review'), map: el('coverage-map'), stripHeading: el('strip-heading'),

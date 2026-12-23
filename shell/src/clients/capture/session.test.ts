@@ -596,6 +596,64 @@ describe('a capture that stops', () => {
   });
 });
 
+describe('a new capture that there is no room for, with another one open', () => {
+  const SHORT = { text: '530 MB are missing.', go: 'Start anyway', stay: 'Not now' };
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    r.session.offer({ resume: null, question: null });
+    await r.press(r.ui.start);
+    r.session.grew(planOf(1, 2, 3, 4));
+    r.session.ended('camera');
+    r.world.short = SHORT;
+    r.seen.measured.length = 0;
+    r.did.length = 0;
+    await r.press(r.ui.start);
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('is asked about before the open one is touched, and "not now" costs nothing', async () => {
+    const before = r.stage();
+    expect(r.ask.text.textContent).toBe(SHORT.text);
+    // The cells that a fill has added are not part of what a new one needs.
+    expect(r.seen.measured).toEqual([PLAN]);
+    await r.press(r.ask.stay);
+    expect(r.did).toEqual([]);
+    expect(r.session.current()).toBe(MADE);
+    expect(r.stage()).toBe(before);
+    expect(r.offered()).toEqual(['Go on', 'Start']);
+    expect(document.activeElement).toBe(r.ui.start);
+    await r.press(r.ui.resume);
+    expect(r.on()).toEqual(ALL_ON);
+  });
+
+  it('takes the open one\'s place where the answer is yes, and is not asked about twice', async () => {
+    await vi.advanceTimersByTimeAsync(600);
+    r.world.create = async () => ok(OTHER);
+    await r.press(r.ask.go);
+    expect(r.did.slice(0, 3)).toEqual(['leaving', 'end', 'left']);
+    expect(r.session.current()).toBe(OTHER);
+    expect(r.seen.measured).toHaveLength(1);
+    expect(r.on()).toEqual(ALL_ON);
+  });
+
+  it('does not come up for one that is opened', async () => {
+    await r.press(r.ask.stay);
+    r.session.open(OTHER);
+    await settle();
+    expect(r.session.current()).toBe(OTHER);
+    expect(r.seen.measured).toHaveLength(1);
+  });
+
+  it('is not asked once there is room, and then the open one is left', async () => {
+    await r.press(r.ask.stay);
+    r.world.short = null;
+    r.world.create = async () => ok(OTHER);
+    await r.press(r.ui.start);
+    expect(r.session.current()).toBe(OTHER);
+    expect(r.seen.measured).toHaveLength(2);
+  });
+});
+
 describe('changing to another capture', () => {
   const capturing = async () => {
     r.session.offer({ resume: STORED, question: null });

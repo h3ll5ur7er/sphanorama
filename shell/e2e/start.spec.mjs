@@ -136,6 +136,30 @@ test('a new capture says how much room is missing first, and starts all the same
   await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
 });
 
+test('a new capture that finds no room leaves the open one as it was', async ({ page, server }) => {
+  await page.addInitScript(() => {
+    window.__free = 1e12;
+    navigator.storage.estimate = async () => ({ quota: window.__free, usage: 0 });
+  });
+  await openPage(page, server);
+  await captureOneCell(page);
+  await reload(page);
+  await page.locator('#resume').click();
+  await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+  await loseTheCamera(page);
+  await page.locator('#build-button').click();
+  await expect(page.locator('#build-canvas')).toBeVisible({ timeout: 60000 });
+  await page.evaluate(() => { window.__free = 100e6; });
+  await page.locator('#enable').click();
+  // Worked out from the camera of that capture, which is off by now.
+  await expect(page.locator('#ask-text')).toContainText(/\d+ MB are missing/, { timeout: 15000 });
+  await page.locator('#ask-stay').click();
+  await expect(page.locator('#build-canvas')).toBeVisible();
+  await expect(page.locator('#coverage-map .cell[data-state="covered"]')).toHaveCount(1);
+  await expect(page.locator('#resume')).toHaveText('Go on');
+  expect(await countCandidates(page)).toBe(5);
+});
+
 test('a layer that lets presses through still counts as painted over', async ({ page, server }) => {
   // The rings, the horizon and the arrow are such layers, and `expectReadable` is what says that
   // none of them covers the text.
