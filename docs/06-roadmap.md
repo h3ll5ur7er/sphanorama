@@ -8,7 +8,8 @@ What works, what is next, what is open. How we got here is in `git log` and the
 On a phone, in the deployed app:
 
 - **A guided capture.** The core lays out the cells for the camera's shape and guides to each one. Two
-  seconds held still take a burst of five photos (ADR 0043), which it ranks by sharpness and exposure.
+  seconds held still take a burst of five photos (ADR 0043), which it ranks by sharpness, exposure and
+  how still the phone was.
 - **Continuing after a reload** or after the browser was closed. The phone keeps one capture at a time;
   starting another erases it, and the page asks first.
 - **Looking at a cell's photos** and picking another one than the app did.

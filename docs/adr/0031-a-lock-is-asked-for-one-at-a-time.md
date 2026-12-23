@@ -1,5 +1,8 @@
 # ADR 0031 — A lock is asked for one at a time, with a fallback, and a refusal is remembered
 
+**Status:** accepted; amended by [0096](0096-a-burst-is-ranked-as-a-whole.md), which compares the
+brightness of a burst's photos
+
 ## Context
 
 ADR 0022 established that a burst applies its locks before arming and confirms them by reading the

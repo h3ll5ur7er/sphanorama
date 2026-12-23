@@ -1,7 +1,9 @@
 # ADR 0037 — A cell keeps only as many candidates as it can still rank
 
 **Status:** accepted; amended by [0089](0089-contracts-declare-only-what-is-called.md), which removed the
-frames a client could offer: every candidate comes from a burst
+frames a client could offer: every candidate comes from a burst; amended by
+[0096](0096-a-burst-is-ranked-as-a-whole.md): ranking no longer brings a cell back into
+memory, and the bound stays so that retakes do not grow a cell without end
 
 ## Context
 
