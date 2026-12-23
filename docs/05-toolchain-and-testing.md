@@ -31,6 +31,8 @@ and Pillow are in a group of their own. The checkers use the standard library on
 - **Vite** builds the page. `tools/build_sw.mjs` then writes the list of files into the service worker,
   which is written by hand (`shell/public/sw.js`). The build also joins the notices in
   `third_party/notices/` into `licences.txt`, and fails if a library that ships has none for its version.
+- **The icons** are PNG files that `tools/icons.mjs` draws from `shell/public/icon.svg`. It needs a browser, which a
+  build does not, so they are committed.
 - **Size:** the core must stay under the limit in `tools/size_budgets.toml`, compressed. People load it over
   mobile data.
 

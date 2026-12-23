@@ -16,8 +16,9 @@ const dist = resolve(repoRoot, process.argv[2] ?? 'dist');
 const base = process.env.SPHANORAMA_BASE ?? '/';
 
 // Everything the app needs to start with no network. Source maps and the worker itself are not
-// on it: one is a debugging aid and the other is what is doing the caching.
-const PRECACHE_EXTENSIONS = ['.html', '.css', '.js', '.wasm', '.webmanifest', '.png', '.svg', '.txt'];
+// on it: one is a debugging aid and the other is what is doing the caching. Nor are the PNG icons,
+// which a phone reads once, when it puts the app on the home screen.
+const PRECACHE_EXTENSIONS = ['.html', '.css', '.js', '.wasm', '.webmanifest', '.svg', '.txt'];
 const EXCLUDED = new Set(['sw.js']);
 
 async function walk(directory) {

@@ -1,5 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <!-- Drawn for Sphanorama, under the licence of the repository. -->
+  <!-- Drawn for Sphanorama, under the licence of the repository. tools/icons.mjs makes the PNG icons
+       from this. Phones cut icons to a shape of their own, so the drawing stays within 80% of the middle
+       and the background fills the corners. -->
   <rect width="64" height="64" fill="#0d1514"/>
   <g fill="none" stroke="#3ecdbb" stroke-width="2.5">
     <circle cx="32" cy="32" r="20"/>
