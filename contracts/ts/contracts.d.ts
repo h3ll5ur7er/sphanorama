@@ -919,8 +919,9 @@ export interface CaptureSessionManager {
   fillGaps(found: FoundGaps): Promise<Result<CapturePlan>>;
   /**
    * Drops a burst in flight, turns off the camera and the sensor, and writes the session down for a
-   * resume. The session is over whatever it answers; a refusal says that what the last document
-   * missed will not come back.
+   * resume. The session is over whatever it answers. A refusal says that something will not come
+   * back: a photo that found no room, whose cell a resume opens again, or what the last document
+   * missed.
    */
   end(): Promise<Result<void>>;
 }

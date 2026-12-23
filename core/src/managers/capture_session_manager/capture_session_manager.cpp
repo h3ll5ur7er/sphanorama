@@ -440,7 +440,7 @@ void CaptureSessionManager::SaveSome() {
     (void)Save();
   } else if (retry && !backlog.refused.empty()) {
     // The next one follows on the next tick for as long as the tier takes them.
-    if (Spill(backlog.refused.front())) {
+    if (Spill(backlog.refused.front()).ok()) {
       backlog.refused.pop_front();
     } else {
       backlog.retryNs = clock_.MonotonicNs() + kSaveRetryNs;
@@ -452,17 +452,45 @@ void CaptureSessionManager::SpillNext() {
   Backlog& backlog = session_->backlog;
   const FrameRef frame = backlog.frames.front();
   backlog.frames.pop_front();
-  if (Spill(frame)) return;
+  if (Spill(frame).ok()) return;
   backlog.refused.push_back(frame);
   backlog.retryNs = clock_.MonotonicNs() + kSaveRetryNs;
 }
 
-bool CaptureSessionManager::Spill(const FrameRef& frame) {
-  const Status spilled = frames_.Demote(frame, Residency::Spilled);
+Status CaptureSessionManager::SaveTheLast() {
+  Backlog& backlog = session_->backlog;
+  std::deque<FrameRef> offered = std::exchange(backlog.refused, {});
+  offered.insert(offered.end(), backlog.frames.begin(), backlog.frames.end());
+  backlog.frames.clear();
+  std::vector<FrameRef> lost;
+  Status refusal = Status::Ok();
+  for (const FrameRef& frame : offered) {
+    if (Status spilled = Spill(frame); !spilled.ok()) {
+      refusal = std::move(spilled);
+      lost.push_back(frame);
+    }
+  }
+  for (auto& [node, cell] : session_->candidates) {
+    std::erase_if(cell, [&](const Candidate& candidate) {
+      return std::any_of(lost.begin(), lost.end(),
+                         [&](const FrameRef& frame) { return frame.id == candidate.frame.id; });
+    });
+  }
+  const Status written = Save();
+  // Whether that took or not: none of them ever reached the disk, so no document can lose them. Kept,
+  // they would be charged for with nobody to free them, and a resume in this page would run into them.
+  for (const FrameRef& frame : lost) Forget(frame);
+  return written.ok() ? refusal : written;
+}
+
+Status CaptureSessionManager::Spill(const FrameRef& frame) {
+  Status spilled = frames_.Demote(frame, Residency::Spilled);
   // A frame forgotten since it joined the line, or a device with nowhere to spill, which the page
   // says before the capture starts.
-  return spilled.ok() || spilled.code == StatusCode::NotFound
-         || spilled.code == StatusCode::Unsupported;
+  if (spilled.code == StatusCode::NotFound || spilled.code == StatusCode::Unsupported) {
+    return Status::Ok();
+  }
+  return spilled;
 }
 
 bool CaptureSessionManager::IsBehind() const {
@@ -505,12 +533,18 @@ Result<CaptureGuidance> CaptureSessionManager::OnMotion() {
   // and a burst left armed would hold the camera's locks for good.
   bool interrupted = false;
   if (!batch.empty()) {
-    // By the readings' own clock, since a slow tick delivers late what was measured in time.
-    interrupted = batch.front().timestampNs - session_->pose.pose.timestampNs > kLongestSilenceNs;
+    // By the readings' own clock, since a slow tick delivers late what was measured in time. All of
+    // them, since a break can lie behind a reading that was still waiting when the ticks stopped.
+    int64_t last = session_->pose.pose.timestampNs;
+    for (const ImuSample& reading : batch) {
+      interrupted = interrupted || reading.timestampNs - last > kLongestSilenceNs;
+      last = reading.timestampNs;
+    }
     auto advanced = pose_.Integrate(session_->pose, batch);
     if (!advanced.ok()) return Abandon(advanced.status);
     session_->pose = advanced.value;
-    session_->lastSampleNs = clock_.MonotonicNs();
+    // A full batch may leave newer readings behind it, and then the pose is an old one.
+    if (batch.size() < kDrainBatch) session_->lastSampleNs = clock_.MonotonicNs();
   }
 
   // Asked every tick rather than cached, so guidance cannot aim at a cell a burst has just
@@ -1026,7 +1060,7 @@ Status CaptureSessionManager::End() {
   // Half a burst is not evidence. Held rather than returned: the rest must happen whatever the
   // unlock did, or the sensor and the camera stay on with no way to end the session.
   const Status disarmed = Disarm(true);
-  const Status saved = Save();
+  const Status saved = SaveTheLast();
   const Status closed = StopDevices();
   session_.reset();
 

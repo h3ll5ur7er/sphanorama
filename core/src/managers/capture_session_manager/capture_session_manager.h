@@ -83,7 +83,7 @@ class CaptureSessionManager final : public ICaptureSessionManager {
     CapturePlan plan;
     // Here and not in the engine, since only a manager holds state (ADR 0016).
     PoseState pose;
-    // When the last reading reached the pose, which keeps its confidence after the sensor stops.
+    // When the pose last caught up with the readings. It keeps its confidence after the sensor stops.
     int64_t lastSampleNs = 0;
     std::map<uint64_t, std::vector<Candidate>> candidates;
     // Asked again at every arm (ADR 0045).
@@ -111,8 +111,11 @@ class CaptureSessionManager final : public ICaptureSessionManager {
   // One tick's share of the backlog.
   void SaveSome();
   void SpillNext();
-  // Whether there is nothing left to do about this frame.
-  bool Spill(const FrameRef& frame);
+  // Saves for the last time. What the tier refuses once more leaves the capture, and the answer
+  // says so.
+  Status SaveTheLast();
+  // Ok, too, where there is nothing left to do about this frame.
+  Status Spill(const FrameRef& frame);
   // Whether something is waiting that nothing has refused.
   bool IsBehind() const;
   // Forgets a frame no document names, now or once the store lets go of it.

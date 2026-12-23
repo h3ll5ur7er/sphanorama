@@ -319,6 +319,49 @@ TEST_F(SavingCapture, AnEndTheStoreWillNotWriteDownSaysSoAndEnds) {
   EXPECT_FALSE(saving->GetPlan().ok());
 }
 
+TEST_F(SavingCapture, AnEndOffersWhatTheDiskHadRefusedOnceMore) {
+  ASSERT_TRUE(saving->Begin(kProject, Spec()).ok());
+  const NodeId node = AimedNode(*saving);
+  sink.FailWrites(true);
+  FillWithoutSaving(*saving, node);
+  ASSERT_EQ(Idle(*saving, 2).saveState, SaveState::NotSaving);
+  ASSERT_EQ(sink.HeldCount(), 0u);
+
+  sink.FailWrites(false);
+  EXPECT_TRUE(saving->End().ok());
+  EXPECT_EQ(sink.HeldCount(), 5u);
+  EXPECT_EQ(FramesOnDisk(*projects).size(), 5u);
+}
+
+TEST_F(SavingCapture, AnEndOnAFullDiskSaysSoAndKeepsWhatWasSaved) {
+  ASSERT_TRUE(saving->Begin(kProject, Spec()).ok());
+  const NodeId first = AimedNode(*saving);
+  ASSERT_TRUE(FireBurstOn(*saving, clock, first, BurstSpec{}).ok());
+  ASSERT_EQ(Idle(*saving, 6).saveState, SaveState::Saved);
+  ASSERT_TRUE(saving->RequestRetake(first, /*replace=*/false).ok());
+  sink.FailWrites(true);
+  FillWithoutSaving(*saving, first);
+  EXPECT_FALSE(saving->End().ok()) << "five photos are gone, and nobody was told";
+  EXPECT_EQ(tiered->Budget().value.heapUsedBytes, 0) << "held by nobody, and still charged for";
+
+  // In the same page, whose store would otherwise still hold the frames the document names.
+  sink.FailWrites(false);
+  const auto again = saving->Resume(kProject);
+  ASSERT_TRUE(again.ok()) << again.status.detail;
+  EXPECT_EQ(saving->Candidates(first).value.size(), 5u);
+}
+
+TEST_F(SavingCapture, ACellWhosePhotosAnEndCouldNotSaveIsOpenAgain) {
+  ASSERT_TRUE(saving->Begin(kProject, Spec()).ok());
+  sink.FailWrites(true);
+  FillWithoutSaving(*saving, AimedNode(*saving));
+  EXPECT_FALSE(saving->End().ok());
+  EXPECT_TRUE(FramesOnDisk(*projects).empty()) << "a listing would count the cell";
+  sink.FailWrites(false);
+  ASSERT_TRUE(saving->Resume(kProject).ok());
+  EXPECT_EQ(saving->Coverage().value.nodesSatisfied, 0);
+}
+
 TEST_F(SavingCapture, ARolledBackFrameTheStoreWillNotLetGoOfIsForgottenLater) {
   StubbornStore stubborn(tiered);
   CaptureSessionManager capture =

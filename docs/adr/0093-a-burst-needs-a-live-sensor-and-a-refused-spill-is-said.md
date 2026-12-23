@@ -27,7 +27,8 @@ killed at any moment leaves a capture that resumes:
 - a photo is deleted only once no document names it. A retake that cannot be written down is refused and
   keeps its photos.
 
-The tick that says `SphereDone`, one that fails, `End` and a retake write everything at once.
+The tick that says `SphereDone`, one that fails, `End` and a retake write everything at once. `End` also
+offers what the disk had refused once more, and gives up what it refuses again: that cell is open on a resume.
 
 **Guidance says how saving goes:** `Saved`, `Saving` or `NotSaving`. A refused write is tried again every
 five seconds.

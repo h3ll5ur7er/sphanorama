@@ -522,6 +522,44 @@ TEST_F(CaptureSession, ABurstDoesNotOutliveABreakInTheReadings) {
   EXPECT_TRUE(real.ArmBurst(home.id, BurstSpec{}).ok());
 }
 
+TEST_F(CaptureSession, ABreakBehindAReadingThatWasStillWaitingEndsTheBurstToo) {
+  RingsCoveragePlannerEngine rings;
+  OrientationPoseEngine attitude;
+  CaptureSessionManager real = Manager({.planner = &rings, .pose = &attitude});
+  ASSERT_TRUE(real.Begin(kProject, Spec()).ok());
+  const CoverageNode home = real.GetPlan().value.nodes.front();
+  sensor->Stream(false);
+  const auto queue = [&] {
+    ImuSample reading;
+    reading.timestampNs = clock.MonotonicNs();
+    reading.hasOrientation = true;
+    reading.orientation = home.targetOrientation;
+    sensor->Enqueue(reading);
+  };
+  clock.AdvanceMs(100);
+  queue();
+  ASSERT_TRUE(real.OnMotion().ok());
+  ASSERT_TRUE(real.ArmBurst(home.id, BurstSpec{}).ok());
+  clock.AdvanceMs(16);
+  queue();
+  clock.AdvanceMs(120'000);
+  queue();
+  EXPECT_EQ(real.OnMotion().value.action, GuidanceAction::SensorSilent);
+  EXPECT_EQ(camera->Held(), FakeCameraAccess::Locks{});
+}
+
+TEST_F(CaptureSession, NoBurstIsArmedOnReadingsWithNewerOnesStillWaiting) {
+  // More arrived during a long stall than one tick takes, so what this tick knows is old.
+  Begin();
+  sensor->Stream(false);
+  clock.AdvanceMs(3000);
+  for (int reading = 0; reading < 100; ++reading) sensor->Enqueue(ImuSample{});
+  ASSERT_TRUE(manager->OnMotion().ok());
+  EXPECT_EQ(manager->ArmBurst(FirstNode(), BurstSpec{}).code, StatusCode::NotAimed);
+  ASSERT_TRUE(manager->OnMotion().ok());
+  EXPECT_TRUE(manager->ArmBurst(FirstNode(), BurstSpec{}).ok());
+}
+
 TEST_F(CaptureSession, ASlowTickIsNotABreakInTheReadings) {
   // A phone can take longer over a tick than the bound. The sensor went on reading meanwhile.
   RingsCoveragePlannerEngine rings;
