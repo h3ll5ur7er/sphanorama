@@ -29,7 +29,8 @@ the checker does.
 
 ## Consequences
 - A binary can be committed without saying where it came from. Review has to ask.
-- `npx playwright test` on its own runs against whatever is in `dist/`. Build first.
+- `npx playwright test` on its own runs against whatever is in `dist/`. Build first, and after a
+  C++ or contract change build the core before the page: `npm run build` only copies the core in.
 - A merge marker or a broken table in a document is found by reading it.
 - Notices are chosen by hand, from the files the linker takes. A new version of OpenCV means reading those
   headers again, and the failing build says so.
