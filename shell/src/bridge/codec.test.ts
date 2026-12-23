@@ -1,10 +1,6 @@
-// The generated codec, TypeScript half.
-//
-// The round trips prove this emitter is self-consistent. The golden payload proves something
-// stronger and more useful: it is the exact hex the C++ suite produces in
-// core/test/codec_test.cpp, so the two generated halves are pinned to each other. If they ever
-// disagree about field order or widths, one of these two tests fails instead of a message
-// decoding into plausible nonsense in a browser.
+// The TypeScript half of the generated codec. The round trips show that it agrees with itself. The golden
+// payloads are the bytes that core/test/codec_test.cpp expects of the C++ half, so the two halves cannot
+// come to disagree about an order or a width without a failure here or there.
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -18,9 +14,8 @@ const GOLDEN_CAPTURE_GUIDANCE =
   '0000000000001c4000000000000029400000000000000ac0000000000000e03f'
   + '010000000000000000000000000102000000';
 
-// The one field kind that carries a length prefix, and the only one that carries pixels
-// (ADR 0038). A prefix the two halves disagreed about decodes into a plausible image of the wrong
-// size rather than into a failure, which is exactly the class of bug a golden exists to catch.
+// Pixels cross with their length in front (ADR 0038). Two halves that disagreed about it would decode a
+// picture of the wrong size, and not fail.
 const GOLDEN_FRAME_PREVIEW =
   '00000000000022400000000000000040000000000000f03f0100000008000000010203ff040506ff';
 
@@ -166,11 +161,7 @@ describe('round trips', () => {
   });
 
   it('rejects a payload truncated inside the last field, not just inside an earlier one', () => {
-    // The existing case above drops four bytes, which lands inside `action` — so the reader fails
-    // on an i32 and never asks for the trailing `bool` at all. A `bool()` that ran off the end and
-    // answered a default `false` without recording the failure would pass every test in this file,
-    // and `false` is a meaningful value for `aimKnown`: it is what a phone with no motion sensor
-    // reports, and the page opens its shutter on it.
+    // One byte short, so every field before the last one is read as it should be.
     const writer = new Writer();
     encodeCaptureGuidance(writer, {
       targetNode: 1 as C.NodeId, angularErrorDeg: 1, rollErrorDeg: 1, stability: 1, action: 'Seek',

@@ -1,6 +1,6 @@
-// The back/forward cache, which the rest of the suite cannot see: Playwright launches Chromium with
-// `--disable-back-forward-cache`, and its headless shell never restores a page at all. So this file
-// runs the full Chromium build with the cache switched back on.
+// The back/forward cache, which the other files do not have: Playwright starts Chromium with
+// `--disable-back-forward-cache`. It takes the full browser, since the headless shell never restores a
+// page.
 import { existsSync } from 'node:fs';
 
 import { expect } from './phone.mjs';

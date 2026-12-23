@@ -1,6 +1,4 @@
-// A capture interrupted by a phone call is only recoverable if the page knows to offer it back.
-// These pin the two judgements the client makes about that: which project to offer, and what to
-// say when the core refuses to give it back.
+// Which project the page offers back, and what it says when the core refuses to open it.
 import { describe, expect, it } from 'vitest';
 
 import type { ProjectId, ProjectSummary, StatusCode } from '../../../../contracts/ts/contracts';

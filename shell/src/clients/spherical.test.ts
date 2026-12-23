@@ -1,7 +1,3 @@
-// The one conversion both clients share, and the bound the coverage map's arithmetic rests on.
-//
-// There is deliberately no test that aimOf and aimOfDirection agree: aimOf *is* a call to
-// aimOfDirection, so such a test could not fail and would only look like coverage.
 import { describe, expect, it } from 'vitest';
 
 import { aimOf, direction, rotateInto } from './spherical';
@@ -18,9 +14,8 @@ function attitude(azimuthDeg: number, elevationDeg: number): Quat {
 
 describe('rotateInto', () => {
   it('brings the camera\'s own forward axis back to straight ahead', () => {
-    // The invariant that ties it to `direction`: whatever attitude you hold, taking the direction
-    // the camera looks and expressing it in the camera's own frame must answer "straight ahead".
-    // A conjugate with the wrong sign passes every test about angles and fails only this one.
+    // In the camera's own frame, the direction the camera looks is straight ahead, whatever the attitude.
+    // Only this fails for a conjugate with the wrong sign.
     for (let azimuth = -180; azimuth <= 180; azimuth += 30) {
       for (const elevation of [-60, 0, 60]) {
         const q = attitude(azimuth, elevation);
@@ -43,9 +38,7 @@ describe('rotateInto', () => {
 
 describe('aimOf', () => {
   it('keeps azimuth inside the range the map divides by', () => {
-    // mapCoverage wraps with `(azimuthDeg + 180) % 360`, which would go negative for anything
-    // below -180 and put a dot off the left edge. atan2 cannot answer below -pi, and -pi lands on
-    // exactly -180, so the wrap has no negative branch to take — asserted rather than assumed.
+    // `mapCoverage` leans on this range: `atan2` never answers below -pi, which is -180.
     for (let azimuth = -180; azimuth <= 180; azimuth += 0.25) {
       const { azimuthDeg } = aimOf(attitude(azimuth, 0));
       expect(azimuthDeg).toBeGreaterThanOrEqual(-180);

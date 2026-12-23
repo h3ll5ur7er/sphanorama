@@ -1,13 +1,6 @@
 /**
- * The core as the page sees it: a `CoreRuntime` whose calls cross to a worker (ADR 0019).
- *
- * The client cannot tell this from a module loaded in the page, which is the point — the typed
- * proxies are built on it by the same `coreFrom` either way, and the generated facade already
- * returned promises, so nothing above this changed shape when the core moved.
- *
- * Measured cost of the crossing: ~71 µs against ~0.4 µs for a direct call, which is 0.4% of a
- * frame at capture rate. What it buys is a 30 ms spill that no longer lands on the frame the user
- * is watching.
+ * The core as the page has it: a `CoreRuntime` whose calls cross to a worker (ADR 0019). `coreFrom` types
+ * it as it types a module in this context, so a client cannot tell the two apart.
  */
 import { coreFrom, type CoreRuntime, type HostState, type RuntimeCapabilities, type SphanoramaCore }
   from './core';
@@ -16,9 +9,8 @@ import type { FrameTaker, GrabbedFrame } from '../access/preview-frame';
 import type { CameraOpening, FromWorker, LockReport, ToWorker } from './protocol';
 
 /**
- * A request minus the number that pairs it with its answer, so callers describe what they want
- * and the sequencing stays in one place. Distributive on purpose: a plain `Omit` over a union
- * collapses it to the fields every member shares, which is only `kind`.
+ * A request without the number that pairs it with its answer. Distributive, because a plain `Omit` of a
+ * union keeps only the fields that all its members have.
  */
 type Unsequenced<T> = T extends { seq: number } ? Omit<T, 'seq'> : never;
 
@@ -27,33 +19,29 @@ export interface WorkerLike {
   postMessage(message: ToWorker, transfer?: Transferable[]): void;
   addEventListener(type: 'message', listener: (event: MessageEvent<FromWorker>) => void): void;
   /**
-   * The two ways a worker stops answering without saying so: `error` for a script that would not
-   * load or a core that stopped (`CoreStopped`), `messageerror` for a message that arrived and
-   * could not be deserialised. Neither carries a sequence number, so neither can be paired with
-   * the call that is waiting — every pending call has to be failed at once.
+   * `error` is a script that would not load or a core that stopped (`CoreStopped`), and `messageerror` a
+   * message that could not be read. Neither says which call it is about.
    */
   addEventListener(type: 'error' | 'messageerror', listener: (event: unknown) => void): void;
   terminate?(): void;
 }
 
-/** What the page pushes across, and the one thing the worker asks of it. */
+/** What the page pushes across, and what the worker asks of it. */
 export interface RemoteCore extends CoreRuntime, FrameTaker {
   setCamera(opened: CameraOpening | null): void;
-  /** What the camera the page holds is doing now. Cannot open one; see `refreshCamera` in the host. */
+  /** How the camera the page holds is set now. Cannot open one: see `refreshCamera` in capture-host.ts. */
   refreshCamera(opened: CameraOpening): void;
   setMotion(capability: string): void;
   pushMotion(doubles: Float64Array): void;
   /**
-   * Hands the worker what the camera shows, for the tick asked for next. By transfer, so neither can be
-   * used here afterwards (ADR 0021, ADR 0099).
+   * What the camera shows, for the tick asked for next. By transfer, so neither can be used here afterwards
+   * (ADR 0021, ADR 0099).
    */
   pushFrame(frame: GrabbedFrame): void;
   pushVideoFrame(frame: VideoFrame): void;
   /**
-   * Tells the worker which locks the camera actually settled on (ADR 0022).
-   *
-   * Sent before a burst is armed, because that is when the core reads it. A push like the others:
-   * there is nothing to wait for, the core looks when it next needs to know.
+   * The locks the camera settled on. Sent before a burst is armed, which is when the core reads them (ADR
+   * 0022).
    */
   setLocks(held: LockReport): void;
   setCanShare(can: boolean): void;
@@ -61,9 +49,8 @@ export interface RemoteCore extends CoreRuntime, FrameTaker {
   /** Fires when `ICameraAccess::Close` reached the host: only the page can stop a MediaStream. */
   onCloseCamera(handler: () => void): void;
   /**
-   * Fires each time the worker's document store starts failing to save, or recovers, or the
-   * worker dies, which never recovers; and at once if it is failing when registered. Replaces any
-   * earlier handler, as the other pushes do.
+   * Fires when the worker's document store stops saving, when it saves again, and when the worker dies,
+   * which is for good. At once if it is not saving when this is registered.
    */
   onPersistChange(handler: (failing: string | null) => void): void;
   /** Fires when the core wants the locks back: only the page can apply constraints to a track. */
@@ -71,15 +58,13 @@ export interface RemoteCore extends CoreRuntime, FrameTaker {
   /** Fires with each file the core exports, before the call that asked for it is answered. */
   onFile(handler: (file: ExportedFile) => void): void;
   /**
-   * Whether the browser gives the worker files for photos. Without them a capture is capped at what
-   * fits in memory and is lost when the page closes, which a person has to hear before starting one
-   * (ADR 0097).
+   * Whether the browser gives the worker files for photos. Without them a capture is only in memory, which
+   * a person has to hear before starting one (ADR 0097).
    */
   canSpill(): boolean;
   /**
-   * Why the worker's document store would not load, or null. The core then lists nothing and fails
-   * nothing, since its store runs from memory, so only this says a capture may be waiting
-   * (ADR 0078).
+   * Why the worker's document store would not load, or null. Nothing else says it: the core then lists no
+   * captures, and a capture may be there all the same (ADR 0078).
    */
   storageError(): string | null;
 }
@@ -95,33 +80,24 @@ export async function connectCore(worker: WorkerLike, coreUrl: string): Promise<
   let releaseLocks: () => void = () => {};
   let takeFile: (file: ExportedFile) => void = () => {};
   let persistChange: (failing: string | null) => void = () => {};
-  // The latest pushed, so a handler registered after a push still hears it: the host announces
-  // only changes, so a push nobody heard is never sent again.
+  // For a handler that is registered after it was pushed: only a change is pushed, so it would never hear.
   let persisting: string | null = null;
   let readsVideoFrames = false;
   let seq = 0;
-  // Set once the worker has failed, and never cleared: a worker that could not load its script is
-  // not going to load it later, and a call made after that has to fail immediately rather than
-  // join a queue nothing will ever drain.
+  // For good: a call after that has to fail at once, and not wait for an answer that nobody will send.
   let dead: Error | null = null;
 
   /**
-   * Fails every call in flight and every call after it.
-   *
-   * Without this the promises simply stay pending. `main()` awaits the boot, so a worker whose
-   * script 404s or throws at the top level left the page on its loading screen for ever — the one
-   * failure mode where the user gets no message at all, because the code that writes the failure
-   * UI is downstream of the await that never returns.
+   * Fails every call that waits and every later one. They would wait for ever, and the page with them on
+   * its first screen, since what writes the failure there comes after the boot.
    */
   const die = (reason: string): void => {
     if (dead) return;
     dead = new Error(reason);
     for (const waiting of pending.values()) waiting.reject(dead);
     pending.clear();
-    // Nothing is coming from it and nothing more will be sent to it. Releasing it here means a
-    // page that reports the failure is not also holding a thread that failed to start.
     worker.terminate?.();
-    // The documents it had not persisted went with it, and no push will say so.
+    // The documents it had not saved went with it, and no push will say so.
     persisting = reason;
     persistChange(reason);
   };
@@ -160,8 +136,6 @@ export async function connectCore(worker: WorkerLike, coreUrl: string): Promise<
       return;
     }
     const waiting = pending.get(message.seq);
-    // A reply to a request nobody is waiting for is not worth throwing over: it means the page
-    // moved on, and there is nothing left to tell.
     if (!waiting) return;
     pending.delete(message.seq);
     if (message.kind === 'failed') waiting.reject(new Error(message.detail));
@@ -179,14 +153,7 @@ export async function connectCore(worker: WorkerLike, coreUrl: string): Promise<
       worker.postMessage({ ...message, seq: id } as ToWorker, transfer);
     });
 
-  // Every way the handshake can fail takes the worker down with it. A boot that answers `failed`
-  // — the module import threw, say, which happens *after* the OPFS handle has opened — rejects
-  // the promise and leaves `connectCore` with nothing to return, so nobody holds a reference to
-  // the worker any more and nobody can stop it. It keeps its sync access handle, which is
-  // exclusive: the next attempt to open the same file fails, so a page that retried after a
-  // failed boot would be blocked by its own orphan.
-  //
-  // `die` is idempotent, so an `error` event that arrives alongside this is not a second death.
+  // A worker that did not start is ended here, since nobody will have it to end it later.
   let booted: FromWorker;
   try {
     booted = await ask({ kind: 'boot', coreUrl });
@@ -219,8 +186,6 @@ export async function connectCore(worker: WorkerLike, coreUrl: string): Promise<
     },
 
     async call(method: string, args: Uint8Array): Promise<Uint8Array> {
-      // The method name is resolved to an id on the far side, where the table is. Sending the
-      // name keeps this side from caching ids that shift the day a method is inserted above them.
       const answer = await ask({ kind: 'call', method, args });
       if (answer.kind !== 'result') throw new Error('the worker answered a call with something else');
       return answer.bytes;
@@ -232,8 +197,6 @@ export async function connectCore(worker: WorkerLike, coreUrl: string): Promise<
     setCamera: (opened) => worker.postMessage({ kind: 'camera', opened }),
     refreshCamera: (opened) => worker.postMessage({ kind: 'camera-refresh', opened }),
     setMotion: (capability) => worker.postMessage({ kind: 'motion', capability }),
-    // Transferred, so a batch costs the same whatever its length. The buffer is not read again
-    // on this side, which is what makes handing over ownership safe rather than clever.
     pushMotion: (doubles) => worker.postMessage({ kind: 'imu', doubles }, [doubles.buffer]),
     pushFrame: ({ width, height, bytes }) =>
       worker.postMessage({ kind: 'frame', width, height, bytes }, [bytes.buffer]),

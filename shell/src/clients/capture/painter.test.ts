@@ -32,8 +32,7 @@ describe('the painter', () => {
   });
 
   it('says false rather than nothing for a cell that is not captured', () => {
-    // The stylesheet matches `[data-captured='true']`, so a missing attribute would look the same
-    // as `false` today — and would stop looking the same the moment anyone writes `[data-captured]`.
+    // "false" and not a missing attribute, or a rule for `[data-captured]` would match one of the two.
     const { layer, show } = paint();
     show({ rings: [ring({ captured: false })], arrow: null });
     expect(visible(layer)[0].dataset.captured).toBe('false');

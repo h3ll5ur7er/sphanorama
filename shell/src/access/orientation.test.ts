@@ -6,9 +6,8 @@ import {
 } from './orientation';
 
 /**
- * Where the camera looks: the device's -Z axis expressed in the core's frame. The assertions are
- * written against this rather than against quaternion components, because a component is not
- * something anyone can be wrong or right about by inspection.
+ * Where the camera looks: the device's -Z axis in the core's frame. The tests compare this and not the
+ * parts of a quaternion, which nobody can check by reading them.
  */
 function look(q: Quat) {
   const { w, x, y, z } = q;
@@ -20,9 +19,8 @@ function look(q: Quat) {
 }
 
 /**
- * The viewfinder's right edge, same frame. This is the axis roll is measured against — the core
- * compares it with the horizontal of the level orientation looking the same way — so it is what a
- * level horizon means.
+ * The viewfinder's right edge in the same frame. The core measures roll from it, against the horizontal, so
+ * it is what a level horizon means.
  */
 function right(q: Quat) {
   const { w, x, y, z } = q;
@@ -40,9 +38,8 @@ function pointsAt(v: { x: number; y: number; z: number }, x: number, y: number, 
 const looksAt = (q: Quat, x: number, y: number, z: number) => pointsAt(look(q), x, y, z);
 
 /**
- * An independent Z-X'-Y'' composition, built from three axis-angle quaternions rather than the
- * expanded product the adapter uses. It is the reference the sensor path is checked against, and
- * it re-derives the expansion in orientation.ts from a form that can be read at a glance.
+ * Z-X'-Y'' made of three turns, each about one axis: what the expanded product in orientation.ts is checked
+ * against.
  */
 function axisAngle(x: number, y: number, z: number, deg: number): Quat {
   const half = (deg * Math.PI) / 360;
@@ -67,8 +64,7 @@ function sensorReading(a: number, b: number, g: number): number[] {
 
 describe('quaternionFromDeviceOrientation', () => {
   it('reads a phone lying flat as a camera pointing at the floor', () => {
-    // Every session starts here — the phone is on a table or in a hand before it is raised — and
-    // getting it wrong would place the first reticle half a sphere from the user.
+    // How a phone lies on a table. Wrong here, the first cell would seem to be half a sphere away.
     looksAt(quaternionFromDeviceOrientation(0, 0, 0, 0), 0, -1, 0);
   });
 
@@ -81,24 +77,20 @@ describe('quaternionFromDeviceOrientation', () => {
   });
 
   it('turns compass heading into azimuth about the up axis', () => {
-    // alpha grows counter-clockwise seen from above, which is the same sense as the plan's
-    // azimuth. A sign error here shows up as a reticle that runs away from the user.
+    // alpha grows counter-clockwise seen from above, as the plan's azimuth does. With the wrong sign a cell
+    // runs away from whoever turns toward it.
     looksAt(quaternionFromDeviceOrientation(90, 90, 0, 0), -1, 0, 0);
     looksAt(quaternionFromDeviceOrientation(180, 90, 0, 0), 0, 0, 1);
   });
 
   it('swings the camera sideways when a flat phone is tipped onto its edge', () => {
-    // gamma turns about the device's own long axis, and until now every direction case here set
-    // it to zero — leaving the one angle the user actually exercises while rolling the phone
-    // asserted nowhere. Flat and tipped a quarter turn, the camera stops facing the floor and
-    // looks along the horizon instead.
+    // gamma turns about the long axis of the phone. Flat and tipped a quarter turn, its camera looks along
+    // the horizon.
     looksAt(quaternionFromDeviceOrientation(0, 0, 90, 0), -1, 0, 0);
     looksAt(quaternionFromDeviceOrientation(0, 0, -90, 0), 1, 0, 0);
   });
 
   it('stays a unit quaternion for arbitrary attitudes', () => {
-    // AngleBetween divides by the norms; drift here would show as guidance that grows steadily
-    // more wrong the further the phone is from the axes the other cases pin down.
     for (const [a, b, g] of [[37, 12, -83], [-140, 61, 44], [359, -179, 89]]) {
       for (const screen of [0, 90, 180, 270]) {
         const q = quaternionFromDeviceOrientation(a, b, g, screen);
@@ -116,28 +108,26 @@ describe('quaternionFromDeviceOrientation', () => {
 });
 
 describe('the screen the user is holding, not the chassis', () => {
-  // A phone held in landscape, level, camera facing north. The browser reports the attitude of
-  // the chassis and knows nothing about which way up the page is; screen.orientation does.
+  // A phone held in landscape, level, its camera to the north. The browser reports how the case is turned;
+  // only `screen.orientation` knows which way up the page is.
   const landscapeLevel = [90, 0, -90] as const;
 
   it('reads a level landscape phone as having a level horizon', () => {
     const q = quaternionFromDeviceOrientation(...landscapeLevel, 90);
     looksAt(q, 0, 0, -1);
-    // Horizontal, which is what makes the roll error against a level cell zero. The core measures
-    // roll from this axis, so a vertical one is 90 degrees of roll that the user is not applying.
+    // Horizontal, so that the roll against a level cell is zero.
     pointsAt(right(q), 1, 0, 0);
   });
 
   it('would call that same phone rolled a quarter turn if the screen angle were ignored', () => {
-    // The bug this compensation exists for, pinned so it cannot come back quietly: the chassis
-    // right edge points at the sky in landscape, and the artificial horizon would stand on end.
+    // Without the screen's angle, the case's right edge points at the sky in landscape, and the horizon
+    // would stand on end.
     pointsAt(right(quaternionFromDeviceOrientation(...landscapeLevel, 0)), 0, 1, 0);
   });
 
   it('turns the viewfinder about the camera without moving where the camera looks', () => {
-    // The screen angle is a rotation about the viewing axis, so it may change the horizon and may
-    // never change the aim. If it could, rotating the phone in the hand would send the reticle to
-    // a different cell.
+    // The screen turns about the axis the camera looks along. It may change the horizon and never the aim,
+    // or turning the phone would lead to another cell.
     for (const [a, b, g] of [[0, 90, 0], [37, 12, -83], [200, -60, 170]]) {
       const aim = look(quaternionFromDeviceOrientation(a, b, g, 0));
       for (const screen of [90, 180, 270]) {
@@ -157,13 +147,13 @@ describe('the screen the user is holding, not the chassis', () => {
 
 describe('quaternionFromSensorReading', () => {
   it('agrees with the Euler path on every attitude, which is what makes them interchangeable', () => {
-    // Two sources, one frame. If they disagreed, guidance would jump the moment the adapter fell
-    // back from the sensor to the event — and the fallback happens on a phone, mid-session.
+    // Two sources, one frame: guidance must not jump when the adapter falls back from the sensor to the
+    // event in the middle of a session.
     for (const [a, b, g] of [[0, 0, 0], [0, 90, 0], [37, 12, -83], [-140, 61, 44], [90, 0, -90]]) {
       for (const screen of [0, 90, 180, 270]) {
         const fromSensor = quaternionFromSensorReading(sensorReading(a, b, g), screen);
         const fromEuler = quaternionFromDeviceOrientation(a, b, g, screen);
-        // Sign is not identity: q and -q are the same rotation, so compare what they do.
+        // q and -q are the same rotation, so what they do is compared.
         pointsAt(look(fromSensor), look(fromEuler).x, look(fromEuler).y, look(fromEuler).z);
         pointsAt(right(fromSensor), right(fromEuler).x, right(fromEuler).y, right(fromEuler).z);
       }
@@ -171,8 +161,7 @@ describe('quaternionFromSensorReading', () => {
   });
 
   it('reads the reading in the order the Generic Sensor API writes it', () => {
-    // [x, y, z, w], not [w, x, y, z]. Getting this wrong produces a plausible-looking rotation
-    // that is wrong everywhere, which is the hardest kind to notice.
+    // [x, y, z, w], and not [w, x, y, z], which gives a rotation that looks right and is wrong everywhere.
     looksAt(quaternionFromSensorReading(sensorReading(0, 90, 0), 0), 0, 0, -1);
     looksAt(quaternionFromSensorReading(sensorReading(0, 0, 0), 0), 0, -1, 0);
   });
@@ -185,8 +174,7 @@ describe('quaternionFromSensorReading', () => {
 
 describe('toImuSample', () => {
   it('marks the sample as carrying an absolute orientation', () => {
-    // The flag is what tells PoseEngine it may use the orientation instead of integrating rates
-    // it does not have. Without it the browser's samples would be silently ignored.
+    // Without the flag the core would not use the orientation.
     const orientation = quaternionFromDeviceOrientation(0, 90, 0, 0);
     const sample = toImuSample({ timestampNs: 1234, orientation, screenAngleDeg: 0 });
     expect(sample.hasOrientation).toBe(true);
@@ -211,7 +199,6 @@ describe('toImuSample', () => {
     });
     expect(sample.hasMagnetometer).toBe(false);
     expect(sample.angularVelocity).toEqual({ x: 0, y: 0, z: 0 });
-    // And says so, which is the difference between a still device and one nobody measured.
     expect(sample.hasAngularVelocity).toBe(false);
   });
 
@@ -227,8 +214,7 @@ describe('toImuSample', () => {
   });
 
   it('marks a measured rate of exactly zero as measured', () => {
-    // The case the flag exists for: a device held perfectly still reports zeros, and they are
-    // worth as much as any other reading.
+    // A phone that is held still reports zeros, and they are worth as much as any other reading.
     const sample = toImuSample({
       timestampNs: 0,
       orientation: quaternionFromDeviceOrientation(0, 0, 0, 0),
@@ -241,12 +227,11 @@ describe('toImuSample', () => {
 
 describe('angularVelocityFromRotationRate', () => {
   /**
-   * The body-frame rotation from `from` to `to`, as an axis-angle vector in radians.
+   * The turn from `from` to `to` in the body's frame, as an axis times an angle in radians.
    *
-   * This is what the pose engine does with an attitude pair, so measuring the converted rate
-   * against it is the only check that actually ties the two halves of a sample together. A rate
-   * on the wrong axis is invisible in every other test: the reticle still tracks, because the
-   * attitude is right, and only the correction the engine applies pulls the wrong way.
+   * The pose engine does this with two attitudes, so it is what ties the rate of a sample to its attitude.
+   * A rate about the wrong axis shows nowhere else: the attitude is right, and only the correction pulls
+   * the wrong way.
    */
   function rotationBetween(from: Quat, to: Quat): { x: number; y: number; z: number } {
     const conj = { w: from.w, x: -from.x, y: -from.y, z: -from.z };
@@ -268,9 +253,8 @@ describe('angularVelocityFromRotationRate', () => {
   }
 
   /**
-   * Turns one device axis at a known rate and checks the converted rate against the converted
-   * attitudes either side of it. Both halves of a sample have to describe the same motion in the
-   * same frame or the engine corrects along an axis the device is not turning about.
+   * Turns the phone about one of its axes at a known rate, and compares the rate as converted with the
+   * attitudes on either side of it.
    */
   function agreesWithTheAttitudes(
     axis: 'alpha' | 'beta' | 'gamma', screenAngleDeg: number,
@@ -304,17 +288,15 @@ describe('angularVelocityFromRotationRate', () => {
   });
 
   it('agrees with the attitudes when the screen is rotated under the device too', () => {
-    // The screen angle turns the viewfinder's axes under the chassis, so a rate reported about
-    // the chassis is about a different axis of the picture. Getting this wrong is invisible in
-    // portrait and wrong by 90 degrees in landscape, which is how the app is actually held.
+    // The rate is about the case's axes, and the picture's turn under it. Wrong here, nothing shows
+    // upright, and everything is 90 degrees out in landscape.
     agreesWithTheAttitudes('alpha', 90);
     agreesWithTheAttitudes('beta', 90);
     agreesWithTheAttitudes('gamma', 90);
   });
 
   it('is in radians per second, not degrees', () => {
-    // The platform reports degrees and the contract says rad/s. A factor of 57 between them is
-    // the kind of mistake that makes a filter look broken rather than mis-scaled.
+    // The browser reports degrees, and the contract says radians.
     const converted = angularVelocityFromRotationRate(180, 0, 0, 0);
     expect(Math.hypot(converted.x, converted.y, converted.z)).toBeCloseTo(Math.PI, 9);
   });

@@ -9,16 +9,14 @@ import {
 
 describe('deriveFieldOfView', () => {
   it('puts the assumed angle on the frame\'s long edge, whichever edge that is', () => {
-    // The 66 degrees is a guess about a lens, which does not change when the phone is turned, and the
-    // browser reports the track as the phone is held. Read onto the short edge of an upright Pixel 9 Pro XL
-    // it came out 81.8 degrees tall, and the plan had gaps.
+    // The 66 degrees belongs to the longer edge: on the shorter one, an upright phone would seem to see
+    // 81.8 degrees up and down.
     const landscape = deriveFieldOfView(1280, 960, 66);
     expect(landscape.horizontalFovDeg).toBeCloseTo(66, 6);
     expect(landscape.verticalFovDeg).toBeCloseTo(51.9, 1);
 
     const portrait = deriveFieldOfView(960, 1280, 66);
     expect(portrait.verticalFovDeg).toBeCloseTo(66, 6);
-    // This is the half that tells: the 66 lands on the long side even when it was read onto the short one.
     expect(portrait.horizontalFovDeg).toBeCloseTo(51.9, 1);
   });
 
@@ -39,8 +37,7 @@ describe('deriveFieldOfView', () => {
   });
 
   it('derives the vertical angle from the real aspect ratio', () => {
-    // The browser reports the resolution it settled on, so the aspect is genuine even though the
-    // horizontal angle is an assumption. Scaling one by the other beats assuming both.
+    // The shape of the picture is the browser's word, and only the angle across it is an assumption.
     const wide = deriveFieldOfView(1920, 1080, 66);
     const tall = deriveFieldOfView(1080, 1920, 66);
     expect(wide.verticalFovDeg).toBeLessThan(wide.horizontalFovDeg);
@@ -48,8 +45,8 @@ describe('deriveFieldOfView', () => {
   });
 
   it('is consistent with the tangent relationship rather than a linear scale', () => {
-    // Angles do not scale linearly with sensor dimensions; treating them as if they did would
-    // overstate the vertical angle and leave gaps between rings.
+    // An angle does not grow in step with the width. Taken as if it did, the vertical one comes out too
+    // large, and leaves gaps between the rings.
     const { horizontalFovDeg, verticalFovDeg } = deriveFieldOfView(1920, 1080, 66);
     const toRad = Math.PI / 180;
     const expected = 2 * Math.atan(Math.tan((horizontalFovDeg * toRad) / 2) * (1080 / 1920));
@@ -57,8 +54,8 @@ describe('deriveFieldOfView', () => {
   });
 
   it('falls back to a plausible lens when the browser reports no resolution', () => {
-    // Some devices report zeroes until the first frame arrives; a zero field of view would make
-    // the planner refuse to plan at all.
+    // Some devices report zeros until the first frame arrives, and the planner refuses a field of view of
+    // zero.
     const fov = deriveFieldOfView(0, 0, 66);
     expect(fov.horizontalFovDeg).toBeGreaterThan(0);
     expect(fov.verticalFovDeg).toBeGreaterThan(0);
@@ -107,7 +104,7 @@ describe('capture host', () => {
     expect(host.cameraOpen(), 'a refresh opened a camera nobody had opened').toBe(false);
 
     host.setCamera(opened);
-    // What a pinned exposure does to a real camera, which is the whole reason the push exists.
+    // What a pinned exposure does to a camera.
     host.refreshCamera({ ...opened, maxBurstFps: 15 });
     expect(host.cameraCapabilities().maxBurstFps, 'the refresh did not reach the core').toBe(15);
 
@@ -163,8 +160,7 @@ describe('capture host', () => {
   });
 
   it('reports the motion capability the page negotiated', () => {
-    // Absence is a supported configuration, so this has to distinguish "not started" from
-    // "started and there is nothing there".
+    // "Not started" and "started, and there is nothing there" are different answers.
     const host = createCaptureHost();
     host.setMotion('OrientationOnly');
     expect(host.motionCapability(MOTION_SAMPLE_LAYOUT)).toBe('OrientationOnly');
@@ -187,9 +183,7 @@ describe('the motion buffer the core drains', () => {
   });
 
   it('hands back every field in the order the core reads them', () => {
-    // The order is the wire format for this port. It is flat doubles rather than the generated
-    // codec because the codec exists for the facade, and a second marshalling path inside a
-    // resource access is exactly what the port pattern is meant to avoid.
+    // The order of the fields is the wire format of this port, whose samples cross as plain doubles.
     const host = createCaptureHost();
     host.pushMotion(flattenImuSamples([sample(7)]));
     expect(host.motionDrain(4, MOTION_SAMPLE_LAYOUT)).toEqual([
@@ -236,8 +230,7 @@ describe('the motion buffer the core drains', () => {
   });
 
   it('drops the oldest rather than growing without bound', () => {
-    // A capture loop that stalls must not be able to kill the tab, and a stale orientation is
-    // worthless anyway — the newest samples are the ones worth keeping.
+    // A capture loop that stalls must not be able to kill the tab, and an old orientation is worth nothing.
     const host = createCaptureHost();
     host.pushMotion(flattenImuSamples(
       Array.from({ length: MOTION_BUFFER_LIMIT + 10 }, (_u, i) => sample(i))));
@@ -249,8 +242,7 @@ describe('the motion buffer the core drains', () => {
 
 describe('closing and resetting', () => {
   it('stops every track when the core closes the camera', () => {
-    // Video alone is not enough: any live track keeps the indicator lit, and a user who ended a
-    // capture reasonably reads that as the app still watching them.
+    // Any live track keeps the camera light on.
     const stopped: string[] = [];
     const track = (kind: string) => ({ kind, stop: () => stopped.push(kind) });
     const stream = { getTracks: () => [track('video'), track('audio')] } as unknown as MediaStream;
@@ -260,8 +252,8 @@ describe('closing and resetting', () => {
   });
 
   it('asks whoever holds the stream to stop it, and forgets the camera either way', () => {
-    // The host cannot stop a MediaStream from the worker it runs in, so Close is a request. The
-    // capabilities go regardless, or the core could plan a capture against a camera that is gone.
+    // A worker cannot stop a `MediaStream`, so the page is asked to. The capabilities go at once, or the
+    // core could plan a capture for a camera that is gone.
     let asked = 0;
     const host = createCaptureHost({ onCloseCamera: () => { asked += 1; } });
     host.setCamera({
@@ -282,8 +274,7 @@ describe('closing and resetting', () => {
   });
 
   it('drops buffered samples when the sensor stops', () => {
-    // Samples from a finished session describe a pose nobody asked for; handing them to the next
-    // one would start it looking the wrong way.
+    // The next session would start with where the phone looked in the last one.
     const host = createCaptureHost();
     host.pushMotion(flattenImuSamples([{
       timestampNs: 1, hasAngularVelocity: false,
@@ -302,8 +293,7 @@ describe('the resident preview frame', () => {
   });
 
   it('reports no frame until one has been pushed', () => {
-    // The core asks through a synchronous port, so "not yet" has to be an answer rather than a
-    // wait. A burst that peeks before the first frame arrives is told, and abandons.
+    // The core's port cannot wait, so "not yet" is an answer. A burst that gets it is given up.
     const host = createCaptureHost();
     expect(host.previewFrame()).toBeNull();
   });
@@ -320,8 +310,7 @@ describe('the resident preview frame', () => {
   });
 
   it('replaces the previous frame rather than queueing', () => {
-    // Latest, not next: a queue would hand a burst frames from before the phone was aimed, and
-    // the manager paces itself on the clock rather than on how many arrived.
+    // The latest and not the next one: a queue would hand a burst pictures from before the phone was aimed.
     const host = createCaptureHost();
     host.setPreviewFrame(frame(4, 3, 1));
     host.setPreviewFrame(frame(8, 6, 2));
@@ -331,8 +320,8 @@ describe('the resident preview frame', () => {
   });
 
   it('forgets the frame when the camera closes', () => {
-    // A frame from a camera that is gone would let a burst armed afterwards capture the last
-    // thing the old stream saw, which is a picture of somewhere the phone no longer points.
+    // A burst that is armed afterwards would keep the last thing the old camera saw, where the phone no
+    // longer points.
     const host = createCaptureHost();
     host.setPreviewFrame(frame(4, 3));
     host.closeCamera();
@@ -363,8 +352,7 @@ describe('the resident preview frame', () => {
   });
 
   it('refuses a frame whose bytes do not match its dimensions', () => {
-    // The length is what the core sizes its copy from. A short buffer would have it read past
-    // the end of the transferred memory, which is the one failure here that is not a bad picture.
+    // The core copies the pixels only where there are as many as the size says.
     const host = createCaptureHost();
     host.setPreviewFrame({ width: 4, height: 3, bytes: new Uint8Array(4 * 3 * 4 - 1) });
 
@@ -459,8 +447,8 @@ describe('which locks the camera is holding', () => {
   };
 
   it('reports what the page confirmed, not what it asked for', () => {
-    // The distinction this whole path exists for: applyConstraints resolving is not the mode
-    // changing, so what crosses is the state read back off the track (ADR 0022).
+    // `applyConstraints` can resolve without the mode changing, so what crosses is read back from the track
+    // (ADR 0022).
     const host = createCaptureHost();
     host.setCamera(aCamera);
     host.setCameraLocks({ exposure: true, whiteBalance: false, focus: true });
@@ -517,8 +505,7 @@ describe('which locks the camera is holding', () => {
   });
 
   it('asks the page to release the locks, since only it holds the track', () => {
-    // The mirror of closeCamera: the core can ask, and the page is the only side that can act.
-    // Posted rather than awaited, because the burst that held the lock is already over.
+    // Only the page can do it. Nobody waits for the answer, because the burst that held the locks is over.
     const released: number[] = [];
     const host = createCaptureHost({ onReleaseCameraLocks: () => released.push(1) });
     host.setCamera(aCamera);

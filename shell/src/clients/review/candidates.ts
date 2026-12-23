@@ -1,17 +1,12 @@
 /**
- * A cell's burst as a strip to choose from.
- *
- * The order is `IFrameQualityEngine::Rank`'s, handed over best-first by
- * `CaptureSessionManager.Candidates`, so nothing is sorted here. What is in force is the manual
- * selection when there is one and the automatic pick otherwise, which is the rule
- * `PanoramaBuildManager.Start` builds from (UC-3, ADR 0070).
+ * A cell's photos as a strip to choose from, in the order of `IFrameQualityEngine::Rank`. In force is the
+ * one somebody picked, and else the automatic pick, which is what a build takes (UC-3, ADR 0070).
  */
 import type { Candidate, CandidateId } from '../../../../contracts/ts/contracts';
 
 /**
- * What the core answered when asked which candidate a cell has recorded: an identity, or
- * `unreadable` when the read failed. Zero is the core's word for "nobody has chosen here" (ADR
- * 0040).
+ * Which candidate the core has recorded for a cell, or `unreadable` when that could not be read. Zero is
+ * the core's word for "nobody has chosen" (ADR 0040).
  */
 export type Recorded = CandidateId | 'unreadable';
 
@@ -24,10 +19,9 @@ export interface StripEntry {
 }
 
 /**
- * The build's pick where nobody chose: the best-ranked frame whose pose was measured, and the best
- * otherwise. At confidence zero a frame is paired with nothing and the solve drops it, so the build
- * passes over it (ADR 0070). A copy of `PanoramaBuildManager::Start`'s rule, because the strip
- * exists to show what that rule decided, and the two move together.
+ * The build's pick where nobody chose: the best of those whose pose was measured, and the best of all where
+ * none was. At confidence zero a frame is paired with nothing, and the solve drops it (ADR 0070). A copy of
+ * the rule in `PanoramaBuildManager::Start`: the two change together.
  */
 function automaticPick(ranked: readonly Candidate[]): Candidate | undefined {
   return ranked.find((c) => c.pose.confidence > 0) ?? ranked[0];

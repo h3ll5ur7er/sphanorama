@@ -6,10 +6,8 @@ import { dist, openPage, serve, untilReady } from './support.mjs';
 test.skip(!existsSync(dist), 'run: npm run build');
 
 test('the shell really works offline, not just registers a worker', async ({ browser }) => {
-  // The previous version of this test asserted only that a registration existed, which it did —
-  // against a worker whose install handler opened an empty cache. It passed for a build that
-  // could not serve a single byte offline. What has to be proved is a navigation with the
-  // network cut.
+  // That a service worker is registered says nothing: one that keeps no files is registered too. So the app
+  // is opened with no server there.
   const context = await browser.newContext();
   const page = await context.newPage();
   const server = await serve();
@@ -17,26 +15,19 @@ test('the shell really works offline, not just registers a worker', async ({ bro
   try {
     await openPage(page, server);
 
-    // Registration is deliberately not awaited by the app — offline support must never delay
-    // first paint — so wait for the worker to take control.
-    //
-    // The predicate is synchronous on purpose. An async one returns a Promise, and a Promise is
-    // truthy, so waitForFunction succeeds on the first poll without waiting for anything: the
-    // test this replaces used that pattern, which is half of why it passed against a worker that
-    // cached nothing.
+    // The app does not wait for its service worker, so this does. The condition is not `async`: a promise
+    // is truthy, and the wait would end at once.
     await page.waitForFunction(() => navigator.serviceWorker.controller !== null, null,
                                { timeout: 15000 });
 
-    // The server is shut down rather than the context put in offline mode: what a user loses is
-    // the origin, and a dead origin is the case the cache has to cover. It also keeps the
-    // service worker in the navigation path, which network emulation does not reliably do.
+    // The server is closed, and the browser not put offline: under network emulation a service worker is
+    // not always asked for the page.
     await server.close();
     closed = true;
     await page.reload();
 
-    // The whole app, from a cold navigation with nothing to reach: the shell, the bundle, and
-    // the WASM core — the entry most likely to be missing, since it is staged in after the
-    // build and would not appear on a hand-written precache list.
+    // The page, its bundle and the WebAssembly core, which is put in after the bundle is built and would be
+    // the first to be missing.
     await untilReady(page);
     await expect(page.locator('#core-caps')).toContainText('SIMD');
   } finally {

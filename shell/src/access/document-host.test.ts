@@ -135,8 +135,8 @@ describe('hydration', () => {
   });
 
   it('survives a store that cannot be opened at all', async () => {
-    // Private browsing, blocked storage, a corrupt database: the app must still run, just
-    // without remembering anything.
+    // Private browsing, blocked storage or a broken database: the app still has to run, and remembers
+    // nothing.
     const broken: DocumentStore = {
       loadAll: async () => { throw new Error('no storage'); },
       put: async () => {},
@@ -331,8 +331,7 @@ describe('reads and writes', () => {
   });
 
   it('an absent document reads as undefined, never as an empty string', async () => {
-    // The port turns undefined into NotFound. An empty string is indistinguishable from a
-    // document written empty, and a resume would silently start from a blank plan.
+    // The port turns undefined into NotFound. An empty string would be a document that was written empty.
     const host = await createDocumentHost(fakeStore());
     expect(host.read(3, 'missing')).toBeUndefined();
   });
@@ -920,7 +919,7 @@ describe('issuing a project id', () => {
       const host = await createDocumentHost(fakeStore(), { now: () => at + 999, draw: () => drawn });
       expect(issuedAt(host.issueProjectId() as number)).toEqual(new Date(at));
     }
-    // One that was counted, as they once were.
+    // One that was counted: captures on phones still have such ids.
     expect(issuedAt(7)).toBeNull();
   });
 

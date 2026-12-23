@@ -1,12 +1,7 @@
 /**
- * Wire primitives for the generated boundary codec — the TypeScript half of
- * `contracts/cpp/sphanorama/wire.h`.
- *
- * Hand-written for the same reason the C++ half is: this is the small layer where bounds checks
- * either exist or do not. Everything above it is generated from the contracts so the two sides
- * cannot disagree (ADR 0013).
- *
- * Little-endian throughout, matching the C++ side and WebAssembly's own memory layout.
+ * The primitives under the generated codec: the TypeScript half of `contracts/cpp/sphanorama/wire.h`.
+ * Written by hand on both sides, because the bounds checks are here (ADR 0013). Little-endian, as
+ * WebAssembly's memory is.
  */
 
 const UTF8 = {
@@ -73,9 +68,8 @@ export class Writer {
 }
 
 /**
- * Never throws past the end and never resynchronises onto garbage: once a read runs out of
- * payload the reader is failed, and every later read returns a zero value. Callers check `ok`
- * once at the end, mirroring the C++ side.
+ * Once a read runs past the end the reader has failed, and every later read is a zero. Callers check `ok`
+ * once, at the end, as on the C++ side.
  */
 export class Reader {
   private view: DataView;
@@ -126,8 +120,8 @@ export class Reader {
 
   count(): number {
     const value = this.i32();
-    // One corrupt length prefix must not become a multi-gigabyte allocation: a count cannot
-    // exceed the bytes that remain, since every element occupies at least one.
+    // Each element takes at least a byte, so a larger count is corrupt, and would be an allocation of
+    // gigabytes.
     if (this.failed || value < 0 || value > this.data.length - this.at) {
       this.failed = true;
       return 0;

@@ -39,9 +39,8 @@ test('asks iOS for motion before it goes anywhere near the camera', async ({ bro
   const page = await context.newPage();
   await page.addInitScript(() => {
     window.__asked = [];
-    // An iPhone has no Generic Sensor API, which is the whole reason it reaches the gated
-    // orientation event at all. Leaving Chromium's in place would take the ungated path and test
-    // nothing about iOS.
+    // An iPhone has no Generic Sensor API. With that of Chromium in place, the question would never be
+    // asked.
     delete window.AbsoluteOrientationSensor;
     const media = navigator.mediaDevices;
     const real = media.getUserMedia.bind(media);
@@ -82,9 +81,7 @@ test('says why motion is unavailable rather than only that it is', async ({ brow
   const context = await browser.newContext();
   const page = await context.newPage();
   await page.addInitScript(() => {
-    // No Generic Sensor API, and a gate that rejects rather than declines — which is what iOS
-    // does when the call did not follow a user gesture. `start` fails outright here, and that is
-    // the path that had only one word for every cause.
+    // As iOS does when the call did not come from a press.
     delete window.AbsoluteOrientationSensor;
     window.DeviceOrientationEvent.requestPermission = async () => {
       throw new Error('requestPermission requires a user gesture');
@@ -198,8 +195,8 @@ test('an orientation event moves the pose through the sensor port', async ({ pag
     await openPage(page, server);
     await startCapturing(page);
     await untilGuided(page, /./);
-    // AbsoluteOrientationSensor exists in this browser and refuses to start, having no gyroscope
-    // behind it, so this is the adapter's fallback on a real engine.
+    // `AbsoluteOrientationSensor` is there and does not start, for want of a gyroscope, so this is the
+    // adapter's fallback.
     await expect(page.locator('#motion-state')).toContainText('DeviceOrientation');
 
     const before = await page.locator('#guidance').getAttribute('data-cell');
@@ -212,8 +209,7 @@ test('an orientation event moves the pose through the sensor port', async ({ pag
     });
 
     await expect(page.locator('#guidance')).not.toHaveAttribute('data-cell', before, { timeout: 15000 });
-    // And the orientation readout followed the same samples, in the frame the plan is written in
-    // rather than the triple the browser reported.
+    // The row in Diagnostics follows, in the angles that the plan is written in.
     await expect(page.locator('#orientation')).toContainText('el 90°');
   } finally {
     await server.close();
@@ -221,10 +217,8 @@ test('an orientation event moves the pose through the sensor port', async ({ pag
 });
 
 test('the horizon rolls in place instead of swinging across the screen', async ({ page }) => {
-  // A geometry contract between index.html and capture.css, and one that only a browser can
-  // check: the client writes `rotate(deg 50 50)`, so the hub of the horizon group sits on the
-  // centre of the reticle at every roll. Getting this wrong does not look like a rotation bug --
-  // the marker sails across the viewfinder on an arc -- and nothing below the DOM can see it.
+  // The client writes `rotate(deg 50 50)`, and the stylesheet must not add a centre of its own: the horizon
+  // would sail across the viewfinder on an arc, and no test without a layout could see it.
   const server = await serve();
   try {
     await openPage(page, server);
@@ -234,8 +228,7 @@ test('the horizon rolls in place instead of swinging across the screen', async (
       const hub = group.querySelector('circle');
       const settle = () => new Promise((done) => setTimeout(done, 200));
       const centres = [];
-      // Past the transition each time: read straight after the write and the answer is where the
-      // hub still is, not where it is going, and the test would pass on any transform at all.
+      // Past the transition each time, or what is read is where the middle was.
       for (const deg of [0, -45, 45, 135, -170]) {
         group.setAttribute('transform', `rotate(${deg} 50 50)`);
         await settle();
@@ -298,16 +291,11 @@ test('a phone with no motion sensors is told what is required and what is missin
   const page = await context.newPage();
   await askForHooks(page);
   await page.addInitScript(() => {
-    // All three, because `detect()` reads all three: `DeviceMotionEvent` with either orientation
-    // source is `GyroAccel`, either orientation source alone is `OrientationOnly`, and only the
-    // absence of every one of them is `None`. Leaving one behind would test a phone that still
-    // has a sensor.
+    // All three, since with any one of the first two the phone still has a sensor.
     delete window.AbsoluteOrientationSensor;
     delete window.DeviceOrientationEvent;
     delete window.DeviceMotionEvent;
-    // Counted, because the order these two questions are asked in is half of ADR 0044. The core
-    // refuses before it opens a camera of its own — but the core's camera is this page's, already
-    // opened, so the ordering that reaches a person is this one.
+    // Counted, because the page asks for the camera itself, before the core can refuse (ADR 0044).
     window.__cameraAsked = 0;
     const media = navigator.mediaDevices;
     const real = media.getUserMedia.bind(media);
@@ -325,8 +313,7 @@ test('a phone with no motion sensors is told what is required and what is missin
     await expect(page.locator('#motion-state')).toContainText('unavailable');
     await expect(page.locator('#motion-state')).toContainText(/no motion sensors/i);
 
-    // And the sentence a person reads, on the line every other failure is reported on. Three
-    // claims, asserted separately so a message that quietly loses one of them fails here.
+    // And the sentence that a person reads. Each thing it has to say on its own, so that none is lost.
     const stage = page.locator('#stage');
     await expect(stage).toContainText(/motion sensors/i, { timeout: 15000 });
     await expect(stage).toContainText(/needs/i);
@@ -335,10 +322,6 @@ test('a phone with no motion sensors is told what is required and what is missin
     await expect(stage).not.toContainText('SensorUnavailable');
     // And no session behind it, on the page or in the core.
     await expect(stage).not.toHaveAttribute('data-session', 'capturing');
-    // `-1` for "refused", not `0`: a plan with no cells and no plan at all are different answers,
-    // and only one of them is what a refused session leaves behind. The sibling assertion in
-    // `a camera that dies while the page is still enabling...` uses the same sentinel for the
-    // same reason.
     expect(await plannedCells(page)).toBe(-1);
 
     // And the camera was never asked for: nobody has to answer a question on the way to being told that

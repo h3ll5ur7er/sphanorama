@@ -17,8 +17,8 @@ test('a pick survives the tab that made it', async ({ page }) => {
   page.on('console', (message) => {
     if (message.text().startsWith('sphanorama files:')) fileNotes.push(message.text());
   });
-  // The only place a real document, a real reload and a real strip meet: a pick kept in the page
-  // alone would be lost on a reload, and the strip would then disagree with the build.
+  // A pick that was kept in the page alone would be lost on a reload, and the strip would then disagree
+  // with the build.
   const server = await serve();
   try {
     await openPage(page, server);
@@ -58,8 +58,8 @@ test('a pick survives the tab that made it', async ({ page }) => {
 });
 
 test('the review strip shows the photos themselves', async ({ page }) => {
-  // The pixel path outward, end to end (ADR 0038): the store's bytes reduced by the preview engine,
-  // encoded, carried back across the worker, and drawn onto a canvas by the review client.
+  // A photo's way out (ADR 0038): from the store, made small by the preview engine, across the worker and
+  // onto the strip's canvas.
   const server = await serve();
   try {
     await openPage(page, server);
@@ -101,8 +101,7 @@ test('the review strip shows the photos themselves', async ({ page }) => {
       expect(thumbnail.width).toBeGreaterThan(0);
       expect(thumbnail.lit).toBe(thumbnail.width * thumbnail.height);
       expect(thumbnail.opaque).toBe(true);
-      // A photograph rather than a fill: Chromium's fake camera draws a moving pattern, so its
-      // preview has range in it.
+      // A picture and not one colour: Chromium's fake camera draws a pattern.
       expect(thumbnail.brightest - thumbnail.darkest).toBeGreaterThan(8);
     }
   } finally {
@@ -111,8 +110,8 @@ test('the review strip shows the photos themselves', async ({ page }) => {
 });
 
 test('the keyboard keeps its place through a pick and a cell completing', async ({ page }) => {
-  // Real key presses in a real browser, because focus falls back to the page the moment the
-  // element holding it is replaced, and nothing on screen says so.
+  // The focus goes to the page the moment the element that has it is replaced, and nothing on the screen
+  // says so.
   const server = await serve();
   try {
     await openPage(page, server);

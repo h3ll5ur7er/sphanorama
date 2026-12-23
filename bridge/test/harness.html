@@ -1,9 +1,7 @@
 <!doctype html>
 <meta charset="utf-8">
 <title>Sphanorama core harness</title>
-<!-- Loads the shipped module exactly as the PWA will, so the artifact under test is the one that
-     ships rather than a rebuild with test-friendly flags. Decoding lives in the test: this page
-     is a fixture, and the real loader arrives with shell/src/bridge. -->
+<!-- Loads the module that ships, for module.spec.mjs, by itself and without the app around it. -->
 <script type="module">
   import createSphanoramaCore from './sphanorama-core.js';
   try {
@@ -12,7 +10,6 @@
       ready: true,
       crossOriginIsolated: self.crossOriginIsolated,
       probe(concurrency, isolated) {
-        // Field names come from the module, so this decoder never re-declares the ABI.
         const slots = core._sph_probe_field_count();
         const names = Array.from({ length: slots }, (_, i) =>
           core.UTF8ToString(core._sph_probe_field_name(i)));

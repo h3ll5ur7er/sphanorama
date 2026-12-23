@@ -1,15 +1,10 @@
 /**
- * Browser implementation of ICameraAccess — the parts of it that are asynchronous.
+ * The camera, which only a page can open: the asynchronous half of `ICameraAccess`. The core reads what
+ * this settled on, the capabilities after `open` and the locks after `setLocks`, as resident state (ADR
+ * 0014, ADR 0022). The pictures go another way (preview-frame.ts).
  *
- * Opening a camera and applying a lock both return promises and both can be refused, so neither
- * fits a synchronous port. They live here, on the page, and what the core reads is the state they
- * established: capabilities after `open`, and which locks are actually held after `setLocks`
- * (ADR 0014, ADR 0022). Pixels take the same route by a different road — grabbed from the
- * viewfinder and transferred (ADR 0021).
- *
- * The mapping from getUserMedia's error names onto StatusCodes is the other substance of this
- * file. A user who declined and a device with no camera need different words on screen, and the
- * difference has to survive the trip to the core.
+ * It also turns the browser's names for a failure into StatusCodes, because a person who said no and a
+ * device with no camera have to be told different things.
  */
 import { err, ok, type Result } from './result';
 
@@ -31,9 +26,8 @@ export interface CameraCapabilities {
   maxBurstFps: number;
   supportsTorch: boolean;
   /**
-   * Whether the track offers a *manual* mode for each. Reported rather than assumed, because a
-   * lock this camera cannot take is one a burst would otherwise believe it had: candidates would
-   * be compared on sharpness while the camera kept metering between them (ADR 0022).
+   * Whether the track offers a mode that holds each still. A burst that took a lock for granted would
+   * compare photos that the camera had metered differently (ADR 0022).
    */
   supportsExposureLock: boolean;
   supportsWhiteBalanceLock: boolean;
@@ -48,12 +42,11 @@ export interface LockState {
 }
 
 /**
- * What the track said it can do for each control, as strings to show a reader.
+ * What the track said it can do for each control, to be shown and never consulted: what to ask the camera
+ * for is decided without it (ADR 0033).
  *
- * `null` is not an empty list. A camera that lists `["continuous"]` has said it has no lock to give; a
- * browser that has no `getCapabilities`, throws from it, or leaves the key out has said nothing, and
- * a refusal has to be read differently in each case. Never consulted: what to ask the camera for is
- * decided without it (ADR 0033).
+ * Null is not an empty list. A camera that lists `["continuous"]` has said that it has no lock to give. A
+ * browser without `getCapabilities`, or one that throws from it or leaves the key out, has said nothing.
  */
 export interface LockModes {
   exposure: readonly string[] | null;
@@ -93,11 +86,11 @@ export interface CameraAccess {
 }
 
 /**
- * The modes that mean "stop adapting", in the order worth asking for them (ADR 0022).
+ * The modes that stop the camera adapting, in the order worth asking for them (ADR 0022).
  *
- * `manual` fixes the value, but on Android it generally means "and I will tell you the number", so a
- * camera asked for it with nothing else in the set refuses. `single-shot` converges once and then holds.
- * Both are asked for whatever the capabilities say, because browsers under-report (ADR 0033).
+ * `manual` fixes the value, but on Android it mostly means that the value has to come with it, so a camera
+ * asked for it alone refuses. `single-shot` converges once and then holds. Both are asked for whatever the
+ * capabilities say, because browsers under-report (ADR 0033).
  */
 const HOLDING_MODES = ['manual', 'single-shot'] as const;
 const ADAPTING_MODE = 'continuous';

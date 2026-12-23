@@ -13,7 +13,7 @@ test('loads the core and reports its capabilities', async ({ page, server }) => 
   // Said only when it is missing (ADR 0020), so this shows that the worker opened its file, which
   // no browser lets a page do (ADR 0019).
   await expect(page.locator('#core-caps')).not.toContainText('no spill tier');
-  // And it is saving, which is said only when it is not (ADR 0078).
+  // And that it saves, which is said only where it does not (ADR 0078).
   await expect(page.locator('#core-caps')).not.toContainText('not saving');
 });
 

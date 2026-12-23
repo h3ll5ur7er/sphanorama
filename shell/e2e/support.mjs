@@ -1,8 +1,5 @@
-// What the browser tests share: serving the built bundle, starting a capture, aiming the phone at a
-// cell, and waiting for the viewfinder.
-//
-// The tests run against dist/, not the dev server: what ships is what is tested. Chromium's fake
-// media device stands in for a camera, so the enable path runs for real.
+// What the browser tests share. They run against dist/, which is what ships, and Chromium's fake camera
+// stands in for the phone's.
 import { expect } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
@@ -218,12 +215,8 @@ export const photosReadBack = (page) => page.evaluate(async () => {
 export const RAD_TO_DEG = 180 / Math.PI;
 
 /**
- * The device-orientation triple that would make the viewfinder look along `target`, the inverse of
- * the adapter's own conversion, so that a test can point the phone at a cell the plan has.
- *
- * `toCoreFrame` composes `EARTH_TO_CORE ⊗ device ⊗ screen`, and the screen's angle is 0 here. So the
- * device's attitude is `EARTH_TO_CORE⁻¹ ⊗ target`, read out as the Z-X'-Y'' angles that
- * `DeviceOrientationEvent` is defined by.
+ * The angles of a `DeviceOrientationEvent` from a phone whose viewfinder looks along `target`: the inverse
+ * of the adapter's own conversion, with the screen upright.
  */
 export function deviceOrientationLookingAt(target) {
   // EARTH_TO_CORE⁻¹ ⊗ target.
@@ -244,9 +237,9 @@ export function deviceOrientationLookingAt(target) {
 
   const beta = Math.asin(Math.max(-1, Math.min(1, m21)));
 
-  // Gimbal lock, which here is the horizon. At `beta = 90°` the Z and Y rotations turn about the same
-  // axis, and `atan2(-m01, m11)` reads `atan2(0, 0)`, so the heading is folded into `alpha`. A plan's
-  // elevations stop at 90 degrees, so the other pole of this is never reached.
+  // At `beta = 90°`, which is the horizon, the turns about Z and Y have the same axis, and `atan2(-m01,
+  // m11)` reads `atan2(0, 0)`. So all of the heading goes into `alpha`. A plan ends at 90 degrees up, so
+  // `beta = -90°` never comes.
   if (m21 > 1 - 1e-7) {
     const m00 = 1 - 2 * (q.y * q.y + q.z * q.z);
     const m02 = 2 * (q.x * q.z + q.w * q.y);
@@ -261,14 +254,12 @@ export function deviceOrientationLookingAt(target) {
 }
 
 /**
- * Points the phone at the first cell that nothing was captured in, and waits for the core to agree.
+ * Points the phone at the first cell that nothing was captured in, and waits for the core to agree. With
+ * one reading and no more, so the dwell does not count (ADR 0043), and a test can arm the burst itself.
  *
- * One reading, not a stream: the dwell only counts ticks that a reading arrived on (ADR 0043), so a
- * test that wants to arm a burst itself still can.
- *
- * With `offAxis`, at the cell nearest thirty degrees off the horizon and a quarter turn round, where
- * a frame that is turned, flipped either way or drawn at the image's middle lands somewhere else.
- * The first cell is a pole's, and any cell on the horizon is its own reflection top to bottom.
+ * With `offAxis`, at the cell nearest to thirty degrees off the horizon and a quarter turn round. There a
+ * frame that is turned, flipped or left in the middle of the image lands somewhere else, as it does not at
+ * a pole or on the horizon.
  */
 export async function aimAtACell(page, { offAxis = false } = {}) {
   await untilSensing(page);

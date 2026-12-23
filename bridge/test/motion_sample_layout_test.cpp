@@ -21,8 +21,8 @@ std::vector<double> Distinct(size_t samples) {
 }
 
 TEST(MotionSampleLayout, ReadsEveryFieldFromItsOwnSlot) {
-  // The order capture-host.ts writes, spelled out again here rather than derived, because a
-  // derived one would agree with whatever the decoder does.
+  // The order that capture-host.ts writes, spelled out again: one taken from the decoder would agree with
+  // it whatever it does.
   const std::vector<double> flat = Distinct(1);
   std::vector<ImuSample> out(1);
   ASSERT_EQ(DecodeImuSamples(flat, out), 1u);
@@ -65,9 +65,9 @@ TEST(MotionSampleLayout, DropsASampleWhoseTimestampIsNoTimeAndKeepsTheRest) {
 }
 
 TEST(MotionSampleLayout, ReadsEachFlagFromItsOwnSlot) {
-  // Every slot above is non-zero, so every flag reads set whichever slot it is taken from. Each
-  // flag cleared alone, so one read from another flag's slot cannot come out right either. A
-  // zeroed rate read as a measurement is a swinging phone reported still (ADR 0025).
+  // Every slot above is non-zero, so every flag reads as set, whichever slot it is taken from. Here one at
+  // a time is cleared. A zeroed rate taken for a measured one is a swinging phone that is reported still
+  // (ADR 0025).
   for (const size_t cleared : {size_t{1}, size_t{8}, size_t{12}}) {
     std::vector<double> flat = Distinct(1);
     flat[cleared] = 0.0;
@@ -89,11 +89,9 @@ TEST(MotionSampleLayout, DropsATimestampTooLargeForTheClockAsWellAsOneThatIsNoNu
 }
 
 TEST(MotionSampleLayout, DecodesNoMoreSamplesThanItWasHanded) {
-  // The port hands a span with room for a whole drain and doubles for what the page returned. A
-  // sample decoded from the room past them is one nobody measured — at screen angle 0, so in
-  // landscape it would turn the estimate back into portrait at the end of every drain. Shaped as
-  // the port shapes it: a zeroed buffer with room for the drain, one sample at its head, and a
-  // span over that sample alone.
+  // The port has room for a whole drain and says how many doubles the page returned. A sample read from
+  // past them is one that nobody measured, at screen angle 0, which in landscape would turn the estimate
+  // back to portrait at the end of every drain.
   std::vector<double> room(8 * kDoublesPerSample, 0.0);
   const std::vector<double> one = Distinct(1);
   std::copy(one.begin(), one.end(), room.begin());

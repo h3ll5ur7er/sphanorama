@@ -54,7 +54,7 @@ test('starting plans a sphere for the camera, and maps all of it before anything
   const ahead = page.locator('#coverage-map .cell[style*="left: 50%"]').first();
   await ahead.click({ timeout: 5000 });
   await expect(ahead).toHaveAttribute('aria-pressed', 'true');
-  // Said outright, since today the line is also too thin for the press to land on.
+  // Looked at as well, because the line is so thin that the press above may miss it.
   expect(await page.evaluate(() => getComputedStyle(
     document.querySelector('#coverage-map'), '::after').pointerEvents)).toBe('none');
 });
