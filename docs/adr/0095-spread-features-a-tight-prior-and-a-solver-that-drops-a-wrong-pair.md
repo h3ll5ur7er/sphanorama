@@ -8,35 +8,36 @@
 
 ## Context
 
-`whole_capture_test.cpp` captures drawn rooms and measures how far each frame is out.
+`whole_capture_test.cpp` measures how far each frame of a drawn room is out.
 
-- ORB kept the 500 strongest corners, often all on one poster. A sparse office placed 12 of 32 frames.
+- ORB kept the 500 strongest corners, often on one poster. An office placed 12 of 32 frames.
 - A pair could be 45 degrees from the sensor. Two copies of a picture a cell apart are 36.
 - One pair 12 degrees wrong moved the worst frame from 0.2 degrees to 5.
 - With the phone held 20 cm out, the fitted focal length was 12% too long.
 
 ## Decision
 
-1. **ORB's 500 features are spread over the frame,** a share to each cell of a grid.
-2. **A pair more than 15 degrees from the sensor is refused.** That is under half a cell, and over what
-   sensor, guessed lens and arm's length usually add up to.
+1. **ORB's 500 features are spread over the frame,** a share to each grid cell.
+2. **A pair more than 15 degrees from the sensor is refused,** under half a cell and over what sensor, lens
+   and arm usually add up to.
 3. **A match agrees within 0.35 degrees,** whatever the frame's size.
-4. **A pair counts for what its matches fix:** how many they are and how far they spread, up to five
-   matches' worth, since a wrong lens puts every match out alike. Light pairs that alone join two parts are
-   made heavier, only to place them.
-5. **The solver leaves out a pair the others contradict,** judged by how far it is from a solve without
+4. **A pair counts for what its matches fix,** by number and spread, up to five matches' worth, since a
+   wrong lens puts every match out alike.
+5. **After each sweep one linear solve turns all frames at once,** so light pairs settle.
+6. **The solver leaves out a pair the others contradict,** judged by how far it is from a solve without
    it, and again under the lens fitted. At most one in ten goes, counted in `pairsLeftOut`.
-6. **A pair nothing checks stays.** So does a loop that does not say which is wrong.
-7. **The focal length fitted is a scale for this capture,** `focalScale`. It takes up the arm's length too,
+7. **A pair nothing checks stays,** as does a loop that does not say which is wrong.
+8. **The focal length fitted is a scale for this capture,** `focalScale`. It takes up the arm's length too,
    so a device keeps no lens.
 
 ## Consequences
 
 - The office places 29 frames, and no wrong pair is accepted in any room.
 - Features take up to 25 ms longer a frame.
-- A compass that swings more than 15 degrees between neighbouring cells costs their pair.
-- A wrong pair on a chain, or in a loop nothing crosses, still bends the sphere. So do two of a
-  frame's four that agree.
+- A solve takes five sweeps, which withdraws the counts in 0062 and 0064.
+- A compass that swings over 15 degrees between neighbours costs their pair.
+- A wrong pair on a chain or in an uncrossed loop still bends the sphere, as do two of a frame's four
+  that agree.
 
 ## Rejected alternative
 

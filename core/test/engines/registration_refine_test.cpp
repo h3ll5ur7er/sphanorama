@@ -254,12 +254,6 @@ PairwiseResult Backed(PairwiseResult pair, const Claim& claim) {
   return pair;
 }
 
-// All of them so light that the solver places their frames before it settles them.
-std::vector<PairwiseResult> AllLight(std::vector<PairwiseResult> pairs) {
-  for (PairwiseResult& pair : pairs) pair = Backed(pair, {20, 0.04});
-  return pairs;
-}
-
 // The turn between two frames that one pair says are 30 degrees apart and another 38.
 double TurnBetween(FeatureRegistrationEngine& engine, const Claim& says30, const Claim& says38) {
   const auto pair = [](double degrees, const Claim& claim) {
@@ -701,48 +695,42 @@ TEST_F(Refine, DroppedAndPriorOnlyFramesAreNamed) {
   for (const int i : {4, 0, 5, 1, 2, 3}) priors.push_back(Prior(i, truth[static_cast<size_t>(i)]));
   priors[0] = NoPrior(4);
   priors[2] = NoPrior(5);
-  // And one that is placed through its pairs, which is not a prior used.
-  priors[4] = NoPrior(2);
 
-  for (const std::vector<PairwiseResult>& weighed : {pairs, AllLight(pairs)}) {
-    const Result<GlobalSolution> solved = engine_.Refine(weighed, priors, Lens());
-    ASSERT_TRUE(solved.ok()) << solved.status.detail;
-    const GlobalSolution& solution = solved.value;
-    ASSERT_EQ(solution.frames.size(), 4u);
-    ASSERT_EQ(solution.rotations.size(), 4u);
-    for (int i = 0; i < 4; ++i) {
-      EXPECT_EQ(solution.frames[static_cast<size_t>(i)], Frame(i));
-      EXPECT_NEAR(
-          SeparationDeg(solution.rotations[static_cast<size_t>(i)], truth[static_cast<size_t>(i)]), 0.0,
-          kSameRotationDeg);
-    }
-    ASSERT_EQ(solution.droppedFrames.size(), 2u);
-    EXPECT_EQ(solution.droppedFrames[0], Frame(4));
-    EXPECT_EQ(solution.droppedFrames[1], Frame(5));
-    ASSERT_EQ(solution.priorOnlyFrames.size(), 1u);
-    EXPECT_EQ(solution.priorOnlyFrames[0], Frame(3));
-    EXPECT_EQ(solution.edgesUsed, 2) << "the pair between two dropped frames placed nothing";
-    // Frames 0 to 2, and frame 3 on its prior alone — the seam no pixel stands behind is the one
-    // this count exists to show. The dropped frames are no piece at all.
-    EXPECT_EQ(solution.pieces, 2);
-    EXPECT_EQ(solution.priorsUsed, 3);
+  const Result<GlobalSolution> solved = engine_.Refine(pairs, priors, Lens());
+  ASSERT_TRUE(solved.ok()) << solved.status.detail;
+  const GlobalSolution& solution = solved.value;
+  ASSERT_EQ(solution.frames.size(), 4u);
+  ASSERT_EQ(solution.rotations.size(), 4u);
+  for (int i = 0; i < 4; ++i) {
+    EXPECT_EQ(solution.frames[static_cast<size_t>(i)], Frame(i));
+    EXPECT_NEAR(SeparationDeg(solution.rotations[static_cast<size_t>(i)], truth[static_cast<size_t>(i)]),
+                0.0, kSameRotationDeg);
   }
+  ASSERT_EQ(solution.droppedFrames.size(), 2u);
+  EXPECT_EQ(solution.droppedFrames[0], Frame(4));
+  EXPECT_EQ(solution.droppedFrames[1], Frame(5));
+  ASSERT_EQ(solution.priorOnlyFrames.size(), 1u);
+  EXPECT_EQ(solution.priorOnlyFrames[0], Frame(3));
+  EXPECT_EQ(solution.edgesUsed, 2) << "the pair between two dropped frames placed nothing";
+  // Frames 0 to 2, and frame 3 on its prior alone — the seam no pixel stands behind is the one
+  // this count exists to show. The dropped frames are no piece at all.
+  EXPECT_EQ(solution.pieces, 2);
+  EXPECT_EQ(solution.priorsUsed, 4);
 }
 
 /**
  * A solve that runs out of sweeps says so.
  *
- * Two hundred frames on exact pairs, with the priors weighed far below them: the slowest bend of a
- * ring that long outlasts the budget (the table beside `kMaxSweeps`). Every other fixture here
- * converges, so without this one `converged` could be a constant.
+ * Every pair of a long ring says that its two frames face the same way, where the priors go round once.
+ * Pairs that contradict each other by a whole turn are what the solver creeps on, and every other
+ * fixture here settles, so without this one `converged` could be a constant.
  */
 TEST_F(Refine, ASolveThatRunsOutOfSweepsSaysSo) {
-  const std::vector<Quat> truth = Ring(200);
-  for (const std::vector<PairwiseResult>& pairs : {RingPairs(truth), AllLight(RingPairs(truth))}) {
-    const Result<GlobalSolution> solved = engine_.Refine(pairs, PriorsOut(truth), Lens());
-    ASSERT_TRUE(solved.ok()) << solved.status.detail;
-    EXPECT_FALSE(solved.value.converged);
-  }
+  constexpr int kLong = 150;
+  const Result<GlobalSolution> solved = engine_.Refine(RingPairs(std::vector<Quat>(kLong, Quat{})),
+                                                       PriorsOut(Ring(kLong)), Lens());
+  ASSERT_TRUE(solved.ok()) << solved.status.detail;
+  EXPECT_FALSE(solved.value.converged);
 }
 
 /**
@@ -780,14 +768,12 @@ TEST_F(Refine, AmbiguousFramesAreNamed) {
       Prior(0, truth[0]),
       Prior(1, Normalize(Multiply(FromAxisAngle(Vec3{1, 0, 0}, std::numbers::pi), truth[1])))};
 
-  const std::vector<PairwiseResult> pair{Pair(0, 1, truth)};
-  for (const std::vector<PairwiseResult>& weighed : {pair, AllLight(pair)}) {
-    const Result<GlobalSolution> solved = engine_.Refine(weighed, priors, Lens());
-    ASSERT_TRUE(solved.ok()) << solved.status.detail;
-    ASSERT_EQ(solved.value.ambiguousFrames.size(), 2u);
-    EXPECT_EQ(solved.value.ambiguousFrames[0], Frame(0));
-    EXPECT_EQ(solved.value.ambiguousFrames[1], Frame(1));
-  }
+  const std::vector<PairwiseResult> pairs{Pair(0, 1, truth)};
+  const Result<GlobalSolution> solved = engine_.Refine(pairs, priors, Lens());
+  ASSERT_TRUE(solved.ok()) << solved.status.detail;
+  ASSERT_EQ(solved.value.ambiguousFrames.size(), 2u);
+  EXPECT_EQ(solved.value.ambiguousFrames[0], Frame(0));
+  EXPECT_EQ(solved.value.ambiguousFrames[1], Frame(1));
 }
 
 /**

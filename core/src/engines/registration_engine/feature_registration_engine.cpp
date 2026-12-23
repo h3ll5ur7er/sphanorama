@@ -910,10 +910,10 @@ Result<PairwiseResult> FeatureRegistrationEngine::EstimatePairwise(const Feature
   }
 }
 
-// What a prior counts for, where the pairs hold any two frames they join by one at the least. It is there
-// to say which way the whole answer faces and must not bend its shape, which it begins to do at a
-// hundredth.
-constexpr double kPriorWeight = 1e-3;
+// What a prior counts for beside a pair. It is there to say which way the whole answer faces, and must
+// not bend its shape. The priors of a part drift together, and all of them pull against the few pairs that
+// join it to the next, which can count for as little as a ten-thousandth.
+constexpr double kPriorWeight = 1e-9;
 
 namespace {
 
@@ -1176,14 +1176,6 @@ bool ClosesALoop(const std::vector<RelativeRotation>& edges, size_t frames) {
     if (!joined.Join(edge)) return true;
   }
   return false;
-}
-
-// Where a solve put the frames, as anchors for another. Weighing nothing, they are where it starts and
-// no more.
-std::vector<Quat> PlacesOf(const AveragedRotations& averaged) {
-  std::vector<Quat> places = averaged.rotations;
-  for (const int32_t i : averaged.unplaced) places[static_cast<size_t>(i)] = Quat{0, 0, 0, 0};
-  return places;
 }
 
 // The pairs as a network of springs, each as stiff as its pair weighs: entry `(i, j)` is how far frame
@@ -1520,41 +1512,6 @@ BelievedPairs PairsUnder(const Intrinsics& lens, BelievedPairs pairs, const std:
   return pairs;
 }
 
-// The least that the pairs together hold any two paired frames by while the frames are placed, on the
-// scale of what one pair counts for.
-constexpr double kLeastHold = 1.0;
-// What a prior counts for meanwhile. The priors of a whole part pull at the few pairs that join it, and
-// the solve that follows has too few sweeps to let go of what `kPriorWeight` would move it by.
-constexpr double kPlacingPriorWeight = 1e-4;
-
-// Solves for the frames, each pair weighing what it counts for.
-//
-// A few light pairs that alone join two parts turn them by so little a sweep that the solver runs out of
-// sweeps with the parts still where the sensor had them. So such pairs are made heavier to place the
-// frames, and only for that: two so heavy that disagreed would bend the parts they join.
-AveragedRotations SolvePairs(const std::vector<RelativeRotation>& edges,
-                             const std::vector<Quat>& anchors) {
-  std::vector<RelativeRotation> held = edges;
-  bool heavier = false;
-  if (const cv::Mat_<double> give = Give(edges, anchors.size()); !give.empty()) {
-    for (RelativeRotation& edge : held) {
-      const double times = kLeastHold * Parted(give, edge, edge);
-      if (!(times > 1.0)) continue;
-      edge.weight *= times;
-      heavier = true;
-    }
-  }
-  if (!heavier) return AverageRotations(edges, anchors, kPriorWeight);
-
-  AveragedRotations placed = AverageRotations(held, anchors, kPlacingPriorWeight);
-  if (!placed.valid) return placed;
-  AveragedRotations averaged = AverageRotations(edges, PlacesOf(placed), 0.0);
-  averaged.anchorsUsed = placed.anchorsUsed;
-  averaged.ambiguous = std::move(placed.ambiguous);
-  averaged.converged = averaged.converged && placed.converged;
-  return averaged;
-}
-
 // Leaves out the pairs the others contradict, and solves again without them. One at a time, because the
 // worst wrong pair bends what the others are judged against.
 //
@@ -1574,12 +1531,12 @@ void LeaveOutWrongPairs(const std::vector<Quat>& anchors, BelievedPairs* pairs,
       ++pairs->leftOut;
     }
     pairs->Remove(at);
-    *averaged = SolvePairs(pairs->edges, anchors);
+    *averaged = AverageRotations(pairs->edges, anchors, kPriorWeight);
   }
   for (size_t i = 0; i < setAside.edges.size(); ++i) {
     pairs->Add(setAside.edges[i], setAside.sources[i]);
   }
-  if (!setAside.edges.empty()) *averaged = SolvePairs(pairs->edges, anchors);
+  if (!setAside.edges.empty()) *averaged = AverageRotations(pairs->edges, anchors, kPriorWeight);
 }
 
 // The solver's answer with each frame called by its name.
@@ -1652,7 +1609,7 @@ Result<GlobalSolution> FeatureRegistrationEngine::Solve(std::span<const Pairwise
   }
 
   BelievedPairs believed = accepted.value;
-  AveragedRotations averaged = SolvePairs(believed.edges, frames.anchors);
+  AveragedRotations averaged = AverageRotations(believed.edges, frames.anchors, kPriorWeight);
   LeaveOutWrongPairs(frames.anchors, &believed, &averaged);
 
   // Every accepted pair is judged again under the lens fitted, and those left out before are too. Under a
@@ -1667,7 +1624,7 @@ Result<GlobalSolution> FeatureRegistrationEngine::Solve(std::span<const Pairwise
     scale = fitted;
     const std::vector<const PairwiseResult*> fittedOn = std::move(believed.sources);
     believed = PairsUnder(ScaledLens(initial, *scale), accepted.value, frames.shapes);
-    averaged = SolvePairs(believed.edges, frames.anchors);
+    averaged = AverageRotations(believed.edges, frames.anchors, kPriorWeight);
     LeaveOutWrongPairs(frames.anchors, &believed, &averaged);
     if (std::is_permutation(fittedOn.begin(), fittedOn.end(), believed.sources.begin(),
                             believed.sources.end())) {

@@ -41,9 +41,9 @@ ORB, the fastest.
 
 | Detector | Pairs matched | One pair after another: median, worst | Solved as a ring: median, worst | Solved, focal length 5 to 10% wrong: median |
 | --- | --- | --- | --- | --- |
-| ORB | 11 of 11 | 0.098°, 0.147° | 0.042°, 0.169° | 0.045° to 0.069° |
+| ORB | 11 of 11 | 0.098°, 0.147° | 0.042°, 0.168° | 0.044° to 0.068° |
 | AKAZE | 11 of 11 | 0.033°, 0.090° | 0.033°, 0.068° | 0.027° to 0.034° |
-| SIFT | 11 of 11 | 0.023°, 0.040° | 0.011°, 0.030° | 0.011° to 0.017° |
+| SIFT | 11 of 11 | 0.023°, 0.040° | 0.011°, 0.030° | 0.011° to 0.016° |
 
 This is one ring in one large hall, with a perfect lens and no noise or blur. It says that the method
 works, not how well a phone does. When they change, `registration_accuracy_test.cpp`

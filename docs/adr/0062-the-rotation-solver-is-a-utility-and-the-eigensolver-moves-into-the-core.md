@@ -8,7 +8,8 @@ by [ADR 0102](0102-the-norm-is-one-compiled-function.md), under which the norm n
 > **The sweep table this file cites in `rotation_averaging.cpp`, and the `590` below, are withdrawn by [ADR 0064](0064-the-solver-chooses-each-pieces-gauge-every-sweep.md).**
 > They were right for the solver they measured. Since 0064 each piece's gauge is chosen outright
 > every sweep, so the budget is set by the frame count rather than the anchor weight, and the
-> twelve-frame cell this file calls the executable copy of the table is asserted as 46.
+> twelve-frame cell this file calls the executable copy of the table was asserted as 46. Those counts are
+> withdrawn too, by [ADR 0095](0095-spread-features-a-tight-prior-and-a-solver-that-drops-a-wrong-pair.md).
 
 ## Context
 
