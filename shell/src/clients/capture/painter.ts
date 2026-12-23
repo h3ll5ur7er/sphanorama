@@ -73,8 +73,9 @@ export function createOverlayPainter(layer: HTMLElement, arrow: HTMLElement): Ov
       arrow.hidden = overlay.arrow === null;
       if (overlay.arrow !== null) {
         // The glyph alone is turned, or the distance under it would stand on its head.
-        arrow.style.left = `${(overlay.arrow.x * 100).toFixed(3)}%`;
-        arrow.style.top = `${(overlay.arrow.y * 100).toFixed(3)}%`;
+        // Where it is wanted. The stylesheet knows what else is on the screen, and keeps it clear.
+        arrow.style.setProperty('--x', `${(overlay.arrow.x * 100).toFixed(3)}%`);
+        arrow.style.setProperty('--y', `${(overlay.arrow.y * 100).toFixed(3)}%`);
         if (glyph !== null) {
           glyph.style.transform = `rotate(${overlay.arrow.bearingDeg.toFixed(1)}deg)`;
         }

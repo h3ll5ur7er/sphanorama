@@ -117,6 +117,30 @@ describe('the markers', () => {
     plan, coverage: covering(plan), attitude: LEVEL, targetNode: 1 as NodeId, holding: 0,
   };
 
+  it('keep the arrow on one cell while the camera stays in one that is done', () => {
+    // Cells 2 and 3 are as near to cell 1 as each other, on either side of it.
+    const turned = (deg: number) => {
+      const half = (deg * Math.PI) / 360;
+      return { w: Math.cos(half), x: 0, y: Math.sin(half), z: 0 };
+    };
+    const ring = planOf(1, 2, 3);
+    ring.nodes[1].targetOrientation = turned(60);
+    ring.nodes[2].targetOrientation = turned(-60);
+    const show = (deg: number, targetNode: number, ...done: number[]) => {
+      r.view.markers({ plan: ring, coverage: covering(ring, ...done), attitude: turned(deg),
+                       targetNode: targetNode as NodeId, holding: 0 });
+      return r.ui.arrow.querySelector('svg')!.style.transform;
+    };
+    const [left, right] = ['rotate(270.0deg)', 'rotate(90.0deg)'];
+    expect(show(0.2, 1, 1)).toBe(left);
+    expect(show(-0.2, 1, 1), 'a trembling hand turned it round').toBe(left);
+    expect(show(-0.2, 1, 1, 2), 'the cell it pointed at was shot').toBe(right);
+
+    // Another cell in the circle, and the choice is a new one.
+    show(60, 2, 1, 2);
+    expect(show(0.2, 1, 1)).toBe(left);
+  });
+
   it('are taken down with the circle and the horizon when there is no pose', () => {
     r.view.markers(sighted);
     r.show({ angularErrorDeg: 0, rollErrorDeg: 30 });

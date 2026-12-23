@@ -57,6 +57,8 @@ export function createGuidanceView(ui: GuidanceElements, now: () => number): Gui
   let heldUntilMs = 0;
   // Accumulated, so that rolling past the ±180 seam turns the horizon by what the hand moved.
   let horizonDeg = 0;
+  /** The cell the arrow points at, and the one guidance named when it was chosen. */
+  let led: { from: NodeId; to: NodeId } | null = null;
 
   const tilt = (deg: string) => ui.horizon.setAttribute('transform', `rotate(${deg} 50 50)`);
   const ring = (radius: number, locked: boolean) => {
@@ -78,6 +80,7 @@ export function createGuidanceView(ui: GuidanceElements, now: () => number): Gui
     begin() {
       heldUntilMs = 0;
       horizonDeg = 0;
+      led = null;
     },
     say: (line) => hold(line),
     write: (line) => write(line),
@@ -98,15 +101,18 @@ export function createGuidanceView(ui: GuidanceElements, now: () => number): Gui
     },
 
     markers({ holding, ...sighted }) {
-      overlay.show(planOverlay({
-        ...sighted, holding,
+      const from = sighted.targetNode;
+      const plan = planOverlay({
+        ...sighted, holding, pointedAt: led?.from === from ? led.to : undefined,
         // Measured on every paint: the video has no size until its first frame, and the box changes
         // shape when the phone is turned.
         fit: {
           frameWidth: ui.picture.videoWidth, frameHeight: ui.picture.videoHeight,
           boxWidth: ui.cells.clientWidth, boxHeight: ui.cells.clientHeight,
         },
-      }));
+      });
+      led = plan.arrow === null ? null : { from, to: plan.arrow.node };
+      overlay.show(plan);
     },
 
     clear() {

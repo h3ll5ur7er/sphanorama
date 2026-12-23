@@ -3,10 +3,11 @@
  * one to go to when it is not in view.
  *
  * Decisions only, so that they can be tested without a browser. Turning them into elements is the
- * painter's job. Which cell to go to is the planner's answer (V4), `CaptureGuidance.targetNode`.
+ * painter's job. Which cell to go to is the planner's answer (V4), `CaptureGuidance.targetNode`. Only
+ * once that cell has its photos does the arrow lead on from it, by the planner's own rule (ADR 0105).
  */
 import type { CapturePlan, CoverageState, NodeId, Quat } from '../../../../contracts/ts/contracts';
-import { intoViewfinder, lensAsHeld, sight, type ViewfinderFit } from './sighting';
+import { intoViewfinder, lensAsHeld, sight, type Sighting, type ViewfinderFit } from './sighting';
 import { holesOf, isCovered } from '../coverage';
 
 export interface RingMark {
@@ -27,6 +28,7 @@ export interface RingMark {
 }
 
 export interface ArrowMark {
+  node: NodeId;
   /** Degrees clockwise from straight up. */
   bearingDeg: number;
   /**
@@ -56,6 +58,8 @@ export interface OverlayInput {
    * frame, which on a phone lands them short of what they name, since the box crops the frame.
    */
   fit?: ViewfinderFit;
+  /** Where the arrow pointed last, if the camera has been in the same cell since. */
+  pointedAt?: NodeId;
 }
 
 /**
@@ -84,32 +88,47 @@ export function planOverlay(input: OverlayInput): Overlay {
   const lens = fit ? lensAsHeld(planned, fit) : planned;
   const place = (x: number, y: number) => (fit ? intoViewfinder(x, y, fit) : { x, y });
 
-  const rings: RingMark[] = [];
-  let arrow: ArrowMark | null = null;
-
-  for (const node of plan.nodes) {
-    const seen = sight(attitude, node.targetOrientation, lens);
-    const isTarget = node.id === targetNode;
-    // Wins over any hold: a ring that emptied under someone who lingers would read as a lost photo.
-    const captured = isCovered(holes, node.id);
-
-    // Not to a captured cell, which guidance goes on naming once the sphere is covered.
-    if (isTarget && !seen.onScreen && !captured) {
-      const radians = (seen.bearingDeg * Math.PI) / 180;
-      arrow = {
-        bearingDeg: seen.bearingDeg,
-        awayDeg: seen.awayDeg,
-        // Not put through the fit, as a ring is: it names no point of the frame, and following the
-        // crop would take it off the screen.
-        x: 0.5 + ARROW_REACH * Math.sin(radians),
-        y: 0.5 - ARROW_REACH * Math.cos(radians),
-      };
-    }
-    if (!seen.onScreen) continue;
-
+  const cells = plan.nodes.map((node) => ({
+    id: node.id,
+    captured: isCovered(holes, node.id),
+    seen: sight(attitude, node.targetOrientation, lens),
+  }));
+  const rings = cells.flatMap(({ id, captured, seen }): RingMark[] => {
+    if (!seen.onScreen) return [];
+    const isTarget = id === targetNode;
+    // Captured wins over any hold: a ring that emptied under someone who lingers would read as a lost
+    // photo.
     const fill = captured ? 1 : isTarget ? holding : 0;
-    rings.push({ node: node.id, ...place(seen.x, seen.y), fill, isTarget, captured });
-  }
+    return [{ node: id, ...place(seen.x, seen.y), fill, isTarget, captured }];
+  });
 
-  return { rings, arrow };
+  const next = whereNext(cells.filter((cell) => !cell.captured), targetNode, input.pointedAt);
+  // A ring can be in the frame and still outside the part of it that the screen shows.
+  const inSight = rings.some((ring) => ring.node === next?.id
+    && Math.abs(ring.x - 0.5) <= 0.5 && Math.abs(ring.y - 0.5) <= 0.5);
+  return { rings, arrow: next === null || inSight ? null : arrowTo(next.id, next.seen) };
+}
+
+interface Cell { id: NodeId; seen: Sighting }
+
+/**
+ * The cell to go to, of those without photos: the one guidance names, and else the nearest, which is
+ * the one it will name when the camera leaves the cell it is in. Two can be as near as each other, so
+ * the arrow stays with the one it pointed at.
+ */
+function whereNext(open: Cell[], targetNode: NodeId, pointedAt?: NodeId): Cell | null {
+  return open.find(({ id }) => id === targetNode) ?? open.find(({ id }) => id === pointedAt)
+    ?? open.reduce<Cell | null>((nearest, cell) => (
+      nearest === null || cell.seen.awayDeg < nearest.seen.awayDeg ? cell : nearest), null);
+}
+
+function arrowTo(node: NodeId, { bearingDeg, awayDeg }: Sighting): ArrowMark {
+  const radians = (bearingDeg * Math.PI) / 180;
+  return {
+    node, bearingDeg, awayDeg,
+    // Not put through the fit, as a ring is: it names no point of the frame, and following the crop
+    // would take it off the screen.
+    x: 0.5 + ARROW_REACH * Math.sin(radians),
+    y: 0.5 - ARROW_REACH * Math.cos(radians),
+  };
 }

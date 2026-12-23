@@ -87,8 +87,10 @@ describe('the painter', () => {
     show({ rings: [ring()], arrow: null });
     expect(arrow.hidden).toBe(true);
 
-    show({ rings: [ring()], arrow: { x: 0.9, y: 0.5, bearingDeg: 42, awayDeg: 73 } });
+    show({ rings: [ring()], arrow: { node: 2 as NodeId, x: 0.9, y: 0.5, bearingDeg: 42, awayDeg: 73 } });
     expect(arrow.hidden).toBe(false);
+    expect([arrow.style.getPropertyValue('--x'), arrow.style.getPropertyValue('--y')])
+      .toEqual(['90.000%', '50.000%']);
     expect(arrow.querySelector('svg')?.style.transform).toBe('rotate(42.0deg)');
     expect(arrow.querySelector('.arrow-away')?.textContent).toBe('73°');
   });

@@ -7,7 +7,7 @@
 // hold-still timer became the other way to fill it.
 import { describe, expect, it } from 'vitest';
 
-import { planOverlay } from './overlay';
+import { planOverlay, type OverlayInput } from './overlay';
 import type {
   CapturePlan, CoverageNode, CoverageState, NodeId, Quat,
 } from '../../../../contracts/ts/contracts';
@@ -178,16 +178,6 @@ describe('planOverlay', () => {
     expect(behind.arrow).not.toBeNull();
   });
 
-  it('points the arrow the way the user has to turn', () => {
-    const overlay = planOverlay({
-      plan: plan(cell(1, -100, 0)),
-      coverage: coverage(1),
-      attitude: ahead,
-      targetNode: 1 as NodeId,
-    });
-    expect(overlay.arrow?.bearingDeg).toBeCloseTo(90, 4);
-  });
-
   it('draws nothing at all rather than guessing when the plan names no lens', () => {
     // Begin resolves the field of view from the camera, so a zero here means the plan was never
     // sized — and markers placed through a zero-width frustum land on infinity.
@@ -286,60 +276,93 @@ describe('planOverlay on a phone that is turned', () => {
 });
 
 describe('the arrow to a cell out of sight', () => {
+  const pointing = (over: Partial<OverlayInput>) => planOverlay({
+    plan: plan(cell(1, 180, 0)), coverage: coverage(1), attitude: ahead, targetNode: 1 as NodeId, ...over,
+  }).arrow;
+
   it('says how far the phone has to turn, not just which way', () => {
-    // Two cells that point the arrow the same way and are nothing like the same distance. Without
-    // a number the user turns and turns with nothing on screen saying how much is left, which is
-    // what "the arrow was not as intuitive as I hoped" turned out to mean.
-    const near = planOverlay({
-      plan: plan(cell(1, -95, 0)), coverage: coverage(1), attitude: ahead, targetNode: 1 as NodeId,
-    });
-    const far = planOverlay({
-      plan: plan(cell(1, -170, 0)), coverage: coverage(1), attitude: ahead, targetNode: 1 as NodeId,
-    });
-
-    expect(near.arrow?.awayDeg).toBeCloseTo(95, 3);
-    expect(far.arrow?.awayDeg).toBeCloseTo(170, 3);
+    expect(pointing({ plan: plan(cell(1, -95, 0)) })?.awayDeg).toBeCloseTo(95, 3);
+    expect(pointing({ plan: plan(cell(1, -170, 0)) })?.awayDeg).toBeCloseTo(170, 3);
   });
 
-  it('sits out toward the edge on the side the cell is, rather than in the middle', () => {
-    // An arrow in the centre of the picture is a compass; one out at the edge is a signpost. The
-    // second is the one that reads as "over there" without being decoded.
-    const right = planOverlay({
-      plan: plan(cell(1, -120, 0)), coverage: coverage(1), attitude: ahead, targetNode: 1 as NodeId,
-    });
-    const left = planOverlay({
-      plan: plan(cell(1, 120, 0)), coverage: coverage(1), attitude: ahead, targetNode: 1 as NodeId,
-    });
-
-    expect(right.arrow!.x).toBeGreaterThan(0.8);
-    expect(right.arrow!.x).toBeLessThanOrEqual(1);
-    expect(right.arrow!.y).toBeCloseTo(0.5, 2);
-    expect(left.arrow!.x).toBeLessThan(0.2);
+  // The phone turned about the axis it looks along, counter-clockwise to whoever holds it.
+  const rolled = (deg: number): Quat => {
+    const half = (deg * Math.PI) / 360;
+    return { w: Math.cos(half), x: 0, y: 0, z: Math.sin(half) };
+  };
+  it.each([
+    { where: 'to the right', target: cell(1, -100, 0), attitude: ahead, bearing: 90, side: [0.9, 0.5] },
+    { where: 'to the left', target: cell(1, 100, 0), attitude: ahead, bearing: 270, side: [0.1, 0.5] },
+    { where: 'above', target: cell(1, 0, 80), attitude: ahead, bearing: 0, side: [0.5, 0.1] },
+    { where: 'below', target: cell(1, 0, -80), attitude: ahead, bearing: 180, side: [0.5, 0.9] },
+    { where: 'above a phone rolled to the left', target: cell(1, 0, 80), attitude: rolled(90),
+      bearing: 90, side: [0.9, 0.5] },
+    { where: 'above a phone rolled to the right', target: cell(1, 0, 80), attitude: rolled(-90),
+      bearing: 270, side: [0.1, 0.5] },
+    { where: 'to the right of a phone held upside down', target: cell(1, -100, 0), attitude: rolled(180),
+      bearing: 270, side: [0.1, 0.5] },
+  ])('sits at the side of the picture that the cell is on: $where', ({ target, attitude, bearing, side }) => {
+    const arrow = pointing({ plan: plan(target), attitude })!;
+    // Turned both ways round, since straight up is 0 and 360.
+    expect(Math.cos(((arrow.bearingDeg - bearing) * Math.PI) / 180)).toBeCloseTo(1, 6);
+    expect(arrow.x).toBeCloseTo(side[0], 6);
+    expect(arrow.y).toBeCloseTo(side[1], 6);
   });
 
-  it('stays on screen when the frame is cropped into the box', () => {
-    // The arrow is not a point in the camera frame the way a ring is — it is a signpost placed at
-    // a distance from the centre of the *screen*. Sending it through the crop as well marched it
-    // past the edge of the phone on whichever axis the fit had trimmed.
-    const overlay = planOverlay({
-      plan: plan(cell(1, -120, 0)), coverage: coverage(1), attitude: ahead, targetNode: 1 as NodeId,
-      fit: { frameWidth: 960, frameHeight: 1280, boxWidth: 900, boxHeight: 1650 },
-    });
-
-    expect(overlay.arrow!.x).toBeGreaterThan(0.8);
-    expect(overlay.arrow!.x).toBeLessThanOrEqual(1);
+  it('is placed on the screen, and not on the frame the screen crops', () => {
+    const arrow = pointing({
+      plan: plan(cell(1, -120, 0)),
+      fit: { frameWidth: 960, frameHeight: 1280, boxWidth: 412, boxHeight: 915 },
+    })!;
+    expect(arrow.x).toBeCloseTo(0.9, 6);
   });
 
-  it('does not point at a cell that has already been captured', () => {
-    // Seen on a finished sphere: 28 of 28 done, and an arrow still sending the user off to a cell
-    // there was nothing left to do at. Guidance keeps naming a nearest node once everything is
-    // covered, which is the right answer to a different question.
-    const overlay = planOverlay({
-      plan: plan(cell(1, 180, 0)),
-      coverage: coverage(),
-      attitude: ahead,
-      targetNode: 1 as NodeId,
+  it('points at a cell the camera sees and the screen has cropped away', () => {
+    // 20 degrees off is inside a frame 52 degrees wide, and outside the middle of it that a tall
+    // window shows. No ring can be seen there.
+    const off = { plan: { ...plan(cell(1, -20, 0)), spec: { horizontalFovDeg: 52, verticalFovDeg: 66 } } as
+      unknown as CapturePlan };
+    const box = { frameWidth: 960, frameHeight: 1280, boxWidth: 412, boxHeight: 915 };
+    expect(pointing({ ...off, fit: { ...box, boxWidth: 686 } })).toBeNull();
+    expect(pointing({ ...off, fit: box })?.bearingDeg).toBeCloseTo(90, 4);
+  });
+});
+
+describe('the arrow once the cell in the circle has its photos', () => {
+  const from = (over: Partial<OverlayInput>) => planOverlay({
+    plan: plan(cell(1, 0, 0), cell(2, 100, 0), cell(3, -60, 0), cell(4, 180, 0)),
+    coverage: coverage(2, 3, 4), attitude: ahead, targetNode: 1 as NodeId, ...over,
+  }).arrow;
+
+  it('points at the nearest cell without any', () => {
+    expect(from({})).toMatchObject({ node: 3 });
+    expect(from({})?.bearingDeg).toBeCloseTo(90, 4);
+    expect(from({ coverage: coverage(2, 4) })).toMatchObject({ node: 2 });
+  });
+
+  it('points at the cell guidance names while that one has none, however near another is', () => {
+    expect(from({ targetNode: 4 as NodeId })).toMatchObject({ node: 4 });
+  });
+
+  it('stays away while the nearest cell without photos can be seen', () => {
+    // The one behind has none either, and its turn has not come.
+    expect(from({ plan: plan(cell(1, 0, 0), cell(2, 15, 0), cell(3, 180, 0)), coverage: coverage(2, 3) }))
+      .toBeNull();
+  });
+
+  it('stays away when every cell has its photos', () => {
+    expect(from({ coverage: coverage() })).toBeNull();
+  });
+
+  it('keeps to the cell it pointed at when another is as near', () => {
+    // Between two of a ring a trembling hand is nearer to one and then to the other.
+    const between = (deg: number, pointedAt?: number) => from({
+      plan: plan(cell(1, 0, 0), cell(2, 40, 0), cell(3, -40, 0)), coverage: coverage(2, 3),
+      attitude: attitude(deg, 0), pointedAt: pointedAt as NodeId | undefined,
     });
-    expect(overlay.arrow).toBeNull();
+    expect(between(0.2)).toMatchObject({ node: 2 });
+    expect(between(-0.2)).toMatchObject({ node: 3 });
+    expect(between(-0.2, 2)).toMatchObject({ node: 2 });
+    expect(from({ pointedAt: 1 as NodeId }), 'the cell it pointed at was shot').toMatchObject({ node: 3 });
   });
 });

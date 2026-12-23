@@ -66,8 +66,7 @@ places, and no rotation puts that right.
 
 In the [issue tracker](https://github.com/h3ll5ur7er/sphanorama/issues):
 [#81](https://github.com/h3ll5ur7er/sphanorama/issues/81), a capture on an iPhone and the peak memory of one,
-is what is left of the first phase;
-[#52](https://github.com/h3ll5ur7er/sphanorama/issues/52) is a defect.
+is what is left of the first phase.
 
 Only written down here:
 

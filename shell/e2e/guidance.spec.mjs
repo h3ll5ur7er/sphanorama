@@ -192,7 +192,45 @@ test('the off-screen arrow stays away while the target is in view, and a capture
   for (const part of ['.ring-fill', '.ring-track']) {
     await expect(captured.locator(part)).toHaveCSS('stroke', 'rgb(142, 224, 106)');
   }
-  await expect(page.locator('#target-arrow')).toBeHidden();
+});
+
+test('once a cell has its photos an arrow leads to the next one, on whichever side it is',
+  async ({ page, server }) => {
+  await openPage(page, server);
+  await startCapturing(page);
+  const { id, orientation } = await shootACell(page, { offAxis: true });
+  const { nodes } = await planned(page);
+  const ahead = (q) => rotate(q, { x: 0, y: 0, z: -1 });
+  const from = ahead(orientation);
+  const away = nodes.filter((cell) => cell.id !== id).map((cell) => {
+    const to = ahead(cell.targetOrientation);
+    return Math.round((Math.acos(from.x * to.x + from.y * to.y + from.z * to.z) * 180) / Math.PI);
+  });
+  const arrow = page.locator('#target-arrow');
+  const pointsAt = () => arrow.locator('svg').evaluate((glyph) => parseFloat(glyph.style.transform.slice(7)));
+
+  // Turned about the axis it looks along, the phone stays on its cell and the arrow goes round it. A
+  // wide window shows as much to its sides as the arrow has to point past.
+  const everyWay = [0, 90, 180, 270];
+  let level = null;
+  for (const [width, height, rolls] of [
+    [412, 915, everyWay], [320, 568, everyWay], [915, 412, [0, 180]], [568, 320, [0, 180]],
+  ]) {
+    await page.setViewportSize({ width, height });
+    for (const roll of rolls) {
+      const [c, s] = [Math.cos((roll * Math.PI) / 360), Math.sin((roll * Math.PI) / 360)];
+      const { w, x, y, z } = orientation;
+      await hold(page, deviceOrientationLookingAt({
+        w: w * c - z * s, x: x * c + y * s, y: y * c - x * s, z: z * c + w * s,
+      }));
+      await expect(arrow.locator('.arrow-away')).toHaveText(`${Math.min(...away)}°`);
+      level ??= await pointsAt();
+      const turnedBy = async () => Math.round(await pointsAt() - level + 720) % 360;
+      await expect.poll(turnedBy, { message: `rolled ${roll}` }).toBe(roll);
+      await expect(arrow).toBeVisible();
+      await expectReadable(arrow);
+    }
+  }
 });
 
 test('the guidance line can be read while capturing, and says when the sphere is done',
