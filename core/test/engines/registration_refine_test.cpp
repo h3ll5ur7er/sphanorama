@@ -237,29 +237,47 @@ TEST_F(Refine, TheClosingPairTakesOutACommonDrift) {
   EXPECT_GT(drifted.maxDeg, 0.5);
 }
 
-/**
- * Pairs count by their inliers, so of two that disagree the better-supported one wins.
- *
- * Two frames and two pairs between them, one claiming 30 degrees on 300 inliers of 400 and one
- * claiming 38 on 100 of 1000. Weighed by inliers the answer sits a quarter of the way from 30 to
- * 38, at 32; equally, at 34; by correspondences, near 35.7. The pairs are then left 2 and 6
- * degrees out, which is what the median and the worst of the edge errors have to say apart.
- */
-TEST_F(Refine, APairCountsForItsInliers) {
-  const std::vector<Quat> truth{AboutY(0.0), AboutY(30.0)};
-  const std::vector<Quat> other{AboutY(0.0), AboutY(38.0)};
-  const std::vector<PairwiseResult> pairs{Pair(0, 1, truth, 300, 400), Pair(0, 1, other, 100, 1000)};
+// The turn between two frames that one pair says are 30 degrees apart and another 38, each with
+// `count` matches laid out in rows over a share of the frame.
+struct Claim {
+  int count;
+  double share;
+};
+double TurnBetween(FeatureRegistrationEngine& engine, const Claim& says30, const Claim& says38) {
+  const auto pair = [](double degrees, const Claim& claim) {
+    PairwiseResult made = Pair(0, 1, {AboutY(0), AboutY(degrees)}, claim.count, 2000);
+    const int across = static_cast<int>(std::ceil(std::sqrt(claim.count)));
+    for (int i = 0; i < claim.count; ++i) {
+      const float x = static_cast<float>(640 * claim.share * (i % across + 0.5) / across);
+      const float y = static_cast<float>(480 * claim.share * (i / across + 0.5) / across);
+      made.inlierMatches.push_back(PixelMatch{x, y, x, y});
+    }
+    return made;
+  };
   // Frame 1 has no prior, so it is placed through the pairs alone.
-  const std::vector<FramePrior> priors{Prior(0, AboutY(0.0)), NoPrior(1)};
+  const std::vector<FramePrior> priors{Prior(0, AboutY(0)), NoPrior(1)};
+  const Result<GlobalSolution> solved =
+      engine.Refine(std::vector{pair(30, says30), pair(38, says38)}, priors, Lens());
+  EXPECT_TRUE(solved.ok()) << solved.status.detail;
+  const double between = SeparationDeg(solved.value.rotations.at(0), solved.value.rotations.at(1));
+  // The two are left what they disagree by between them, and the figures say so.
+  EXPECT_NEAR(solved.value.maxEdgeErrorDeg, std::max(between - 30, 38 - between), 0.01);
+  EXPECT_NEAR(solved.value.medianEdgeErrorDeg, 4, 0.01);
+  return between;
+}
 
-  const Result<GlobalSolution> solved = engine_.Refine(pairs, priors, Lens());
-  ASSERT_TRUE(solved.ok()) << solved.status.detail;
-  ASSERT_EQ(solved.value.rotations.size(), 2u);
-  const Quat between = Multiply(Conjugate(solved.value.rotations[0]), solved.value.rotations[1]);
-  EXPECT_NEAR(SeparationDeg(between, Quat{}), 32.0, 0.01);
-  EXPECT_NEAR(solved.value.medianEdgeErrorDeg, 4.0, 0.01) << "2 and 6 have a median of 4";
-  EXPECT_NEAR(solved.value.maxEdgeErrorDeg, 6.0, 0.01);
-  EXPECT_EQ(solved.value.priorsUsed, 1);
+/**
+ * A pair counts for how well its matches fix its rotation. Of two that disagree, a few matches over the
+ * whole frame outweigh many in one corner of it, which say little of a turn about that corner. More
+ * matches as well spread count for more, but not in proportion: what a lens a little wrong puts them
+ * out by, it puts them all out by.
+ */
+TEST_F(Refine, APairCountsForWhatItsMatchesFix) {
+  EXPECT_NEAR(TurnBetween(engine_, {49, 1}, {49, 1}), 34, 0.01);
+  EXPECT_LT(TurnBetween(engine_, {25, 1}, {225, 0.05}), 31);
+  const double more = TurnBetween(engine_, {225, 1}, {9, 1});
+  EXPECT_LT(more, 33);
+  EXPECT_GT(more, 31);
 }
 
 // A ring whose frames are each paired with the next and the one after, so every pair is crossed by
@@ -486,9 +504,9 @@ TEST_F(Refine, DroppedAndPriorOnlyFramesAreNamed) {
 /**
  * A solve that runs out of sweeps says so.
  *
- * Two hundred frames on exact pairs, each prior at a hundredth of an inlier against pairs of a
- * hundred: the slowest bend of a ring that long outlasts the budget (the table beside `kMaxSweeps`).
- * Every other fixture here converges, so without this one `converged` could be a constant.
+ * Two hundred frames on exact pairs, with the priors weighed far below them: the slowest bend of a
+ * ring that long outlasts the budget (the table beside `kMaxSweeps`). Every other fixture here
+ * converges, so without this one `converged` could be a constant.
  */
 TEST_F(Refine, ASolveThatRunsOutOfSweepsSaysSo) {
   const std::vector<Quat> truth = Ring(200);
@@ -1109,20 +1127,20 @@ TEST_F(Refine, ALensNothingCanSeeIsPassedThrough) {
     EXPECT_EQ(out.width, initial.width) << why;
     EXPECT_EQ(out.height, initial.height) << why;
     EXPECT_EQ(out.rollingShutterLineTimeNs, initial.rollingShutterLineTimeNs) << why;
-    // And the rotations are the solve of the pairs' own rotations, not a trial's: the same pairs
-    // with no matches to refit from, which cannot reach the search at all, give them exactly.
-    std::vector<PairwiseResult> unrefittable = pairs;
-    for (PairwiseResult& pair : unrefittable) pair.inlierMatches.clear();
-    const Result<GlobalSolution> own = engine_.Refine(unrefittable, poses, initial);
-    ASSERT_TRUE(own.ok()) << why << ": " << own.status.detail;
-    ASSERT_EQ(solved.value.rotations.size(), own.value.rotations.size()) << why;
-    for (size_t i = 0; i < own.value.rotations.size(); ++i) {
-      const Quat& got = solved.value.rotations[i];
-      const Quat& want = own.value.rotations[i];
-      EXPECT_TRUE(got.w == want.w && got.x == want.x && got.y == want.y && got.z == want.z)
-          << why << ", frame " << i;
+    // And the rotations are the solve of the pairs' own rotations, not of a trial's: how far the
+    // answer says it leaves them is how far it does.
+    const std::vector<FrameId>& placed = solved.value.frames;
+    const auto at = [&](const FrameId& frame) {
+      return static_cast<size_t>(std::find(placed.begin(), placed.end(), frame) - placed.begin());
+    };
+    double furthest = 0.0;
+    for (const PairwiseResult& pair : pairs) {
+      if (at(pair.a) == placed.size()) continue;
+      const Quat between = Multiply(Conjugate(solved.value.rotations[at(pair.b)]),
+                                    solved.value.rotations[at(pair.a)]);
+      furthest = std::max(furthest, SeparationDeg(Normalize(between), pair.relativeRotation));
     }
-    EXPECT_EQ(solved.value.medianEdgeErrorDeg, own.value.medianEdgeErrorDeg) << why;
+    EXPECT_NEAR(solved.value.maxEdgeErrorDeg, furthest, 1e-9) << why;
   }
 }
 

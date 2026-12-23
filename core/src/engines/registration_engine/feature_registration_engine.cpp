@@ -1231,11 +1231,9 @@ Result<PairwiseResult> FeatureRegistrationEngine::EstimatePairwise(const Feature
   }
 }
 
-// What each registered frame's prior counts for against a pair's inlier count. Measured on the
-// photograph ring with priors three degrees out: the solved shape is the same within 0.003 degrees
-// for every detector from 1e-6 to 0.1 and starts to pay at 1, so this sits a decade inside that
-// plateau from above and four from below (ADR 0064, ADR 0065).
-constexpr double kPriorWeightPerInlier = 0.01;
+// What a prior counts for, where a pair counts for up to five. It is there to say which way the whole
+// answer faces and must not bend its shape, which it begins to do at a hundredth.
+constexpr double kPriorWeight = 1e-3;
 
 namespace {
 
@@ -1266,6 +1264,33 @@ constexpr double kLensModel = 1e-3;
 // solver's stopping rule is small beside the change it makes, narrow enough that the cost is still
 // the parabola it is near the least.
 constexpr double kPrecisionStep = 0.005;
+
+// Every match of a pair is out by the same amount where the lens is a little wrong, or the phone moved
+// as it turned. No number of matches averages that away, so no pair counts for more than this many.
+constexpr double kMostAPairCounts = 5.0;
+
+/**
+ * What a pair counts for in the solve: how well its matches fix its rotation, as the number of matches
+ * that would fix it as well if each one fixed all three axes.
+ *
+ * A match says nothing of a turn about its own direction. So matches crowded together, however many,
+ * leave the turn about them loose, and a few spread over the frame do not. A pair that carries no
+ * matches counts for as many as it says it has.
+ */
+double WhatAPairCounts(const PairwiseResult& pair, const Intrinsics& lensB) {
+  double fixed = static_cast<double>(pair.inliers);
+  if (!pair.inlierMatches.empty()) {
+    cv::Matx33d information = cv::Matx33d::zeros();
+    for (const PixelMatch& match : pair.inlierMatches) {
+      const UnprojectedDirection at = Unproject(lensB, Pixel{match.bx, match.by});
+      if (!at.valid) continue;
+      const cv::Vec3d seen(at.direction.x, at.direction.y, at.direction.z);
+      information += cv::Matx33d::eye() - seen * seen.t();
+    }
+    fixed = 3.0 / cv::trace(information.inv());
+  }
+  return fixed / (1.0 + fixed / kMostAPairCounts);
+}
 
 // The solve under one focal scale, and how far it leaves the pairs refitted under it.
 struct FocalTrial {
@@ -1350,7 +1375,7 @@ FocalTrial TryFocalScale(double scale, const Intrinsics& initial,
     trial.spreads.push_back(information.inv());
   }
   trial.residualDeg2 = squares / freedoms;
-  trial.averaged = AverageRotations(edges, anchors, kPriorWeightPerInlier);
+  trial.averaged = AverageRotations(edges, anchors, kPriorWeight);
   if (!trial.averaged.valid) return trial;
   double sum = 0.0;
   double weights = 0.0;
@@ -1760,8 +1785,10 @@ Result<GlobalSolution> FeatureRegistrationEngine::Solve(std::span<const Pairwise
       }
     }
     sources.push_back(&pair);
-    edges.push_back(RelativeRotation{from->second, to->second, pair.relativeRotation,
-                                     static_cast<double>(pair.inliers)});
+    const Shape& shapeB = shapes[static_cast<size_t>(to->second)];
+    edges.push_back(
+        RelativeRotation{from->second, to->second, pair.relativeRotation,
+                         WhatAPairCounts(pair, LensForFrame(initial, shapeB.width, shapeB.height))});
   }
 
   // After the pairs are checked, so a malformed pair is refused as the caller's defect whatever
@@ -1774,7 +1801,7 @@ Result<GlobalSolution> FeatureRegistrationEngine::Solve(std::span<const Pairwise
                                "reconstruction faces");
   }
 
-  AveragedRotations averaged = AverageRotations(edges, anchors, kPriorWeightPerInlier);
+  AveragedRotations averaged = AverageRotations(edges, anchors, kPriorWeight);
   // Whether any pair was left out, with the solve made again without it. One at a time, because the
   // worst wrong pair bends what the others are judged against.
   const size_t mostLeftOut = edges.size() / kPairsToOneWrong;
@@ -1786,7 +1813,7 @@ Result<GlobalSolution> FeatureRegistrationEngine::Solve(std::span<const Pairwise
       if (!wrong) break;
       edges.erase(edges.begin() + static_cast<std::ptrdiff_t>(*wrong));
       sources.erase(sources.begin() + static_cast<std::ptrdiff_t>(*wrong));
-      averaged = AverageRotations(edges, anchors, kPriorWeightPerInlier);
+      averaged = AverageRotations(edges, anchors, kPriorWeight);
       ++leftOut;
     }
     return leftOut > before;
