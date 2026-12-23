@@ -10,17 +10,17 @@ check found wrong types, and nothing found an import that is not used.
 
 ## Decision
 
-**`tools/format.sh` formats all the code that people write, and `tools/gate.sh rules` fails on what is not
+**`tools/format.sh` formats the core and the page, and `tools/gate.sh rules` fails on what is not
 formatted.** It runs two tools:
 
 - **clang-format** for the C++, in Google's style with lines up to 100. It leaves line breaks in comments
   and the groups of includes. It comes through `uv`, in a group of its own, so that everybody runs one version.
 - **Biome** for the TypeScript, JavaScript, CSS and JSON, with lines up to 110. It is one program, and the
-  linter too.
+  linter too. `npm run format` is this half by itself, for whoever has only Node.
 
 **Of Biome's recommended rules, eight are off or narrowed in `biome.json`.** Some forbid what the tests need:
-`!` on a value the test has just made, Playwright's empty `{}`, a class with static members in place of a
-browser's own. The others found nothing here worth a change.
+Playwright's empty `{}`, a class with static members in place of a browser's own, and `!` on a value that was
+just made, which the page does in six places too. The others found nothing here worth a change.
 
 **Generated files and documents are left out.** The generator decides the first, and the writer the second.
 
@@ -35,7 +35,7 @@ on GitHub too, looks past them.
   in a commit of its own.
 - A branch from before the change conflicts wherever it touches a line that moved. Running the script on that
   branch first makes most of the conflicts go away.
-- The Python tools are not formatted. There are nine files.
+- The Python tools, the shell scripts, the CMake files and the two HTML pages are laid out by hand. They are few.
 
 ## Rejected alternative
 

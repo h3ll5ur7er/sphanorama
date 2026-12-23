@@ -6,10 +6,15 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 if [ "${1:-}" = --check ]; then
   cpp=(--dry-run --Werror)
-  web=(ci)
+  web=format:check
 else
   cpp=(-i)
-  web=(check --write)
+  web=format
 fi
-git ls-files -z '*.cpp' '*.h' | xargs -0 uv run --locked --group format clang-format "${cpp[@]}"
-npx biome "${web[@]}" --error-on-warnings
+
+# Both halves run, so that one round shows everything. A file that git does not know yet counts.
+failed=0
+git ls-files -z --cached --others --exclude-standard '*.cpp' '*.h' |
+  xargs -0 uv run --locked --group format clang-format "${cpp[@]}" || failed=1
+npm run --silent "$web" || failed=1
+exit "$failed"
