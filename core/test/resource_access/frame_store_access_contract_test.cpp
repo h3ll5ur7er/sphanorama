@@ -1,8 +1,5 @@
-// The frame-store contract, as a suite that runs against every implementation.
-//
-// Only the in-memory store is listed today. When the OPFS-backed browser store arrives it joins
-// the type list below, and the property that matters — that all implementations agree — is
-// checked by construction rather than by reading two files side by side.
+// The frame-store contract. There is one store, so what varies from one implementation to the next is
+// the sink underneath it, and what the store answers has to be the same over each.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -10,9 +7,15 @@
 
 #include "sphanorama/resource_access/frame_store_access.h"
 #include "support/frame_store_factory.h"
+#if defined(PLATFORM_PORTS)
+#include PLATFORM_PORTS
+#endif
 
 namespace sphanorama {
 namespace {
+
+constexpr ProjectId kKitchen{7};
+constexpr ProjectId kGarden{8};
 
 template <typename Factory>
 class FrameStoreAccessContract : public ::testing::Test {
@@ -21,6 +24,13 @@ class FrameStoreAccessContract : public ::testing::Test {
   // member destruction runs in reverse.
   typename Factory::Sink sink;
   decltype(Factory::Create(nullptr)) store = Factory::Create(&sink);
+
+  // The store of the next page, over what this one left on the disk of `project`.
+  std::unique_ptr<IFrameStoreAccess> NextPage(ProjectId project) {
+    store.reset();
+    if constexpr (requires { sink.Reload(project); }) sink.Reload(project);
+    return Factory::Create(&sink);
+  }
 
   FrameRef Allocate(int32_t w = 4, int32_t h = 4) {
     auto r = store->Allocate(w, h, PixelFormat::RGBA8);
@@ -44,7 +54,14 @@ class FrameStoreAccessContract : public ::testing::Test {
   }
 };
 
+// A build for one platform adds that platform's sink (`bridge/test/browser_ports.h`), which compiles
+// nowhere else.
+#if defined(PLATFORM_PORTS)
+using Implementations =
+    ::testing::Types<MemoryFrameStoreAccessFactory, platform::FrameStoreAccessFactory>;
+#else
 using Implementations = ::testing::Types<MemoryFrameStoreAccessFactory>;
+#endif
 TYPED_TEST_SUITE(FrameStoreAccessContract, Implementations);
 
 TYPED_TEST(FrameStoreAccessContract, AllocateReturnsAFrameMatchingTheRequest) {
@@ -201,11 +218,12 @@ TYPED_TEST(FrameStoreAccessContract, AdoptsAFrameSpilledByAStoreThatIsGone) {
   // and the store that put them there dies with the tab — so the only thing left naming them is
   // the session document, and coming back means handing those names to a store that never
   // allocated them.
+  ASSERT_TRUE(this->store->Open(kKitchen).ok());
   auto frame = this->Allocate();
   this->Fill(frame, 0xAB);
   ASSERT_TRUE(this->store->Demote(frame, Residency::Spilled).ok());
 
-  std::unique_ptr<IFrameStoreAccess> revived = TypeParam::Create(&this->sink);
+  std::unique_ptr<IFrameStoreAccess> revived = this->NextPage(kKitchen);
   ASSERT_TRUE(revived->Adopt(frame).ok());
 
   // Spilled, not resident: adopting is a promise about where the bytes are, and a store that
@@ -335,10 +353,6 @@ TYPED_TEST(FrameStoreAccessContract, AnAdoptedIdentityIsNeverHandedOutAgain) {
   }
 }
 
-// What one page leaves on the disk for the next: a project's photo, with the store that took it gone.
-constexpr ProjectId kKitchen{7};
-constexpr ProjectId kGarden{8};
-
 TYPED_TEST(FrameStoreAccessContract, OpeningAProjectForgetsTheOthersFramesAndKeepsItsPhotos) {
   ASSERT_TRUE(this->store->Open(kKitchen).ok());
   const FrameRef heap = this->Allocate();
@@ -412,6 +426,8 @@ TYPED_TEST(FrameStoreAccessContract, OpenAndRemoveAreRefusedWhileAFrameIsPinned)
 
 TYPED_TEST(FrameStoreAccessContract, ARefusalOfTheFilesChangesNothing) {
   // Another tab has the garden open. This one goes on with the kitchen.
+  ASSERT_TRUE(this->store->Open(kGarden).ok());
+  ASSERT_TRUE(this->store->Demote(this->Allocate(), Residency::Spilled).ok());
   ASSERT_TRUE(this->store->Open(kKitchen).ok());
   const FrameRef heap = this->Allocate();
   const FrameRef spilled = this->Allocate();
@@ -422,8 +438,10 @@ TYPED_TEST(FrameStoreAccessContract, ARefusalOfTheFilesChangesNothing) {
   EXPECT_EQ(this->store->Open(kGarden).code, StatusCode::Busy);
   this->sink.FailOpens(false);
   this->sink.FailRemoves(true);
-  EXPECT_EQ(this->store->Remove(kKitchen).code, StatusCode::Busy);
+  EXPECT_EQ(this->store->Remove(kGarden).code, StatusCode::Busy);
+  EXPECT_FALSE(this->store->Remove(kKitchen).ok()) << "a disk can refuse this tab's own as well";
   this->sink.FailRemoves(false);
+  EXPECT_TRUE(this->store->HasPhotosOf(kGarden).value);
 
   EXPECT_TRUE(this->store->ResidencyOf(heap).ok());
   EXPECT_EQ(this->FirstByte(spilled), 0x33);
@@ -473,11 +491,15 @@ TYPED_TEST(FrameStoreAccessContract, ItSaysWhichProjectsItHasPhotosOf) {
   ASSERT_TRUE(this->store->Open(kGarden).ok());
   EXPECT_TRUE(has(*this->store, kKitchen));
   EXPECT_FALSE(has(*this->store, kGarden));
-  EXPECT_TRUE(has(*TypeParam::Create(&this->sink), kKitchen));
+  const auto next = this->NextPage(kGarden);
+  EXPECT_TRUE(has(*next, kKitchen));
+  EXPECT_FALSE(has(*next, kGarden));
 
   // Disk that cannot say has not said that there are none.
-  this->sink.FailHasPhotos(true);
-  EXPECT_FALSE(this->store->HasPhotosOf(kKitchen).ok());
+  if constexpr (requires { this->sink.FailHasPhotos(true); }) {
+    this->sink.FailHasPhotos(true);
+    EXPECT_FALSE(next->HasPhotosOf(kKitchen).ok());
+  }
 }
 
 TYPED_TEST(FrameStoreAccessContract, NoProjectIsNotOneToOpen) {

@@ -49,11 +49,14 @@ if(EMSCRIPTEN)
   set(suites "${CMAKE_SOURCE_DIR}/core/test")
   add_executable(sphanorama_port_tests
     ${suites}/resource_access/camera_access_contract_test.cpp
+    ${suites}/resource_access/frame_store_access_contract_test.cpp
+    ${suites}/resource_access/frame_store_spill_test.cpp
     ${suites}/resource_access/motion_sensor_access_contract_test.cpp
     ${suites}/resource_access/project_store_access_contract_test.cpp
     ${suites}/support/fake_camera_access.cpp
     ${suites}/support/fake_motion_sensor_access.cpp
-    ${suites}/support/fake_project_store_access.cpp)
+    ${suites}/support/fake_project_store_access.cpp
+    ${suites}/support/fake_spill_sink.cpp)
   target_include_directories(sphanorama_port_tests PRIVATE "${suites}")
   target_compile_definitions(sphanorama_port_tests PRIVATE
     PLATFORM_PORTS="test/browser_ports.h")

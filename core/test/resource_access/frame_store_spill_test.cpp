@@ -16,6 +16,9 @@
 #include "resource_access/frame_store_access/memory_frame_store_access.h"
 #include "resource_access/frame_store_access/stored_photo.h"
 #include "support/fake_spill_sink.h"
+#if defined(PLATFORM_PORTS)
+#include PLATFORM_PORTS
+#endif
 
 namespace sphanorama {
 namespace {
@@ -28,9 +31,17 @@ constexpr int64_t kStoredBytes = kFrameBytes * 3 / 8;
 
 using Bytes = std::vector<uint8_t>;
 
-class FrameStoreSpill : public ::testing::Test {
+// A build for one platform runs these over that platform's sink (`bridge/test/browser_ports.h`).
+#if defined(PLATFORM_PORTS)
+using Sink = platform::SpillSink;
+#else
+using Sink = FakeSpillSink;
+#endif
+
+template <typename AnySink>
+class Spilling : public ::testing::Test {
  protected:
-  FakeSpillSink sink;
+  AnySink sink;
   MemoryFrameStoreAccess store{1 << 20, &sink};
 
   FrameRef Allocate() {
@@ -86,6 +97,14 @@ class FrameStoreSpill : public ::testing::Test {
     EXPECT_TRUE(budget.ok());
     return budget.value.spilledBytes;
   }
+};
+
+class FrameStoreSpill : public Spilling<Sink> {};
+
+// The worst that `ISpillSink` allows a refused rewrite, which is to lose the frame's earlier copy.
+class FrameStoreSpillOverASinkThatLosesCopies : public Spilling<FakeSpillSink> {
+ protected:
+  void SetUp() override { sink.LoseCopyOnFailedWrite(true); }
 };
 
 TEST_F(FrameStoreSpill, SpillingHandsTheBytesToTheSinkRatherThanRelabellingThem) {
@@ -254,8 +273,8 @@ TEST_F(FrameStoreSpill, AnAdoptedHandlesRowLengthChangesNothing) {
 
 // A frame faulted in only to be read and then put back is already in the sink, byte for byte, so
 // putting it back writes nothing. Rewriting it would be a write for nothing on every read — and on
-// the browser sink a rewrite that fails has already given up the old copy, so a read-only caller
-// could lose a captured cell to a full disk.
+// a sink that gives up the old copy for a rewrite it then refuses, a read-only caller could lose a
+// captured cell to a full disk.
 TEST_F(FrameStoreSpill, AFrameReadAndPutBackUnchangedIsNotWrittenAgain) {
   const FrameRef frame = Allocate();
   Fill(frame, 0x3C);
@@ -279,7 +298,7 @@ TEST_F(FrameStoreSpill, AFrameReadAndPutBackUnchangedIsNotWrittenAgain) {
 // copy — not the hash its document carried, which is 0 in every document today. Rewriting it would
 // put every frame of a resumed sphere through the write this exists to avoid, and a refused one,
 // on a sink that gives up the old copy first, loses the frame across the next reload.
-TEST_F(FrameStoreSpill, AnAdoptedFrameReadAndPutBackIsNotWrittenAgain) {
+TEST_F(FrameStoreSpillOverASinkThatLosesCopies, AnAdoptedFrameReadAndPutBackIsNotWrittenAgain) {
   FrameRef frame;
   {
     MemoryFrameStoreAccess earlier{1 << 20, &sink};
@@ -293,7 +312,6 @@ TEST_F(FrameStoreSpill, AnAdoptedFrameReadAndPutBackIsNotWrittenAgain) {
     ASSERT_TRUE(earlier.Demote(frame, Residency::Spilled).ok());
   }
   ASSERT_EQ(frame.contentHash, 0u) << "the premise: a document carries no hash";
-  sink.LoseCopyOnFailedWrite(true);
   sink.FailWrites(true);  // any write now would lose the only copy
   const int written = sink.Writes();
   MemoryFrameStoreAccess resumed{1 << 20, &sink};
@@ -407,15 +425,15 @@ TEST_F(FrameStoreSpill, AFrameWhoseRewriteWasRefusedIsStillDroppedWhenForgotten)
   sink.FailWrites(true);
   ASSERT_FALSE(store.Demote(frame, Residency::Spilled).ok());
   ASSERT_TRUE(sink.Holds(frame.id.value)) << "the premise: this sink kept the old copy";
+  sink.FailWrites(false);  // a sink may need room to write down that a frame is gone
   ASSERT_TRUE(store.Forget(frame).ok());
   EXPECT_FALSE(sink.Holds(frame.id.value));
 }
 
-// A rewrite the sink refused may have taken the old copy with it, as the browser's does, so the
+// A rewrite the sink refused may have taken the old copy with it, so the
 // store no longer counts on that copy: the next put-back writes, rather than skipping a write
 // because the bytes still match a copy that is gone.
-TEST_F(FrameStoreSpill, AFailedRewriteIsNotTakenForACopyStillThere) {
-  sink.LoseCopyOnFailedWrite(true);
+TEST_F(FrameStoreSpillOverASinkThatLosesCopies, AFailedRewriteIsNotTakenForACopyStillThere) {
   const FrameRef frame = Allocate();
   Fill(frame, 0x3C);
   ASSERT_TRUE(store.Demote(frame, Residency::Spilled).ok());
