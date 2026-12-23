@@ -152,6 +152,8 @@ test('a camera lost while the project is created leaves a button to press', asyn
       const create = project.create;
       project.create = async (title) => {
         const created = await create(title);
+        // Read here, since the button can be back before a test that watches for it has looked.
+        window.offeredWhileCreating = !document.getElementById('enable').hidden;
         for (const track of document.querySelector('video').srcObject.getTracks()) {
           track.stop();
           track.dispatchEvent(new Event('ended'));
@@ -160,7 +162,8 @@ test('a camera lost while the project is created leaves a button to press', asyn
       };
     });
     await page.locator('#enable').click();
-    await expect(page.locator('#enable')).toBeHidden();
+    await expect.poll(() => page.evaluate(() => window.offeredWhileCreating), { timeout: 15000 })
+      .toBe(false);
     await expect(page.locator('#enable')).toBeVisible({ timeout: 15000 });
     await expect(page.locator('#enable')).toBeEnabled();
     await expect(page.locator('#stage')).toContainText(/camera/i);
