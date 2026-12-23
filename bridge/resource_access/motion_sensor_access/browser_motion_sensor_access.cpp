@@ -68,8 +68,7 @@ Result<int32_t> BrowserMotionSensorAccess::Drain(std::span<ImuSample> out) {
   }
   if (out.empty()) return Ok(0);
 
-  // One call a drain and not one a field: eighteen a sample at 60 Hz would cost more than the
-  // samples are worth.
+  // One call a drain and not one a field, which at 60 Hz would cost more than the samples are worth.
   std::vector<double> flat(out.size() * kDoublesPerSample);
   const int32_t count =
       host_motion_drain(flat.data(), static_cast<int32_t>(out.size()),
