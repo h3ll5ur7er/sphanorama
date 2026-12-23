@@ -1,0 +1,130 @@
+// V7 — how two frames are matched, on correspondences made here rather than detected. A photograph
+// decides how many of its matches are right and where they lie; these tests are about what the
+// search does with a given share of right ones, so they say it themselves.
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <numbers>
+#include <random>
+#include <vector>
+
+#include "engines/registration_engine/feature_registration_engine.h"
+#include "resource_access/frame_store_access/memory_frame_store_access.h"
+#include "utilities/camera_model.h"
+#include "utilities/quaternion.h"
+
+namespace sphanorama {
+namespace {
+
+constexpr double kDegPerRad = 180.0 / std::numbers::pi;
+constexpr int32_t kDescriptorBytes = 32;   // ORB's
+
+Quat Turn(const Vec3& axis, double degrees) { return FromAxisAngle(axis, degrees / kDegPerRad); }
+
+double DegreesApart(const Quat& a, const Quat& b) { return AngleBetween(a, b) * kDegPerRad; }
+
+class Matching : public ::testing::Test {
+ protected:
+  // `count` things frame `a` and frame `b` both hold, each where `turn` puts it in `b`.
+  void Agree(const Quat& turn, int count, const Intrinsics& lens) {
+    for (int made = 0; made < count;) {
+      const Pixel at{Uniform() * lens.width, Uniform() * lens.height};
+      const ProjectedPixel landed = Project(lens, Rotate(turn, Unproject(lens, at).direction));
+      if (!landed.valid || landed.pixel.x < 0 || landed.pixel.x > lens.width ||
+          landed.pixel.y < 0 || landed.pixel.y > lens.height) {
+        continue;
+      }
+      a_.push_back(at);
+      b_.push_back(landed.pixel);
+      ++made;
+    }
+  }
+
+  // `count` things matched to something else altogether.
+  void Mismatch(int count, const Intrinsics& lens) {
+    for (int made = 0; made < count; ++made) {
+      a_.push_back(Pixel{Uniform() * lens.width, Uniform() * lens.height});
+      b_.push_back(Pixel{Uniform() * lens.width, Uniform() * lens.height});
+    }
+  }
+
+  Result<PairwiseResult> Estimate(const Quat& prior, const Intrinsics& lens) {
+    return engine_.EstimatePairwise(Set(a_, 1, lens), Set(b_, 2, lens), prior, lens);
+  }
+
+  double Uniform() { return static_cast<double>(draws_()) / 4294967296.0; }
+
+  std::mt19937 draws_{7};
+
+ private:
+  // Row `n` of either set has the same descriptor, and no two rows of one set are alike, so the
+  // matcher pairs them off as they were made.
+  FeatureSet Set(const std::vector<Pixel>& at, uint64_t frame, const Intrinsics& lens) {
+    FeatureSet set;
+    set.frame = FrameId{frame};
+    set.width = lens.width;
+    set.height = lens.height;
+    set.count = static_cast<int32_t>(at.size());
+    set.extractor = static_cast<int32_t>(FeatureDetector::Orb) + 1;
+    std::mt19937 bytes(99);
+    set.descriptors = Fill(kDescriptorBytes, set.count, [&](int32_t, uint8_t* row) {
+      for (int32_t i = 0; i < kDescriptorBytes; ++i) row[i] = static_cast<uint8_t>(bytes());
+    });
+    set.keypoints = Fill(8, set.count, [&](int32_t n, uint8_t* row) {
+      const Pixel& pixel = at[static_cast<size_t>(n)];
+      const float xy[2] = {static_cast<float>(pixel.x), static_cast<float>(pixel.y)};
+      std::memcpy(row, xy, sizeof(xy));
+    });
+    return set;
+  }
+
+  template <typename Write>
+  FrameRef Fill(int32_t width, int32_t rows, Write write) {
+    const Result<FrameRef> frame = store_.Allocate(width, rows, PixelFormat::Gray8);
+    EXPECT_TRUE(frame.ok()) << frame.status.detail;
+    const Result<std::span<uint8_t>> bytes = store_.Pin(frame.value);
+    EXPECT_TRUE(bytes.ok()) << bytes.status.detail;
+    for (int32_t n = 0; n < rows; ++n) {
+      write(n, bytes.value.data() + static_cast<size_t>(n) * static_cast<size_t>(width));
+    }
+    EXPECT_TRUE(store_.Release(frame.value).ok());
+    return frame.value;
+  }
+
+  MemoryFrameStoreAccess store_{1 << 24};
+  FeatureRegistrationEngine engine_{store_, FeatureDetector::Orb};
+  std::vector<Pixel> a_, b_;
+};
+
+const Intrinsics kPhone = LensFromFieldOfView(51.9455, 66.0, 960, 1280);
+
+// One planned cell of a ring of ten, which is how far apart its neighbours look.
+const Quat kStep = Turn(Vec3{0, 1, 0}, 36);
+
+// The same poster hung a cell further along: twice as many matches agree on the wrong turn as on
+// the right one, all of them exactly. Only the sensor can tell the two apart.
+TEST_F(Matching, ALookalikeACellAwayLosesToTheTurnTheSensorIsNear) {
+  Agree(Quat{}, 40, kPhone);
+  Agree(kStep, 20, kPhone);
+  const Quat sensor = Normalize(Multiply(kStep, Turn(Vec3{1, 0, 0}, 5)));
+  const Result<PairwiseResult> pair = Estimate(sensor, kPhone);
+  ASSERT_TRUE(pair.ok()) << pair.status.detail;
+  EXPECT_LT(DegreesApart(pair.value.relativeRotation, kStep), 0.1);
+  EXPECT_TRUE(pair.value.accepted);
+}
+
+// A sensor as far out as one gets between two neighbouring cells still leaves the pixels to decide.
+TEST_F(Matching, ASensorTwelveDegreesOutLosesToThePixels) {
+  Agree(kStep, 20, kPhone);
+  Mismatch(40, kPhone);
+  const Quat sensor = Normalize(Multiply(kStep, Turn(Vec3{0, 1, 0}, 12)));
+  const Result<PairwiseResult> pair = Estimate(sensor, kPhone);
+  ASSERT_TRUE(pair.ok()) << pair.status.detail;
+  EXPECT_LT(DegreesApart(pair.value.relativeRotation, kStep), 0.1);
+  EXPECT_TRUE(pair.value.accepted);
+}
+
+}  // namespace
+}  // namespace sphanorama

@@ -1075,16 +1075,9 @@ class CountingForgets final : public IFrameStoreAccess {
 };
 
 TEST_P(Extraction, ThePriorBoundsTheSearchAndTheAnswerStaysInsideIt) {
-  // **The "bounds" half of "seeds and bounds, never truth", which was missing.** Without it, a
-  // panorama with a half-turn symmetry makes ORB and AKAZE match features to their point-reflected
-  // twins; the aliased rotation fits the pixels with ordinary inlier counts and sub-two-pixel
-  // residuals, and was accepted. Measured on a twelve-frame ring before this bound existed: two of
-  // eleven ORB steps and two of eleven AKAZE steps came back 175 to 179 degrees out about the
-  // optical axis.
-  //
-  // Here the frames are identical, so the pixels say "identity" as loudly as pixels can. A prior a
-  // half turn away must not drag the answer there — and equally must not be *followed*, which is
-  // what the next test holds.
+  // Identical frames, so the pixels say "identity" as loudly as pixels can, and a sensor that says a
+  // half turn. Neither may decide alone: the answer has to be near the sensor and agreed on by the
+  // pixels, and nothing here is both.
   FeatureRegistrationEngine engine = Engine();
   const Result<FeatureSet> a = engine.ExtractFeatures(Textured());
   const Result<FeatureSet> b = engine.ExtractFeatures(Textured());
@@ -1093,31 +1086,10 @@ TEST_P(Extraction, ThePriorBoundsTheSearchAndTheAnswerStaysInsideIt) {
   const Quat halfTurn = FromAxisAngle(Vec3{0, 0, 1}, std::numbers::pi);
   const Result<PairwiseResult> pair = engine.EstimatePairwise(a.value, b.value, halfTurn, Lens());
 
-  // **Refusal, not an answer**, and asserting that is what makes this test able to fail. The first
-  // version guarded its assertion with `if (pair.ok() && pair.value.accepted)` — which is never
-  // true here, so the assertion never ran and no sabotage could reach it. Deleting the bound left
-  // it green, which is how it was caught.
-  //
-  // The behaviour it now pins: the sensor says a half turn, the pixels say the identity, and those
-  // cannot both be nearly right. The bound excludes the identity as a hypothesis, nothing else
-  // gathers inliers near the prior — a half turn sends every bearing behind the camera, where
-  // `Project` refuses — and the call refuses rather than picking a side. That is the honest
-  // outcome: an engine that silently resolved this would be deciding whether to trust the sensor,
-  // which is a policy and not an estimate.
-  // **And it refuses for *this* reason.** `EXPECT_FALSE(pair.ok() && ...)` alone is satisfied by any
-  // refusal at all — a lens the engine could not use, a frame it could not pin, a descriptor width
-  // it did not recognise — none of which have anything to do with the bound this test is named
-  // after. Naming the status and the sentence pins the refusal to the consensus search coming back
-  // empty, which is the only outcome that means the bound did its work.
   ASSERT_FALSE(pair.ok()) << "the sensor and the pixels disagree by a half turn and this answered "
                              "anyway, with "
                           << pair.value.inliers << " inliers";
-  // `RegistrationFailed` rather than `NotFound`: the code says "these two frames did not register",
-  // which is what the bound produces here, and is distinct from the `NotFound` a frame store returns
-  // for a handle naming nothing. The first version of this assertion had to substring-match
-  // `status.detail` to tell those apart — a string the contract says is for a human and is never
-  // parsed — which is a sign the code was carrying two meanings rather than that the test was
-  // clumsy.
+  // The refusal that means the search came back empty, and not one of the inputs'.
   EXPECT_EQ(pair.status.code, StatusCode::RegistrationFailed)
       << "refused, but not for the reason this test is about: " << pair.status.detail;
 
@@ -1196,14 +1168,14 @@ TEST_P(Extraction, APriorInsideTheBoundDoesNotOverrideThePixels) {
   // The other half, and the one the bound could have broken: "never as truth". A prior that is
   // wrong but *plausibly* wrong — well inside the bound — must lose to the pixels, or the bound
   // would have turned the sensor into the answer. Identical frames again, so the truth is the
-  // identity and the prior is thirty degrees from it.
+  // identity and the prior is twelve degrees from it.
   FeatureRegistrationEngine engine = Engine();
   const Result<FeatureSet> a = engine.ExtractFeatures(Textured());
   const Result<FeatureSet> b = engine.ExtractFeatures(Textured());
   ASSERT_TRUE(a.ok() && b.ok());
 
   const Quat wrongButPlausible =
-      FromAxisAngle(Vec3{0, 1, 0}, 30.0 * std::numbers::pi / 180.0);
+      FromAxisAngle(Vec3{0, 1, 0}, 12.0 * std::numbers::pi / 180.0);
   const Result<PairwiseResult> pair =
       engine.EstimatePairwise(a.value, b.value, wrongButPlausible, Lens());
   ASSERT_TRUE(pair.ok()) << pair.status.detail;
@@ -1211,7 +1183,7 @@ TEST_P(Extraction, APriorInsideTheBoundDoesNotOverrideThePixels) {
   const double fromIdentity =
       AngleBetween(pair.value.relativeRotation, Quat{1, 0, 0, 0}) * 180.0 / std::numbers::pi;
   EXPECT_LT(fromIdentity, 1.0)
-      << "a thirty-degree prior moved the answer " << fromIdentity
+      << "a twelve-degree prior moved the answer " << fromIdentity
       << " degrees off the identity the pixels show; the prior seeds and bounds, it is not truth";
 
   ForgetOutputs(a.value);
@@ -1794,7 +1766,7 @@ TEST_P(Extraction, RegisteringAFrameAgainstItselfIsTheIdentity) {
   // first version passed the identity — and `FitRotation` seeds its search with the prior, so the
   // correct answer was sitting in `best` before a pixel was read. A reviewer gutted the estimator to
   // `return the prior` and this test passed on all three detectors, `medianResidualPx` included.
-  // Ten degrees is comfortably inside the 45-degree bound, so the identity still has to be *found*
+  // Ten degrees is inside the bound, so the identity still has to be *found*
   // rather than handed over, and the pixels are unanimous about it.
   const Quat offset = FromAxisAngle(Vec3{0.577, 0.577, 0.577}, 10.0 * std::numbers::pi / 180.0);
   const Result<PairwiseResult> pair = engine.EstimatePairwise(a.value, b.value, offset, Lens());

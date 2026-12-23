@@ -127,17 +127,9 @@ class Owned {
  * every frame, and "try the other one and keep whichever scores better" is how a harness ends up
  * certifying the convention it was supposed to check.
  *
- * **And the test catches an inversion, for a reason that depends on `kFrames`.** The prior below is
- * built with this same convention, so inverting *both* makes the prior `conjugate(R)`. At twelve
- * frames the steps are 30 degrees, so `conjugate(R)` sits 60 degrees from `R` — outside
- * `kPriorBoundDeg = 45` — and every sampled hypothesis near the truth is rejected, so every step
- * refuses and the registered-pairs assertion fails. Inverting only one of the two leaves 60 degrees
- * of error per step and the median blows past the bound.
- *
- * That defence rides on the bound being narrower than twice the inter-frame step, which it stops
- * being at twenty-four frames: 15-degree steps put `conjugate(R)` 30 degrees away, inside the
- * bound, where a doubly-inverted convention would be absorbed by the seed. Worth knowing before
- * anyone raises `kFrames`.
+ * The prior below is built with the same convention, so inverting both puts it 60 degrees from the
+ * truth at twelve frames, past the engine's prior bound, and every step refuses. Inverting one of the
+ * two leaves 60 degrees of error a step.
  */
 Quat Chain(const Quat& previousAbsolute, const Quat& relative) {
   return Normalize(Multiply(previousAbsolute, Conjugate(relative)));

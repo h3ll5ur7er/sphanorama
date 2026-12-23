@@ -236,17 +236,17 @@ TEST_F(WholeCapture, AFurnishedRoomAtArmsLength) {
   EXPECT_LT(room.focalScale, 1.15);
 }
 
-// The two copies hang one planned cell apart, 36 degrees, and a pair may come back 45 from what the
-// sensor said, so the frame of one is laid on the frame of the other. A gate of about 15 should
-// leave no wrong pair, with 30 frames placed and nothing further out than the sensor's three degrees.
+// The two copies hang one planned cell apart, 36 degrees, so a frame of one laid on a frame of the
+// other is further from its sensor than a pair may be. The two frames nothing else joins on are left
+// to the sensor, three degrees out.
 TEST_F(WholeCapture, TheSamePictureTwice) {
   const Capture capture = Take(test::HallWithTwoPictures(true));
   const Outcome hall = Solve("the same picture twice", capture, Pairs(capture));
   EXPECT_GE(hall.placed, 30u);
   EXPECT_LE(hall.pieces, 3);
   EXPECT_LT(hall.medianDeg, 0.3);
-  EXPECT_LT(hall.maxDeg, 20.0);
-  EXPECT_LE(hall.wrongPairs, 1);
+  EXPECT_LT(hall.maxDeg, 3.5);
+  EXPECT_EQ(hall.wrongPairs, 0);
 }
 
 }  // namespace

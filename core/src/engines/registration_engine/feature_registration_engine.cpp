@@ -788,21 +788,15 @@ constexpr double kInlierFraction = 0.2;
  * this said 0.99 and delivered 0.9515 at eight correspondences.
  */
 constexpr double kRansacConfidence = 0.99;
-// **How far the pixels may disagree with the sensor before the answer is a different scene rather
-// than a wrong sensor.** This is the "bounds" half of the contract's "seeds and bounds, never
-// truth", and leaving it out was not a simplification: on a panorama with a half-turn symmetry —
-// a checkerboard, say — ORB and AKAZE match features to their point-reflected twins, and the
-// aliased rotation *genuinely fits the pixels*, with ordinary inlier counts and sub-two-pixel
-// residuals. Measured on a twelve-frame ring: two of eleven ORB steps and two of eleven AKAZE
-// steps came back 175 to 179 degrees out, about the optical axis, and accepted.
+// How far the pixels may turn a pair from what the sensor said. Two things that look alike are often a
+// planned cell apart, about 36 degrees, and a frame matched from one to the other fits its pixels as
+// well as the right turn does, so only the sensor can tell them apart.
 //
-// 45 degrees, and the number is chosen for its *shape* rather than fitted: a fused phone
-// orientation is good to a few degrees when it is working and can be tens of degrees out after a
-// magnetic disturbance, so the bound has to admit a badly drifted sensor. What it must exclude is
-// not sensor error at all but a different interpretation of the scene, and those arrive near a
-// half turn. Anything from roughly 60 to 150 degrees would have excluded the aliases seen here
-// equally well, which is what makes this a policy and not a fit.
-constexpr double kPriorBoundDeg = 45.0;
+// What has to be let by is less than half of that. Over the few seconds between two neighbouring
+// cells the fused heading follows a quarter of what a bent compass says, five degrees of twenty. A
+// lens guessed a tenth short adds four, and a phone swung 20 cm out in a small room four to seven. All
+// of it at once can lose a pair, which leaves a seam where a wrong pair bends the sphere.
+constexpr double kPriorBoundDeg = 15.0;
 
 /**
  * The keypoint rows of a set, as directions.
