@@ -3,7 +3,8 @@ import { existsSync } from 'node:fs';
 
 import { GRAB_MAX_EDGE } from '../src/access/preview-frame.ts';
 import {
-  aimAtACell, countCandidates, dist, openPage, shootACell, startCapturing, test, viewfinderIsLive,
+  aimAtACell, countCandidates, dist, openPage, shoot, shootACell, startCapturing, test,
+  viewfinderIsLive,
 } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
@@ -56,6 +57,36 @@ test('a camera taken away captures nothing more, and the same capture goes on wh
 
   await page.getByRole('button', { name: 'Go on' }).click();
   await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
+  await shootACell(page);
+  expect(await countCandidates(page)).toBe(5);
+});
+
+test('a camera that sends no picture is not captured from, and the capture goes on when it does',
+  async ({ page, server }) => {
+  // As during a phone call: the track is still live, and the viewfinder keeps its last picture.
+  await page.addInitScript(() => {
+    window.__muted = false;
+    Object.defineProperty(MediaStreamTrack.prototype, 'muted', { get: () => window.__muted });
+  });
+  const mute = (muted) => page.evaluate((now) => { window.__muted = now; }, muted);
+  const line = page.locator('#guidance');
+  await openPage(page, server);
+  await startCapturing(page);
+  const aimed = await aimAtACell(page);
+  await viewfinderIsLive(page);
+
+  await mute(true);
+  expect(await shoot(page, aimed)).toBe(false);
+  await expect(line).toContainText('no picture is coming from the camera');
+
+  // In the middle of a burst, which then keeps none of its frames.
+  await mute(false);
+  await expect.poll(() => shoot(page, aimed)).toBe(true);
+  await mute(true);
+  await expect(line).toContainText('No picture came from the camera');
+  expect(await countCandidates(page)).toBe(0);
+
+  await mute(false);
   await shootACell(page);
   expect(await countCandidates(page)).toBe(5);
 });

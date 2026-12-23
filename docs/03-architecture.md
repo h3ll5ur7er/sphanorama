@@ -364,6 +364,10 @@ because a burst files whatever the camera sees under the cell it was armed at. A
 due with the camera outside it drops the burst instead (ADR 0075), and so does a sensor that has gone
 silent, since nothing then says where the camera points (ADR 0093).
 
+During a phone call the browser can leave the camera open and send no pictures, and the viewfinder keeps
+its last one. The page arms no burst then and says why. If it happens in the middle of a burst, the page
+hands the core an empty frame, and the core drops the burst.
+
 The page draws a ring on each cell in the picture, and an arrow at the edge of the screen towards the
 cell to go to when its ring cannot be seen, with the angle to turn. That is the cell guidance names. The
 camera is still in the cell it has just finished, and guidance names that one, so from there the arrow

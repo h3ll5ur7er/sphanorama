@@ -146,7 +146,10 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore) {
     drain: () => motion.drain(32),
     pushMotion: (samples) => remote.pushMotion(flattenImuSamples(samples.map(toImuSample))),
     pushFrame() {
-      const grabbed = grabFrame(viewfinder);
+      // The viewfinder keeps the last picture of a camera that sends none. The core drops the burst for
+      // an empty frame, and would take that picture for a new one.
+      const grabbed = camera.muted()
+        ? { width: 0, height: 0, bytes: new Uint8Array() } : grabFrame(viewfinder);
       if (grabbed !== null) remote.pushFrame(grabbed);
     },
     cameraTakenAway: () => camera.takenAway(),
