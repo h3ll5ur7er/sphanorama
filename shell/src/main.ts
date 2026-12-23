@@ -164,7 +164,8 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore,
     camera,
     arm: (node, burst) => core.captureSession.armBurst(node, burst),
     coreGone: () => loop.coreGone(),
-    say: (line) => view.say(line),
+    // An arm can be answered after its capture was closed.
+    say: (line) => { if (session.current() !== null) view.say(line); },
     failed: callFailed,
   });
 
@@ -267,6 +268,7 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore,
     },
     left() {
       photosKept = true;
+      view.write('');
       openPanel(true);
       list.refresh();
     },

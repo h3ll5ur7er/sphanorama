@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 
 import {
-  captureOneCell, countCandidates, dist, expectReadable, openPage, reload, shootACell, startCapturing,
+  aimAtACell, captureOneCell, countCandidates, dist, expectReadable, openPage, reload, shootACell, startCapturing,
   test, untilSaved,
 } from './support.mjs';
 
@@ -95,6 +95,41 @@ test('deleting the capture that is running ends it, and nothing writes it back',
   expect(await storedKeys(page)).toEqual([]);
   await startCapturing(page);
   await shootACell(page);
+});
+
+test('the line beside the circle goes with the capture it is about', async ({ page, context, server }) => {
+  const line = page.locator('#guidance');
+  const other = await context.newPage();
+  await openPage(other, server);
+  await captureOneCell(other);
+
+  await openPage(page, server);
+  await startCapturing(page);
+  await aimAtACell(page);
+  await page.locator('#panel-toggle').click();
+  // The older one, which the other tab has. The camera stays on for another try.
+  await rows(page).nth(1).getByRole('button', { name: 'Open' }).click();
+  await expect(page.locator('#stage')).toContainText('open in another tab', { timeout: 15000 });
+  expect(await page.locator('video').evaluate((video) => video.srcObject?.active)).toBe(true);
+  await expect(line).toHaveText('');
+
+  await startCapturing(page);
+  await aimAtACell(page);
+  await page.evaluate(() => {
+    const capture = window.sphanoramaCore.captureSession;
+    const arm = capture.armBurst;
+    const late = new Promise((answer) => { window.__answer = answer; });
+    capture.armBurst = (...asked) => arm.call(capture, ...asked).finally(() => late);
+    window.__armed = window.sphanoramaCapture();
+  });
+  await page.locator('#panel-toggle').click();
+  const running = rows(page).filter({ hasText: 'open now' });
+  await deleteRow(page, running);
+  await expect(running).toHaveCount(0);
+  await expect(line).toHaveText('');
+  // What became of a burst that was still being asked for then is nobody's business any more.
+  expect(await page.evaluate(() => { window.__answer(); return window.__armed; })).toBe(false);
+  await expect(line).toHaveText('');
 });
 
 test('a capture that another tab has open is neither opened nor deleted, and the page says why',
