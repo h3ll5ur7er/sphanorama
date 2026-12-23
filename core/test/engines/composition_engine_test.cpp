@@ -812,6 +812,39 @@ TEST_F(InPieces, ARefusedPictureIsLeftToItsCaller) {
   }
 }
 
+// Whichever call the store will not let the picture go after, a caller that puts that right can go on.
+TEST_F(InPieces, AfterARefusalPutRightItGoesOnToTheSamePicture) {
+  const auto refusedAfterEachCall = [&] {
+    const Preview whole = Render(kAcross);
+    int calls = std::numeric_limits<int>::max();
+    // The last time round none is refused.
+    for (int refused = 0; refused <= calls; ++refused) {
+      SCOPED_TRACE("refused after call " + std::to_string(refused));
+      PreviewDraft draft;
+      for (calls = 0; !draft.finished; ++calls) {
+        ASSERT_LT(calls, 100);
+        store.releaseRefusals = 1;
+        store.refuseRelease = calls == refused ? PinCountingStore::Whose::Allocated
+                                               : PinCountingStore::Whose::Nobody;
+        const Status piece = Piece(draft);
+        if (calls != refused) {
+          ASSERT_TRUE(piece.ok()) << piece.detail;
+          continue;
+        }
+        ASSERT_EQ(piece.code, PinCountingStore::kReleaseDeclined);
+        ASSERT_TRUE(store.Release(draft.preview).ok());
+      }
+      EXPECT_TRUE(Bytes(draft) == whole.bytes);
+      EXPECT_TRUE(real.Forget(draft.preview).ok());
+    }
+  };
+  refusedAfterEachCall();
+  // One that looks where the first does colours nothing, and is not read on any way there.
+  Look(Quat{}, Rgb{200, 200, 200});
+  refusedAfterEachCall();
+  EXPECT_EQ(store.PinnedEver(frames.back()), 0);
+}
+
 // Declined once and not asked again: the frame is left as the refusal says, for its caller to let go.
 TEST_F(InPieces, AFrameTheStoreWillNotLetGoOfIsARefusal) {
   PreviewDraft draft;

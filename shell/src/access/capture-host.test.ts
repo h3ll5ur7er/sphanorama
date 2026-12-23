@@ -521,7 +521,9 @@ describe('which locks the camera is holding', () => {
     // Posted rather than awaited, because the burst that held the lock is already over.
     const released: number[] = [];
     const host = createCaptureHost({ onReleaseCameraLocks: () => released.push(1) });
+    host.setCamera(aCamera);
     host.setCameraLocks({ exposure: true, whiteBalance: true, focus: true });
+    expect(host.cameraLocks().exposure).toBe(true);
 
     host.releaseCameraLocks();
 

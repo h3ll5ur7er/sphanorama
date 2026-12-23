@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 
 import {
-  captureOneCell, countCandidates, dist, expectReadable, openPage, reload, shootACell, startCapturing,
+  aimAtACell, captureOneCell, countCandidates, dist, expectReadable, openPage, reload, shootACell, startCapturing,
   test, untilSaved,
 } from './support.mjs';
 
@@ -55,6 +55,7 @@ test('a capture is listed with how far it is, and deleted only after a yes', asy
 
   await deleteRow(page, rows(page));
   await expect(page.locator('#library')).toBeHidden();
+  await expect(page.locator('#enable')).toBeFocused();
   // There is nothing to go back to, and so nothing that a new one would cost.
   await expect(page.locator('#resume')).toBeHidden();
   await expect(page.locator('#stage')).toContainText('Start a new capture');
@@ -97,6 +98,41 @@ test('deleting the capture that is running ends it, and nothing writes it back',
   await shootACell(page);
 });
 
+test('the line beside the circle goes with the capture it is about', async ({ page, context, server }) => {
+  const line = page.locator('#guidance');
+  const other = await context.newPage();
+  await openPage(other, server);
+  await captureOneCell(other);
+
+  await openPage(page, server);
+  await startCapturing(page);
+  await aimAtACell(page);
+  await page.locator('#panel-toggle').click();
+  // The older one, which the other tab has. The camera stays on for another try.
+  await rows(page).nth(1).getByRole('button', { name: 'Open' }).click();
+  await expect(page.locator('#stage')).toContainText('open in another tab', { timeout: 15000 });
+  expect(await page.locator('video').evaluate((video) => video.srcObject?.active)).toBe(true);
+  await expect(line).toHaveText('');
+
+  await startCapturing(page);
+  await aimAtACell(page);
+  await page.evaluate(() => {
+    const capture = window.sphanoramaCore.captureSession;
+    const arm = capture.armBurst;
+    const late = new Promise((answer) => { window.__answer = answer; });
+    capture.armBurst = (...asked) => arm.call(capture, ...asked).finally(() => late);
+    window.__armed = window.sphanoramaCapture();
+  });
+  await page.locator('#panel-toggle').click();
+  const running = rows(page).filter({ hasText: 'open now' });
+  await deleteRow(page, running);
+  await expect(running).toHaveCount(0);
+  await expect(line).toHaveText('');
+  // What became of a burst that was still being asked for then is nobody's business any more.
+  expect(await page.evaluate(() => { window.__answer(); return window.__armed; })).toBe(false);
+  await expect(line).toHaveText('');
+});
+
 test('a capture that another tab has open is neither opened nor deleted, and the page says why',
   async ({ page, context, server }) => {
   await openPage(page, server);
@@ -104,8 +140,10 @@ test('a capture that another tab has open is neither opened nor deleted, and the
   const second = await context.newPage();
   await openPage(second, server);
 
-  await rows(second).getByRole('button', { name: 'Open' }).click();
+  const open = rows(second).getByRole('button', { name: 'Open' });
+  await open.click();
   await expect(second.locator('#stage')).toContainText('open in another tab', { timeout: 15000 });
+  await expect(open).toBeFocused();
   await deleteRow(second, rows(second));
   await expect(second.locator('#stage')).toContainText(/not deleted.*open in another tab/, { timeout: 15000 });
   await expect(rows(second)).toContainText('1 of');
@@ -121,8 +159,24 @@ test('another capture is opened from the list in place of the one that is runnin
   await expect(rows(page)).toHaveCount(2);
 
   // The older one, which the button above the list does not reach.
-  await rows(page).nth(1).getByRole('button', { name: 'Open' }).click();
+  const older = rows(page).nth(1).getByRole('button', { name: 'Open' });
+  await page.evaluate(() => {
+    const devices = navigator.mediaDevices;
+    const real = devices.getUserMedia.bind(devices);
+    const agreed = new Promise((agree) => { window.__openCamera = agree; });
+    devices.getUserMedia = async (...asked) => {
+      await agreed;
+      return real(...asked);
+    };
+  });
+  await older.click();
+  // As long as the browser asks for the camera, no other one can be opened.
+  for (const row of [0, 1]) {
+    await expect(rows(page).nth(row).getByRole('button', { name: 'Open' })).toBeDisabled();
+  }
+  await page.evaluate(() => window.__openCamera());
   await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+  await expect(page.locator('#panel-toggle')).toBeFocused();
   await shootACell(page);
   expect(await countCandidates(page)).toBe(10);
   await untilSaved(page);
@@ -148,6 +202,40 @@ test('another capture is opened from the list in place of the one that is runnin
   await expect(page.locator('#build-status')).toContainText('Built', { timeout: 30000 });
   await expect(rows(page).nth(0)).toContainText(/open now, 1 of/);
   await expect(rows(page).nth(1)).toContainText(/^(?!open now).*2 of/);
+});
+
+test('staying with photos that are not saved goes back to the button that was pressed',
+  async ({ page, server }) => {
+  await openPage(page, server);
+  await captureOneCell(page);
+  await reload(page);
+  await startCapturing(page);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Storage.overrideQuotaForOrigin', { origin: new URL(server.appUrl).origin, quotaSize: 1 });
+  await shootACell(page);
+  await expect(page.locator('#panel-toggle')).toContainText('not saving', { timeout: 15000 });
+  await page.locator('#panel-toggle').click();
+  const open = rows(page).nth(1).getByRole('button', { name: 'Open' });
+  await open.click();
+  await expect(page.locator('#ask-text')).toContainText('Not all photos of the open capture are saved');
+  await page.locator('#ask-stay').click();
+  await expect(open).toBeFocused();
+});
+
+test('a phone that can start nothing keeps the keyboard on the page when its last capture is deleted',
+  async ({ page, server }) => {
+  await openPage(page, server);
+  await captureOneCell(page);
+  await page.addInitScript(() => {
+    DeviceOrientationEvent.requestPermission = async () => 'denied';
+  });
+  await reload(page);
+  await page.locator('#enable').click();
+  await expect(page.locator('#stage')).toContainText('declined', { timeout: 15000 });
+  await deleteRow(page, rows(page));
+  await expect(page.locator('#library')).toBeHidden();
+  await expect(page.locator('#stage')).toContainText('declined');
+  await expect(page.locator('#panel-toggle')).toBeFocused();
 });
 
 test('a page asked to can save a capture as one file that tar reads', async ({ page, server }, info) => {

@@ -3,8 +3,8 @@ import { expect } from '@playwright/test';
 import { existsSync } from 'node:fs';
 
 import {
-  aimAtACell, captureOneCell, countCandidates, dist, expectReadable, openPage, reload,
-  startCapturing, test,
+  aimAtACell, captureOneCell, countCandidates, dist, expectReadable, loseTheCamera, openPage, reload,
+  shootACell, startCapturing, test,
 } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
@@ -91,6 +91,30 @@ test('a capture this version cannot read is listed with the reason, and a new on
   await aimAtACell(page);
 });
 
+test('a browser that keeps no photos asks before the open capture is given up',
+  async ({ page, server }) => {
+  await page.route('**/assets/worker-*.js', async (route) => {
+    const answer = await route.fetch();
+    await route.fulfill({
+      response: answer,
+      body: `navigator.storage.getDirectory = () => Promise.reject(new Error('none here'));\n${
+        await answer.text()}`,
+    });
+  });
+  await openPage(page, server);
+  await page.locator('#enable').click();
+  await expect(page.locator('#ask-text')).toContainText('no place to keep photos');
+  await page.locator('#ask-go').click();
+  await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
+  await shootACell(page);
+  await loseTheCamera(page);
+  await expect(page.locator('#stage')).toContainText('cannot keep your photos');
+  await page.locator('#enable').click();
+  await expect(page.locator('#ask-text')).toContainText('those of the open capture are lost');
+  await page.locator('#ask-stay').click();
+  expect(await countCandidates(page)).toBe(5);
+});
+
 test('a new capture says how much room is missing first, and starts all the same if told to',
   async ({ page, server }) => {
   await page.addInitScript(() => {
@@ -110,6 +134,30 @@ test('a new capture says how much room is missing first, and starts all the same
   }))).toEqual({ camera: null, plan: false, projects: [] });
   await page.locator('#ask-go').click();
   await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
+});
+
+test('a new capture that finds no room leaves the open one as it was', async ({ page, server }) => {
+  await page.addInitScript(() => {
+    window.__free = 1e12;
+    navigator.storage.estimate = async () => ({ quota: window.__free, usage: 0 });
+  });
+  await openPage(page, server);
+  await captureOneCell(page);
+  await reload(page);
+  await page.locator('#resume').click();
+  await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+  await loseTheCamera(page);
+  await page.locator('#build-button').click();
+  await expect(page.locator('#build-canvas')).toBeVisible({ timeout: 60000 });
+  await page.evaluate(() => { window.__free = 100e6; });
+  await page.locator('#enable').click();
+  // Worked out from the camera of that capture, which is off by now.
+  await expect(page.locator('#ask-text')).toContainText(/\d+ MB are missing/, { timeout: 15000 });
+  await page.locator('#ask-stay').click();
+  await expect(page.locator('#build-canvas')).toBeVisible();
+  await expect(page.locator('#coverage-map .cell[data-state="covered"]')).toHaveCount(1);
+  await expect(page.locator('#resume')).toHaveText('Go on');
+  expect(await countCandidates(page)).toBe(5);
 });
 
 test('a layer that lets presses through still counts as painted over', async ({ page, server }) => {

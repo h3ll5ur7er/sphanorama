@@ -93,11 +93,12 @@ std::string EncodeSessionDocument(const SessionDocument& stored) {
         << ' ' << Digits(node.acceptanceConeDeg) << '\n';
   }
 
-  // Six places are kept and not read, so that this build and an earlier one can open each other's
-  // captures. Five hold a zero. The sixth, after the brightness, said how well the exposure agrees with
-  // the cell's other photos, and an earlier build ranks by it: a one for every photo prefers none. The
-  // brightness has the place after the sharpness, which every earlier build wrote as zero: the blur it
-  // was for was never measured.
+  // Five places are kept and not read, so that this build and an earlier one can open each other's
+  // captures. Four hold a zero. The fifth, after the brightness, said how well the exposure agrees with
+  // the cell's other photos, and an earlier build ranks by it: a one for every photo prefers none. Two
+  // more held a zero in every earlier build. The one after the sharpness, for a blur that was never
+  // measured, has the brightness. The one after the pose, which no earlier build acts on, has whether the
+  // disk had yet to take the photo.
   for (const Candidate& candidate : stored.candidates) {
     const FrameRef& frame = candidate.frame;
     const PoseSample& pose = candidate.pose;
@@ -111,7 +112,8 @@ std::string EncodeSessionDocument(const SessionDocument& stored) {
         << ' ' << Digits(pose.orientation.w) << ' ' << Digits(pose.orientation.x)
         << ' ' << Digits(pose.orientation.y) << ' ' << Digits(pose.orientation.z)
         << ' ' << Measurement(pose.angularVelocity.x) << ' ' << Measurement(pose.angularVelocity.y)
-        << ' ' << Measurement(pose.angularVelocity.z) << ' ' << Digits(pose.confidence) << " 0"
+        << ' ' << Measurement(pose.angularVelocity.z) << ' ' << Digits(pose.confidence)
+        << (stored.unsaved.contains(frame.id.value) ? " 1" : " 0")
         << ' ' << Measurement(quality.sharpness) << ' ' << Measurement(quality.meanLuma)
         << " 1 0 0 0\n";
   }
@@ -198,12 +200,13 @@ bool DecodeSessionDocument(const std::string& text, SessionDocument& out) {
           || !Skip(in, 1) || !(in >> candidate.pose.timestampNs)) {
         return false;
       }
+      bool isUnsaved = false;
       Quat& orientation = candidate.pose.orientation;
       Vec3& rate = candidate.pose.angularVelocity;
       QualityScore& quality = candidate.quality;
       if (!ReadDoubles(in, orientation.w, orientation.x, orientation.y, orientation.z)
           || !ReadMeasurements(in, rate.x, rate.y, rate.z)
-          || !ReadDoubles(in, candidate.pose.confidence) || !Skip(in, 1)
+          || !ReadDoubles(in, candidate.pose.confidence) || !ReadEnum(in, 2, isUnsaved)
           || !ReadMeasurements(in, quality.sharpness, quality.meanLuma) || !Skip(in, 4)) {
         return false;
       }
@@ -228,6 +231,7 @@ bool DecodeSessionDocument(const std::string& text, SessionDocument& out) {
       // 0065).
       if (PoseSampleDefect(candidate.pose)) candidate.pose.confidence = 0.0;
       if (!exhausted(in)) return false;
+      if (isUnsaved) out.unsaved.insert(candidate.frame.id.value);
       out.candidates.push_back(candidate);
     } else {
       // From a shape this build does not have. Skipped, it would be a document half read.

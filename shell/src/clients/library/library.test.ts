@@ -40,14 +40,17 @@ describe('what is said of a capture', () => {
 });
 
 function rig(more: Partial<LibraryPorts> = {}) {
-  document.body.innerHTML = '<section id="s" hidden><h2 id="h" tabindex="-1"></h2><ul id="l"></ul></section>';
+  document.body.innerHTML = '<section id="s" hidden><h2 id="h" tabindex="-1"></h2><ul id="l"></ul></section>'
+    + '<button id="e"></button>';
   const el = (id: string) => document.getElementById(id) as HTMLElement;
   const ui = { section: el('s'), heading: el('h'), list: el('l') };
   const did: string[] = [];
-  const world = { remove: async () => {} };
+  const world = { remove: async () => {}, from: null as HTMLElement | null };
+  const elsewhere = el('e');
   const library = createLibrary(ui, {
-    open: (project) => { did.push(`open ${project}`); },
+    open: (project, from) => { did.push(`open ${project}`); world.from = from; },
     remove: (project) => { did.push(`delete ${project}`); return world.remove(); },
+    leaveFocus: () => elsewhere.focus(),
     ...more,
   });
   const rows = () => [...ui.list.children] as HTMLElement[];
@@ -61,7 +64,7 @@ function rig(more: Partial<LibraryPorts> = {}) {
   const offered = (row: number) => [...rows()[row].querySelectorAll('button')]
     .filter((one) => !one.disabled && one.closest('[hidden]') === null)
     .map((one) => one.textContent);
-  return { ui, did, world, library, rows, button, offered };
+  return { ui, did, world, library, rows, button, offered, elsewhere };
 }
 
 let r: ReturnType<typeof rig>;
@@ -88,6 +91,7 @@ describe('the list of captures', () => {
     r.library.show([capture(2), capture(7)], null);
     r.button(1, 'Open').click();
     expect(r.did).toEqual(['open 2']);
+    expect(r.world.from).toBe(r.button(1, 'Open'));
   });
 
   it('offers to open only what can be, and to delete anything', () => {
@@ -125,6 +129,35 @@ describe('the list of captures', () => {
   });
 });
 
+describe('while something else is starting', () => {
+  it('opens nothing, also from a row that has just come up', () => {
+    r.library.show([capture(1)], null);
+    r.library.hold(true);
+    r.library.show([capture(2), capture(1)], null);
+    expect([0, 1].map(r.offered)).toEqual([['Delete'], ['Delete']]);
+    r.library.hold(false);
+    expect([0, 1].map(r.offered)).toEqual([['Open', 'Delete'], ['Open', 'Delete']]);
+  });
+
+  it('does not give back a button that waits for its own capture to be deleted', async () => {
+    let done = () => {};
+    r.world.remove = () => new Promise((resolve) => { done = resolve; });
+    r.library.show([capture(1)], null);
+    r.button(0, 'Delete').click();
+    vi.advanceTimersByTime(600);
+    r.button(0, 'Delete').click();
+    r.library.hold(true);
+    r.library.hold(false);
+    expect(r.offered(0)).toEqual([]);
+    r.library.hold(true);
+    done();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(r.offered(0)).toEqual(['Delete']);
+    r.library.hold(false);
+    expect(r.offered(0)).toEqual(['Open', 'Delete']);
+  });
+});
+
 describe('deleting a capture', () => {
   it('is asked first, and does nothing where the answer is no', () => {
     r.library.show([capture(1)], null);
@@ -154,6 +187,16 @@ describe('deleting a capture', () => {
     expect(document.activeElement).toBe(r.ui.heading);
   });
 
+  it('leaves the focus on what else there is, where it was the last one', async () => {
+    r.library.show([capture(1)], null);
+    r.button(0, 'Delete').click();
+    vi.advanceTimersByTime(600);
+    r.button(0, 'Delete').click();
+    r.library.show([], null);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.activeElement).toBe(r.elsewhere);
+  });
+
   it('can be asked for again when it was refused', async () => {
     r.library.show([capture(1)], null);
     r.button(0, 'Delete').click();
@@ -161,5 +204,6 @@ describe('deleting a capture', () => {
     r.button(0, 'Delete').click();
     await vi.advanceTimersByTimeAsync(0);
     expect(r.offered(0)).toEqual(['Open', 'Delete']);
+    expect(document.activeElement).toBe(r.button(0, 'Delete'));
   });
 });

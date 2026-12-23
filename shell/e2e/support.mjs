@@ -46,6 +46,12 @@ export async function reload(page) {
   await untilReady(page);
 }
 
+/** What a tab hears when somebody comes back to it. A headless one is never out of sight. */
+export async function lookAt(page) {
+  await page.bringToFront();
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+}
+
 /** Starts a new capture on a page that is ready. */
 export async function startCapturing(page) {
   await page.locator('#enable').click();
@@ -85,6 +91,13 @@ export async function untilSaved(page) {
   }), { timeout: 15000 }).toBe('Saved');
   await page.evaluate(() => window.sphanoramaHost.flush());
 }
+
+/** Takes the camera away, as another app does. */
+export const loseTheCamera = (page) => page.evaluate(() => {
+  for (const track of document.querySelector('video').srcObject.getTracks()) {
+    track.dispatchEvent(new Event('ended'));
+  }
+});
 
 /** Every candidate the session holds, over all cells: whether a capture kept anything at all. */
 export async function countCandidates(page) {

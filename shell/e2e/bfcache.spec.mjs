@@ -15,14 +15,18 @@ test.use({
   },
 });
 
-/** Opens the app with a capture on the disk, goes to another page, and comes back to the cached one. */
-async function leaveAndComeBack(page, server, meanwhile = async () => {}) {
+const openAndCapture = async (page, server) => {
+  await openPage(page, server);
+  await captureOneCell(page);
+};
+
+/** Opens the app, with a capture by default, goes to another page, and comes back to the cached one. */
+async function leaveAndComeBack(page, server, meanwhile = async () => {}, open = openAndCapture) {
   await page.addInitScript(() => {
     window.__shows = [];
     addEventListener('pageshow', (event) => window.__shows.push(event.persisted));
   });
-  await openPage(page, server);
-  await captureOneCell(page);
+  await open(page, server);
   // The service worker has to have claimed the page before it leaves: one that activates and claims
   // while the page is in the cache evicts it.
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null, null, { timeout: 15000 });
@@ -38,6 +42,26 @@ test('a page restored from the back/forward cache still has its photos and keeps
   expect(await photosReadBack(page)).toEqual(Array(5).fill('ok'));
   await shootACell(page);
   await untilSaved(page);
+  expect(await photosReadBack(page)).toEqual(Array(10).fill('ok'));
+});
+
+test('a page restored from the cache lists and opens a capture as another tab has left it',
+  async ({ page, context, server }) => {
+  await openPage(page, server);
+  await captureOneCell(page);
+  await leaveAndComeBack(page, server, async () => {
+    const other = await context.newPage();
+    await openPage(other, server);
+    await other.locator('#resume').click();
+    await expect(other.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+    await shootACell(other);
+    await untilSaved(other);
+    await other.close();
+  }, openPage);
+  await expect.poll(() => page.evaluate(() => window.__shows)).toEqual([false, true]);
+  await expect(page.locator('#library-list li')).toContainText('2 of');
+  await page.locator('#resume').click();
+  await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
   expect(await photosReadBack(page)).toEqual(Array(10).fill('ok'));
 });
 

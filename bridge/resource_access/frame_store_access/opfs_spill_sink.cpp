@@ -24,10 +24,12 @@ EM_JS(int32_t, host_spill_available, (), {
   return Module.sphSpill ? 1 : 0;
 });
 
-// 1 for written, 0 for refused, -1 where no project is open.
+constexpr int32_t kNowhere = -2;
+
+// 1 for written, 0 for refused, -1 where no project is open, `kNowhere` where this page has no files.
 EM_JS(int32_t, host_spill_write, (double frame, const uint8_t* bytes, int32_t size, double hash), {
   const wrote = Module.sphSpill.write(frame, HEAPU8.subarray(bytes, bytes + size), hash);
-  return wrote === null ? -1 : wrote ? 1 : 0;
+  return wrote === 'nowhere' ? -2 : wrote === null ? -1 : wrote ? 1 : 0;
 });
 
 // The hash the frame was written with, or -1 where it could not be read.
@@ -82,6 +84,9 @@ Status OpfsSpillSink::Write(uint64_t frame, std::span<const uint8_t> bytes, uint
   if (bytes.empty()) return Fail(StatusCode::InvalidArgument, kComponent, "nothing to spill");
   const int32_t wrote = host_spill_write(static_cast<double>(frame), bytes.data(),
                                          static_cast<int32_t>(bytes.size()), static_cast<double>(hash));
+  if (wrote == kNowhere) {
+    return Fail(StatusCode::Unsupported, kComponent, "this page has no files to keep photos in");
+  }
   if (wrote < 0) return Fail(StatusCode::FailedPrecondition, kComponent, "no project is open");
   if (wrote == 0) {
     // The host does not say why, and the honest reason on a phone is almost always the same one:

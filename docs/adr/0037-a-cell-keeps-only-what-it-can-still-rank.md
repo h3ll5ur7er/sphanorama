@@ -3,7 +3,9 @@
 **Status:** accepted; amended by [0089](0089-contracts-declare-only-what-is-called.md), which removed the
 frames a client could offer: every candidate comes from a burst; amended by
 [0096](0096-a-burst-is-ranked-as-a-whole.md): ranking no longer brings a cell back into
-memory, and the bound stays so that retakes do not grow a cell without end
+memory, and the bound stays so that retakes do not grow a cell without end; amended by
+[0106](0106-a-retake-opens-its-cell-until-a-burst-fills-it.md): a retake's own photos all stay, and so does the
+one the user picked
 
 ## Context
 

@@ -184,6 +184,8 @@ export function createReviewPanel(
     elements.retake.disabled = true;
     const asked = await core.retake(node).catch((reason: unknown) => ({ ok: false, status: reason }));
     elements.retake.disabled = false;
+    // A browser takes the focus from a button that is disabled.
+    if (document.activeElement === document.body) elements.retake.focus();
     if (asked.ok) return;
     console.error('sphanorama review: the core refused a retake', asked.status);
     if (ticket === latest) {

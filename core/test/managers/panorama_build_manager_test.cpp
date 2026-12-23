@@ -1215,8 +1215,8 @@ TEST_F(PanoramaBuildManagerTest, APreviewThatCouldNotBeMadeIsGivenBack) {
 }
 
 // A refusal can leave the frames it was handed pinned and faulted in, and they are the capture's:
-// the build puts them back as it does after an extraction (`PaintPreview`), since a frame left
-// pinned is one the next capture's `Clear` refuses to empty the store around.
+// the build puts them back as it does after an extraction (`PaintPreview`), since no other capture opens
+// while a frame is pinned.
 TEST_F(PanoramaBuildManagerTest, ARefusedPreviewPutsTheCaptureBack) {
   CaptureRing(3);
   const FrameRef cold = document_.candidates[1].frame;

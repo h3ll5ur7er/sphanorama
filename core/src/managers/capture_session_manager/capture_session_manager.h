@@ -134,7 +134,8 @@ class CaptureSessionManager final : public ICaptureSessionManager {
   std::vector<Candidate> AllCandidates() const;
   // Puts a cell's frames in line for the store's cheaper tier (ADR 0023).
   void Cool(const std::vector<Candidate>& candidates);
-  // Drops a ranked cell's surplus, of the first `judged` candidates only (ADR 0037).
+  // Drops a ranked cell's surplus, of the first `judged` candidates only (ADR 0037), and never the one
+  // the user picked.
   void Trim(std::vector<Candidate>& cell, size_t judged);
 
   // The camera's own frame period, or zero when the platform will not say.

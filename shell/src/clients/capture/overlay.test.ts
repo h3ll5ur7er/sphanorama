@@ -312,6 +312,14 @@ describe('the arrow once the cell in the circle has its photos', () => {
     expect(from({ coverage: coverage(2, 4) })).toMatchObject({ node: 2 });
   });
 
+  it('points at a cell that was asked for again before any other, and at the nearest of several', () => {
+    const again = (...asked: number[]) => ({ asked: asked as NodeId[] });
+    expect(from(again(4))).toMatchObject({ node: 4 });
+    expect(from(again(4, 2))).toMatchObject({ node: 2 });
+    expect(from({ ...again(4), pointedAt: 3 as NodeId }), 'it had pointed at another').toMatchObject({ node: 4 });
+    expect(from({ ...again(4), coverage: coverage(2, 3) }), 'it was captured since').toMatchObject({ node: 3 });
+  });
+
   it('points at the cell guidance names while that one has none, however near another is', () => {
     expect(from({ targetNode: 4 as NodeId })).toMatchObject({ node: 4 });
   });

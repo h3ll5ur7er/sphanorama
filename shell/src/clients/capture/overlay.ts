@@ -3,8 +3,8 @@
  * one to go to when it is not in view.
  *
  * Decisions only, so that they can be tested without a browser. Turning them into elements is the
- * painter's job. Which cell to go to is the planner's answer (V4), `CaptureGuidance.targetNode`. Only
- * once that cell has its photos does the arrow lead on from it, by the planner's own rule (ADR 0105).
+ * painter's job. Which cell to go to is the core's answer, `CaptureGuidance.targetNode`. Only once that
+ * cell has its photos does the arrow lead on from it, by the core's own rule (ADR 0105).
  */
 import type { CapturePlan, CoverageState, NodeId, Quat } from '../../../../contracts/ts/contracts';
 import { intoViewfinder, lensAsHeld, sight, type Sighting, type ViewfinderFit } from './sighting';
@@ -60,6 +60,8 @@ export interface OverlayInput {
   fit?: ViewfinderFit;
   /** Where the arrow pointed last, if the camera has been in the same cell since. */
   pointedAt?: NodeId;
+  /** The cells that were asked for again. They come before the others that are open (ADR 0106). */
+  asked?: readonly NodeId[];
 }
 
 /**
@@ -102,7 +104,8 @@ export function planOverlay(input: OverlayInput): Overlay {
     return [{ node: id, ...place(seen.x, seen.y), fill, isTarget, captured }];
   });
 
-  const next = whereNext(cells.filter((cell) => !cell.captured), targetNode, input.pointedAt);
+  const next = whereNext(
+    cells.filter((cell) => !cell.captured), targetNode, input.pointedAt, input.asked ?? []);
   // A ring can be in the frame and still outside the part of it that the screen shows.
   const inSight = rings.some((ring) => ring.node === next?.id
     && Math.abs(ring.x - 0.5) <= 0.5 && Math.abs(ring.y - 0.5) <= 0.5);
@@ -112,13 +115,19 @@ export function planOverlay(input: OverlayInput): Overlay {
 interface Cell { id: NodeId; seen: Sighting }
 
 /**
- * The cell to go to, of those without photos: the one guidance names, and else the nearest, which is
- * the one it will name when the camera leaves the cell it is in. Two can be as near as each other, so
- * the arrow stays with the one it pointed at.
+ * The cell to go to, of those that are open: the one guidance names, and else the nearest, of the cells
+ * asked for again where there are any. That is the one it will name when the camera leaves the cell it is
+ * in. Two can be as near as each other, so the arrow stays with the one it pointed at.
  */
-function whereNext(open: Cell[], targetNode: NodeId, pointedAt?: NodeId): Cell | null {
-  return open.find(({ id }) => id === targetNode) ?? open.find(({ id }) => id === pointedAt)
-    ?? open.reduce<Cell | null>((nearest, cell) => (
+function whereNext(
+  open: Cell[], targetNode: NodeId, pointedAt: NodeId | undefined, asked: readonly NodeId[],
+): Cell | null {
+  const named = open.find(({ id }) => id === targetNode);
+  if (named !== undefined) return named;
+  const again = open.filter(({ id }) => asked.includes(id));
+  const among = again.length > 0 ? again : open;
+  return among.find(({ id }) => id === pointedAt)
+    ?? among.reduce<Cell | null>((nearest, cell) => (
       nearest === null || cell.seen.awayDeg < nearest.seen.awayDeg ? cell : nearest), null);
 }
 

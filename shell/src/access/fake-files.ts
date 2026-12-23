@@ -34,7 +34,10 @@ export interface FakeDisk {
 
 const domError = (name: string) => Object.assign(new Error(name), { name });
 
-export function fakeDisk(from: Map<string, Bytes> = new Map()): FakeDisk {
+/** What a browser calls the refusal of a file that somebody has open: Chromium, and then WebKit. */
+export const HELD_AS = ['NoModificationAllowedError', 'InvalidStateError'];
+
+export function fakeDisk(heldAs = HELD_AS[0], from: Map<string, Bytes> = new Map()): FakeDisk {
   const files = from;
   let open = new Set<string>();
   let room = Infinity;
@@ -58,7 +61,7 @@ export function fakeDisk(from: Map<string, Bytes> = new Map()): FakeDisk {
   const used = () => [...files.values()].reduce((sum, file) => sum + file.now.length, 0);
 
   const handle = (name: string) => {
-    if (open.has(name)) throw domError('NoModificationAllowedError');
+    if (open.has(name)) throw domError(heldAs);
     const file = files.get(name);
     if (file === undefined) throw domError('NotFoundError');
     open.add(name);
@@ -125,7 +128,7 @@ export function fakeDisk(from: Map<string, Bytes> = new Map()): FakeDisk {
               return { size: now.length, text: async () => new TextDecoder().decode(now) };
             },
             async move(_: CaptureDirectory, to: string) {
-              if (open.has(name) || open.has(to)) throw domError('NoModificationAllowedError');
+              if (open.has(name) || open.has(to)) throw domError(heldAs);
               if (!change()) throw new Error('the worker is gone');
               files.set(to, files.get(name)!);
               files.delete(name);
@@ -133,7 +136,7 @@ export function fakeDisk(from: Map<string, Bytes> = new Map()): FakeDisk {
           };
         },
         async removeEntry(name) {
-          if (open.has(name)) throw domError('NoModificationAllowedError');
+          if (open.has(name)) throw domError(heldAs);
           if (!files.has(name)) throw domError('NotFoundError');
           if (!change()) throw new Error('the worker is gone');
           files.delete(name);
@@ -158,7 +161,7 @@ export function fakeDisk(from: Map<string, Bytes> = new Map()): FakeDisk {
     afterwards() {
       const names = [...files.keys()];
       return Array.from({ length: 2 ** names.length }, (_, choice) =>
-        fakeDisk(new Map(names.map((name, bit) => {
+        fakeDisk(heldAs, new Map(names.map((name, bit) => {
           const file = files.get(name)!;
           const bytes = ((choice >> bit) & 1) === 0 ? file.now : file.kept;
           return [name, { now: bytes.slice(), kept: bytes.slice() }];

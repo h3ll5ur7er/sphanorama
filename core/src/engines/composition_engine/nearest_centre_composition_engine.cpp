@@ -272,7 +272,7 @@ Status NearestCentreCompositionEngine::PaintPreview(const GlobalSolution& soluti
   SPH_TRY(PinnedFrame picture, PinnedFrame::Open(frames_, draft.preview));
   if (draft.rowsSettled < height) {
     Settle(views, picture, rows, draft);
-  } else {
+  } else if (draft.framesPainted < frames.size()) {
     const size_t index = draft.framesPainted;
     const Status painted =
         Borrow(frames_, frames[index], [&](const PinnedFrame& pixels) {
@@ -285,15 +285,14 @@ Status NearestCentreCompositionEngine::PaintPreview(const GlobalSolution& soluti
     }
     ++draft.framesPainted;
   }
-  if (Status released = picture.Release(); !released.ok()) return released;
-
-  if (draft.rowsSettled < height) return Status::Ok();
-  // One that colours nothing is never read.
-  while (draft.framesPainted < frames.size() &&
+  // One that colours nothing is never read. Before the release, because a caller can go on after a
+  // refused one.
+  while (draft.rowsSettled == height && draft.framesPainted < frames.size() &&
          draft.coloured[draft.framesPainted].last < 0) {
     ++draft.framesPainted;
   }
-  draft.finished = draft.framesPainted == frames.size();
+  if (Status released = picture.Release(); !released.ok()) return released;
+  draft.finished = draft.rowsSettled == height && draft.framesPainted == frames.size();
   return Status::Ok();
 }
 

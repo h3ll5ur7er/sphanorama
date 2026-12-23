@@ -21,6 +21,8 @@ function rig() {
     map: null as { plan: CapturePlan; coverage: CoverageState } | null,
     markers: null as { coverage: CoverageState; targetNode: NodeId; holding: number } | null,
     progress: null as { nodesSatisfied: number; nodesTotal: number } | null, failed: '',
+    /** The cells asked for again, as the line and the markers were told of them. */
+    asked: { line: [] as readonly NodeId[], markers: [] as readonly NodeId[] },
     armedAt: [] as NodeId[], screenOn: false,
   };
   const state: BurstState = { arming: false, armed: false, firing: false };
@@ -58,8 +60,12 @@ function rig() {
       begin: () => {},
       say: (line) => { seen.line = line; },
       write: (line) => { seen.line = line; },
-      guide: (said, _cone, progress) => { seen.line = said.action; seen.progress = progress; },
-      markers: (sighted) => { seen.markers = sighted; },
+      guide: (said, _cone, progress, asked) => {
+        seen.line = said.action;
+        seen.progress = progress;
+        seen.asked.line = asked;
+      },
+      markers: (sighted) => { seen.markers = sighted; seen.asked.markers = sighted.asked; },
       clear: () => { seen.cleared += 1; seen.markers = null; },
     },
     showAttitude: () => {},
@@ -463,6 +469,42 @@ describe('coverage', () => {
     await clock.paint();
     expect(seen.map?.plan).toBe(grown);
     expect(seen.markers).not.toBeNull();
+  });
+
+  it('leads back to a cell that was asked for again until it is captured', async () => {
+    const { loop, world, seen, sample } = rig();
+    world.coverage = async () => ok(covering(PLAN, 1));
+    loop.start(PLAN);
+    await sample();
+    expect(seen.asked).toEqual({ line: [], markers: [] });
+
+    const answer = held<Result<CoverageState>>();
+    world.coverage = () => answer.answer;
+    loop.leadTo(1 as NodeId);
+    loop.replan(PLAN);
+    await sample();
+    expect(seen.asked.line, 'before the core has said that it is open').toEqual([1]);
+    answer.give(ok(covering(PLAN)));
+    await sample();
+    await sample();
+    expect(seen.asked).toEqual({ line: [1], markers: [1] });
+
+    world.coverage = async () => ok(covering(PLAN, 1));
+    world.onMotion = async () => ok(guidance({ action: 'CellDone' }));
+    await sample();
+    world.onMotion = async () => ok(guidance({ action: 'AlreadyCaptured' }));
+    await sample();
+    expect(seen.asked).toEqual({ line: [], markers: [] });
+
+    world.coverage = async () => ok(covering(PLAN));
+    loop.leadTo(1 as NodeId);
+    loop.replan(PLAN);
+    await sample();
+    expect(seen.asked.line, 'asked for a second time').toEqual([1]);
+
+    loop.start(PLAN);
+    await sample();
+    expect(seen.asked.line, 'another session was asked for nothing').toEqual([]);
   });
 
   it('allows a fill only once every planned cell is shot', async () => {

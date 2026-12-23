@@ -153,11 +153,12 @@ describe('startOffer', () => {
   });
 
   it('asks when nothing is being saved, on top of what there is to ask anyway', () => {
-    const asked = askWhileNotSaving(null);
+    const asked = askWhileNotSaving(null, false);
     expect(asked).toMatchObject({ go: 'Start anyway', stay: 'Not now' });
-    expect(asked.text).toMatch(/nothing is being saved/i);
+    expect(asked.text).toMatch(/nothing is being saved.*reload first/i);
+    expect(askWhileNotSaving(null, true).text).toMatch(/do not reload.*open one may be lost/i);
     const { question } = startOffer({ ok: true, value: [] }, null, 'none');
-    expect(askWhileNotSaving(question).text).toMatch(/nothing is being saved.*no place to keep photos/i);
+    expect(askWhileNotSaving(question, false).text).toMatch(/nothing is being saved.*no place to keep photos/i);
   });
 
   it('does not read a listing that failed as one with nothing to resume', () => {

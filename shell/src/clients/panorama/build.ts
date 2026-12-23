@@ -156,8 +156,8 @@ export function createBuildClient(
   filled: (plan: CapturePlan) => void = () => {},
   // Whether the capture could act on a fill now: the core still answers, so a fill starts a capture
   // again that had stopped, and every planned cell is shot, so a gap is not a cell the guide already
-  // leads to (ADR 0086). Asked as a build starts, when its offer is made, when it is pressed and
-  // when the fill has answered.
+  // leads to (ADR 0086). Asked as a build starts, when its offer is made and when the fill has
+  // answered. Between those a retake can open a cell again.
   canFill: () => boolean = () => true,
 ): { build(): Promise<void>; fill(): Promise<void> } {
   // One of the two at a time, and either holds both buttons: a build started under a fill judges
@@ -172,6 +172,11 @@ export function createBuildClient(
   };
   showPicture(null);
   ui.fill.hidden = true;
+
+  const withdraw = () => {
+    found = null;
+    ui.fill.hidden = true;
+  };
 
   const hold = (held: boolean) => {
     ui.button.disabled = held;
@@ -255,6 +260,13 @@ export function createBuildClient(
   async function fillFound(offered: FoundGaps): Promise<void> {
     await yieldToPage();
     const answer = await core.fill(offered);
+    if (!answer.ok && !canFill()) {
+      // Withdrawn for good, because the photos of the retake will be newer than these gaps.
+      withdraw();
+      ui.status.textContent = 'The cell you are retaking has to be captured first. Then press '
+        + '"Build a preview" again.';
+      return;
+    }
     if (!answer.ok) {
       ui.status.textContent = refused('No cells were added.', answer.status, FILLING);
       return;
@@ -266,8 +278,7 @@ export function createBuildClient(
     // `filled`, which hands the loop a plan whose new cells are unshot, so asked after it this
     // would answer for a capture that can take no fill rather than for one with no guide.
     const toThem = canFill() ? 'follow the guide to them' : 'reload to be guided to them';
-    found = null;
-    ui.fill.hidden = true;
+    withdraw();
     filled(answer.value);
     ui.status.textContent = `Added ${cells} to the capture's plan: ${toThem}, then build again.`;
   }
@@ -283,8 +294,7 @@ export function createBuildClient(
       // with them, which this build may no longer find.
       showPicture(null);
       delete ui.canvas.dataset.preview;
-      found = null;
-      ui.fill.hidden = true;
+      withdraw();
       try {
         await run();
       } catch (reason: unknown) {
@@ -296,11 +306,6 @@ export function createBuildClient(
     },
     async fill() {
       if (running || found === null) return;
-      if (!canFill()) {
-        found = null;
-        ui.fill.hidden = true;
-        return;
-      }
       running = true;
       hold(true);
       try {
