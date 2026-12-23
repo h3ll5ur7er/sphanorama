@@ -1,8 +1,10 @@
 # 0094 — A capture is read in one place
 
 **Status:** accepted; amends [0036](0036-a-resumable-capture-is-visible-in-the-project-listing.md),
-[0070](0070-a-build-reads-the-capture-and-is-paced-by-poll.md) and
-[0083](0083-the-offer-is-the-newest-capture-this-tier-holds.md)
+[0070](0070-a-build-reads-the-capture-and-is-paced-by-poll.md),
+[0083](0083-the-offer-is-the-newest-capture-this-tier-holds.md),
+[0087](0087-an-export-is-a-jpeg-the-core-writes-and-tags-as-a-sphere.md) and
+[0089](0089-contracts-declare-only-what-is-called.md)
 
 ## Context
 
@@ -32,6 +34,15 @@ was never measured, so an older document reads as zero: "not measured".
 
 **A measurement that is not a number goes down as zero,** and a document that holds one is refused, because
 photos cannot be ranked by it (ADR 0096).
+
+**The contracts of the build and the project follow.**
+
+- What ADR 0089 left for later is gone: `Ghosts`, `Invalidate`, the gains of `RenderPreview`, and the frame
+  store's `Budget` and `ContentHash`.
+- `Export` names no project. It could not tell whether the panorama it was handed came from that project.
+- A second `Start` answers `Busy`, and one that asks for what is not built answers `Unsupported`.
+- `BuildProgress` counts the frames that only the sensor placed, and the pieces that did not join up, so that
+  the page can say why a panorama looks wrong.
 
 ## Consequences
 

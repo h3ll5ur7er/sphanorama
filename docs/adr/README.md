@@ -100,9 +100,9 @@ The Status column says what became of a record after it was written.
 | [0084](0084-gaps-are-found-after-a-build-and-filled-by-new-cells.md) | Gaps are found after a build, and filled by new cells | accepted; amended by 0085, 0086 and 0089 | Only the solved rotations show where the sphere is open. |
 | [0085](0085-a-build-judges-its-gaps-in-a-step-of-its-own.md) | A build judges its gaps in a step of its own | accepted; amended by 0086 | The page says how much is open and how many frames would close it. |
 | [0086](0086-a-fill-appends-cells-to-the-live-session.md) | A fill appends cells to the live session's plan | accepted; amended by 0089 | Each gap becomes a cell to shoot, and no existing cell moves. |
-| [0087](0087-an-export-is-a-jpeg-the-core-writes-and-tags-as-a-sphere.md) | An export is a JPEG the core writes and tags as a sphere | accepted; amended by 0089 | The browser's own encoders answer too late for a synchronous call. |
+| [0087](0087-an-export-is-a-jpeg-the-core-writes-and-tags-as-a-sphere.md) | An export is a JPEG the core writes and tags as a sphere | accepted; amended by 0089 and 0094 | The browser's own encoders answer too late for a synchronous call. |
 | [0088](0088-one-build-ships.md) | One build ships, and it deploys when CI is green | accepted | The single-threaded module is the only one, and CI deploys what it tested. |
-| [0089](0089-contracts-declare-only-what-is-called.md) | Contracts declare only what is called | accepted | A method nothing calls is deleted, and returns with its first caller. |
+| [0089](0089-contracts-declare-only-what-is-called.md) | Contracts declare only what is called | accepted; amended by 0094 | A method nothing calls is deleted, and returns with its first caller. |
 | [0090](0090-six-checkers-are-retired.md) | Six checkers are retired | accepted | What they guarded was smaller than they were. |
 | [0091](0091-a-throw-ends-the-core.md) | A throw ends the core, and only text crosses as text | accepted | After one, the core is half changed. Bytes that are not UTF-8 come back from the browser changed. |
 | [0092](0092-a-page-and-a-core-compare-their-contracts.md) | A page and a core compare their contracts before either calls the other | accepted | They are cached separately, and each reads the other's bytes by position. |

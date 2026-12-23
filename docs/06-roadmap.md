@@ -17,15 +17,14 @@ On a phone, in the deployed app:
   the sphere is still open, and adds cells for what is missing (ADR 0086).
 
 A Pixel 9 Pro XL has captured full spheres. An iPhone has opened the app and has not captured one. The
-preview shows seams, and ordinary rooms can go wrong in it: bare walls, the same picture hanging twice, or
-furniture close by, because the phone swings around you (`core/test/engines/whole_capture_test.cpp`
-measures how much). The core can write the panorama as a file that viewers recognise as a sphere
+preview shows seams, and some rooms still go wrong in it: almost empty ones, and small ones, because the
+phone swings around you ([how much](#how-accurate-it-is)). The core can write the panorama as a file that viewers recognise as a sphere
 (ADR 0087), but the page cannot hand it over yet.
 
 ## What is next
 
-1. **The repairs in [FIX-PLAN.md](../FIX-PLAN.md):** rooms that do not stitch, a file for each capture,
-   retaking a cell, sharing the panorama, speed.
+1. **The repairs in [FIX-PLAN.md](../FIX-PLAN.md):** a file for each capture, retaking a cell, sharing the panorama,
+   speed.
 2. **A full-size panorama** (phase 2): even exposure, seams, blending, larger photos. *Done when* a real capture
    exports a file that Google Photos and a VR viewer open as a sphere, and the time a build takes is
    recorded for each kind of phone.

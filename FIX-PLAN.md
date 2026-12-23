@@ -94,7 +94,7 @@ names, so the docs drop them too.
 
 ## Wave 2: core rework
 
-**Done.** Everything in the last column is closed.
+**Done.** Everything in the last column is closed, M13 only as far as [below](#findings-that-close-without-a-repair).
 
 The riskiest wave: it changes the four busiest files at once. I merge the tasks one at a time, in the order store,
 capture-core, projects-and-builds, quality, composition, registration, sensors, page-split, and run the native
