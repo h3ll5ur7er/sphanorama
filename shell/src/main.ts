@@ -42,6 +42,13 @@ import {
 const el = <T extends Element = HTMLElement>(id: string) =>
   document.getElementById(id) as unknown as T;
 
+/**
+ * What the browser tests call the app by, past its buttons. A test asks for it before the page loads
+ * (e2e/phone.mjs), so a person's page has nothing on `window`.
+ */
+const hasHooks = 'sphanoramaHooks' in window;
+const offerHooks = (hooks: Record<string, unknown>) => { if (hasHooks) Object.assign(window, hooks); };
+
 const stage = el('stage');
 /** Asked before a start, in place of its buttons. */
 const question = createQuestion({
@@ -288,8 +295,7 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore,
     ui: { stage, motion: motionState, start: el('enable'), resume: el('resume') },
   });
 
-  // For the browser tests, which drive a capture the way the loop does. The page reads none of it.
-  Object.assign(window as unknown as Record<string, unknown>, {
+  offerHooks({
     sphanoramaCameraCapabilities: () => device.capabilities(),
     sphanoramaCapture: () => loop.capture(),
   });
@@ -485,11 +491,7 @@ async function main() {
       showSaving(storageError === null && failing === null);
       session.savingChanged();
     });
-    // For the browser tests, which drive the boundary directly.
-    Object.assign(window as unknown as Record<string, unknown>, {
-      sphanoramaCore: core,
-      sphanoramaHost: { flush: () => remote.flush() },
-    });
+    offerHooks({ sphanoramaCore: core, sphanoramaHost: { flush: () => remote.flush() } });
 
     // Known from the boot, so nothing is asked of a core that this page would misread, and nothing
     // is offered: its own refusal would come after the camera was opened (ADR 0074).

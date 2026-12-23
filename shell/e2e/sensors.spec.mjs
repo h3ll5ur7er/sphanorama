@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { existsSync } from 'node:fs';
 
+import { askForHooks } from './phone.mjs';
 import { dist, openPage, serve, startCapturing, untilGuided } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
@@ -108,6 +109,7 @@ test('a laptop, with sensor constructors and no sensor, is told so and never see
   // begun without one would fold the panel away and wait for ever.
   const server = await serve();
   try {
+    await askForHooks(page);
     await openPage(page, server);
     expect(await page.evaluate(() => [
       'AbsoluteOrientationSensor', 'DeviceOrientationEvent', 'DeviceMotionEvent',
@@ -294,6 +296,7 @@ test('a phone with no motion sensors is told what is required and what is missin
   // browser has none, and what is worth trying, because somebody who said no can still change that.
   const context = await browser.newContext();
   const page = await context.newPage();
+  await askForHooks(page);
   await page.addInitScript(() => {
     // All three, because `detect()` reads all three: `DeviceMotionEvent` with either orientation
     // source is `GyroAccel`, either orientation source alone is `OrientationOnly`, and only the
