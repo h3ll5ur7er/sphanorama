@@ -60,7 +60,9 @@ export interface DocumentHost {
   onPersistChange(listener: (failing: string | null) => void): void;
 }
 
-const DEFAULT_FLUSH_DELAY_MS = 250;
+/** How long a failed save waits to be tried again: twice as long each time, up to the longest. */
+const FIRST_RETRY_MS = 250;
+const LONGEST_RETRY_MS = 30_000;
 
 const DRAWN_BITS = 20;
 
@@ -86,7 +88,6 @@ function documentKey(project: number, key: string): string {
 export async function createDocumentHost(
   store: DocumentStore,
   options: {
-    flushDelayMs?: number;
     /** Milliseconds since the epoch. */
     now?: () => number;
     /** A whole number under 2^20. */
@@ -96,7 +97,8 @@ export async function createDocumentHost(
   const now = options.now ?? Date.now;
   const draw = options.draw ?? drawLowBits;
   const resident = new Map<string, string>();
-  const pending = new Map<string, string>();
+  // Boxed, so one written again while it is being put is told from the one that was, whatever it says.
+  const pending = new Map<string, { value: string }>();
   const removed = new Set<number>();
   let loadError: string | null = null;
   // The highest id issued, loaded or written, removed or not: what an issued id must be above.
@@ -119,8 +121,9 @@ export async function createDocumentHost(
       }
     }
   }
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  let inFlight: Promise<boolean> | null = null;
+  let saving: Promise<void> | null = null;
+  let retry: ReturnType<typeof setTimeout> | null = null;
+  let retryDelayMs = FIRST_RETRY_MS;
 
   try {
     for (const [key, value] of Object.entries(await store.loadAll())) {
@@ -139,50 +142,47 @@ export async function createDocumentHost(
     });
   }
 
-  /** Whether it went through, which after a loss is not what `failing` says. */
-  async function persist(): Promise<boolean> {
-    const writes = [...pending];
-    const removals = [...removed];
-    pending.clear();
-    removed.clear();
-    try {
-      for (const project of removals) await store.remove(`${project}/`);
-      for (const [key, value] of writes) await store.put(key, value);
-      setFailing(lost);
-      return true;
-    } catch (cause) {
-      // Put the work back, or a single transient quota error means the resident state can never
-      // become durable again — the caller has no way to know which documents to rewrite. A newer
-      // value already queued for the same key wins: this is a retry of what failed, not a
-      // rollback of what happened since. So does a removal since: a document no longer resident
-      // was removed after it was written, and putting it back wrote a deleted project's title
-      // over the removal on the next persist.
-      for (const project of removals) removed.add(project);
-      for (const [key, value] of writes) {
-        if (!pending.has(key) && resident.has(key)) pending.set(key, value);
-      }
-      // A loss stays the reason: what follows from it says less about why than it does.
-      setFailing(lost ?? String(cause));
-      return false;
-    }
-  }
-
   /**
-   * One persist at a time, always. Overlapping snapshots can finish out of order, and a slow
-   * older one landing after a newer one restores stale data; a `flush()` that awaited only the
-   * handle it happened to see would also return before the other had committed.
+   * Saves what is waiting, one at a time, until nothing is or one fails. Each stays waiting until
+   * it is on disk, so a failure loses nothing and needs nothing put back.
    */
-  function enqueue(): Promise<boolean> {
-    inFlight = (inFlight ?? Promise.resolve(true)).then(persist, persist);
-    return inFlight;
+  async function saveWaiting(): Promise<void> {
+    let failure: string | null = null;
+    try {
+      while (removed.size > 0 || pending.size > 0) {
+        // Removals first: whatever is waiting under a removed project was written after it.
+        const [project] = removed;
+        if (project !== undefined) {
+          await store.remove(`${project}/`);
+          removed.delete(project);
+          continue;
+        }
+        const [[key, waiting]] = pending;
+        await store.put(key, waiting.value);
+        // Replaced while it was being put, the newer value is still waiting.
+        if (pending.get(key) === waiting) pending.delete(key);
+      }
+    } catch (cause) {
+      failure = String(cause);
+    }
+    saving = null;
+    if (failure === null) {
+      retryDelayMs = FIRST_RETRY_MS;
+    } else if (lost === null) {
+      retry = setTimeout(() => void save(), retryDelayMs);
+      retryDelayMs = Math.min(retryDelayMs * 2, LONGEST_RETRY_MS);
+    }
+    // A loss stays the reason: what follows from it says less about why than it does.
+    setFailing(lost ?? failure);
   }
 
-  function schedule(): void {
-    if (timer !== null) return;
-    timer = setTimeout(() => {
-      timer = null;
-      void enqueue();
-    }, options.flushDelayMs ?? DEFAULT_FLUSH_DELAY_MS);
+  /** One save at a time, always: a slow older put landing after a newer one restores stale data. */
+  function save(): Promise<void> {
+    if (retry !== null) clearTimeout(retry);
+    retry = null;
+    // From a microtask, because the core is on the stack, inside the call that wrote this.
+    saving ??= Promise.resolve().then(saveWaiting);
+    return saving;
   }
 
   return {
@@ -206,8 +206,11 @@ export async function createDocumentHost(
       resident.set(full, value);
       highest = Math.max(highest, projectOf(full) ?? 0);
       if (loadError !== null) return;
-      pending.set(full, value);   // a Map, so repeated writes coalesce to the last value
-      schedule();
+      // To the back of the queue, replacing the value waiting there: a slow disk is behind by at
+      // most one value a document, and none lands before one written earlier.
+      pending.delete(full);
+      pending.set(full, { value });
+      void save();
     },
 
     remove(project: number): boolean {
@@ -222,7 +225,7 @@ export async function createDocumentHost(
       }
       if (found && loadError === null) {
         removed.add(project);
-        schedule();
+        void save();
       }
       return found;
     },
@@ -241,23 +244,8 @@ export async function createDocumentHost(
       return id;
     },
 
-    async flush(): Promise<void> {
-      if (timer !== null) {
-        clearTimeout(timer);
-        timer = null;
-      }
-      // Drains the queue rather than awaiting one handle: work can be added while an earlier
-      // persist runs, and a flush that returned before it committed would be a durability
-      // guarantee that is not one.
-      await inFlight;
-      while (pending.size > 0 || removed.size > 0) {
-        // A failed persist requeues what it could not write. Retrying it forever here would
-        // hang the page on a full disk; the caller reads persistFailing() and decides. Work left
-        // after one that went through arrived while it ran, and is drained: the queue's size
-        // cannot tell the two apart, and a flush that stopped on it was answered "durable".
-        // Nor can `failing`, which a loss holds whether or not the persist went through.
-        if (!(await enqueue())) break;
-      }
+    flush(): Promise<void> {
+      return save();
     },
 
     loadError(): string | null {

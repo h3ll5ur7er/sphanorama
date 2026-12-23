@@ -90,14 +90,9 @@ test('a store whose site data is cleared mid-session says so for the rest of the
     await page.goto(server.appUrl);
     await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
     await expect(page.locator('#core-caps')).not.toContainText('not saving');
-    // A write made while a flush runs is drained by it and leaves its debounce timer behind, whose
-    // persist has nothing in it and goes through, usually after the clear, which nothing here
-    // forces; the host's own test pins that order. Either way it must not say "saving".
     expect(await page.evaluate(async () => {
       await window.sphanoramaCore.project.create('before');
-      const flushing = window.sphanoramaHost.flush();
-      await window.sphanoramaCore.project.create('during');
-      return flushing;
+      return window.sphanoramaHost.flush();
     })).toBeNull();
 
     const origin = new URL(server.appUrl).origin;
@@ -105,17 +100,13 @@ test('a store whose site data is cleared mid-session says so for the rest of the
     await cdp.send('Storage.clearDataForOrigin', { origin, storageTypes: 'indexeddb' });
     // Said at the clear, not at the next write, which a capture under review may never make.
     await expect(page.locator('#core-caps')).toContainText('not saving', { timeout: 15000 });
-    // And still said once that timer has run: the host's 250 ms, waited out more than twice over.
-    await page.waitForTimeout(600);
-    await expect(page.locator('#core-caps')).toContainText('not saving');
+    // And a flush with nothing to save does not take it back.
     expect(await page.evaluate(() => window.sphanoramaHost.flush())).not.toBeNull();
     await page.evaluate(() => window.sphanoramaCore.project.create('after'));
     await page.evaluate(() => window.sphanoramaCore.project.create('and after that'));
     expect(await page.evaluate(() => window.sphanoramaHost.flush())).not.toBeNull();
     await expect(page.locator('#core-caps')).toContainText('not saving');
-    // And nothing reconnected behind the indicator: the disk holds none of the writes since. A
-    // reconnect on the next use is caught here; one behind a backoff longer than the second this
-    // test runs for after the clear is not, which no test bounding time can rule out.
+    // And nothing reconnected behind the indicator: the disk holds none of the writes since.
     expect(await page.evaluate(() => new Promise((resolve, reject) => {
       const request = indexedDB.open('sphanorama');
       request.onerror = () => reject(request.error);

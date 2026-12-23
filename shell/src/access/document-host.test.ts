@@ -84,15 +84,13 @@ describe('hydration', () => {
       put: async () => { writes += 1; },
       remove: async () => { removals += 1; },
     };
-    const host = await createDocumentHost(unreadable, { flushDelayMs: 0 });
+    const host = await createDocumentHost(unreadable);
     host.write(1, 'title', 'new');
     host.write(1, 'session', 'sphanorama-session 3');
     host.remove(1);
     host.write(2, 'title', 'other');
     await host.flush();
-    // And through the debounce, which is how almost every real write persists. `flush` cancels
-    // the timer the writes above set, so one more write after it sets a timer nothing cancels, and
-    // a host that refused only in `flush` writes when it fires. A removal too, since removing a
+    // And without a flush, which is how every real write is saved. A removal too, since removing a
     // project the host could not see would delete the very capture this is protecting.
     host.write(3, 'title', 'after');
     host.remove(3);
@@ -196,14 +194,163 @@ describe('persistence', () => {
     expect(store.writes.length).toBe(0);
   });
 
-  it('schedules a flush on its own so a page that never calls flush still persists', async () => {
+  it('starts saving a document as soon as it is put, on no timer', async () => {
+    // Chromium does not deliver a flush asked for on a reload, so what is only waiting for a timer
+    // is lost: a pick made just before a reload was kept 9 times in 15 behind one of 250 ms.
+    const store = fakeStore();
+    const host = await createDocumentHost(store);
+    host.write(8, 'title', 'shed');
+    await Promise.resolve();   // microtasks only: no timer can have fired
+    expect(store.writes).toEqual([['8/title', 'shed']]);
+  });
+});
+
+describe('a slow disk', () => {
+  /** A store whose puts each wait to be let through, in the order they were made. */
+  function slowStore() {
+    const puts: string[] = [];
+    const waiting: Array<() => void> = [];
+    const store: DocumentStore = {
+      loadAll: async () => ({}),
+      put: (key, value) => {
+        puts.push(`${key}=${value}`);
+        return new Promise((resolve) => { waiting.push(resolve); });
+      },
+      remove: async (prefix) => { puts.push(`remove ${prefix}`); },
+    };
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+    return { store, puts, async letOneThrough() { await settle(); waiting.shift()?.(); await settle(); } };
+  }
+
+  it('is behind by the newest value of each document, in the order they were written', async () => {
+    const { store, puts, letOneThrough } = slowStore();
+    const host = await createDocumentHost(store);
+    host.write(1, 'title', 'one');
+    await Promise.resolve();   // being put
+    host.write(1, 'session', 'first');
+    host.write(1, 'selection/3', '7');
+    host.write(1, 'session', 'second');
+    host.write(1, 'session', 'third');
+    for (let i = 0; i < 6; i += 1) await letOneThrough();
+    expect(puts).toEqual(['1/title=one', '1/selection/3=7', '1/session=third']);
+  });
+
+  it('still saves a value written over the one being put', async () => {
+    const { store, puts, letOneThrough } = slowStore();
+    const host = await createDocumentHost(store);
+    host.write(1, 'session', 'old');
+    await Promise.resolve();   // being put
+    host.write(1, 'session', 'new');
+    for (let i = 0; i < 3; i += 1) await letOneThrough();
+    expect(puts).toEqual(['1/session=old', '1/session=new']);
+  });
+
+  it('saves a document written again after its project was removed, even with the same words', async () => {
+    const { store, puts, letOneThrough } = slowStore();
+    const host = await createDocumentHost(store);
+    host.write(1, 'title', 'same');
+    await Promise.resolve();   // being put
+    host.remove(1);
+    host.write(1, 'title', 'same');
+    for (let i = 0; i < 3; i += 1) await letOneThrough();
+    expect(puts).toEqual(['1/title=same', 'remove 1/', '1/title=same']);
+  });
+});
+
+describe('a save that failed', () => {
+  /** A store that refuses until told otherwise, counting what it was asked. */
+  function refusingStore() {
+    const state = { refusing: true, asked: 0, rows: new Map<string, string>() };
+    let lose: (reason: string) => void = () => {};
+    const store: DocumentStore = {
+      loadAll: async () => ({}),
+      put: async (key, value) => {
+        state.asked += 1;
+        if (state.refusing) throw new Error('quota exceeded');
+        state.rows.set(key, value);
+      },
+      remove: async () => {},
+      onLost: (listener) => { lose = listener; },
+    };
+    return { store, state, lose: (reason: string) => lose(reason) };
+  }
+
+  it('is tried again by itself, and says it is not saving until it goes through', async () => {
+    // The last write of a finished sphere has no other write after it to carry it.
     vi.useFakeTimers();
     try {
-      const store = fakeStore();
-      const host = await createDocumentHost(store, { flushDelayMs: 50 });
-      host.write(8, 'title', 'shed');
-      await vi.advanceTimersByTimeAsync(60);
-      expect(store.writes).toContainEqual(['8/title', 'shed']);
+      const { store, state } = refusingStore();
+      const host = await createDocumentHost(store);
+      const heard: Array<string | null> = [];
+      host.onPersistChange((failing) => heard.push(failing));
+      host.write(1, 'session', 'the last cell');
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(state.asked).toBeGreaterThan(2);
+      expect(heard).toEqual(['Error: quota exceeded']);
+      state.refusing = false;
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(state.rows.get('1/session')).toBe('the last cell');
+      expect(heard).toEqual(['Error: quota exceeded', null]);
+      // And then it stops.
+      const asked = state.asked;
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(state.asked).toBe(asked);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('is tried less and less often, but never more than half a minute apart', async () => {
+    vi.useFakeTimers();
+    try {
+      const { store, state } = refusingStore();
+      const host = await createDocumentHost(store);
+      // Several writes into the same outage are one thing to try again, not one each.
+      for (const value of ['u', 'v', 'w', 'x']) {
+        host.write(1, 'session', value);
+        await vi.advanceTimersByTimeAsync(0);
+      }
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(state.asked).toBeLessThan(30);
+      const asked = state.asked;
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(state.asked).toBe(asked + 1);
+      // Once it has recovered the next failure is tried again soon, not after the longest wait.
+      state.refusing = false;
+      await host.flush();
+      state.refusing = true;
+      host.write(1, 'session', 'y');
+      await vi.advanceTimersByTimeAsync(0);
+      state.refusing = false;
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(state.rows.get('1/session')).toBe('y');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('is tried at once by a flush, which the page asks for when it is hidden', async () => {
+    const { store, state } = refusingStore();
+    const host = await createDocumentHost(store);
+    host.write(1, 'session', 'x');
+    await host.flush();
+    expect(host.persistFailing()).not.toBeNull();
+    state.refusing = false;
+    await host.flush();
+    expect(state.rows.get('1/session')).toBe('x');
+    expect(host.persistFailing()).toBeNull();
+  });
+
+  it('is not tried again once the database is lost', async () => {
+    vi.useFakeTimers();
+    try {
+      const { store, state, lose } = refusingStore();
+      const host = await createDocumentHost(store);
+      lose('the database was closed');
+      host.write(1, 'session', 'x');
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(state.asked).toBe(1);
+      expect(host.persistFailing()).toBe('the database was closed');
     } finally {
       vi.useRealTimers();
     }
@@ -215,7 +362,7 @@ describe('whether it is saving now', () => {
     // "Is this being kept now", not "did anything ever fail": the page shows it for the life of
     // the page, so a store that fills mid-session is said, and so is its recovery (ADR 0079).
     const store = fakeStore();
-    const host = await createDocumentHost(store, { flushDelayMs: 0 });
+    const host = await createDocumentHost(store);
     const heard: Array<string | null> = [];
     host.onPersistChange((failing) => heard.push(failing));
     expect(host.persistFailing()).toBeNull();
@@ -258,7 +405,7 @@ describe('whether it is saving now', () => {
       // And losing its database after, which a store whose open succeeded and whose read then
       // failed can still do: the load is what was said, and nothing more is heard.
       onLost: (listener) => { lose = listener; },
-    }, { flushDelayMs: 0 });
+    });
     const heard: Array<string | null> = [];
     host.onPersistChange((failing) => heard.push(failing));
     host.write(1, 'title', 'x');
@@ -277,12 +424,11 @@ describe('a store that loses its database', () => {
     let lose: (reason: string) => void = () => {};
     const host = await createDocumentHost({
       loadAll: async () => ({ '1/title': 'kept' }),
-      // Succeeding, as a persist with nothing in it does and a debounce timer outliving the write
-      // it was set for runs one: what it says of the disk is nothing, since the disk is gone.
+      // Succeeding, which says nothing of the disk the documents were on, since that is gone.
       put: async () => {},
       remove: async () => {},
       onLost: (listener) => { lose = listener; },
-    }, { flushDelayMs: 0 });
+    });
     const heard: Array<string | null> = [];
     host.onPersistChange((failing) => heard.push(failing));
     lose('the database was closed');
@@ -296,27 +442,16 @@ describe('a store that loses its database', () => {
     expect(heard).toEqual(['the database was closed']);
   });
 
-  it('keeps saying so through a persist with nothing in it', async () => {
-    // A write made while a flush runs is drained by it and leaves its debounce timer behind. That
-    // timer's persist has nothing in it and goes through, after the loss.
+  it('keeps saying so through a flush with nothing to save', async () => {
     let lose: (reason: string) => void = () => {};
-    let host: Awaited<ReturnType<typeof createDocumentHost>> | null = null;
-    let writeDuring = true;
-    host = await createDocumentHost({
+    const host = await createDocumentHost({
       loadAll: async () => ({}),
-      put: async () => {
-        if (writeDuring) {
-          writeDuring = false;
-          host!.write(1, 'session', 'written during the flush');
-        }
-      },
+      put: async () => {},
       remove: async () => {},
       onLost: (listener) => { lose = listener; },
-    }, { flushDelayMs: 5 });
-    host.write(1, 'title', 'first');
-    await host.flush();
+    });
     lose('the database was closed');
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await host.flush();
     expect(host.persistFailing()).toBe('the database was closed');
   });
 
@@ -330,7 +465,7 @@ describe('a store that loses its database', () => {
       put: async () => { if (closed) throw new Error('InvalidStateError'); },
       remove: async () => {},
       onLost: (listener) => { lose = listener; },
-    }, { flushDelayMs: 0 });
+    });
     const heard: Array<string | null> = [];
     host.onPersistChange((failing) => heard.push(failing));
     closed = true;
@@ -359,7 +494,7 @@ describe('a store that loses its database', () => {
       },
       remove: async () => {},
       onLost: (listener) => { lose = listener; },
-    }, { flushDelayMs: 0 });
+    });
     lose('the database was closed');
     host.write(1, 'title', 'first');
     await host.flush();
@@ -392,7 +527,7 @@ describe('a flush', () => {
         rows.set(key, value);
       },
       remove: async () => {},
-    }, { flushDelayMs: 0 });
+    });
     host.write(1, 'title', 'refused');
     await host.flush();
     expect(host.persistFailing()).not.toBeNull();
@@ -409,7 +544,7 @@ describe('a listener that throws', () => {
     // Listeners are the page's business; durability is the host's. One that throws must not turn
     // a failed persist into a lost one.
     const store = fakeStore();
-    const host = await createDocumentHost(store, { flushDelayMs: 0 });
+    const host = await createDocumentHost(store);
     host.onPersistChange(() => { throw new Error('listener broke'); });
     // Nor cost the listeners after it the news.
     const heard: Array<string | null> = [];
@@ -452,7 +587,7 @@ describe('a project removed while its persist is failing', () => {
         for (const key of [...rows.keys()]) if (key.startsWith(prefix)) rows.delete(key);
       },
     };
-    const host = await createDocumentHost(store, { flushDelayMs: 0 });
+    const host = await createDocumentHost(store);
     host.write(1, 'title', 'doomed');
     const parked = host.flush();
     await parkedInPut;
@@ -482,7 +617,7 @@ describe('durability under failure and concurrency', () => {
       remove: async () => {},
     };
 
-    const host = await createDocumentHost(store, { flushDelayMs: 0 });
+    const host = await createDocumentHost(store);
     host.write(1, 'title', 'kitchen');
     await host.flush();
     expect(host.persistFailing()).toContain('Quota');
@@ -507,7 +642,7 @@ describe('durability under failure and concurrency', () => {
       remove: async () => {},
     };
 
-    const host = await createDocumentHost(store, { flushDelayMs: 0 });
+    const host = await createDocumentHost(store);
     host.write(1, 'title', 'old');
     await host.flush();
     host.write(1, 'title', 'new');
@@ -519,11 +654,8 @@ describe('durability under failure and concurrency', () => {
   });
 
   it('never runs two persists at once', async () => {
-    // The timer-driven path is where they overlap: a write arriving while an earlier persist is
-    // still running schedules another one, which replaces the in-flight handle rather than
-    // queueing behind it. Two snapshots then race, and the slower older one can finish last and
-    // restore stale data over the newer one — while flush() awaits only whichever handle it
-    // happened to see.
+    // Two would race, and the slower older one can finish last and restore stale data over the
+    // newer one.
     let running = 0;
     let overlapped = false;
     const store: DocumentStore = {
@@ -537,11 +669,10 @@ describe('durability under failure and concurrency', () => {
       remove: async () => {},
     };
 
-    const host = await createDocumentHost(store, { flushDelayMs: 1 });
+    const host = await createDocumentHost(store);
     host.write(1, 'a', '1');
     await new Promise((resolve) => setTimeout(resolve, 5));   // the first persist is now running
-    host.write(1, 'b', '2');                                  // schedules a second one behind it
-    await new Promise((resolve) => setTimeout(resolve, 10));  // which fires mid-flight
+    host.write(1, 'b', '2');
     await host.flush();
     expect(overlapped).toBe(false);
   });
@@ -557,7 +688,7 @@ describe('durability under failure and concurrency', () => {
       remove: async () => {},
     };
 
-    const host = await createDocumentHost(store, { flushDelayMs: 0 });
+    const host = await createDocumentHost(store);
     host.write(1, 'a', '1');
     const pending = host.flush();
     host.write(1, 'b', '2');
