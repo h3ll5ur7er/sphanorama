@@ -231,6 +231,13 @@ test('gaps added to the plan are cells the guide leads to', async ({ page }) => 
         return { ...got, value: { ...got.value, nodes: got.value.nodes.slice(0, 1) } };
       };
       capture.fillGaps = () => ask.call(capture);
+      // One photo has no neighbour to match, and no gap is offered beside photos nobody could place.
+      const builds = window.sphanoramaCore.panoramaBuild;
+      const poll = builds.poll;
+      builds.poll = async (build) => {
+        const got = await poll.call(builds, build);
+        return got.ok ? { ...got, value: { ...got.value, framesPlacedBySensor: 0 } } : got;
+      };
     });
     await startCapturing(page);
     const { alpha, beta, gamma } = await shootACell(page);
