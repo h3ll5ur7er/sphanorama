@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -38,6 +39,15 @@ class FakeExportAccess final : public IExportAccess {
   std::vector<Artifact> artifacts_;
   StatusCode refusal_ = StatusCode::Ok;
   StatusCode can_share_refusal_ = StatusCode::Ok;
+};
+
+struct FakeExportAccessFactory {
+  static std::unique_ptr<IExportAccess> Create(bool canShare) {
+    return std::make_unique<FakeExportAccess>(canShare);
+  }
+  static std::vector<FakeExportAccess::Artifact> Taken(IExportAccess& exporter) {
+    return static_cast<FakeExportAccess&>(exporter).artifacts();
+  }
 };
 
 }  // namespace sphanorama

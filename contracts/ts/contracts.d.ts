@@ -1137,7 +1137,13 @@ export interface ProjectStoreAccess {
   deleteProject(project: ProjectId): Promise<Result<void>>;
 }
 
-/** V15 — how a result leaves the device. */
+/**
+ * V15 — how a result leaves the device.
+ * `Ok` from `Save` or `Share` means that the platform has a copy of the whole file and hands it on; for a
+ * browser that is the page. It does not mean that somebody took it: a share sheet answers when a person has
+ * touched it, and no call here can wait for that (ADR 0018). `InvalidArgument` for a file with no
+ * name, and `Unsupported` where nothing can take a file, and for a share where `CanShare` says no.
+ */
 export interface ExportAccess {
   save(filename: string, mimeType: string, bytes: Uint8Array): Promise<Result<void>>;
   canShare(): Promise<Result<boolean>>;

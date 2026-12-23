@@ -13,6 +13,7 @@
 import { createCaptureHost } from '../access/capture-host';
 import type { CaptureFiles } from '../access/capture-files';
 import type { DocumentHost } from '../access/document-host';
+import { createExportHost } from '../access/export-host';
 import { createVideoFrameReader } from '../access/preview-frame';
 import { loadCoreRuntime, type CoreRuntime } from './core';
 import { CoreStopped } from './facade';
@@ -33,6 +34,9 @@ const captureHost = createCaptureHost({
   // Same shape, same reason: applyConstraints needs the track, and the track is on the page.
   onReleaseCameraLocks: () => scope.postMessage({ kind: 'releaseLocks' }),
 });
+
+const exportHost = createExportHost(
+  (file) => scope.postMessage({ kind: 'file', file }, [file.bytes.buffer]));
 
 /** The call that a picture is sent for, straight before it. */
 const TICK = 'CaptureSessionManager.onMotion';
@@ -67,7 +71,7 @@ async function boot(seq: number, coreUrl: string): Promise<void> {
   // Imported at runtime rather than bundled: the module is an artifact of the C++ build. The page
   // resolved the URL, because it is the side that knows the base path.
   const factory = (await import(/* @vite-ignore */ coreUrl)).default;
-  const host = { ...documents, ...captureHost };
+  const host = { ...documents, ...captureHost, ...exportHost };
   runtime = await loadCoreRuntime(async () => factory({ sphHost: host, sphSpill: files?.sink ?? null }));
 
   scope.postMessage({
@@ -163,6 +167,10 @@ scope.onmessage = (event: MessageEvent<ToWorker>) => {
 
         case 'locks':
           captureHost.setCameraLocks(message.held);
+          return;
+
+        case 'can-share':
+          exportHost.setCanShare(message.can);
           return;
 
         case 'frame':

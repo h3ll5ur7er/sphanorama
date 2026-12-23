@@ -12,6 +12,7 @@
  * Requests that expect an answer carry a `seq`. Pushes do not, because the core reads them from
  * resident state whenever it next looks and there is nothing to wait for (ADR 0014).
  */
+import type { ExportedFile } from '../access/export-host';
 import type { RuntimeCapabilities } from './core';
 
 export interface CameraOpening {
@@ -68,7 +69,9 @@ export type ToWorker =
    * synchronous and has nothing to wait with, so the page applies and confirms *before* arming
    * and this is what the port reads back.
    */
-  | { kind: 'locks'; held: LockReport };
+  | { kind: 'locks'; held: LockReport }
+  /** Whether the browser shares files, which only a page can ask it. */
+  | { kind: 'can-share'; can: boolean };
 
 export type FromWorker =
   // `spill` says whether the browser gives the worker files. It is not a capability the core reads —
@@ -103,6 +106,8 @@ export type FromWorker =
   | { kind: 'closeCamera' }
   /** The core wants the camera's locks back. Only the page can apply constraints to a track. */
   | { kind: 'releaseLocks' }
+  /** A file for the person who asked for one, before the answer to the call that wrote it. */
+  | { kind: 'file'; file: ExportedFile }
   /**
    * Whether the document store is saving changed: why it is failing, or null once everything is
    * saved again, which after a lost database never comes. Pushed, since the persist that fails is

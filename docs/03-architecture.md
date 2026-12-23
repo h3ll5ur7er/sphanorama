@@ -206,8 +206,9 @@ photos too (ADR 0097). Export takes the panorama `PanoramaBuildManager::Panorama
 answers, which the client hands across, asks `IImageCodecAccess` to encode it, always with XMP
 `GPano` metadata, then hands the bytes to `IExportAccess` to share or save. The codec is inside the
 core, over stb's JPEG writer, because the browser's encoders answer asynchronously (ADR 0087). It is
-the only manager that touches `IExportAccess`. The browser's side of that port is not built, so an
-export is refused on a phone, and the page saves the preview itself with "Save image".
+the only manager that touches `IExportAccess`. In the browser that port sends the file to the page, which
+shares or downloads it: only a page may, and a share only while a press is recent. So `Export` has answered
+before anybody took the file, and what became of it is the page's to say.
 
 ## 3.5 The boundary that makes this work
 
@@ -222,7 +223,7 @@ flowchart LR
     AD["access/<br/>camera · motion"]
   end
   subgraph W["Core worker"]
-    HO["access/ hosts — TypeScript<br/>latest frame and samples · documents · spill file"]
+    HO["access/ hosts — TypeScript<br/>latest frame and samples · documents · spill file · exports"]
     FA["Generated manager facade"]
     CORE["Managers · Engines — WebAssembly"]
     PORT["Ports in bridge/<br/><i>C++, backed by the hosts</i>"]
@@ -264,7 +265,7 @@ Which resource accesses have two implementations says where each resource lives:
 | `IProjectStoreAccess` | A port over the page's document store (IndexedDB) | In memory |
 | `IFrameStoreAccess` | One implementation in both, inside the core. Only its size limit differs, and whether there is a spill file under it | |
 | `IImageCodecAccess` | One implementation in both, inside the core (ADR 0087) | |
-| `IExportAccess` | A null one, until its port is built | A null one |
+| `IExportAccess` | A port that sends the file to the page | A null one |
 
 Only the ones the browser implements are mirrored into TypeScript, apart from the motion sensor, whose
 samples cross as flat numbers. The frame store and the codec are not mirrored: nothing in the browser

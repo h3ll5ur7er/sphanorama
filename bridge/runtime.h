@@ -17,6 +17,7 @@
 #include "utilities/clock.h"
 #if defined(__EMSCRIPTEN__)
 #include "resource_access/camera_access/browser_camera_access.h"
+#include "resource_access/export_access/browser_export_access.h"
 #include "resource_access/frame_store_access/opfs_spill_sink.h"
 #include "resource_access/motion_sensor_access/browser_motion_sensor_access.h"
 #include "resource_access/project_store_access/browser_project_store_access.h"
@@ -134,11 +135,14 @@ class Runtime {
                                          motion_, frames_, projects_, clock_};
   PanoramaBuildManager panorama_build_{registration_, composition_, planner_, frames_,
                                        projects_};
-  // An export is written by a codec inside the core, the same in every build, and handed to the
-  // page by the null port until the browser's lands: refused, rather than written nowhere
-  // (ADR 0087).
+  // An export is written by a codec inside the core, the same in every build, because the browser's
+  // encoders answer too late for a call that cannot wait (ADR 0087).
   StbImageCodecAccess codec_{frames_};
+#if defined(__EMSCRIPTEN__)
+  BrowserExportAccess exporter_;
+#else
   NullExportAccess exporter_;
+#endif
   ProjectManager project_{projects_, frames_, codec_, exporter_};
 };
 

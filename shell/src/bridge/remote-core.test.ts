@@ -391,6 +391,22 @@ describe('pushing a frame of the browser\'s own', () => {
   });
 });
 
+describe('a file from the core', () => {
+  it('reaches whoever asked before the answer to the call that wrote it does', async () => {
+    const w = fakeWorker();
+    const { remote } = await w.boot();
+    const said: string[] = [];
+    remote.onFile((file) => { said.push(file.name); });
+    const written = remote.call('ProjectManager.export', new Uint8Array())
+      .then(() => { said.push('answered'); });
+    w.reply({ kind: 'file',
+      file: { name: 'sphere.jpg', type: 'image/jpeg', share: true, bytes: new Uint8Array(3) } });
+    w.reply({ kind: 'result', seq: w.seqOf('call'), bytes: new Uint8Array() });
+    await written;
+    expect(said).toEqual(['sphere.jpg', 'answered']);
+  });
+});
+
 describe('a boot that fails', () => {
   it('terminates the worker, so its exclusive OPFS handle does not outlive the attempt', async () => {
     // The failure that makes this matter is a boot that gets far enough to open the spill handle
