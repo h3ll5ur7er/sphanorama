@@ -1,10 +1,9 @@
 include(FetchContent)
 
-# Pinned. A floating dependency turns an unrelated upstream change into a red build on a day
-# nobody touched this repo.
+# The commit of v1.15.2. A tag can move and a commit cannot.
 FetchContent_Declare(googletest
   GIT_REPOSITORY https://github.com/google/googletest.git
-  GIT_TAG        v1.15.2
+  GIT_TAG        b514bdc898e2951020cbdca1304b75f5950d1f59
   GIT_SHALLOW    TRUE
 )
 set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
