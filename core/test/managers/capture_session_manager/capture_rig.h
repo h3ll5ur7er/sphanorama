@@ -250,6 +250,7 @@ class CaptureSession : public ::testing::Test {
     store = std::make_shared<MemoryFrameStoreAccess>(1 << 22);
     camera = std::make_unique<FakeCameraAccess>(store);
     sensor = std::make_unique<FakeMotionSensorAccess>();
+    sensor->Stream(true);
     projects = std::make_unique<FakeProjectStoreAccess>();
     // A session belongs to a project that already exists. Creating one here rather than letting
     // Begin conjure it is the point of the test below.
@@ -405,6 +406,7 @@ class CaptureSessionUnderPressure : public ::testing::Test {
     store = std::make_shared<MemoryFrameStoreAccess>(kCeilingBytes, &sink);
     camera = std::make_unique<FakeCameraAccess>(store);
     sensor = std::make_unique<FakeMotionSensorAccess>();
+    sensor->Stream(true);
     projects = std::make_unique<FakeProjectStoreAccess>();
     (void)projects->WriteDocument(kProject, "title", "test project");
     manager.reset(new CaptureSessionManager(Manager()));

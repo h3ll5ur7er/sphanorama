@@ -440,6 +440,60 @@ TEST_F(CaptureSession, ALockTheCameraWillNotTakeRefusesTheBurst) {
   EXPECT_TRUE(FireBurst(FirstNode(), BurstSpec{}).ok());
 }
 
+TEST_F(CaptureSession, ABurstWhoseSensorGoesSilentIsDropped) {
+  // The pose stays where the last reading put it, so the camera looks held on the cell for ever and
+  // every frame would be filed there, wherever the phone has gone.
+  Begin();
+  const NodeId node = FirstNode();
+  ASSERT_TRUE(manager->ArmBurst(node, BurstSpec{}).ok());
+  clock.AdvanceMs(BurstSpec{}.settleMs);
+  ASSERT_TRUE(manager->OnMotion().ok());
+  ASSERT_EQ(camera->FramesTaken(), 1);
+
+  sensor->Stream(false);
+  GuidanceAction action = GuidanceAction::Firing;
+  for (int tick = 0; tick < 30 && action == GuidanceAction::Firing; ++tick) {
+    clock.AdvanceMs(16);
+    auto guided = manager->OnMotion();
+    ASSERT_TRUE(guided.ok()) << guided.status.detail;
+    action = guided.value.action;
+  }
+  EXPECT_EQ(action, GuidanceAction::TooFast);
+  EXPECT_TRUE(manager->Candidates(node).value.empty());
+  EXPECT_EQ(store->Budget().value.heapUsedBytes, 0) << "the frames it took are still held";
+  EXPECT_EQ(camera->Held(), FakeCameraAccess::Locks{});
+}
+
+TEST_F(CaptureSession, ABurstOutlastsAGapBetweenReadings) {
+  // A main thread that stalls for a few frames is not a sensor that died.
+  Begin();
+  sensor->Stream(false);
+  ASSERT_TRUE(manager->ArmBurst(FirstNode(), BurstSpec{}).ok());
+  GuidanceAction action = GuidanceAction::Firing;
+  for (int ms = 0; ms < 1000 && action == GuidanceAction::Firing; ms += 10) {
+    if (ms % 200 == 0) sensor->Enqueue(ImuSample{});
+    auto guided = manager->OnMotion();
+    ASSERT_TRUE(guided.ok()) << guided.status.detail;
+    action = guided.value.action;
+    clock.AdvanceMs(10);
+  }
+  EXPECT_EQ(action, GuidanceAction::CellDone);
+}
+
+TEST_F(CaptureSession, NoBurstIsArmedOnASilentSensor) {
+  Begin();
+  ASSERT_TRUE(manager->OnMotion().ok());
+  sensor->Stream(false);
+  clock.AdvanceMs(1000);
+  ASSERT_TRUE(manager->OnMotion().ok());
+  EXPECT_EQ(manager->ArmBurst(FirstNode(), BurstSpec{}).code, StatusCode::NotAimed);
+  EXPECT_EQ(camera->Held(), FakeCameraAccess::Locks{});
+
+  sensor->Enqueue(ImuSample{});
+  ASSERT_TRUE(manager->OnMotion().ok());
+  EXPECT_TRUE(manager->ArmBurst(FirstNode(), BurstSpec{}).ok());
+}
+
 TEST_F(CaptureSession, AFrameThatIsNotThereWhenItIsDueDropsTheBurstAndFreesTheCamera) {
   Begin();
   const NodeId node = FirstNode();
@@ -768,6 +822,7 @@ TEST_F(CaptureSession, ATickWhosePoseFailsAlsoGivesTheLocksBack) {
   // one existed, which is the whole argument for writing it.
   UnintegrablePoseEngine unintegrable;
   CaptureSessionManager manager = Manager({.pose = &unintegrable});
+  sensor->Stream(false);   // it fails on the first reading, which each test sends when it is due
   ASSERT_TRUE(manager.Begin(kProject, Spec()).ok());
   const NodeId node = AimedNode(manager);
 
@@ -815,6 +870,7 @@ TEST_F(CaptureSession, ATickThatFailsWhileTheUnlockAlsoFailsReportsBothRatherTha
   // outlive the session with nothing anywhere holding the knowledge that it had been taken.
   UnintegrablePoseEngine unintegrable;
   CaptureSessionManager manager = Manager({.pose = &unintegrable});
+  sensor->Stream(false);   // it fails on the first reading, which each test sends when it is due
   ASSERT_TRUE(manager.Begin(kProject, Spec()).ok());
   const NodeId node = AimedNode(manager);
 

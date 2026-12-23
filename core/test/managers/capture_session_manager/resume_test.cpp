@@ -84,6 +84,7 @@ TEST_F(ResumedSession, AResumeCheckpointsTheSpecItWasPlannedFromRatherThanTheDev
   // Back on a device that senses more than the one it started on, and it captures another cell —
   // so `Checkpoint` runs and rewrites the document from the plan's spec.
   FakeMotionSensorAccess richer(MotionCapability::GyroAccelMag);
+  richer.Stream(true);
   FakeCameraAccess second_camera(store_with_sink);
   CaptureSessionManager second = Manager({.camera = &second_camera, .sensor = &richer,
                                           .frames = store_with_sink.get()});

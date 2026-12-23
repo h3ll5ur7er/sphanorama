@@ -68,6 +68,8 @@ class CaptureSessionManager final : public ICaptureSessionManager {
     CapturePlan plan;
     // Here and not in the engine, since only a manager holds state (ADR 0016).
     PoseState pose;
+    // When the last reading reached the pose, which keeps its confidence after the sensor stops.
+    int64_t lastSampleNs = 0;
     std::map<uint64_t, std::vector<Candidate>> candidates;
     // What the plan was sized from, and never refreshed. `camera` is what the camera says now,
     // asked again at every arm (ADR 0045).
@@ -104,8 +106,9 @@ class CaptureSessionManager final : public ICaptureSessionManager {
   // (ADR 0032).
   int64_t BurstSettleNs() const;
   enum class BurstTick { Filling, Filled, Dropped };
-  // Takes at most one frame, and only with the camera on the armed cell.
+  // Takes at most one frame, and only with the sensor reporting the camera on the armed cell.
   Result<BurstTick> AdvanceBurst();
+  bool SensorIsSilent() const;
   bool OnArmedCell() const;
   // Ends a burst and releases the camera's locks. Every way out of a burst comes through here, and
   // it answers whether the unlock took.

@@ -52,6 +52,11 @@ constexpr int64_t kDwellNs = 2'000'000'000;
 // interval of however long it was away, which would fire a burst at once. The page ticks at least
 // every 250 ms, so a running loop stays under this.
 constexpr int64_t kMaxDwellCreditNs = 300'000'000;
+// How long a burst goes on without a reading. A browser's sensor reports every 16 ms or so, and past
+// this the pose engine too calls a gap a stall. A hand turning at 20 degrees a second crosses a cone
+// of 5 in it. It has to be shorter than a burst, which is about 470 ms, or it never acts. Not yet
+// tried on a phone.
+constexpr int64_t kLongestSilenceNs = 250'000'000;
 constexpr double kRadToDeg = 180.0 / std::numbers::pi;
 
 // How many candidates a cell keeps. Ranking reads them all back into the heap, and an uncapped cell
@@ -220,6 +225,7 @@ Result<SessionId> CaptureSessionManager::Begin(ProjectId project, const CaptureP
   session.plan = std::move(plan.value);
   session.lens = lens;
   session.pose = initialPose.value;
+  session.lastSampleNs = clock_.MonotonicNs();
   session.camera = opened.value;
   session_ = std::move(session);
   // Now rather than only at `End`, which a reload never reaches.
@@ -363,6 +369,7 @@ Result<SessionId> CaptureSessionManager::Resume(ProjectId project) {
   session.plan = std::move(plan.value);
   session.lens = stored.lens;
   session.pose = initialPose.value;
+  session.lastSampleNs = clock_.MonotonicNs();
   session.camera = opened.value;
   for (const Candidate& candidate : stored.candidates) {
     session.candidates[candidate.node.value].push_back(candidate);
@@ -424,6 +431,7 @@ Result<CaptureGuidance> CaptureSessionManager::OnMotion() {
     auto advanced = pose_.Integrate(session_->pose, batch);
     if (!advanced.ok()) return Abandon(advanced.status);
     session_->pose = advanced.value;
+    session_->lastSampleNs = clock_.MonotonicNs();
   }
 
   // Asked every tick rather than cached, so guidance cannot aim at a cell a burst has just
@@ -521,6 +529,9 @@ Status CaptureSessionManager::ArmBurst(NodeId node, const BurstSpec& burst) {
   if (!(session_->pose.pose.confidence > 0.0)) {
     return Fail(StatusCode::FailedPrecondition, kComponent,
                 "nothing has measured where the camera is pointing yet");
+  }
+  if (SensorIsSilent()) {
+    return Fail(StatusCode::NotAimed, kComponent, "the motion sensor has stopped reporting");
   }
 
   const double offBy =
@@ -668,9 +679,9 @@ Result<CaptureSessionManager::BurstTick> CaptureSessionManager::AdvanceBurst() {
                         "the pose engine reported a pose with " + std::string(*defect)));
   }
 
-  // The arm's condition, asked of every frame (ADR 0075). Answered rather than failed: the user
-  // moved, and a failed tick reads on the page as guidance having stopped working.
-  if (!OnArmedCell()) {
+  // The arm's conditions, asked of every frame (ADR 0075, ADR 0093). Answered rather than failed: a
+  // failed tick reads on the page as guidance having stopped working.
+  if (SensorIsSilent() || !OnArmedCell()) {
     if (Status released = Disarm(true); !released.ok()) return released;
     return Ok(BurstTick::Dropped);
   }
@@ -727,6 +738,10 @@ Result<CaptureSessionManager::BurstTick> CaptureSessionManager::AdvanceBurst() {
   // locked is not something to discover later.
   if (auto unlocked = Disarm(false); !unlocked.ok()) return unlocked;
   return Ok(BurstTick::Filled);
+}
+
+bool CaptureSessionManager::SensorIsSilent() const {
+  return clock_.MonotonicNs() - session_->lastSampleNs > kLongestSilenceNs;
 }
 
 bool CaptureSessionManager::OnArmedCell() const {

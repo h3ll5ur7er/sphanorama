@@ -101,6 +101,7 @@ TEST_F(CaptureSession, ACameraThatRefusesToOpenIsWhatBeginReports) {
 
 TEST_F(CaptureSession, OnMotionTakesWhatTheSensorHolds) {
   Begin();
+  sensor->Stream(false);
   sensor->EnqueueSpin(4, 10'000'000, 0.5);
 
   auto guidance = manager->OnMotion();

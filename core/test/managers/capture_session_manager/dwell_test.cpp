@@ -544,6 +544,7 @@ TEST_F(CaptureSession, ADwellDoesNotRunOnATickNoPoseArrivedFor) {
   // a cell the phone may have left — and fires into it. Here the clock jumps a long way with no
   // sample behind it, and the dwell does not move.
   Begin();
+  sensor->Stream(false);
   Tick(*manager, *sensor);
 
   clock.AdvanceMs(10'000);

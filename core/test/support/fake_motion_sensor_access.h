@@ -26,6 +26,9 @@ class FakeMotionSensorAccess final : public IMotionSensorAccess {
   // Queue samples the session will observe. Timestamps are the caller's business.
   void Enqueue(const ImuSample& sample);
   void EnqueueSpin(int count, int64_t intervalNs, double radiansPerSecondYaw);
+  // Whether a drain that finds nothing queued gets the last reading again, as a working sensor in a
+  // hand that is not moving gives. Off, the sensor has gone silent.
+  void Stream(bool on) { streaming_ = on; }
 
   // Makes `Start` refuse with this code, though the sensor says it is there. `Ok` lifts it.
   void RefuseStart(StatusCode code) { start_refusal_ = code; }
@@ -36,6 +39,8 @@ class FakeMotionSensorAccess final : public IMotionSensorAccess {
  private:
   MotionCapability capability_;
   std::deque<ImuSample> pending_;
+  bool streaming_ = false;
+  ImuSample last_;
   bool running_ = false;
   StatusCode start_refusal_ = StatusCode::Ok;
   int32_t requested_hz_ = 0;
