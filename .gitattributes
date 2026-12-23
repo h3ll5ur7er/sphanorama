@@ -1,0 +1,9 @@
+# Line feeds in every checkout: the generated files are compared byte for byte, and the scripts run.
+* text=auto eol=lf
+*.jpg binary
+*.ppm binary
+# Written by tools/contract_gen.py, so a diff of one is not something to review.
+contracts/ts/contracts.d.ts linguist-generated
+contracts/cpp/sphanorama/codec.h linguist-generated
+bridge/facade.generated.cpp linguist-generated
+shell/src/bridge/*.generated.ts linguist-generated
