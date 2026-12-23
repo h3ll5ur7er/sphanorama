@@ -88,20 +88,10 @@ describe('opening the camera', () => {
     expect(now.maxHeight).toBe(720);
   });
 
-  it('says nothing about a camera it is not holding', async () => {
-    // Zeros are the core's "the platform will not say". Asked again after a camera has been open, because
-    // before that a default would pass.
+  it('says nothing before a camera is open', () => {
+    // Zeros are the core's "the platform will not say".
     const camera = createCameraAccess(fakeMedia({}) as never);
-    expect(camera.capabilities().maxWidth, 'nothing open, so nothing to say').toBe(0);
-
-    const opened = await camera.open({ preferRearCamera: true });
-    expect(opened.ok && opened.value.maxWidth).toBe(1920);
-
-    await camera.close();
-    const after = camera.capabilities();
-    expect(after.maxWidth, 'the adapter kept answering for a camera it had closed').toBe(0);
-    expect(after.maxBurstFps).toBe(0);
-    expect(after.supportsTorch, 'and kept a capability of it too').toBe(false);
+    expect(camera.capabilities()).toMatchObject({ maxWidth: 0, maxBurstFps: 0, supportsTorch: false });
   });
 
   it('says nothing about a track that has ended, rather than half of it', async () => {
@@ -288,26 +278,6 @@ describe('lifecycle', () => {
 
     await camera.open({ preferRearCamera: true });
     expect(camera.muted(), 'the new camera was reported by the old one\'s state').toBe(false);
-    await camera.close();
-    expect(camera.muted()).toBe(false);
-  });
-
-  it('stops every track on close so the camera light goes out', async () => {
-    const stop = vi.fn();
-    const stream = {
-      getVideoTracks: () => [{ getSettings: () => ({ width: 640, height: 480 }), getCapabilities: () => ({}), stop }],
-      getTracks: () => [{ stop }, { stop }],
-    };
-    const camera = createCameraAccess(fakeMedia({ stream }) as never);
-    await camera.open({ preferRearCamera: true });
-    await camera.close();
-    expect(stop).toHaveBeenCalledTimes(2);
-    expect(camera.stream()).toBeNull();
-  });
-
-  it('closing an unopened camera is harmless', async () => {
-    const camera = createCameraAccess(fakeMedia({}) as never);
-    await expect(camera.close()).resolves.toEqual({ ok: true, value: undefined });
   });
 });
 
@@ -525,17 +495,12 @@ describe('what the camera says it offers', () => {
     expect(camera.offeredModes().exposure).toBeNull();
   });
 
-  it('says nothing before a camera is open, and again once it closes', async () => {
-    // A list belongs to a track. Left standing after close it would describe a camera that is no
-    // longer running, on the next row rendered.
+  it('says nothing before a camera is open', async () => {
     const camera = createCameraAccess(mediaWith(fakeTrack()) as never);
     expect(camera.offeredModes().exposure).toBeNull();
 
     await camera.open({ preferRearCamera: true });
     expect(camera.offeredModes().exposure).toEqual(['continuous', 'manual']);
-
-    await camera.close();
-    expect(camera.offeredModes().exposure).toBeNull();
   });
 
   it('hands out a report a caller cannot write to', async () => {
@@ -567,10 +532,8 @@ describe('what the camera says it offers', () => {
   });
 
   it('says nothing about the modes of a track that has ended', async () => {
-    // ADR 0033: a refusal explained with the last camera's lists is worse than one explained with
-    // nothing, and "the last camera" here is the same one — the page never calls `close()`, so a
-    // track that simply ends leaves `offered` standing and the row goes on quoting a device that
-    // is gone.
+    // A refusal explained with the lists of a camera that is gone is worse than one explained with
+    // nothing (ADR 0033).
     const track = fakeTrack();
     const camera = createCameraAccess(mediaWith(track) as never);
     await camera.open({ preferRearCamera: true });

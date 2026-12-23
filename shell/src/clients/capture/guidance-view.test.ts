@@ -111,11 +111,64 @@ describe('the line beside the circle', () => {
   });
 });
 
+describe('a phone held still', () => {
+  it('leaves the page alone, though every reading is drawn', () => {
+    // The browser lays the page out again for a value that is already there.
+    const plan = planOf(1, 2);
+    plan.nodes[1].targetOrientation = { w: 0, x: 0, y: 1, z: 0 };
+    const tick = (over: Partial<CaptureGuidance> = {}, holding = 0) => {
+      r.show(over);
+      r.view.markers({ plan, coverage: covering(plan, 1), attitude: LEVEL, targetNode: 1 as NodeId, holding });
+    };
+    const wrote = (during: () => void) => {
+      const watch = new MutationObserver(() => {});
+      watch.observe(document.body,
+        { attributes: true, childList: true, characterData: true, subtree: true });
+      during();
+      return watch.takeRecords().map(({ target, attributeName }) =>
+        `${(target as Element).id || (target as Element).className.toString()} ${attributeName ?? 'text'}`);
+    };
+    tick();
+    expect(r.rings()).toBe(1);
+    expect(r.ui.arrow.hidden).toBe(false);
+    expect(wrote(() => tick())).toEqual([]);
+    expect(wrote(() => tick({ rollErrorDeg: 5 }))).toEqual(['horizon transform']);
+    r.view.clear();
+    expect(wrote(() => r.view.clear())).toEqual([]);
+    expect(wrote(() => tick())).not.toEqual([]);
+    expect(r.rings()).toBe(1);
+  });
+});
+
 describe('the markers', () => {
   const plan = planOf(1);
   const sighted = {
     plan, coverage: covering(plan), attitude: LEVEL, targetNode: 1 as NodeId, holding: 0,
   };
+
+  it('keep the arrow on one cell while the camera stays in one that is done', () => {
+    // Cells 2 and 3 are as near to cell 1 as each other, on either side of it.
+    const turned = (deg: number) => {
+      const half = (deg * Math.PI) / 360;
+      return { w: Math.cos(half), x: 0, y: Math.sin(half), z: 0 };
+    };
+    const ring = planOf(1, 2, 3);
+    ring.nodes[1].targetOrientation = turned(60);
+    ring.nodes[2].targetOrientation = turned(-60);
+    const show = (deg: number, targetNode: number, ...done: number[]) => {
+      r.view.markers({ plan: ring, coverage: covering(ring, ...done), attitude: turned(deg),
+                       targetNode: targetNode as NodeId, holding: 0 });
+      return r.ui.arrow.querySelector('svg')!.style.transform;
+    };
+    const [left, right] = ['rotate(270.0deg)', 'rotate(90.0deg)'];
+    expect(show(0.2, 1, 1)).toBe(left);
+    expect(show(-0.2, 1, 1), 'a trembling hand turned it round').toBe(left);
+    expect(show(-0.2, 1, 1, 2), 'the cell it pointed at was shot').toBe(right);
+
+    // Another cell in the circle, and the choice is a new one.
+    show(60, 2, 1, 2);
+    expect(show(0.2, 1, 1)).toBe(left);
+  });
 
   it('are taken down with the circle and the horizon when there is no pose', () => {
     r.view.markers(sighted);

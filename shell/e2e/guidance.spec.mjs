@@ -3,8 +3,8 @@ import { existsSync } from 'node:fs';
 
 import { quaternionFromDeviceOrientation } from '../src/access/orientation.ts';
 import {
-  aimAtACell, deviceOrientationLookingAt, dist, expectReadable, hold, openPage, shootACell,
-  startCapturing, test,
+  aimAtACell, deviceOrientationLookingAt, dist, expectReadable, hold, openPage, rotate, shootACell,
+  startCapturing, test, viewfinderIsLive,
 } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
@@ -17,14 +17,19 @@ const planned = (page) => page.evaluate(async () =>
 const listening = (page) => expect(page.locator('#motion-state'))
   .toContainText('DeviceOrientation', { timeout: 15000 });
 
+/** The attitude of a phone held level, `round` degrees to the left of straight ahead and `up`. */
+function lookingAt(round, up) {
+  const half = (degrees) => (degrees * Math.PI) / 360;
+  const [cy, sy, cx, sx] = [Math.cos(half(round)), Math.sin(half(round)),
+    Math.cos(half(up)), Math.sin(half(up))];
+  return { w: cy * cx, x: cy * sx, y: sy * cx, z: -sy * sx };
+}
+
 test('the tests can point the phone anywhere on the sphere', () => {
   // The horizon is where the angles are degenerate, and most of a plan's cells are near it.
-  const half = (degrees) => (degrees * Math.PI) / 360;
   for (let up = -90; up <= 90; up += 15) {
     for (let round = 0; round < 360; round += 15) {
-      const [cy, sy, cx, sx] = [Math.cos(half(round)), Math.sin(half(round)),
-        Math.cos(half(up)), Math.sin(half(up))];
-      const target = { w: cy * cx, x: cy * sx, y: sy * cx, z: -sy * sx };
+      const target = lookingAt(round, up);
       const { alpha, beta, gamma } = deviceOrientationLookingAt(target);
       const got = quaternionFromDeviceOrientation(alpha, beta, gamma, 0);
       const dot = got.w * target.w + got.x * target.x + got.y * target.y + got.z * target.z;
@@ -88,6 +93,85 @@ test('the cells you can see are marked where the picture shows them', async ({ p
   }, { timeout: 15000 }).not.toBe(tall.join(' '));
 });
 
+/** A camera whose picture turns with the phone, as a phone's does. `__turn(width, height)` turns it. */
+const turningCamera = ([width, height]) => {
+  const canvas = document.createElement('canvas');
+  window.__turn = (w, h) => { canvas.width = w; canvas.height = h; };
+  window.__turn(width, height);
+  setInterval(() => canvas.getContext('2d').fillRect(0, 0, 1, 1), 50);
+  navigator.mediaDevices.getUserMedia = async () => {
+    const stream = canvas.captureStream(20);
+    const [track] = stream.getVideoTracks();
+    const settings = track.getSettings.bind(track);
+    track.getSettings = () => (
+      { ...settings(), width: canvas.width, height: canvas.height, frameRate: 30 });
+    return stream;
+  };
+};
+
+/** How far each ring in the picture is from its cell, in pixels, by a projection of the test's own. */
+async function strayOfTheRings(page, { nodes }, attitude) {
+  const { width, height, video, rings } = await page.evaluate(() => {
+    const box = document.querySelector('#viewfinder').getBoundingClientRect();
+    const { videoWidth, videoHeight } = document.querySelector('#viewfinder');
+    return {
+      width: box.width, height: box.height, video: [videoWidth, videoHeight],
+      rings: [...document.querySelectorAll('#cell-layer .cell-ring:not([hidden])')].map((ring) => {
+        const at = ring.getBoundingClientRect();
+        return { node: Number(ring.dataset.node), x: at.x + at.width / 2, y: at.y + at.height / 2 };
+      }),
+    };
+  });
+  // The app takes every camera to see 66 degrees along the longer edge of its picture.
+  const focal = Math.max(...video) / 2 / Math.tan((33 * Math.PI) / 180)
+    * Math.max(width / video[0], height / video[1]);
+  const back = { w: attitude.w, x: -attitude.x, y: -attitude.y, z: -attitude.z };
+  return rings.map((ring) => {
+    const { targetOrientation } = nodes.find(({ id }) => id === ring.node);
+    const seen = rotate(back, rotate(targetOrientation, { x: 0, y: 0, z: -1 }));
+    return {
+      fromCentre: Math.hypot(ring.x - width / 2, ring.y - height / 2),
+      off: Math.hypot(ring.x - (width / 2 + focal * (seen.x / -seen.z)),
+                      ring.y - (height / 2 - focal * (seen.y / -seen.z))),
+    };
+  });
+}
+
+const PORTRAIT = { window: { width: 412, height: 915 }, picture: [960, 1280] };
+const LANDSCAPE = { window: { width: 915, height: 412 }, picture: [1280, 960] };
+
+for (const [begun, first, then] of [
+  ['portrait', PORTRAIT, LANDSCAPE], ['landscape', LANDSCAPE, PORTRAIT],
+]) {
+  test(`the markers stay on their cells when a phone held in ${begun} is turned`,
+    async ({ page, server }) => {
+    await page.setViewportSize(first.window);
+    await page.addInitScript(turningCamera, first.picture);
+    await openPage(page, server);
+    await startCapturing(page);
+    await listening(page);
+    await viewfinderIsLive(page);
+    const plan = await planned(page);
+
+    // Turning the phone turns the picture under the cells, and the attitude the page draws from is
+    // the picture's, so it is the same before and after.
+    const attitude = lookingAt(7, 6);
+    for (const { window: size, picture } of [first, then]) {
+      await page.setViewportSize(size);
+      await page.evaluate(([w, h]) => window.__turn(w, h), picture);
+      await expect.poll(() => page.evaluate(() => document.querySelector('#viewfinder').videoWidth))
+        .toBe(picture[0]);
+      await expect.poll(async () => {
+        await hold(page, deviceOrientationLookingAt(attitude));
+        const rings = await strayOfTheRings(page, plan, attitude);
+        // One near the middle would be right through any lens.
+        return rings.some(({ fromCentre }) => fromCentre > 60)
+          ? Math.round(Math.max(...rings.map(({ off }) => off))) : null;
+      }, { timeout: 15000, message: `the picture is ${picture.join(' by ')}` }).toBe(0);
+    }
+  });
+}
+
 test('the off-screen arrow stays away while the target is in view, and a captured cell looks it',
   async ({ page, server }) => {
   // Both are for the stylesheet to get wrong: the arrow's `display` beats the browser's own rule
@@ -108,7 +192,73 @@ test('the off-screen arrow stays away while the target is in view, and a capture
   for (const part of ['.ring-fill', '.ring-track']) {
     await expect(captured.locator(part)).toHaveCSS('stroke', 'rgb(142, 224, 106)');
   }
-  await expect(page.locator('#target-arrow')).toBeHidden();
+});
+
+test('once a cell has its photos an arrow leads to the next one, on whichever side it is',
+  async ({ page, server }) => {
+  await openPage(page, server);
+  await startCapturing(page);
+  const { id, orientation } = await shootACell(page, { offAxis: true });
+  const { nodes } = await planned(page);
+  const ahead = (q) => rotate(q, { x: 0, y: 0, z: -1 });
+  const from = ahead(orientation);
+  const away = nodes.filter((cell) => cell.id !== id).map((cell) => {
+    const to = ahead(cell.targetOrientation);
+    return Math.round((Math.acos(from.x * to.x + from.y * to.y + from.z * to.z) * 180) / Math.PI);
+  });
+  const arrow = page.locator('#target-arrow');
+  const pointsAt = () => arrow.locator('svg').evaluate((glyph) => parseFloat(glyph.style.transform.slice(7)));
+
+  // Turned about the axis it looks along, the phone stays on its cell and the arrow goes round it. A
+  // wide window shows as much to its sides as the arrow has to point past.
+  const everyWay = [0, 90, 180, 270];
+  let level = null;
+  for (const [width, height, rolls] of [
+    [412, 915, everyWay], [320, 568, everyWay], [915, 412, [0, 180]], [568, 320, [0, 180]],
+  ]) {
+    await page.setViewportSize({ width, height });
+    for (const roll of rolls) {
+      const [c, s] = [Math.cos((roll * Math.PI) / 360), Math.sin((roll * Math.PI) / 360)];
+      const { w, x, y, z } = orientation;
+      await hold(page, deviceOrientationLookingAt({
+        w: w * c - z * s, x: x * c + y * s, y: y * c - x * s, z: z * c + w * s,
+      }));
+      await expect(arrow.locator('.arrow-away')).toHaveText(`${Math.min(...away)}°`);
+      level ??= await pointsAt();
+      const turnedBy = async () => Math.round(await pointsAt() - level + 720) % 360;
+      await expect.poll(turnedBy, { message: `rolled ${roll}` }).toBe(roll);
+      await expect(arrow).toBeVisible();
+      await expectReadable(arrow);
+    }
+  }
+});
+
+test('a phone held still leaves the page as it is', async ({ page, server }) => {
+  await openPage(page, server);
+  await startCapturing(page);
+  await listening(page);
+  const written = await page.evaluate(async () => {
+    // Between two cells, so that nothing counts down.
+    const reading = { alpha: 17, beta: 112, gamma: 0 };
+    const sending = setInterval(() => {
+      window.dispatchEvent(new DeviceOrientationEvent('deviceorientation', reading));
+    }, 16);
+    const wait = (ms) => new Promise((done) => { setTimeout(done, ms); });
+    await wait(500);
+    const seen = new Set();
+    const watch = new MutationObserver((changes) => {
+      for (const { target, attributeName } of changes) {
+        const on = target.id || target.parentElement?.id || target.getAttribute('class');
+        seen.add(`${on} ${attributeName ?? 'text'}`);
+      }
+    });
+    watch.observe(document.body,
+      { attributes: true, childList: true, characterData: true, subtree: true });
+    await wait(1000);
+    clearInterval(sending);
+    return [...seen];
+  });
+  expect(written).toEqual([]);
 });
 
 test('the guidance line can be read while capturing, and says when the sphere is done',
