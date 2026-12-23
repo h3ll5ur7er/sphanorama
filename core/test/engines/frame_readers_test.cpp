@@ -1,5 +1,5 @@
-// A `FrameRef` is a value its caller fills in, so every engine that reads one may be handed a lie. They
-// are asked together here, because they are only safe while they agree.
+// A `FrameRef` is a value its caller fills in, so every engine that reads one may be handed a lie.
+// They are asked together because they are only safe while they agree.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -84,7 +84,7 @@ class Reader {
       EXPECT_EQ(store.ResidencyOf(frame).value, Residency::HeapEncoded)
           << lie.name << " left the frame pinned";
     }
-    // And the truth is read, by the engine that refused all of those.
+    // The truth is read, by the engine that refused all of those.
     const Status read = Read(frame);
     EXPECT_TRUE(read.ok()) << read.detail;
     EXPECT_EQ(store.ResidencyOf(frame).value, Residency::HeapEncoded);

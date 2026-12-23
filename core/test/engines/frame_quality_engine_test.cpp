@@ -1,10 +1,6 @@
-// V6 — what makes a frame the best of its burst.
-//
-// The numbers this engine produces are not knowable in advance and would be meaningless if they
-// were: variance of a Laplacian has no natural unit and its scale depends on contrast and
-// resolution. So every test here asserts an *invariant* — an ordering, a floor, a permutation —
-// rather than a value. That is the shape the skill asks for when the expected output cannot be
-// written down, and it is the shape that survives the algorithm being tuned.
+// What makes a frame the best of its burst. The variance of a Laplacian has no natural unit, so
+// these assert an order, a floor or a permutation and not a value. That also survives the measure
+// being tuned.
 #include <gtest/gtest.h>
 
 #include <limits>
@@ -40,7 +36,7 @@ class FrameQuality : public ::testing::Test {
     EXPECT_TRUE(pinned.ok()) << pinned.status.detail;
     const size_t luma = static_cast<size_t>(width) * height;
     // Mid-grey chroma, so a measure that strayed past the luma plane would read flatness and score
-    // *lower* — the direction that shows up, rather than one that flatters the result.
+    // lower.
     std::fill(pinned.value.begin(), pinned.value.end(), static_cast<uint8_t>(128));
     for (int32_t y = 0; y < height; ++y) {
       for (int32_t x = 0; x < width; ++x) {
@@ -75,19 +71,19 @@ class FrameQuality : public ::testing::Test {
 
   FrameRef Flat(uint8_t value = 128) { return Frame([value](int32_t, int32_t) { return value; }); }
 
-  /** Hard black-and-white squares: the most sharpness a frame this size can carry. */
+  // The most sharpness a frame this size can carry.
   FrameRef Checkerboard(int32_t square = 4) {
     return Frame([square](int32_t x, int32_t y) -> uint8_t {
       return ((x / square) + (y / square)) % 2 == 0 ? 0 : 255;
     });
   }
 
-  /** The same pattern at the same period with no edges in it: a blurred photograph. */
+  // The same pattern at the same period with no edges in it, as a blurred photograph.
   FrameRef SoftCheckerboard(int32_t square = 4) {
     return Frame([square](int32_t x, int32_t y) -> uint8_t {
       const double u = std::cos(std::numbers::pi * x / square);
       const double v = std::cos(std::numbers::pi * y / square);
-      // 126 rather than 127, so that no value comes within 0.4 of a whole number and the bytes do not
+      // 126 rather than 127, so no value comes within 0.4 of a whole number and the bytes do not
       // depend on the last bit of the platform's `std::cos`. That holds for squares of 4 only.
       return static_cast<uint8_t>(127.5 + 126.0 * u * v);
     });
@@ -145,8 +141,7 @@ class FrameQuality : public ::testing::Test {
 // ------------------------------------------------------------------ sharpness
 
 TEST_F(FrameQuality, AFrameWithNoDetailHasNoSharpness) {
-  // The floor, and it has to be exactly zero rather than small: a flat frame is what a covered
-  // lens produces, and it must not out-rank anything.
+  // Exactly zero: a covered lens must not outrank anything.
   EXPECT_DOUBLE_EQ(Sharpness(Flat()), 0.0);
 }
 
@@ -155,16 +150,15 @@ TEST_F(FrameQuality, DetailScoresAboveNoDetail) {
 }
 
 TEST_F(FrameQuality, ASharpEdgeScoresAboveTheSameStructureSmearedOut) {
-  // The whole point of the measure. Both frames carry the same pattern at the same period and
-  // roughly the same contrast; one has edges and the other does not. A sharpness measure that
-  // could not separate these would rank a burst by nothing.
+  // The same pattern at the same period and about the same contrast, one with edges and one
+  // without.
   EXPECT_GT(Sharpness(Checkerboard()), Sharpness(SoftCheckerboard()));
 }
 
 TEST_F(FrameQuality, SharpnessDoesNotDependOnWhereTheDetailSits) {
-  // Selection compares frames of the same scene taken moments apart, so a measure that moved with
-  // the content would rank hand shake. One patch of detail in two places, both clear of the border:
-  // shifting a whole checkerboard only inverts it, which any measure here would answer alike.
+  // A measure that moved with the content would rank hand shake. One patch in two places, both
+  // clear of the border: shifting a whole checkerboard only inverts it, which any measure would
+  // answer alike.
   const auto patchAt = [](int32_t originX, int32_t originY) {
     return [originX, originY](int32_t x, int32_t y) -> uint8_t {
       const bool inside = x >= originX && x < originX + 16 && y >= originY && y < originY + 16;
@@ -179,8 +173,8 @@ TEST_F(FrameQuality, SharpnessDoesNotDependOnWhereTheDetailSits) {
 }
 
 TEST_F(FrameQuality, EveryPlanarFormatIsScoredFromItsOwnLumaPlane) {
-  // Equal to RGBA8 rather than above zero, which any number would be: Rec. 601 over equal channels is
-  // the channel itself, so a grey RGBA8 frame and a planar one of the same luma score identically.
+  // Rec. 601 over equal channels is the channel itself, so a grey RGBA8 frame and a planar one of
+  // the same luma score identically.
   const auto detail = [](int32_t x, int32_t y) -> uint8_t {
     return ((x / 4) + (y / 4)) % 2 == 0 ? 0 : 255;
   };
@@ -196,9 +190,8 @@ TEST_F(FrameQuality, EveryPlanarFormatIsScoredFromItsOwnLumaPlane) {
 }
 
 TEST_F(FrameQuality, TheSameSceneScoresTheSameWhateverResolutionItArrivesAt) {
-  // The measure is about the scene and not about what the camera handed over. The checkerboard at 512
-  // with eight-pixel squares and at 1024 with sixteen is one picture sampled twice, and both reduce to
-  // 256 with four. The other fixtures here are too small to be reduced at all.
+  // One picture sampled twice: 512 with eight-pixel squares and 1024 with sixteen both reduce to
+  // 256 with four. The other frames here are too small to be reduced.
   MemoryFrameStoreAccess big{1 << 25};
   SharpnessFrameQualityEngine wide{big};
 
@@ -235,8 +228,8 @@ TEST_F(FrameQuality, ScoringIsDeterministic) {
 }
 
 TEST_F(FrameQuality, AFrameTooSmallToHoldALaplacianIsRefused) {
-  // Its Laplacian is an empty sum, and the zero that gives reads as "no detail" rather than as "not a
-  // photograph". Long and thin both ways, because a square asks about both edges at once.
+  // Its Laplacian is an empty sum, and zero would read as "no detail". Long and thin both ways,
+  // because a square asks about both edges at once.
   for (const auto& [width, height] : std::vector<std::pair<int32_t, int32_t>>{
            {2, 2}, {2, 64}, {64, 2}}) {
     const FrameRef tiny = Frame([](int32_t x, int32_t y) -> uint8_t {
@@ -252,8 +245,6 @@ TEST_F(FrameQuality, AFrameTooSmallToHoldALaplacianIsRefused) {
 }
 
 TEST_F(FrameQuality, GreyFramesAreScoredWithoutNeedingColour) {
-  // The browser hands over RGBA today, but a camera port that produced Gray8 or NV12 would be
-  // reading luma directly — and luma is all this measure ever wanted.
   auto allocated = store.Allocate(kWidth, kHeight, PixelFormat::Gray8);
   ASSERT_TRUE(allocated.ok());
   auto pinned = store.Pin(allocated.value);
@@ -274,8 +265,8 @@ TEST_F(FrameQuality, TheBrightnessIsTheAverageOfThePicture) {
 }
 
 TEST_F(FrameQuality, ABgraFrameIsReadInItsOwnChannelOrder) {
-  // The same picture in the two byte orders is as bright. Read as if it were RGBA, a blue BGRA frame
-  // is weighed at 0.299 instead of 0.114, and looks two and a half times brighter than it is.
+  // Read as RGBA, a blue BGRA frame is weighed at 0.299 instead of 0.114, and looks two and a half
+  // times as bright.
   const int32_t width = 32;
   const int32_t height = 32;
   const auto paint = [&](PixelFormat format, uint8_t r, uint8_t g, uint8_t b) {
@@ -284,8 +275,7 @@ TEST_F(FrameQuality, ABgraFrameIsReadInItsOwnChannelOrder) {
     auto pinned = store.Pin(allocated.value);
     EXPECT_TRUE(pinned.ok());
     for (size_t at = 0; at + 3 < pinned.value.size(); at += 4) {
-      // Byte order, not colour order: BGRA puts blue first, so the same visual colour is written
-      // with its components swapped.
+      // BGRA puts blue first in memory.
       pinned.value[at] = format == PixelFormat::BGRA8 ? b : r;
       pinned.value[at + 1] = g;
       pinned.value[at + 2] = format == PixelFormat::BGRA8 ? r : b;
@@ -309,14 +299,14 @@ TEST_F(FrameQuality, RanksTheSharpestFirst) {
 }
 
 TEST_F(FrameQuality, AnExposureOutlierTakenFirstDoesNotRankFirst) {
-  // Five takes of one picture, equally sharp, and the first at half as much exposure again.
+  // Five takes of one picture, equally sharp, the first with half as much exposure again.
   const std::vector<uint64_t> ranked =
       Ranked(Burst({Exposed(1.5), Exposed(1), Exposed(1), Exposed(1), Exposed(1)}));
   EXPECT_EQ(ranked, (std::vector<uint64_t>{2, 3, 4, 5, 1}));
 }
 
 TEST_F(FrameQuality, TheOrderTheyWereTakenInChangesNothing) {
-  // Two equally sharp and two flat, so that agreement decides within each pair.
+  // Two equally sharp and two flat, so agreement decides within each pair.
   std::vector<FrameRef> frames{Exposed(1), Exposed(1.5), Flat(80), Flat(70)};
   std::vector<uint64_t> bestFirst;
   for (const FrameRef& frame : frames) bestFirst.push_back(frame.id.value);
@@ -330,9 +320,8 @@ TEST_F(FrameQuality, TheOrderTheyWereTakenInChangesNothing) {
 }
 
 TEST_F(FrameQuality, NeitherABrighterSmearNorADarkFramesNoiseIsDetail) {
-  // A sharp frame, one smeared at half as much exposure again, and one so dark that what it holds is
-  // mostly noise. Again with half the light on all three, since a dim room is no reason to choose
-  // otherwise.
+  // A sharp frame, one smeared with half as much exposure again, and one so dark that what it holds
+  // is mostly noise. Then the same with half the light on all three.
   for (const double light : {1.0, 0.5}) {
     const double squared = light * light;
     EXPECT_EQ(Ranked({Scored(1, 763 * squared, 150 * light), Scored(2, 130 * squared, 30 * light),
@@ -356,7 +345,7 @@ TEST_F(FrameQuality, AHandsTremorDoesNotOutweighASharperFrame) {
 }
 
 TEST_F(FrameQuality, ATurnRateNobodyMeasuredIsTakenToBeUsual) {
-  // A reading can come without a rate in the middle of a burst. It does not say the phone was still.
+  // A reading can come without a rate. That does not say the phone was still.
   EXPECT_EQ(Ranked({Scored(1, 580, 100), Scored(2, 770, 100, 0.3)}), (std::vector<uint64_t>{2, 1}));
   EXPECT_EQ(Ranked({Scored(1, 700, 100, 0.01), Scored(2, 700, 100), Scored(3, 700, 100, 0.5)}),
             (std::vector<uint64_t>{1, 2, 3}));
@@ -370,23 +359,22 @@ TEST_F(FrameQuality, ABlackFrameRanksLast) {
               (std::vector<uint64_t>{3, 4, 5, 2, 1}))
         << "smeared at " << smear << " rad/s";
   }
-  // Beside photos written down before brightness was measured there is none to go by.
+  // Photos from an older document carry no brightness.
   EXPECT_EQ(Ranked({Scored(1, 0, 0), Scored(2, 100, 0), Scored(3, 900, 0)}),
             (std::vector<uint64_t>{3, 2, 1}));
 }
 
 TEST_F(FrameQuality, ABrightnessNobodyMeasuredIsTakenToBeUsual) {
-  // A cell from an older document, taken again: its frame is judged beside the new ones, neither
-  // ahead of them nor behind.
+  // A cell from an older document, taken again: the photo without a brightness is neither ahead of
+  // the new ones nor behind.
   EXPECT_EQ(Ranked({Scored(1, 700, 90), Scored(2, 800, 0), Scored(3, 900, 90)}),
             (std::vector<uint64_t>{3, 2, 1}));
-  // And with no brightness at all, sharpness alone.
+  // With no brightness at all, sharpness alone.
   EXPECT_EQ(Ranked({Scored(1, 700, 0), Scored(2, 800, 0)}), (std::vector<uint64_t>{2, 1}));
 }
 
 TEST_F(FrameQuality, RankingIsAPermutationOfWhatItWasGiven) {
-  // Not a filter. A ranking that dropped a candidate would silently shrink the evidence pool the
-  // retake feature is built on, and one that invented an id would name a frame nothing holds.
+  // A ranking that dropped a candidate would lose a photo a retake may choose from.
   std::vector<Candidate> candidates;
   for (uint64_t id = 1; id <= 5; ++id) {
     const double step = static_cast<double>(id);
@@ -421,17 +409,16 @@ TEST_F(FrameQuality, ThePolicyDecidesWhatBestMeans) {
 }
 
 TEST_F(FrameQuality, SharpnessIsWeighedAgainstExposureRatherThanDrowningIt) {
-  // Sharpness runs into the thousands and agreement is a fraction, so weighing them as they come
-  // would let the units decide. The first is a little sharper for its brightness and stands alone in
-  // it, which shows as a seam.
+  // Sharpness runs into the thousands and agreement is a fraction, so weighed as they come the
+  // units would decide. The first is a little sharper for its brightness and stands alone in it,
+  // which shows as a seam.
   EXPECT_EQ(Ranked({Scored(1, 6250, 250), Scored(2, 1250, 50), Scored(3, 1250, 50),
                     Scored(4, 1250, 50)}),
             (std::vector<uint64_t>{2, 3, 4, 1}));
 }
 
 TEST_F(FrameQuality, RankingNothingIsNotAFailure) {
-  // A cell with no candidates is a cell nobody has captured yet, which the manager asks about
-  // routinely. Refusing would make "empty" and "broken" the same answer.
+  // The manager asks about cells nobody has captured yet, and "empty" is not "broken".
   EXPECT_TRUE(Ranked({}).empty());
 }
 

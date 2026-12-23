@@ -1,17 +1,12 @@
-/**
- * **Does the preview draw the world the frames were taken of?** Frames rendered from a photograph,
- * composed with the rotations they were rendered at, compared with the photograph sampled where
- * each of the preview's pixels looks (ADR 0068).
- *
- * The reference comes from the generator, which samples the photograph directly, not from anything
- * in C++: a reference drawn through the code under test would agree with it about everything the
- * two got wrong together (ADR 0050). Rendered here rather than committed and skipped without `uv`,
- * as the registration measurement is (ADR 0055).
- *
- * With the true rotations this measures the compositor alone. It is not gauge-free — a common
- * rotation moves the whole preview against the reference — so a registered solution has its gauge
- * taken off before it is composed, with the alignment the rotation scorer computes.
- */
+// Frames rendered from a photograph, composed with the rotations they were rendered at, and
+// compared with the photograph sampled where each pixel of the preview looks (ADR 0068).
+//
+// The reference comes from the generator and nothing in C++: one drawn through the code under test
+// would share its mistakes (ADR 0050). Frames are rendered here and skipped without `uv` (ADR
+// 0055).
+//
+// A turn common to every frame moves the whole preview against the reference, so a registered
+// solution is aligned with the truth before it is composed.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -41,20 +36,16 @@ constexpr int kFrames = 12;
 // The photograph's own width.
 constexpr int32_t kPreviewWidth = 1024;
 // A pixel of the preview is the mean of what it covers, so its reference is too: the photograph
-// sampled this many times as finely each way and averaged. Compared with the photograph at each
-// pixel's centre alone, the truth reads 2.999 and a preview that does not average 1.193, which is
-// the reference's want of averaging and not the preview's.
+// sampled this many times as finely each way and averaged.
 constexpr int32_t kFiner = 4;
 
-// Mean absolute error over every covered colour component, in bytes of the signed encoding. Measured
-// at 0.311 with the true rotations, and at 1.90 with alternate frames turned a tenth of a degree
-// either way, which is under a third of a preview pixel and a fifth of the 0.5-degree threshold
-// registration exits on. The bound sits between, so a registration error the exit criterion allows
-// is one this can see. A preview that takes one sample for a pixel reads 1.79.
+// Mean absolute error over every covered colour component, in bytes. 0.311 with the true rotations,
+// and 1.90 with alternate frames turned a tenth of a degree either way, a fifth of what
+// registration may be out by. A preview that takes one sample for a pixel reads 1.79.
 constexpr double kMeanErrorBound = 1.2;
-// The tail, where the photograph's edges are. With the true rotations it is measured at 1.5.
+// The tail, where the photograph's edges are. 1.5 with the true rotations.
 constexpr double kP99ErrorBound = 2.5;
-// And with registered ones at 8.1 for ORB, whose worst frame is a sixth of a degree out.
+// 8.1 for ORB, whose worst frame is a sixth of a degree out.
 constexpr double kRegisteredP99ErrorBound = 10.0;
 
 struct Comparison {
@@ -114,12 +105,11 @@ class CompositionAccuracy : public ::testing::Test {
     EXPECT_TRUE(store_.Release(fine.value).ok());
   }
 
-  // Every frame goes back on every path out, a failed assertion included, and the store is then
-  // empty: a preview left behind is a leak nothing else would report.
+  // Also after a failed assertion. An empty store shows that no preview was left behind.
   void TearDown() override {
     for (const FrameRef& frame : owned_) {
-      // The store's own sentence: a pin left behind and a handle it never allocated both refuse,
-      // and only the detail tells them apart.
+      // A pin left behind and a handle the store never gave both refuse, and only the detail tells
+      // them apart.
       const Status forgotten = store_.Forget(frame);
       EXPECT_TRUE(forgotten.ok()) << "frame " << frame.id.value << ": " << forgotten.detail;
     }
@@ -187,8 +177,8 @@ TEST_F(CompositionAccuracy, TheTruthComposesToThePhotograph) {
   std::printf("[composition] frames=%d width=%d covered=%.4f mean=%.3f p99=%.1f\n", kFrames,
               kPreviewWidth, drawn.covered, drawn.meanError, drawn.p99Error);
 
-  // A ring at the horizon sees all of it and neither pole: 50 degrees of the lens's 180 of
-  // latitude, less where a frame's corners fall short of its centre column's reach.
+  // A ring at the horizon sees all of it and neither pole: 50 of 180 degrees of latitude, less
+  // where a frame's corners reach less far than its middle.
   EXPECT_EQ(drawn.equatorCovered, 1.0);
   EXPECT_FALSE(drawn.poleCovered);
   EXPECT_NEAR(drawn.covered, 50.0 / 180.0, 0.01);
@@ -197,9 +187,7 @@ TEST_F(CompositionAccuracy, TheTruthComposesToThePhotograph) {
   EXPECT_LE(drawn.p99Error, kP99ErrorBound);
 }
 
-// The bound is only worth something if a registration error the exit criterion allows fails it:
-// alternate frames a tenth of a degree either side of the truth, seams everywhere and nothing moved
-// far.
+// The bound is worth something only if an error registration is allowed fails it.
 TEST_F(CompositionAccuracy, ATenthOfADegreeIsVisible) {
   GlobalSolution misregistered = truth_;
   for (size_t i = 0; i < misregistered.rotations.size(); ++i) {
@@ -215,15 +203,12 @@ TEST_F(CompositionAccuracy, ATenthOfADegreeIsVisible) {
 class RegisteredComposition : public CompositionAccuracy,
                               public ::testing::WithParamInterface<FeatureDetector> {};
 
-// The ring registered from its own pixels and solved by `Refine`, as a phone would hand it over:
-// pairs and priors three degrees out, and a lens 5% long — the order the page's assumed field of
-// view can be out by, because no browser reports one. That is the registration table's
-// `AFocalLengthOutIsFittedFromTheRing` at 1.05, composed.
+// The ring registered from its own pixels, with pairs and priors three degrees out and a lens 5%
+// long, since no browser reports a field of view.
 //
-// The solve faces wherever the priors agree, 0.26 degrees from the truth, and a common turn moves
-// the whole preview against the reference, so the gauge comes off first: the rotation that best
-// carries the solve onto the truth, applied to every frame, which leaves what registration got
-// wrong relative to itself.
+// The solve faces where the priors agree, 0.26 degrees from the truth. The turn that best carries
+// it onto the truth is taken off every frame, which leaves what registration got wrong relative to
+// itself.
 TEST_P(RegisteredComposition, ARegisteredRingComposesToThePhotographOnceItsGaugeIsRemoved) {
   Intrinsics guess = truth_.intrinsics;
   guess.fx *= 1.05;
@@ -234,7 +219,8 @@ TEST_P(RegisteredComposition, ARegisteredRingComposesToThePhotographOnceItsGauge
   for (const FrameRef& frame : frames_) {
     const Result<FeatureSet> features = registration.ExtractFeatures(frame);
     ASSERT_TRUE(features.ok()) << features.status.detail;
-    // A count of zero allocated nothing, and the store would refuse to forget its default handles.
+    // A set with no features allocated nothing, and the store would refuse to forget its default
+    // handles.
     if (features.value.count > 0) {
       owned_.push_back(features.value.keypoints);
       owned_.push_back(features.value.descriptors);
@@ -260,24 +246,22 @@ TEST_P(RegisteredComposition, ARegisteredRingComposesToThePhotographOnceItsGauge
   const test::GaugeAlignment gauge =
       test::BestGaugeAlignment(solved.value.rotations, truth_.rotations);
   ASSERT_TRUE(gauge.valid && gauge.isUnique);
-  // The premise below that leaving the gauge on fails the bound is a premise only while there is a
-  // gauge to leave on: priors that happened to agree on the truth would face the solve there, and
-  // the premise would then fail for a reason that is not the compositor's.
+  // Without a gauge to leave on, the check below that leaving it on fails the bound would fail too,
+  // and not because of the compositor.
   const double gaugeDeg = AngleBetween(gauge.rotation, Quat{}) * 180.0 / std::numbers::pi;
   ASSERT_GT(gaugeDeg, 0.15) << "the priors agree on the truth, so there is no gauge to take off";
   GlobalSolution aligned = solved.value;
   for (Quat& rotation : aligned.rotations) rotation = Normalize(Multiply(gauge.rotation, rotation));
 
   const Comparison drawn = Compose(aligned);
-  // The two premises, each a thing the preview needed from the solve and got: the gauge taken off,
-  // and the lens it fitted rather than the one it was handed.
+  // What the preview needs from the solve: its gauge taken off, and the lens it fitted rather than
+  // the one it was handed.
   const Comparison facingThePriors = Compose(solved.value);
   GlobalSolution underTheGuess = aligned;
   underTheGuess.intrinsics = guess;
   const Comparison guessed = Compose(underTheGuess);
 
   const test::RotationScore score = test::ScoreRotations(solved.value.rotations, truth_.rotations);
-  // One line a detector: the gate counts them against the instantiations, as it does `[accuracy]`.
   std::printf("[registered] detector=%d fx=%+.4f%% gauge=%.4f deg median=%.4f max=%.4f mean=%.3f "
               "p99=%.1f unaligned=%.3f guessed=%.3f\n",
               static_cast<int>(GetParam()),
@@ -286,11 +270,9 @@ TEST_P(RegisteredComposition, ARegisteredRingComposesToThePhotographOnceItsGauge
               score.maxDeg, drawn.meanError, drawn.p99Error, facingThePriors.meanError,
               guessed.meanError);
 
-  // Today's run: 0.814, 0.635 and 0.377 (ORB, AKAZE, SIFT) against the truth's 0.311, p99 8.1, 5.0
-  // and 2.4; 3.6 to 3.9 with the gauge left on, and 12.4 under the guess. The truth's bound on the mean
-  // rather than one per detector: the rotations are bounded in degrees in
-  // `registration_accuracy_test.cpp`, and what this adds is that nothing between the solve and the
-  // preview loses what they got right.
+  // Measured for ORB, AKAZE and SIFT: mean 0.814, 0.635 and 0.377, p99 8.1, 5.0 and 2.4. With the
+  // gauge left on 3.6 to 3.9, and under the guessed lens 12.4. `registration_accuracy_test.cpp`
+  // bounds the rotations for each detector.
   EXPECT_EQ(drawn.equatorCovered, 1.0);
   EXPECT_LE(drawn.meanError, kMeanErrorBound);
   EXPECT_LE(drawn.p99Error, kRegisteredP99ErrorBound);

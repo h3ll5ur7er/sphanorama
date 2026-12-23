@@ -1,9 +1,6 @@
-// The coverage planner (V4).
-//
-// The expected output of a tessellation is not knowable in advance, but its invariants are, and
-// they are the ones a sphere silently fails on (docs/00 §0.2). The load-bearing one is
-// completeness: every direction on the sphere has to fall inside some cell's field of view, or
-// the capture ends with a hole nothing reported.
+// The coverage planner (V4). Nobody can write down the right tessellation in advance, but its
+// invariants are known (`docs/00-principles.md` §0.2). The first is that every direction on the
+// sphere is inside some cell's field of view, or the capture ends with a hole nothing reported.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -34,8 +31,7 @@ CapturePlanSpec Spec(double h = 66.0, double v = 50.0, double overlap = 0.30) {
   return spec;
 }
 
-// The elevation a cell aims at, in degrees. The plan stores orientations, not angles, and
-// reading one back is how a test says "near the pole" without trusting the planner's own maths.
+// The plan stores orientations. Reading the angle back here does not trust the planner's own maths.
 double ElevationOf(const Quat& orientation) {
   const Vec3 direction = Direction(orientation);
   return std::asin(std::clamp(direction.y, -1.0, 1.0)) * kRadToDeg;
@@ -48,7 +44,7 @@ CapturePlan Plan(const CapturePlanSpec& spec) {
   return plan.value;
 }
 
-/** Points spread evenly over the sphere — a Fibonacci lattice, so no axis is favoured. */
+// A Fibonacci lattice, so no axis is favoured.
 std::vector<Vec3> SphereSamples(int count) {
   std::vector<Vec3> points;
   points.reserve(static_cast<size_t>(count));
@@ -64,9 +60,8 @@ std::vector<Vec3> SphereSamples(int count) {
 
 /** True when `direction` falls inside the frame a camera at `cell` images. */
 bool InsideFieldOfView(const Quat& cell, const Vec3& direction, double hFovDeg, double vFovDeg) {
-  // Bring the direction into the cell's own frame, where forward is -Z, and ask the image plane.
-  // A frame is a rectangle there, which is narrower at its corners than a box of yaw and pitch
-  // angles: this read the box, and so credited each frame with corners no camera images.
+  // Forward is -Z in the cell's own frame. A frame is a rectangle in its image plane, which is
+  // narrower at its corners than a box of yaw and pitch angles.
   const Vec3 local = Rotate(Conjugate(cell), direction);
   const double depth = -local.z;
   if (!(depth > 0.0)) return false;
@@ -89,8 +84,6 @@ bool CoveredByAnyCell(const CapturePlan& plan, const Vec3& direction) {
 // ------------------------------------------------------------------------------ completeness
 
 TEST(CoveragePlanner, EveryDirectionOnTheSphereIsInsideSomeCell) {
-  // The invariant the whole plan exists for. A gap here is a hole in the finished sphere that
-  // nothing would report until someone looked at the seam.
   const CapturePlan plan = Plan(Spec());
   int uncovered = 0;
   for (const Vec3& direction : SphereSamples(4000)) {
@@ -99,9 +92,8 @@ TEST(CoveragePlanner, EveryDirectionOnTheSphereIsInsideSomeCell) {
   EXPECT_EQ(uncovered, 0) << "of 4000 sampled directions, with " << plan.nodes.size() << " cells";
 }
 
-// A lens as the page derives it: `longEdgeDeg` on the long edge of a frame `aspect` long by 1
-// short, held upright (`deriveFieldOfView`), or sideways, with 30% overlap and a 4 degree cone
-// (`main.ts`).
+// A lens as the page gives it: `longEdgeDeg` on the long edge of a frame `aspect` long by 1 short,
+// held upright or sideways, with 30% overlap and a 4 degree cone.
 CapturePlanSpec UprightSpec(double longEdgeDeg, double aspect, bool sideways = false) {
   const double shortEdge =
       2.0 * std::atan(std::tan(longEdgeDeg / 2.0 / kRadToDeg) / aspect) * kRadToDeg;
@@ -111,12 +103,12 @@ CapturePlanSpec UprightSpec(double longEdgeDeg, double aspect, bool sideways = f
   return spec;
 }
 
-// The plan the page makes: its assumed 66 degrees on a 4:3 frame.
+// The page assumes 66 degrees, here on a 4:3 frame.
 CapturePlanSpec ThePagesSpec() { return UprightSpec(66.0, 4.0 / 3.0); }
 
-// Every lens a phone's main camera could plausibly report, upright and sideways: long edges from
-// 45 to 85 degrees on the three shapes a browser hands back. The plan used to be checked on chosen
-// lenses, and each one passed while a lens a tenth of a degree away did not (ADR 0076).
+// Every lens a phone's main camera could plausibly have: long edges from 45 to 85 degrees on the
+// three shapes a browser hands back. A plan can be complete for one lens and not for one a tenth of
+// a degree away (ADR 0076).
 std::vector<CapturePlanSpec> PhoneLenses() {
   std::vector<CapturePlanSpec> lenses;
   for (const double aspect : {4.0 / 3.0, 3.0 / 2.0, 16.0 / 9.0}) {
@@ -129,9 +121,8 @@ std::vector<CapturePlanSpec> PhoneLenses() {
   return lenses;
 }
 
-// The cone's edge, all the way round, and its centre.
-// A third of a step round, because at half a step every third aim fell on one of the planner's own
-// sixteen, and a check that asks where the planner asked agrees with it for free there.
+// The cone's edge all the way round, and its centre. Offset by a third of a step so that no aim is
+// one of the planner's own sixteen, where it agrees with itself for free.
 std::vector<Quat> AimsInTheCone(double coneDeg) {
   std::vector<Quat> aims{Quat{}};
   for (int step = 0; step < 24; ++step) {
@@ -142,13 +133,12 @@ std::vector<Quat> AimsInTheCone(double coneDeg) {
   return aims;
 }
 
-// Directions no single cell covers whichever of `variants` its frame is taken at. For one
-// direction this is the worst case exactly: each cell's frame is taken once and independently, so
-// a direction is a hole in some capture whenever every cell has a variant that misses it.
+// Directions no single cell covers whichever of `variants` its frame is taken at. That is the worst
+// case exactly: a direction is a hole in some capture whenever every cell has a variant that misses
+// it.
 //
-// A frame at a pole is taken at any heading as well, since nothing there asks for one: guidance
-// stops correcting roll within five degrees of straight up or down (ADR 0072). Offset by a third of
-// a step, which lands on none of the planner's headings, every fifteen degrees, at any step.
+// A frame at a pole is taken at any heading as well, since guidance asks for no roll there (ADR
+// 0072). A third of a step off, which is none of the planner's headings.
 int UncoveredInTheWorstCase(const CapturePlan& plan, const std::vector<Quat>& variants,
                             const std::vector<Vec3>& directions, int headingStepDeg = 10) {
   std::vector<Quat> atAPole;
@@ -178,11 +168,9 @@ int UncoveredInTheWorstCase(const CapturePlan& plan, const std::vector<Quat>& va
 }
 
 TEST(CoveragePlanner, StaysCompleteWhereverInsideItsConeAFrameIsTaken) {
-  // A burst is armed anywhere inside a cell's cone, and every frame of it is taken there
-  // (ADR 0075), so the plan is only complete if it is complete for frames off the cell's centre.
-  // Spaced only by the overlap, it was not: the cone ate the overlap on narrow lenses, the caps
-  // beside the poles opened for a pole frame turned to its short edge, and the page's own lens
-  // passed by rounding (ADR 0076).
+  // A burst is armed anywhere inside a cell's cone, and its frames are taken there (ADR 0075).
+  // Spacing by the overlap alone leaves holes: the cone eats the overlap of a narrow lens, and the
+  // caps open beside a pole frame turned to its short edge (ADR 0076).
   for (const CapturePlanSpec& lens : PhoneLenses()) {
     const CapturePlan plan = Plan(lens);
     EXPECT_EQ(UncoveredInTheWorstCase(plan, AimsInTheCone(plan.spec.acceptanceConeDeg)), 0)
@@ -192,8 +180,8 @@ TEST(CoveragePlanner, StaysCompleteWhereverInsideItsConeAFrameIsTaken) {
 }
 
 TEST(CoveragePlanner, StaysCompleteWithNoOverlapAtAll) {
-  // An overlap of zero is one the planner accepts, so it is one the plan has to be complete at.
-  // Frames that abut leave nothing to register by, which is the caller's trade; holes are not.
+  // The planner accepts an overlap of zero. Frames that abut leave nothing to register by, which is
+  // the caller's trade. Holes are not.
   for (CapturePlanSpec lens : PhoneLenses()) {
     lens.overlapTarget = 0.0;
     const CapturePlan plan = Plan(lens);
@@ -204,10 +192,9 @@ TEST(CoveragePlanner, StaysCompleteWithNoOverlapAtAll) {
 }
 
 TEST(CoveragePlanner, TheCapsCloseForAPoleFrameAtAnyHeadingWithNoOverlap) {
-  // A pole frame is taken at any heading, and with no overlap its short edge is where the cap
-  // opens: a review found these lenses, held sideways, leaving directions at 66 degrees open that
-  // the sweeps above sample between. Asked here at 20,000 directions and every five degrees of
-  // heading.
+  // With no overlap a pole frame's short edge is where the cap opens. For these lenses the gap
+  // would be at 66 degrees, between the directions the sweeps above ask, so this asks 20,000 of
+  // them and every five degrees of heading.
   for (const auto& [longEdge, aspect] : {std::pair{70.0, 4.0 / 3.0}, std::pair{76.0, 3.0 / 2.0},
                                          std::pair{76.5, 3.0 / 2.0}}) {
     CapturePlanSpec lens = UprightSpec(longEdge, aspect, true);
@@ -220,9 +207,8 @@ TEST(CoveragePlanner, TheCapsCloseForAPoleFrameAtAnyHeadingWithNoOverlap) {
 }
 
 TEST(CoveragePlanner, ABandClosesTheHorizonWhereverInItsConeAFrameIsTaken) {
-  // A band answers for the elevations its rings aim at. With only the horizon ring left that is the
-  // horizon itself, which no sample spread over the sphere lands on, and a check of nothing passed:
-  // a review found this band leaving a thirtieth of the horizon open.
+  // With only the horizon ring left, what a band answers for is the horizon itself, and no sample
+  // spread over the sphere lands on it.
   CapturePlanSpec lens = Spec(77.5, 110.0, 0.0);
   lens.acceptanceConeDeg = 4.0;
   lens.coverPoles = false;
@@ -237,12 +223,9 @@ TEST(CoveragePlanner, ABandClosesTheHorizonWhereverInItsConeAFrameIsTaken) {
 }
 
 TEST(CoveragePlanner, ABandIsCompleteBetweenItsOuterRings) {
-  // Without the caps a band answers for the elevations its rings aim at, and only those, so that
-  // is what is asked: the spread of directions up to its outermost ring, and the horizon. And it
-  // has to reach: the next ring out, at the band's own spacing, would aim past the highest a ring
-  // may with its frame still below the pole, or a band of only the horizon would answer for
-  // nothing.
-  // At no overlap as well, which is where the check decides the spacing rather than the overlap.
+  // Without the caps a band answers for the elevations its rings aim at, so those are what is
+  // asked. It also has to reach as far out as it may, or a band of only the horizon would answer
+  // for nothing. At no overlap as well, because there the check decides the spacing.
   std::vector<CapturePlanSpec> lenses = PhoneLenses();
   for (CapturePlanSpec lens : PhoneLenses()) {
     lens.overlapTarget = 0.0;
@@ -286,9 +269,9 @@ TEST(CoveragePlanner, RefusesALensNoFlatPictureCanHave) {
 }
 
 TEST(CoveragePlanner, ABandWhoseLimitIsTheHorizonKeepsIt) {
-  // The widest field there is leaves a band only its horizon ring. Counted from a pole, these ring
-  // counts put that ring a few ulps above the horizon, and a plan without it is laid again tighter
-  // than asked (ADR 0076).
+  // The widest field leaves a band only its horizon ring. Counted from a pole, these ring counts
+  // put that ring a few ulps above the horizon, and a plan without it is laid again, tighter than
+  // asked (ADR 0076).
   for (const int halfRings : {39, 78, 156, 161, 169, 175}) {
     const double step = 90.0 / (halfRings - 0.3);
     CapturePlanSpec lens = Spec(kWidestFovDeg, kWidestFovDeg, 1.0 - step / 180.0);
@@ -301,33 +284,31 @@ TEST(CoveragePlanner, ABandWhoseLimitIsTheHorizonKeepsIt) {
 }
 
 TEST(CoveragePlanner, LaysNoMoreCellsThanItNeeds) {
-  // The check makes a plan complete; this keeps it from being complete by being dense. The page's
-  // lens is complete as first laid, and a lens the first lay left holes in is tightened in small
-  // steps: a coarser search laid 154 cells where 64 do (ADR 0076).
+  // A plan must not be complete by being dense. The page's lens is complete as first laid. One that
+  // is not is tightened in small steps: a coarse search lays 154 cells where 64 do (ADR 0076).
   EXPECT_EQ(Plan(ThePagesSpec()).nodes.size(), 32u);
   EXPECT_EQ(Plan(UprightSpec(66.0, 4.0 / 3.0, true)).nodes.size(), 38u);
   EXPECT_LE(Plan(UprightSpec(66.0, 16.0 / 9.0)).nodes.size(), 64u);
 }
 
 TEST(CoveragePlanner, RefusesAConeThatWouldNeedMoreCellsThanACaptureCouldHold) {
-  // Short of being too wide to plan at all, a cone that is most of the frame needs tens of
-  // thousands of cells, and laying and checking them took a minute in the browser before refusing
-  // or answering (ADR 0076). Refused, quickly, and for the cone.
+  // A cone that is most of the frame needs tens of thousands of cells, which take a minute to lay
+  // and check in a browser (ADR 0076).
   CapturePlanSpec lens = ThePagesSpec();
   lens.acceptanceConeDeg = 24.6;
   RingsCoveragePlannerEngine planner;
   const Result<CapturePlan> plan = planner.Plan(lens);
   EXPECT_EQ(plan.status.code, StatusCode::InvalidArgument);
   EXPECT_NE(plan.status.detail.find("cone"), std::string::npos) << plan.status.detail;
-  // Refused by the bound, not by the line: 24.6 is short of too wide for this lens.
+  // By the bound on cells and not for being too wide, which 24.6 is short of for this lens.
   EXPECT_NE(plan.status.detail.find("more cells"), std::string::npos) << plan.status.detail;
 }
 
 TEST(CoveragePlanner, ADirectionIsCalledOpenOnlyOnceEveryCellNearItWasAsked) {
-  // The check asks the cells nearest a direction first, and the cells it fails to ask can only make
-  // it stricter, so a plan laid tighter than it needs to be still passes every completeness test.
-  // These are plans where the covering cell is not the nearest: asking one side of each ring
-  // only, or the nearest two cells, or skipping cells that are near enough, lays more of them.
+  // The check asks the cells nearest a direction first, and one it fails to ask only makes it
+  // stricter, so the completeness tests cannot see that. In these plans the covering cell is not
+  // the nearest: a check that asks one side of each ring, or the nearest two cells, lays more of
+  // them.
   const auto cells = [](CapturePlanSpec lens, double coneDeg) {
     lens.acceptanceConeDeg = coneDeg;
     return Plan(lens).nodes.size();
@@ -339,9 +320,8 @@ TEST(CoveragePlanner, ADirectionIsCalledOpenOnlyOnceEveryCellNearItWasAsked) {
 }
 
 TEST(CoveragePlanner, TheBoundIsOnTheCellsLaid) {
-  // Two long lenses either side of the bound: one whose plan is exactly 2000 cells, and one that
-  // needs 2001. Compared with a grid of full circles instead, half again the cells a plan lays,
-  // the first was refused, and so was every plan above about 1300 cells (ADR 0076).
+  // One lens whose plan is exactly 2000 cells and one that needs 2001. A bound on a grid of full
+  // circles, half again the cells a plan lays, would refuse the first (ADR 0076).
   RingsCoveragePlannerEngine planner;
   const Result<CapturePlan> plan = planner.Plan(UprightSpec(20.7, 1.5));
   ASSERT_TRUE(plan.ok()) << plan.status.detail;
@@ -356,23 +336,23 @@ TEST(CoveragePlanner, TheBoundIsOnTheCellsLaid) {
 
 TEST(CoveragePlanner, RefusesAConeTooWideForItsLens) {
   // A frame aimed at the edge of a cone half as wide as itself does not see its own cell's centre,
-  // so no spacing closes the sphere and a plan would be a promise it cannot keep. The planner
-  // checks a frame a degree smaller than the lens, so its line is a degree inside that.
+  // so no spacing closes the sphere. The planner checks a frame a degree smaller than the lens, so
+  // its line is a degree inside that.
   RingsCoveragePlannerEngine planner;
   CapturePlanSpec spec = Spec(20.0, 15.0, 0.30);
   spec.acceptanceConeDeg = 6.5;
   const Result<CapturePlan> plan = planner.Plan(spec);
   EXPECT_EQ(plan.status.code, StatusCode::InvalidArgument);
   EXPECT_NE(plan.status.detail.find("too wide"), std::string::npos) << plan.status.detail;
-  // And from the other side: 4.4 degrees plans, the widest cone this lens plans at all.
+  // 4.4 degrees is the widest cone this lens plans.
   spec.acceptanceConeDeg = 4.4;
   EXPECT_TRUE(planner.Plan(spec).ok()) << "a cone that leaves room still plans";
 }
 
 TEST(CoveragePlanner, TheFrameTestedIsTheRectangleACameraImages) {
-  // The tests above are only as true as this helper. A camera images a rectangle in its image
-  // plane, so the corner where the edges' angles meet is outside the frame and the corner of the
-  // rectangle is inside; a box of yaw and pitch angles answers both the other way round.
+  // The tests above are only as true as this helper. The corner where the edges' angles meet is
+  // outside the frame and the corner of the rectangle is inside. A box of yaw and pitch angles
+  // answers both the other way round.
   const double h = 50.0;
   const double v = 40.0;
   const auto from = [](double yaw, double pitch) {
@@ -387,10 +367,9 @@ TEST(CoveragePlanner, TheFrameTestedIsTheRectangleACameraImages) {
 }
 
 TEST(CoveragePlanner, StaysCompleteForAFrameRolledUpToTwentyFiveDegrees) {
-  // The second place: a phone rolled about its view turns its frame's corners away from where the
-  // plan put them. Twenty-five degrees either way costs nothing on the cell's centre at the page's
-  // lens. These 5000 directions see nothing at thirty either, but a model with 20,000 finds one
-  // there (ADR 0075), so this asks only what is known to hold.
+  // A phone rolled about its view turns its frame's corners away from where the plan put them. 25
+  // degrees costs nothing at the page's lens. At thirty these 5000 directions find no hole either,
+  // but 20,000 find one (ADR 0075).
   const CapturePlan plan = Plan(ThePagesSpec());
   std::vector<Quat> rolls;
   for (int degrees = -25; degrees <= 25; degrees += 5) {
@@ -415,7 +394,7 @@ TEST(CoveragePlanner, StaysCompleteForAWideLens) {
 }
 
 TEST(CoveragePlanner, CoversBothPoles) {
-  // Straight up and straight down are the directions a ring layout most easily leaves out.
+  // What a ring layout most easily leaves out.
   const CapturePlan plan = Plan(Spec());
   EXPECT_TRUE(CoveredByAnyCell(plan, Vec3{0, 1, 0}));
   EXPECT_TRUE(CoveredByAnyCell(plan, Vec3{0, -1, 0}));
@@ -424,8 +403,7 @@ TEST(CoveragePlanner, CoversBothPoles) {
 // ----------------------------------------------------------------------------------- overlap
 
 TEST(CoveragePlanner, NeighbouringCellsOverlap) {
-  // Registration needs shared features between adjacent frames; cells that merely abut give it
-  // nothing to match on.
+  // Registration needs something both frames see.
   const CapturePlan plan = Plan(Spec());
   for (const auto& node : plan.nodes) {
     double nearest = 360.0;
@@ -450,16 +428,14 @@ TEST(CoveragePlanner, MoreOverlapNeedsMoreCells) {
 }
 
 TEST(CoveragePlanner, ATypicalPhoneLensGivesAWorkableNumberOfCells) {
-  // Not a precise expectation — a bound. Ten cells would not cover a sphere; three hundred is a
-  // capture nobody finishes.
+  // Fewer would not cover a sphere, and more is a capture nobody finishes.
   const size_t cells = Plan(Spec()).nodes.size();
   EXPECT_GE(cells, 20u);
   EXPECT_LE(cells, 150u);
 }
 
 TEST(CoveragePlanner, RingsAreNarrowerNearThePoles) {
-  // Azimuth spacing has to widen as the rings shrink, or the poles get hundreds of cells nobody
-  // needs to shoot.
+  // Azimuth spacing widens as the rings shrink, or the poles get hundreds of cells nobody needs.
   const CapturePlan plan = Plan(Spec());
   std::map<int32_t, int> perRing;
   for (const auto& node : plan.nodes) ++perRing[node.ringIndex];
@@ -492,15 +468,14 @@ TEST(CoveragePlanner, NoTwoCellsPointAtTheSameDirection) {
 }
 
 TEST(CoveragePlanner, PlanningTwiceGivesTheSamePlan) {
-  // A build is keyed on the plan; an unstable one would invalidate cached stages for nothing.
   const CapturePlan a = Plan(Spec());
   const CapturePlan b = Plan(Spec());
   ASSERT_EQ(a.nodes.size(), b.nodes.size());
   for (size_t i = 0; i < a.nodes.size(); ++i) {
     EXPECT_EQ(a.nodes[i].id.value, b.nodes[i].id.value);
-    // Bit for bit, because a build is keyed on the plan. Not `AngleBetween(...) < 1e-12`, which is
-    // below the smallest angle it can report (2.98e-8 radians) and so asked for rounding luck: an
-    // identical pair of plans read 2.98e-8 apart as soon as `Norm` rounded differently.
+    // Bit for bit, because a build is keyed on the plan. `AngleBetween` cannot say it: the smallest
+    // angle it can report is 2.98e-8 radians, and rounding makes it report that for equal
+    // rotations.
     const Quat& first = a.nodes[i].targetOrientation;
     const Quat& second = b.nodes[i].targetOrientation;
     EXPECT_EQ(first.w, second.w);
@@ -539,12 +514,8 @@ TEST(CoveragePlanner, RefusesAnAcceptanceConeOfZero) {
   EXPECT_EQ(planner.Plan(spec).status.code, StatusCode::InvalidArgument);
 }
 
-// A measured pose looking this way.
-//
-// Every test below the line is about the aim rule, and the aim rule applies only to an orientation
-// something actually estimated — `confidence` zero is the contract's word for "nothing produced
-// this", and `Locate` then targets by coverage alone (ADR 0042). So a test that means "the camera
-// is pointing here" has to say so with a confidence, or it is quietly testing the sensorless path.
+// A measured pose. The aim rule applies only to an orientation something estimated: at confidence
+// zero `Locate` goes by coverage alone (ADR 0042).
 PoseSample Aiming(const Quat& orientation) {
   PoseSample sample;
   sample.orientation = orientation;
@@ -567,11 +538,9 @@ TEST(CoveragePlanner, LocateFindsTheCellTheUserIsAimingAt) {
 }
 
 TEST(CoveragePlanner, ACellWhoseConeIsNotAMeasurementIsNeverTheOneBeingHeld) {
-  // `angle > cone` is false for `inf` and for NaN alike, so without its own guard a cell carrying
-  // one is held from every direction, and the dwell asks for bursts that cannot be taken. Zero and
-  // the negatives only bite when the aim is exactly right, so both aims are asked.
-  //
-  // Built by hand, because `Plan` refuses such a spec.
+  // `angle > cone` is false for `inf` and for NaN, so without its own guard a cell carrying one is
+  // held from every direction. Zero and the negatives matter only when the aim is exactly right, so
+  // both aims are asked. Built by hand, because `Plan` refuses such a spec.
   const double inf = std::numeric_limits<double>::infinity();
   const Quat cell = FromAzimuthElevation(0.0, 0.0);
   for (const double cone : {inf, -inf, std::numeric_limits<double>::quiet_NaN(), 0.0, -5.0}) {
@@ -595,8 +564,8 @@ TEST(CoveragePlanner, ACellWhoseConeIsNotAMeasurementIsNeverTheOneBeingHeld) {
 }
 
 TEST(CoveragePlanner, ACellPointingNowhereIsNeverTheOneBeingHeld) {
-  // `AngleBetweenDirections` answers a degenerate direction with 0.0, "dead on", so a cell whose
-  // target is not a rotation is inside an ordinary cone from every direction.
+  // `AngleBetweenDirections` answers a degenerate direction with 0.0, so such a cell is inside an
+  // ordinary cone from every direction.
   const double nan = std::numeric_limits<double>::quiet_NaN();
   const double inf = std::numeric_limits<double>::infinity();
   for (const Quat broken : {Quat{0, 0, 0, 0}, Quat{nan, 0, 0, 0}, Quat{inf, 0, 0, 0},
@@ -609,7 +578,7 @@ TEST(CoveragePlanner, ACellPointingNowhereIsNeverTheOneBeingHeld) {
     node.acceptanceConeDeg = 5.0;
     plan.nodes.push_back(node);
 
-    // Aimed at the identity, which is where a degenerate target resolves to.
+    // A degenerate target resolves to the identity.
     RingsCoveragePlannerEngine engine;
     auto guidance = engine.Locate(Aiming(Quat{}), plan, CoverageState{});
     ASSERT_TRUE(guidance.ok()) << guidance.status.detail;
@@ -629,7 +598,7 @@ TEST(CoveragePlanner, LocateAsksTheUserToKeepLookingWhenTheyAreOff) {
 }
 
 TEST(CoveragePlanner, NoDirectionIsFurtherFromACellThanAFieldOfView) {
-  // Guidance has to have something to point at wherever the user happens to be looking.
+  // Guidance needs something to point at wherever the user looks.
   RingsCoveragePlannerEngine planner;
   const CapturePlan plan = Plan(Spec());
   for (const Vec3& direction : SphereSamples(500)) {
@@ -641,14 +610,8 @@ TEST(CoveragePlanner, NoDirectionIsFurtherFromACellThanAFieldOfView) {
   }
 }
 
-// An attitude nudged off a cell by more than its acceptance cone, so the camera is aimed at no
-// cell at all. Guidance behaves differently inside a cone and outside every one of them, and a
-// test about seeking has to stand outside or it is testing the other rule.
-//
-// It checks that rather than assuming it. "More than its acceptance cone" was true of the nudge
-// only because 20° happened to clear a 5° cone written down 180 lines away in `Spec()`, and a cell
-// spacing nobody measured — narrow the cells or widen the cone and every caller quietly starts
-// testing the inside-a-cone rule while its name still says otherwise.
+// An attitude nudged off a cell until the camera is inside no cell's cone, which is where the
+// seeking rule applies. Checked against every cell, since it depends on the cone and the spacing.
 Quat NudgedOffTarget(const CapturePlan& plan, const Quat& from, double degrees) {
   const Quat aim = Multiply(from, FromAxisAngle(Vec3{0.0, 1.0, 0.0}, degrees / kRadToDeg));
   for (const auto& node : plan.nodes) {
@@ -661,7 +624,7 @@ Quat NudgedOffTarget(const CapturePlan& plan, const Quat& from, double degrees) 
   return aim;
 }
 
-// Everything captured except the named cells, which is what a session part-way through looks like.
+// A session part-way through.
 CoverageState AllDoneBut(const CapturePlan& plan, std::vector<uint64_t> missing) {
   CoverageState state;
   state.nodesTotal = static_cast<int32_t>(plan.nodes.size());
@@ -674,16 +637,9 @@ CoverageState AllDoneBut(const CapturePlan& plan, std::vector<uint64_t> missing)
 }
 
 TEST(CoveragePlanner, LocateNamesTheCellTheCameraIsInsideEvenWhenItIsCaptured) {
-  // The cell you are pointing at is the cell guidance names, captured or not. This reverses an
-  // earlier rule — skip a captured cell and name the nearest missing one — which was right about
-  // its own concern and wrong about the one that matters more on a phone. Standing still and
-  // pressing capture three times filled the cell in front of you and then two neighbours, because
-  // the target moved out from under a phone that had not moved; and since a burst records
-  // whatever the camera sees, those two neighbours were filled with this cell's pixels.
-  //
-  // What the old rule was protecting is kept by the *action*, not by the target: it refuses to say
-  // "hold still" at a cell there is no reason to re-shoot. It says the cell is done and lets the
-  // user decide, which is what makes a deliberate re-capture possible at all.
+  // The cell the camera points at is the cell named, captured or not. If the target moved on, a
+  // phone standing still and capturing three times would fill two neighbours with this cell's
+  // pixels. The action says that the cell is done, so a second capture of it is the user's choice.
   RingsCoveragePlannerEngine planner;
   const CapturePlan plan = Plan(Spec());
   const CoverageNode& aimedAt = plan.nodes.front();
@@ -698,8 +654,7 @@ TEST(CoveragePlanner, LocateNamesTheCellTheCameraIsInsideEvenWhenItIsCaptured) {
 }
 
 TEST(CoveragePlanner, LocateSendsYouOnWhenYouAreAimedAtNoCellAtAll) {
-  // The other half of the rule above, and the one that keeps a capture moving: outside every
-  // acceptance cone there is no cell to hold on, so the nearest *missing* one is the answer.
+  // Outside every cone there is no cell to hold on, so the nearest missing one is the answer.
   RingsCoveragePlannerEngine planner;
   const CapturePlan plan = Plan(Spec());
   const CoverageNode& aimedAt = plan.nodes.front();
@@ -710,10 +665,7 @@ TEST(CoveragePlanner, LocateSendsYouOnWhenYouAreAimedAtNoCellAtAll) {
   ASSERT_TRUE(guidance.ok());
   EXPECT_EQ(guidance.value.targetNode.value, missing.id.value);
   EXPECT_EQ(guidance.value.action, GuidanceAction::Seek);
-  // The error is measured to the cell that was named, and pinned rather than merely asserted
-  // positive: this is the number the reticle's radius is drawn from on every frame of a real
-  // capture, and it is computed on a line this change rewrote. `EXPECT_GT(..., 0.0)` passed for a
-  // constant.
+  // To the cell that was named. The reticle's radius is drawn from this number.
   EXPECT_NEAR(guidance.value.angularErrorDeg,
               AngleBetweenDirections(Direction(between), Direction(missing.targetOrientation)) *
                   kRadToDeg,
@@ -721,9 +673,8 @@ TEST(CoveragePlanner, LocateSendsYouOnWhenYouAreAimedAtNoCellAtAll) {
 }
 
 TEST(CoveragePlanner, LocateSaysHoldStillOnACellThatStillNeedsShooting) {
-  // Inside a cone and the cell is a hole: this is the one case that asks for a capture, and it is
-  // what the eventual dwell trigger will fire on. Told apart from the captured case above by the
-  // action alone, since both name the cell under the reticle.
+  // The one case that asks for a capture, and what the dwell fires on. Only the action tells it
+  // from a captured cell.
   RingsCoveragePlannerEngine planner;
   const CapturePlan plan = Plan(Spec());
   const CoverageNode& aimedAt = plan.nodes.front();
@@ -736,8 +687,8 @@ TEST(CoveragePlanner, LocateSaysHoldStillOnACellThatStillNeedsShooting) {
 }
 
 TEST(CoveragePlanner, AConeNobodyCouldMeasureAgainstIsRefusedRatherThanPlanned) {
-  // Every non-finite value, because `<= 0.0` admits NaN and `!(x > 0.0)` admits infinity, and a
-  // cone of infinity makes every cell armable from anywhere.
+  // `<= 0.0` admits NaN and `!(x > 0.0)` admits infinity, and a cone of infinity makes every cell
+  // armable from anywhere.
   for (const double cone : {std::numeric_limits<double>::quiet_NaN(),
                             std::numeric_limits<double>::infinity(),
                             -std::numeric_limits<double>::infinity()}) {
@@ -757,14 +708,10 @@ TEST(CoveragePlanner, AConeNobodyCouldMeasureAgainstIsRefusedRatherThanPlanned) 
 }
 
 TEST(CoveragePlanner, WithNoAimTheTargetIsTheNearestMissingCellRatherThanWhateverSitsAtIdentity) {
-  // UC-4: a phone that declined motion, or has none, tracks vision-only and reports identity for
-  // the life of the session at confidence zero — the contract's word for "nothing estimated this".
-  //
-  // Preferring the cell under the camera is only meaningful when there *is* a camera direction.
-  // Against an unmeasured identity it means preferring whichever cell happens to sit at identity,
-  // on every tick, for ever: capture that cell and guidance says `AlreadyCaptured` about it until
-  // the session ends, and the sphere can never move on. So with no aim, coverage decides alone and
-  // the answer is ADR 0027's — the nearest cell still missing (ADR 0042).
+  // A phone without motion reports the identity at confidence zero for the whole session (UC-4). By
+  // the aim rule the cell at the identity would be the target for ever, captured or not, and the
+  // capture could not move on. So coverage alone decides, and the answer is the nearest cell still
+  // missing (ADR 0042).
   RingsCoveragePlannerEngine planner;
   const CapturePlan plan = Plan(Spec());
   const CoverageNode& atIdentity = plan.nodes.front();
@@ -772,7 +719,8 @@ TEST(CoveragePlanner, WithNoAimTheTargetIsTheNearestMissingCellRatherThanWhateve
   ASSERT_NE(atIdentity.id.value, missing.id.value);
 
   PoseSample unmeasured;
-  unmeasured.orientation = atIdentity.targetOrientation;   // exactly where the aim rule would bite
+  unmeasured.orientation = atIdentity.targetOrientation;   // where the aim rule would name this
+                                                           // cell
   unmeasured.confidence = 0.0;
 
   auto guidance = planner.Locate(unmeasured, plan, AllDoneBut(plan, {missing.id.value}));
@@ -782,8 +730,8 @@ TEST(CoveragePlanner, WithNoAimTheTargetIsTheNearestMissingCellRatherThanWhateve
   EXPECT_EQ(guidance.value.action, GuidanceAction::Seek);
   EXPECT_FALSE(guidance.value.aimKnown);
 
-  // And the same attitude *with* a confidence keeps the aim rule, so this is about the measurement
-  // and not about the direction.
+  // The same attitude with a confidence keeps the aim rule, so it is the measurement that matters
+  // and not the direction.
   auto aimed = planner.Locate(Aiming(atIdentity.targetOrientation), plan,
                               AllDoneBut(plan, {missing.id.value}));
   ASSERT_TRUE(aimed.ok());
@@ -793,21 +741,17 @@ TEST(CoveragePlanner, WithNoAimTheTargetIsTheNearestMissingCellRatherThanWhateve
 }
 
 TEST(CoveragePlanner, LocateStillPicksTheNearestOfTheCellsThatAreMissing) {
-  // Skipping the captured ones must not turn into ignoring distance: of what is left, the closest
-  // is still the one to send someone to.
   RingsCoveragePlannerEngine planner;
   const CapturePlan plan = Plan(Spec());
   ASSERT_GE(plan.nodes.size(), 3u);
-  // From outside every cone, so this is the seeking rule rather than the aimed-at-a-cell one.
+  // Outside every cone, where the seeking rule applies.
   const Quat looking = NudgedOffTarget(plan, plan.nodes[0].targetOrientation, 20.0);
   const auto angleTo = [&](const CoverageNode& node) {
     return AngleBetweenDirections(Direction(looking), Direction(node.targetOrientation));
   };
 
-  // The far cell has to come *earlier* in plan order than the near one, or the test cannot tell
-  // "nearest" from "first one scanned" — and a `nearestOf` that simply kept its first hit would
-  // pass. The previous fixture took `nodes[1]` as the near cell and `nodes[size/2]` as the far
-  // one, so plan order and distance agreed and the assertion proved nothing.
+  // The far cell comes earlier in the plan than the near one, or "nearest" could not be told from
+  // "first one scanned".
   size_t farIdx = plan.nodes.size();
   size_t nearIdx = plan.nodes.size();
   for (size_t i = 0; i < plan.nodes.size() && nearIdx == plan.nodes.size(); ++i) {
@@ -834,8 +778,7 @@ TEST(CoveragePlanner, LocateStillPicksTheNearestOfTheCellsThatAreMissing) {
 }
 
 TEST(CoveragePlanner, LocateSaysTheSphereIsDoneWhenNothingIsMissing) {
-  // The action existed and nothing ever produced it, so a finished sphere went on asking for the
-  // cell nearest the phone forever.
+  // Or a finished sphere would go on asking for the cell nearest the phone.
   RingsCoveragePlannerEngine planner;
   const CapturePlan plan = Plan(Spec());
   auto guidance = planner.Locate(Aiming(plan.nodes.front().targetOrientation), plan, AllDoneBut(plan, {}));
@@ -844,8 +787,7 @@ TEST(CoveragePlanner, LocateSaysTheSphereIsDoneWhenNothingIsMissing) {
 }
 
 TEST(CoveragePlanner, LocateAimsAtTheNearestCellWhenNothingHasBeenCaptured) {
-  // The start of every session: no holes recorded yet is not the same as nothing missing, and
-  // reading an empty coverage state as a finished sphere would end a capture before it began.
+  // No holes recorded yet is not the same as nothing missing.
   RingsCoveragePlannerEngine planner;
   const CapturePlan plan = Plan(Spec());
   const CoverageNode& aimedAt = plan.nodes.front();
@@ -887,9 +829,7 @@ TEST(CoveragePlanner, ShootingACellSatisfiesItAndOnlyIt) {
 }
 
 TEST(RingsCoveragePlanner, CoverPolesFalseLeavesTheCapsOut) {
-  // The spec option exists because a sphere shot indoors is mostly ceiling and floor nobody
-  // wants, and asking for a band should not silently return a full sphere: the plan would echo
-  // coverPoles=false while handing back the cells it says it left out.
+  // The plan echoes `coverPoles`, so it must not hand back the cells it says it left out.
   RingsCoveragePlannerEngine engine;
   CapturePlanSpec spec = Spec();
   spec.coverPoles = false;
@@ -911,7 +851,7 @@ TEST(RingsCoveragePlanner, CoverPolesFalseLeavesTheCapsOut) {
 }
 
 TEST(RingsCoveragePlanner, ABandStillClosesAroundTheHorizon) {
-  // Dropping the caps must not thin the ring the user actually starts on.
+  // Dropping the caps must not thin the ring the user starts on.
   RingsCoveragePlannerEngine engine;
   CapturePlanSpec spec = Spec();
   spec.coverPoles = false;
@@ -927,9 +867,8 @@ TEST(RingsCoveragePlanner, ABandStillClosesAroundTheHorizon) {
 
 
 TEST(RingsCoveragePlanner, RefusesAFieldOfViewThatIsNotAFiniteAngle) {
-  // The spec arrives from JavaScript across the facade, where every number is a double and NaN
-  // and Infinity are ordinary values. Both survive the "> 0" check and reach ceil(90 / step),
-  // whose conversion to int is undefined behaviour for anything outside int's range.
+  // The spec comes from the page as doubles. NaN and infinity pass a "> 0" check and reach `ceil(90
+  // / step)`, whose conversion to int is undefined outside int's range.
   RingsCoveragePlannerEngine engine;
   for (const double bad : {std::numeric_limits<double>::quiet_NaN(),
                            std::numeric_limits<double>::infinity()}) {
@@ -943,8 +882,6 @@ TEST(RingsCoveragePlanner, RefusesAFieldOfViewThatIsNotAFiniteAngle) {
 }
 
 TEST(RingsCoveragePlanner, RefusesALensSoNarrowThePlanCouldNotBeHeld) {
-  // A vanishingly small field of view is arithmetically valid and produces a ring count that
-  // overflows int on the way to a plan nobody could capture. Refusing is the only useful answer.
   RingsCoveragePlannerEngine engine;
   CapturePlanSpec spec = Spec();
   spec.verticalFovDeg = 1e-300;
@@ -954,8 +891,8 @@ TEST(RingsCoveragePlanner, RefusesALensSoNarrowThePlanCouldNotBeHeld) {
   spec.horizontalFovDeg = 1e-300;
   EXPECT_EQ(engine.Plan(spec).status.code, StatusCode::InvalidArgument);
 
-  // Both of those are refused first now as too narrow for their cone (ADR 0076), so the ring
-  // count is reached by a step that is fine for another reason: an overlap a hair short of one.
+  // Those two are refused as too narrow for their cone (ADR 0076). An overlap a hair short of one
+  // reaches the ring count.
   spec = Spec();
   spec.overlapTarget = 1.0 - 1e-12;
   const Result<CapturePlan> plan = engine.Plan(spec);
@@ -965,9 +902,8 @@ TEST(RingsCoveragePlanner, RefusesALensSoNarrowThePlanCouldNotBeHeld) {
 
 
 TEST(RingsCoveragePlanner, RefusesAStrategyItDoesNotImplement) {
-  // The plan echoes the spec back, so silently substituting rings for a geodesic tessellation
-  // would have the plan claim a layout it does not have — and a caller reasoning about cell
-  // spacing from the strategy it asked for would be reasoning about the wrong sphere.
+  // The plan echoes the spec, so rings in place of a geodesic tessellation would claim a layout it
+  // does not have.
   RingsCoveragePlannerEngine engine;
   for (const auto strategy : {TessellationStrategy::Geodesic, TessellationStrategy::Adaptive}) {
     CapturePlanSpec spec = Spec();
@@ -978,14 +914,13 @@ TEST(RingsCoveragePlanner, RefusesAStrategyItDoesNotImplement) {
 }
 
 TEST(CoveragePlanner, RollDoesNotCountAsBeingOffTarget) {
-  // Angular error is how far the camera is from pointing at the cell. Comparing whole attitudes
-  // folds rotation about the optical axis into that number, so a phone aimed exactly at a cell
-  // but held at an angle reads as far off target and the reticle never closes. Roll has its own
-  // field precisely because it is a different correction for the user to make.
+  // Angular error is how far the camera is from pointing at the cell. Were roll in it, a phone
+  // aimed exactly at a cell but held at an angle would read as off target and the reticle would
+  // never close.
   RingsCoveragePlannerEngine engine;
   const CapturePlan plan = Plan(Spec());
 
-  // A cell on the horizon, because a cell at a pole owes no roll at all (ADR 0072).
+  // A cell at a pole owes no roll at all (ADR 0072).
   const auto onTheHorizon = std::find_if(plan.nodes.begin(), plan.nodes.end(), [](const auto& n) {
     return std::abs(Direction(n.targetOrientation).y) < 1e-12;
   });
@@ -1006,7 +941,7 @@ TEST(CoveragePlanner, RollDoesNotCountAsBeingOffTarget) {
 }
 
 TEST(CoveragePlanner, ReportsNoRollWhenTheCameraIsUpright) {
-  // On the horizon, because at a pole every roll reads zero (ADR 0072), which would prove nothing.
+  // At a pole every roll reads zero (ADR 0072), which would prove nothing.
   RingsCoveragePlannerEngine engine;
   const CapturePlan plan = Plan(Spec());
   const auto onTheHorizon = std::find_if(plan.nodes.begin(), plan.nodes.end(), [](const auto& n) {
@@ -1019,8 +954,7 @@ TEST(CoveragePlanner, ReportsNoRollWhenTheCameraIsUpright) {
 }
 
 TEST(CoveragePlanner, PicksTheCellTheCameraActuallyPointsAt) {
-  // With roll excluded, "nearest" has to mean nearest in direction. A rolled phone must still
-  // select the cell in front of it rather than a neighbour that happens to match its attitude.
+  // A rolled phone must not get a neighbour that happens to match its attitude.
   RingsCoveragePlannerEngine engine;
   const CapturePlan plan = Plan(Spec());
   for (const auto& node : plan.nodes) {
@@ -1058,10 +992,9 @@ Quat Rolled(const Quat& phone, double degrees) {
 }
 
 TEST(CoveragePlanner, TheRollIsHowFarThePhoneIsFromLevelWhereverTheCellIs) {
-  // Level reads zero and a phone rolled 25 degrees reads 25, on the cell, four degrees beside it,
-  // and far from it. Four degrees off a cell sixty up is where the twist left after the shortest
-  // turn onto the cell is largest inside the cone — 7.0 degrees — so a planner still reporting
-  // that twist near the cell reads it there.
+  // On the cell, four degrees beside it, and far from it. The twist left after the shortest turn
+  // onto the cell is not the roll: four degrees off a cell sixty up it is 7.0 degrees, the most it
+  // can be inside the cone.
   RingsCoveragePlannerEngine engine;
   const CapturePlan plan = OneCellAt(0.0, 60.0);
   const Quat target = plan.nodes.front().targetOrientation;
@@ -1076,10 +1009,9 @@ TEST(CoveragePlanner, TheRollIsHowFarThePhoneIsFromLevelWhereverTheCellIs) {
 }
 
 TEST(CoveragePlanner, TheRollDoesNotDependOnWhichCellIsTheTarget) {
-  // A roll that depends on the target jumps wherever the target changes, which is every boundary
-  // between two missing cells: on a narrow lens those lie a few degrees from both. Phones rolled
-  // by various amounts, everywhere, against cells at every elevation a plan of one to nine
-  // half-rings lays — the ring at exactly 75 and the poles included.
+  // A roll that depends on the target would jump wherever the target changes, which on a narrow
+  // lens is a few degrees from both cells. Against cells at every elevation a plan of one to nine
+  // half-rings lays.
   RingsCoveragePlannerEngine engine;
   std::vector<double> elevations;
   for (int halfRings = 1; halfRings <= 9; ++halfRings) {
@@ -1102,11 +1034,10 @@ TEST(CoveragePlanner, TheRollDoesNotDependOnWhichCellIsTheTarget) {
 }
 
 TEST(CoveragePlanner, TheRollIsSteadyWhereTheTargetChangesCell) {
-  // What target independence buys, through `Locate`: a phone rolled thirty degrees, turned along
-  // the ring between cells of a narrow lens, every one of them missing, so the target changes as it
-  // goes. Rolled, because a level phone reads zero against any target and a reading scaled by the
-  // target would pass. Under the cell-relative blend a level phone read -15.7 and then +15.7 a
-  // twentieth of a degree later.
+  // The same through `Locate`: a phone turned along the ring between the cells of a narrow lens,
+  // all of them missing, so the target changes as it goes. Rolled, because a level phone reads zero
+  // against any target. A roll measured from the target would go from -15.7 to +15.7 degrees within
+  // a twentieth of a degree here.
   RingsCoveragePlannerEngine rings;
   const CapturePlan plan = Plan(Spec(35.0, 26.0, 0.30));
   for (const double el : {-75.0, -50.0, 15.0, 70.0}) {
@@ -1129,10 +1060,9 @@ TEST(CoveragePlanner, TheRollIsSteadyWhereTheTargetChangesCell) {
 }
 
 TEST(CoveragePlanner, NearAPoleLevelFadesFromAllOfItAtFifteenDegreesToNoneAtFive) {
-  // Level has no meaning looking straight up or down, and the roll from it spins faster the closer
-  // the phone gets. A phone rolled forty degrees reads all of it fifteen degrees from the pole,
-  // none of it within five, and a straight line between — against a cell on the horizon and
-  // against the pole cell alike.
+  // Level has no meaning straight up or down, and the roll from it spins faster the closer the
+  // phone gets. A straight line between, against a cell on the horizon and against the pole cell
+  // alike.
   RingsCoveragePlannerEngine engine;
   for (const double sign : {1.0, -1.0}) {
     for (const CapturePlan& plan : {OneCellAt(0.0, 0.0), OneCellAt(0.0, sign * 90.0)}) {
@@ -1146,8 +1076,7 @@ TEST(CoveragePlanner, NearAPoleLevelFadesFromAllOfItAtFifteenDegreesToNoneAtFive
 }
 
 TEST(CoveragePlanner, AimedAtACellStraightUpOrDownAnyRollReadsZero) {
-  // A frame looking straight up has no horizon to keep, and turning it about its view changes
-  // nothing a stitch needs.
+  // A frame looking straight up has no horizon to keep.
   RingsCoveragePlannerEngine engine;
   for (const double sign : {1.0, -1.0}) {
     const CapturePlan pole = OneCellAt(0.0, sign * 90.0);
@@ -1160,9 +1089,8 @@ TEST(CoveragePlanner, AimedAtACellStraightUpOrDownAnyRollReadsZero) {
 }
 
 TEST(CoveragePlanner, APhoneTippedOverStraightUpOrDownKeepsAMeaningfulHorizon) {
-  // What the fade is for. A phone rolled thirty degrees and pitched over the zenith, or under the
-  // nadir, passes through every heading at once; unfaded, the roll from level turns half a turn in
-  // a twentieth of a degree there.
+  // What the fade is for: a rolled phone pitched over the zenith passes through every heading at
+  // once, and unfaded its roll would turn half a turn in a twentieth of a degree.
   RingsCoveragePlannerEngine engine;
   const CapturePlan plan = OneCellAt(90.0, 0.0);
   for (const double sign : {1.0, -1.0}) {
@@ -1183,11 +1111,9 @@ TEST(CoveragePlanner, APhoneTippedOverStraightUpOrDownKeepsAMeaningfulHorizon) {
 }
 
 // ------------------------------------------------------------------------------ gaps
-//
-// After a build the frames are where the solve placed them, through the lens it fitted, and that
-// is the only place a wrong lens or a drifting pose shows (ADR 0084). The invariant worth having is
-// the one a user acts on: aim a frame at every gap reported, anywhere inside its cone, and the
-// sphere closes.
+// After a build the frames are where the solve placed them, through the lens it fitted, which is
+// the only place a wrong lens or a drifting pose shows (ADR 0084). The invariant is what a user acts
+// on: aim a frame at every gap reported, anywhere inside its cone, and the sphere closes.
 
 Intrinsics LensOf(double h, double v) { return LensFromFieldOfView(h, v, 640, 480); }
 
@@ -1199,12 +1125,11 @@ std::vector<PlacedFrame> AtEveryCell(const CapturePlan& plan, const Intrinsics& 
   return frames;
 }
 
-// The frames, and one frame aimed at each gap at the edge of its cone, which is as far off as a
-// user holding still inside it can be. One, because a user takes one: four around the cone cover
-// together what none does alone, and passed with a fill reach that forgot the cone. The side turns
-// with each gap, so no one side is the only one asked. Neighbouring fill frames still cover for
-// each other, so these do not pin how far one reaches; the refusal of a fill lens too narrow for
-// the cone, below, does.
+// The frames, and one more for each gap, aimed at the edge of its cone: as far off as a user
+// holding still inside it can be. One and not four round the cone, which cover together what none
+// does alone. The side turns with each gap. Neighbouring fill frames cover for each other, so this
+// does not pin how far one reaches;
+// `AFillLensTooNarrowToResolveIsRefusedRatherThanAnsweredDirectionByDirection` does.
 std::vector<PlacedFrame> Filled(std::vector<PlacedFrame> frames,
                                 const std::vector<CoverageGap>& gaps, const Intrinsics& lens,
                                 double coneDeg) {
@@ -1217,9 +1142,8 @@ std::vector<PlacedFrame> Filled(std::vector<PlacedFrame> frames,
   return frames;
 }
 
-// Directions no frame covers, asked by this test rather than by the engine: `Project` alone, at
-// directions laid between the engine's own. A gap is a region, and asking the engine's directions
-// again cannot see a sliver of one that falls between them, which is where it would be.
+// Directions no frame covers, asked with `Project` alone and at directions between the engine's
+// own, since asking those again cannot see a sliver that falls between them.
 int OpenBetweenTheSamples(const CapturePlan& plan, const std::vector<PlacedFrame>& frames) {
   double highest = 0.0;
   for (const CoverageNode& node : plan.nodes) {
@@ -1228,9 +1152,9 @@ int OpenBetweenTheSamples(const CapturePlan& plan, const std::vector<PlacedFrame
   std::vector<Vec3> asked;
   const double golden = std::numbers::pi * (3.0 - std::sqrt(5.0));
   constexpr int kCount = 20000;
-  // Two lattices offset from the engine's by a quarter step either way, and the engine's own
-  // turned by 0.6 degrees about an axis it has no symmetry about: off its directions by about
-  // half their spacing on average, not exactly between them anywhere, which a lattice cannot be.
+  // Two lattices a quarter step either way of the engine's, and the engine's own turned by 0.6
+  // degrees about an axis it has no symmetry about, which puts it about half a spacing off on
+  // average.
   const Quat turned = FromAxisAngle(Normalize(Vec3{0.3, 0.8, 0.5}), 0.6 / kRadToDeg);
   for (const double phase : {0.25, 0.75, 0.5}) {
     for (int i = 0; i < kCount; ++i) {
@@ -1243,8 +1167,8 @@ int OpenBetweenTheSamples(const CapturePlan& plan, const std::vector<PlacedFrame
       asked.push_back(direction);
     }
   }
-  // And where the engine's spread thins, which is where it asks extra directions of its own: the
-  // horizon, a band's edges just inside them, and the poles a few tenths of a degree out.
+  // Where the engine's spread thins and it asks extra directions of its own: the horizon, a band's
+  // edges, and the poles.
   const auto ringAt = [&](double y, int count) {
     const double radius = std::sqrt(std::max(0.0, 1.0 - y * y));
     for (int i = 0; i < count; ++i) {
@@ -1296,9 +1220,8 @@ TEST(CoverageGaps, AMissingFrameLeavesAGapWhereItWouldHaveLookedAndFillingItClos
   const CapturePlan plan = Plan(Spec());
   const Intrinsics lens = LensOf(66.0, 50.0);
   std::vector<PlacedFrame> frames = AtEveryCell(plan, lens);
-  // A cell off every axis the plan is symmetric about, so a target mirrored in azimuth or in
-  // elevation is not near it: at the centre of the sphere's front, either mirror was the same
-  // cell.
+  // Off every axis the plan is symmetric about, so a target mirrored in azimuth or in elevation is
+  // not near it.
   const auto missing =
       std::find_if(plan.nodes.begin(), plan.nodes.end(), [](const CoverageNode& n) {
         const Vec3 at = Direction(n.targetOrientation);
@@ -1314,7 +1237,7 @@ TEST(CoverageGaps, AMissingFrameLeavesAGapWhereItWouldHaveLookedAndFillingItClos
   auto gaps = engine.FindGaps(plan, frames, lens);
   ASSERT_TRUE(gaps.ok()) << gaps.status.detail;
   ASSERT_FALSE(gaps.value.empty());
-  // Every gap is within the missing frame's reach of where it looked, since nothing else is gone.
+  // Nothing else is gone.
   for (const CoverageGap& gap : gaps.value) {
     const Vec3 at = Direction(gap.target);
     const double degrees = std::acos(std::clamp(at.x * there.x + at.y * there.y + at.z * there.z,
@@ -1330,11 +1253,9 @@ TEST(CoverageGaps, AMissingFrameLeavesAGapWhereItWouldHaveLookedAndFillingItClos
   EXPECT_EQ(OpenBetweenTheSamples(plan, filled), 0);
 }
 
-// The field report's cause: the page's 66-degree guess against a camera that sees less. The plan
-// was complete for the lens it was laid with, and the frames are not that lens. Aimed at the
-// cells' centres, frames 50 degrees across leave none; 46 leave nothing open, but seams thinner
-// than 2.5 degrees, reported as 0.9% of the sphere; 42 by 32 leave 6.1%, which is pinned so that
-// where a frame's edge is read moves it.
+// The page's 66 degree guess against a camera that sees less. Aimed at the cells' centres, frames
+// 50 degrees across leave no gap, 46 leave seams thinner than 2.5 degrees, and 42 by 32 leave 6.1%
+// of the sphere. That share is pinned, so where a frame's edge is read cannot move unseen.
 TEST(CoverageGaps, FramesNarrowerThanThePlannedLensLeaveGapsBetweenCellsThatFillingCloses) {
   const CapturePlan plan = Plan(Spec());
   const Intrinsics actual = LensOf(42.0, 32.0);
@@ -1352,8 +1273,7 @@ TEST(CoverageGaps, FramesNarrowerThanThePlannedLensLeaveGapsBetweenCellsThatFill
   EXPECT_EQ(OpenBetweenTheSamples(plan, filled), 0);
 }
 
-// And aimed anywhere in the cones, as a user holding still inside one does: the same lens leaves
-// gaps where aimed at the centres it left none.
+// Aimed anywhere in the cones, as a user holding still inside one does.
 TEST(CoverageGaps, FramesAtTheirConesEdgeOpenGapsTheCentresDidNot) {
   const CapturePlan plan = Plan(Spec());
   const Intrinsics actual = LensOf(50.0, 38.0);
@@ -1379,8 +1299,8 @@ TEST(CoverageGaps, FramesAtTheirConesEdgeOpenGapsTheCentresDidNot) {
   EXPECT_EQ(OpenBetweenTheSamples(plan, filled), 0);
 }
 
-// The lens a review found slivers under: gaps whose nearest asked direction a placed frame covers
-// belonged to no target, and filling left them open between the directions asked.
+// Under these lenses some gaps are slivers between the directions asked, and the nearest direction
+// asked is one a frame covers. Such a gap must still belong to a target.
 TEST(CoverageGaps, FillingClosesTheGapsBetweenTheDirectionsAskedToo) {
   const CapturePlan plan = Plan(Spec());
   RingsCoveragePlannerEngine engine;
@@ -1400,8 +1320,8 @@ TEST(CoverageGaps, NothingPlacedIsTheWholeSphereAndFillingItCloses) {
   auto gaps = engine.FindGaps(plan, {}, lens);
   ASSERT_TRUE(gaps.ok()) << gaps.status.detail;
   EXPECT_NEAR(Fraction(gaps.value), 1.0, 1e-9);
-  // And in about as many targets as a reach of this lens tiles the sphere with, gathered greedily:
-  // asking too few directions per target, as a window half its reach did, leaves more of them.
+  // About as many targets as this lens's reach tiles the sphere with. Too few directions asked for
+  // each target leaves more of them.
   EXPECT_NEAR(static_cast<double>(gaps.value.size()), 64.0, 4.0);
 
   const std::vector<PlacedFrame> filled = Filled({}, gaps.value, lens, 5.0);
@@ -1411,8 +1331,7 @@ TEST(CoverageGaps, NothingPlacedIsTheWholeSphereAndFillingItCloses) {
   EXPECT_EQ(OpenBetweenTheSamples(plan, filled), 0);
 }
 
-// A band answers for the elevations its rings aim at, as the plan's own check does (ADR 0076): its
-// caps are not a gap.
+// A band answers for the elevations its rings aim at, as the plan's own check does (ADR 0076).
 TEST(CoverageGaps, ABandsCapsAreNotAGap) {
   CapturePlanSpec spec = Spec();
   spec.coverPoles = false;
@@ -1422,8 +1341,8 @@ TEST(CoverageGaps, ABandsCapsAreNotAGap) {
   auto gaps = engine.FindGaps(plan, AtEveryCell(plan, lens), lens);
   ASSERT_TRUE(gaps.ok()) << gaps.status.detail;
   EXPECT_TRUE(gaps.value.empty()) << gaps.value.size() << " gaps, " << Fraction(gaps.value);
-  // And with nothing placed, only the band is open: the share of the sphere within its highest
-  // ring's height either side of the horizon, which is that height.
+  // With nothing placed, the band alone is open: the share of the sphere within its highest ring's
+  // height of the horizon, which is that height.
   auto band = engine.FindGaps(plan, {}, lens);
   ASSERT_TRUE(band.ok());
   double highest = 0.0;
@@ -1433,9 +1352,7 @@ TEST(CoverageGaps, ABandsCapsAreNotAGap) {
   EXPECT_NEAR(Fraction(band.value), highest, 0.002);
 }
 
-// A band with only its horizon ring aims at no elevation but zero, and no point of the spread
-// lands there: the plan's own check asks the horizon outright for that reason (ADR 0076), and so
-// must this.
+// No point of the spread lands on the horizon, so the horizon has to be asked outright (ADR 0076).
 TEST(CoverageGaps, ABandOfOnlyItsHorizonRingStillHasAHorizonToCover) {
   CapturePlanSpec spec = Spec(150.0, 120.0);
   spec.coverPoles = false;
@@ -1454,20 +1371,20 @@ TEST(CoverageGaps, ABandOfOnlyItsHorizonRingStillHasAHorizonToCover) {
   EXPECT_EQ(OpenBetweenTheSamples(plan, filled), 0);
 }
 
-// A fill frame that covers less than the directions are apart cannot be told where to go: every
-// open direction would be its own target, tens of thousands of them, more than a plan may hold.
+// A fill frame that covers less than the directions are apart cannot be told where to go. Every
+// open direction would be its own target, tens of thousands of them.
 TEST(CoverageGaps, AFillLensTooNarrowToResolveIsRefusedRatherThanAnsweredDirectionByDirection) {
   const CapturePlan plan = Plan(Spec());
   RingsCoveragePlannerEngine engine;
-  // Half the field, less the 5-degree cone and the 1.25 degrees between directions, against a floor
-  // of 1.5: 15.4 degrees across reaches 1.45 and is refused, 15.6 reaches 1.55 and answers.
+  // Half the field, less the 5 degree cone and the 1.25 degrees between directions, against a floor
+  // of 1.5: 15.4 degrees across reaches 1.45, and 15.6 reaches 1.55.
   EXPECT_EQ(engine.FindGaps(plan, {}, LensOf(15.4, 15.4)).status.code,
             StatusCode::InvalidArgument);
   auto resolved = engine.FindGaps(plan, {}, LensOf(15.6, 15.6));
   EXPECT_TRUE(resolved.ok()) << resolved.status.detail;
 }
 
-// A gap's target is a direction, and nothing about the gap says which way up to hold the phone.
+// Nothing about a gap says which way up to hold the phone.
 TEST(CoverageGaps, ATargetIsAnAimWithNoRoll) {
   const CapturePlan plan = Plan(Spec());
   RingsCoveragePlannerEngine engine;
@@ -1484,8 +1401,8 @@ TEST(CoverageGaps, ATargetIsAnAimWithNoRoll) {
   }
 }
 
-// Each target is the directions within one fill frame's reach of it, so none says it is more of
-// the sphere than that cap; and they share the sphere between them rather than one holding it.
+// Each target is the directions within one fill frame's reach of it, so none may claim more of the
+// sphere than that cap.
 TEST(CoverageGaps, EachTargetIsAtMostOneFillFramesShareOfTheSphere) {
   const CapturePlan plan = Plan(Spec());
   const Intrinsics lens = LensOf(66.0, 50.0);
@@ -1500,8 +1417,8 @@ TEST(CoverageGaps, EachTargetIsAtMostOneFillFramesShareOfTheSphere) {
   }
 }
 
-// The circle a fill frame covers is its nearest edge's, which an off-centre lens moves: half its
-// field across overstates it on the near side, and filling then left slivers there.
+// A fill frame covers the circle to its nearest edge, which an off-centre lens moves. Half its
+// field across overstates that on the near side, and filling would leave slivers there.
 TEST(CoverageGaps, AnOffCentreFillLensReachesOnlyAsFarAsItsNearestEdge) {
   const CapturePlan plan = Plan(Spec());
   Intrinsics lens = LensOf(66.0, 50.0);
@@ -1511,8 +1428,8 @@ TEST(CoverageGaps, AnOffCentreFillLensReachesOnlyAsFarAsItsNearestEdge) {
   auto gaps = engine.FindGaps(plan, {}, lens);
   ASSERT_TRUE(gaps.ok()) << gaps.status.detail;
   EXPECT_EQ(OpenBetweenTheSamples(plan, Filled({}, gaps.value, lens, 5.0)), 0);
-  // Closure alone cannot tell, since fill frames overlap and cover for each other: each target is
-  // held to the share of the sphere the near edge's reach covers.
+  // Closing alone cannot tell, since fill frames cover for each other, so each target is held to
+  // the share the near edge's reach covers.
   const UnprojectedDirection near = Unproject(lens, Pixel{0.0, lens.cy});
   ASSERT_TRUE(near.valid);
   const double reach = std::acos(-near.direction.z) - (5.0 + 1.25) / kRadToDeg;
@@ -1531,17 +1448,16 @@ TEST(CoverageGaps, ADistortedLensIsReadThroughItsDistortion) {
   auto gaps = engine.FindGaps(plan, AtEveryCell(plan, lens), lens);
   ASSERT_TRUE(gaps.ok()) << gaps.status.detail;
   // A barrel lens sees wider than its focal length says, so read as a pinhole it would leave more
-  // open than it does; the share is pinned for that reason, since filling closes either way.
+  // open. The share is pinned for that, since filling closes either way.
   EXPECT_NEAR(Fraction(gaps.value), 0.0154, 0.002);
   const std::vector<PlacedFrame> filled = Filled(AtEveryCell(plan, lens), gaps.value, lens, 5.0);
   EXPECT_EQ(OpenBetweenTheSamples(plan, filled), 0);
 }
 
-// A barrel lens strong enough that its corners lie past the fold, so `Unproject` has no direction
-// for them: such a frame is asked of its whole half-sphere, and `Project` decides. Asked of none of
-// it, every frame would cover nothing and the capture would read as one wide gap. The plan is laid
-// for the field this lens has, about 76 by 52, so its frames are needed nearly to their edges: laid
-// for 66 by 50 it needed only their middles, and a fallback of 28 degrees passed.
+// This barrel lens folds before its corners, so `Unproject` has no direction for them. Such a frame
+// is asked of its whole half-sphere, and `Project` decides; asked of none of it, every frame would
+// cover nothing. The plan is laid for the field this lens has, about 76 by 52, so its frames are
+// needed nearly to their edges.
 TEST(CoverageGaps, AFrameWhoseCornersDoNotUnprojectIsAskedOfItsHalfSphere) {
   const CapturePlan plan = Plan(Spec(76.0, 52.0));
   Intrinsics barrel = LensOf(66.0, 50.0);
@@ -1563,10 +1479,10 @@ bool Imaged(const std::vector<PlacedFrame>& frames, const Vec3& direction) {
   });
 }
 
-// A hole `epsDeg` either side of `at` and nothing else near it: four square frames 60 degrees
-// across, each aimed past `at` by half its field and `epsDeg`, so their near edges frame a small
-// square there; and every cell of the plan more than 70 degrees away, so what else is open is too
-// far for a fill frame aimed at it to reach this one.
+// A hole `epsDeg` either side of `at`: four square frames 60 degrees across, each aimed past `at`
+// by half its field and `epsDeg`, so their near edges frame a small square. The cells of the plan
+// more than 70 degrees away are there too, so what else is open is too far for a fill frame aimed
+// at it to reach this hole.
 std::vector<PlacedFrame> AHoleAt(const CapturePlan& plan, const Quat& at, double epsDeg) {
   const Intrinsics square = LensOf(60.0, 60.0);
   std::vector<PlacedFrame> frames;
@@ -1584,9 +1500,8 @@ std::vector<PlacedFrame> AHoleAt(const CapturePlan& plan, const Quat& at, double
   return frames;
 }
 
-// Where the spread thins, a hole narrower than its spacing fell between the directions asked,
-// each of them covered with its ring: at a band's edge, where the spread is cut, and at a pole,
-// where it closes. Both are asked outright now, and filling closes what is open there.
+// The spread is cut at a band's edge and closes at a pole, so a hole narrower than its spacing
+// falls between the directions asked. Both places are asked outright.
 TEST(CoverageGaps, AHoleAtABandsEdgeOrAPoleIsFoundAndFilled) {
   CapturePlanSpec band = Spec();
   band.coverPoles = false;
@@ -1600,9 +1515,8 @@ TEST(CoverageGaps, AHoleAtABandsEdgeOrAPoleIsFoundAndFilled) {
   for (const CoverageNode& node : banded.nodes) {
     highest = std::max(highest, ElevationOf(node.targetOrientation));
   }
-  // At an azimuth where the hole holds none of the directions the engine asks, the band's edge
-  // ring included: at 37 degrees it held some, and the test passed on an engine that asked no
-  // edges at all.
+  // At an azimuth where the hole holds none of the directions the engine asks, its band's edge ring
+  // included.
   for (const Case& c : {Case{banded, highest, 0.05}, Case{Plan(Spec()), 90.0, 0.05}}) {
     const Quat at = FromAzimuthElevation(74.0, c.elevation);
     const std::vector<PlacedFrame> frames = AHoleAt(c.plan, at, c.eps);
@@ -1615,12 +1529,11 @@ TEST(CoverageGaps, AHoleAtABandsEdgeOrAPoleIsFoundAndFilled) {
   }
 }
 
-// The point of the sphere farthest from every direction the engine asks, about a degree from the
-// nearest, is where a hole has the least to be seen by. Rebuilt here as ADR 0076 lays them, and
-// searched for rather than reasoned: a hole a tenth of a degree across there is found only if a
-// direction near it counts as covered by no one frame, which is what its ring is for. A ring of
-// 0.9 degrees misses it; one of four points rather than eight does not, here, and is left to the
-// hull argument.
+// The point farthest from every direction the engine asks, about a degree from the nearest, is
+// where a hole is hardest to see. The directions are rebuilt here as ADR 0076 lays them, and the
+// point is searched for. A hole a tenth of a degree across there is found only if a direction near
+// it counts as covered by no one frame, which is what the ring around each direction is for. A ring
+// of 0.9 degrees misses it.
 TEST(CoverageGaps, AHoleAtTheFarthestPointFromEveryDirectionAskedIsFound) {
   std::vector<Vec3> asked;
   const double golden = std::numbers::pi * (3.0 - std::sqrt(5.0));
@@ -1629,7 +1542,7 @@ TEST(CoverageGaps, AHoleAtTheFarthestPointFromEveryDirectionAskedIsFound) {
     const double radius = std::sqrt(std::max(0.0, 1.0 - y * y));
     asked.push_back(Vec3{std::cos(golden * i) * radius, y, std::sin(golden * i) * radius});
   }
-  // Away from the poles and the horizon, which are asked besides; between 20 and 60 degrees up.
+  // Between 20 and 60 degrees up, away from the poles and the horizon, which are asked besides.
   Vec3 farthest{};
   double worst = 0.0;
   const auto fraction = [](double x) { return x - std::floor(x); };
@@ -1668,28 +1581,23 @@ TEST(CoverageGaps, RefusesWhatCannotBeJudged) {
   const CapturePlan plan = Plan(Spec());
   const Intrinsics lens = LensOf(66.0, 50.0);
   RingsCoveragePlannerEngine engine;
-  // No plan: nothing says which directions are the capture's to cover.
+  // Nothing says which directions are the capture's to cover.
   EXPECT_EQ(engine.FindGaps(CapturePlan{}, {}, lens).status.code, StatusCode::InvalidArgument);
-  // No fill lens, and one too narrow for the cone to be aimed anywhere in and still cover: wide
-  // enough to cover more than the directions are apart if the cone were not counted, and not
-  // once it is.
   EXPECT_EQ(engine.FindGaps(plan, {}, Intrinsics{}).status.code, StatusCode::InvalidArgument);
-  // And one whose border folds before its corners: placed, it is asked of its half-sphere; to fill
-  // with, its reach cannot be read, and is refused rather than guessed from its midpoints.
+  // Its border folds before its corners, so its reach as a fill frame cannot be read.
   Intrinsics folding = lens;
   folding.k1 = -0.3;
   ASSERT_TRUE(IsUsableLens(folding));
   EXPECT_EQ(engine.FindGaps(plan, {}, folding).status.code, StatusCode::InvalidArgument);
   EXPECT_EQ(engine.FindGaps(plan, {}, LensOf(12.0, 12.0)).status.code,
             StatusCode::InvalidArgument);
-  // A cone that is not a measurement, each way it can fail to be one.
+  // Each way a cone can fail to be a measurement.
   for (const double cone : {0.0, -5.0, std::numeric_limits<double>::quiet_NaN(),
                             std::numeric_limits<double>::infinity()}) {
     CapturePlan unconed = plan;
     unconed.spec.acceptanceConeDeg = cone;
     EXPECT_EQ(engine.FindGaps(unconed, {}, lens).status.code, StatusCode::InvalidArgument) << cone;
   }
-  // A frame that is not a placement.
   const std::vector<PlacedFrame> unlensed{PlacedFrame{Quat{}, Intrinsics{}}};
   EXPECT_EQ(engine.FindGaps(plan, unlensed, lens).status.code, StatusCode::InvalidArgument);
   const double nan = std::numeric_limits<double>::quiet_NaN();
