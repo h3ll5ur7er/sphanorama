@@ -8,6 +8,7 @@
 #include <cstring>
 #include <numbers>
 #include <random>
+#include <utility>
 #include <vector>
 
 #include "engines/registration_engine/feature_registration_engine.h"
@@ -55,7 +56,13 @@ class Matching : public ::testing::Test {
     }
   }
 
+  // In an order of its own, because the search draws the same rows of every pair.
   Result<PairwiseResult> Estimate(const Quat& prior, const Intrinsics& lens) {
+    for (size_t row = a_.size(); row > 1; --row) {
+      const size_t other = draws_() % row;
+      std::swap(a_[row - 1], a_[other]);
+      std::swap(b_[row - 1], b_[other]);
+    }
     return engine_.EstimatePairwise(Set(a_, 1, lens), Set(b_, 2, lens), prior, lens);
   }
 
@@ -155,6 +162,35 @@ TEST_F(Matching, TheAnswerIsTheFitToEveryMatchThatAgrees) {
     }
     EXPECT_LT(std::hypot(left.x, left.y, left.z) / pair.value.inliers * kDegPerRad, 1e-4) << seed;
   }
+}
+
+// A share of right matches at the gate is found 99 times in 100, whatever order they come in.
+TEST_F(Matching, APairAtTheGateIsFoundAsOftenAsTheBudgetPromises) {
+  const Quat sensor = Normalize(Multiply(kStep, Turn(Vec3{1, 0, 0}, 5)));
+  int found = 0;
+  for (uint32_t seed = 1; seed <= 300; ++seed) {
+    draws_.seed(seed);
+    a_.clear();
+    b_.clear();
+    Agree(kStep, 20, kPhone);
+    Mismatch(80, kPhone);
+    const Result<PairwiseResult> pair = Estimate(sensor, kPhone);
+    if (pair.ok() && pair.value.accepted) ++found;
+  }
+  EXPECT_GE(found, 292);
+}
+
+// A share under the gate is not a refusal: what most of the matches disagree with is still the best
+// the pixels offer, and it is answered with and marked as not to be used (ADR 0056).
+TEST_F(Matching, AMinorityIsAnsweredWithAndNotAccepted) {
+  Agree(kStep, 30, kPhone);
+  Mismatch(170, kPhone);
+  const Result<PairwiseResult> pair = Estimate(kStep, kPhone);
+  ASSERT_TRUE(pair.ok()) << pair.status.detail;
+  EXPECT_FALSE(pair.value.accepted);
+  EXPECT_NEAR(pair.value.inliers, 30, 2);
+  EXPECT_NEAR(pair.value.correspondences, 200, 2);
+  EXPECT_LT(DegreesApart(pair.value.relativeRotation, kStep), 0.1);
 }
 
 }  // namespace

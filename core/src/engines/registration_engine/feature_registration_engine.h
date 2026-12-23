@@ -66,13 +66,10 @@ inline constexpr int kMaxFeaturesPerFrame = 500;
 bool BearingsSpanAPlane(double largest, double second);
 
 /**
- * How many minimal samples the pairwise fit draws, for a set in which `agreeing` of the
- * correspondences are inliers.
+ * How many pairs of matches the search draws, for a set in which `agreeing` of the matches are right.
  *
- * **Declared here only so it can be tested**, because the arithmetic is the part of the search that
- * can be silently wrong: a budget too small refuses a pair the pixels could have registered, and
- * nothing downstream can tell that apart from a pair with no answer. See the definition for why the
- * number is derived from the acceptance gate rather than chosen.
+ * Here so that it can be tested: too small a budget refuses a pair the pixels could have registered,
+ * and nothing downstream can tell that from a pair with no answer.
  */
 int RansacSampleBudget(double agreeing);
 
@@ -87,7 +84,7 @@ int RansacSampleBudget(double agreeing);
 //
 // `EstimatePairwise` matches by Lowe's ratio test, lifts both keypoint sets to bearings through
 // `camera_model` — which is why it needs the lens, ADR 0054 — and fits the rotation most of the
-// correspondences agree on by RANSAC over minimal samples, refitting on the inliers by Kabsch. The
+// correspondences agree on by RANSAC over two matches at a time, refitting on the inliers by Kabsch. The
 // sensor prior is scored as one hypothesis among the sampled ones rather than descended from, so a
 // right sensor wins immediately and a wrong one loses to the pixels.
 class FeatureRegistrationEngine final : public IRegistrationEngine {

@@ -2056,45 +2056,18 @@ TEST(Degeneracy, ScalingEveryBearingSetTheSameWayDoesNotChangeTheAnswer) {
   EXPECT_FALSE(BearingsSpanAPlane(0.0, 0.0));
 }
 
-/**
- * The search budget, checked against the textbook it claims to come from.
- *
- * **This exists because the accuracy test cannot see the difference.** The budget was a written-down
- * 200 until a perturbed prior exposed what it cost, and raising it turned one ORB step from a
- * two-correspondence consensus into a thirteen-correspondence one — but ORB still registers eight
- * of eleven steps either way, so every assertion in the accuracy test reads the same before and
- * after. A wrong budget is invisible there, which is the argument for pinning the arithmetic where
- * it is visible.
- *
- * The expected values are worked from `ceil(log(1 - 0.99) / log(1 - w^3))` by hand rather than
- * printed from the function, since a test that asks the code what it says is a test of nothing.
- */
+// Worked by hand from `ceil(log(1 - 0.99) / log(1 - w^2))`, for two matches that both have to be right.
 TEST(SampleBudget, TheDrawsAreTheOnesNinetyNinePercentConfidenceNeeds) {
-  // w = 0.5: one triple in eight is all-inlier, and 35 draws miss them all with probability 0.01.
-  // This is the textbook figure the first version wrote down as a constant for every ratio.
-  EXPECT_EQ(RansacSampleBudget(0.5), 35);
-  // w = 0.2 — the acceptance gate. Sixteen times as many draws as w = 0.5, which is the size of the
-  // mistake the constant was making on this dataset.
-  EXPECT_EQ(RansacSampleBudget(0.2), 574);
-  // w = 0.3, between the two, so the interpolation is pinned and not just the ends.
-  EXPECT_EQ(RansacSampleBudget(0.3), 169);
-  // Nearly every correspondence agrees: four draws are enough, and the loop leaves almost at once.
-  EXPECT_EQ(RansacSampleBudget(0.9), 4);
+  EXPECT_EQ(RansacSampleBudget(0.2), 113);
+  EXPECT_EQ(RansacSampleBudget(0.3), 49);
+  EXPECT_EQ(RansacSampleBudget(0.5), 17);
+  EXPECT_EQ(RansacSampleBudget(0.9), 3);
 }
 
-/**
- * A ratio under the gate asks for the gate's budget, and a perfect one asks for nothing.
- *
- * Separate from the arithmetic above because these are the two ends the loop actually hands it:
- * `RansacSampleBudget(0.0)` opens the search, and the observed ratio it passes in on every
- * improvement can be anything from two-in-a-hundred-and-fifty to all of them.
- */
+// The two ends the search hands it: it opens with nothing found, and can end with everything agreeing.
 TEST(SampleBudget, BelowTheGateItAsksForTheGateAndAboveEverythingItAsksForNothing) {
-  // Searching past the draws that would find a 20% consensus buys nothing: a smaller one would be
-  // refused even if found. So these are not "more thorough", they are the same number.
   EXPECT_EQ(RansacSampleBudget(0.0), RansacSampleBudget(0.2));
   EXPECT_EQ(RansacSampleBudget(2.0 / 150.0), RansacSampleBudget(0.2));
-  // Total, not clamped-and-hoped: w = 1 puts `1 - w^3` at zero, where the logarithm is not finite.
   EXPECT_EQ(RansacSampleBudget(1.0), 0);
 }
 

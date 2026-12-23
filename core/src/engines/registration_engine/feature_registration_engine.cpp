@@ -731,16 +731,8 @@ Vec3 Rotate(const cv::Matx33d& r, const Vec3& v) {
 // Lowe's 0.75. The value is his and the reason it is not tuned here is that tuning it against one
 // synthetic dataset would fit it to a checkerboard.
 constexpr double kLoweRatio = 0.75;
-// Two bearings determine a rotation, so this is not the algebraic minimum — it is the point below
-// which RANSAC has no outlier to reject and the answer is whatever the two points say.
-//
-// **It is also a correctness floor, not only a tuning choice, and lowering it past three is a
-// crash.** The sampler draws three distinct indices by shifting past the ones already taken, which
-// takes a modulus against `from.size() - 2`: at two that divides by zero and below two the
-// subtraction wraps `size_t`. Nothing in `FitRotation` asserts the size — the guarantee is
-// `EstimatePairwise`'s own `fromAll.size() < kMinimumCorrespondences` refusal — so whoever
-// lowers this to admit the algebraic minimum gets a SIGFPE in the search rather than a worse
-// estimate. Said here because this is the line they will edit; the draw says it too.
+// Two matches determine a rotation, and any two agree with the one they determine. This is how many have
+// to agree before that says anything, and so also the fewest worth searching.
 constexpr size_t kMinimumCorrespondences = 8;
 // More than a fit needs to settle. A match going back and forth across the gate could keep one from it.
 constexpr int kMostRefits = 10;
@@ -779,17 +771,7 @@ constexpr double kInlierPx = 3.0;
  * them. Different failures, different gates.
  */
 constexpr double kInlierFraction = 0.2;
-/**
- * The confidence that the sampling loop draws at least one all-inlier triple.
- *
- * Turned into a number of draws by `RansacSampleBudget`, which is defined below the anonymous
- * namespace rather than "below" here — the name and the place in an earlier version of this line
- * were both wrong, which is a small thing that costs a reader a search.
- *
- * It is the real confidence rather than a nominal one: the loop draws its three indices without
- * replacement, so every iteration is a sample. While it drew independently and skipped collisions,
- * this said 0.99 and delivered 0.9515 at eight correspondences.
- */
+// How sure the search is of having drawn two matches that are both right, for a pair at the gate.
 constexpr double kRansacConfidence = 0.99;
 // How far the pixels may turn a pair from what the sensor said. Two things that look alike are often a
 // planned cell apart, about 36 degrees, and a frame matched from one to the other fits its pixels as
@@ -968,17 +950,8 @@ Result<PairwiseResult> FitRotation(const std::vector<Vec3>& from, const std::vec
   std::vector<size_t> bestInliers;
   countInliers(best, &bestInliers);
 
-  // **Deterministic *and* spread, which the first version was not.** It drew
-  // `(7t+1, 13t+5, 23t+11) mod n`, so all 200 triples lay on one line in index space: about 200
-  // distinct triples out of 4.4 million at 300 features, and at `n = 8` only four of the 56
-  // possible. Theory wants ~34 *independent* triples for 99% confidence at a half-inlier ratio, and
-  // correlated ones do not substitute — a reviewer perturbed the prior by one degree and ORB
-  // refused three steps of eleven with "the best had 0", because no sampled triple was all-inlier.
-  // The truth-shaped prior in the harness had been covering for it.
-  //
-  // A fixed-seed 64-bit LCG keeps the determinism the selection tests elsewhere in this core rely
-  // on — same correspondences and same prior, same rotation — while drawing triples that are
-  // independent of each other. The constants are Knuth's MMIX.
+  // The same matches and the same prior give the same rotation, so the seed is fixed. The constants are
+  // Knuth's MMIX.
   uint64_t seed = 0x9E3779B97F4A7C15ULL;
   const auto next = [&seed](size_t bound) {
     seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
@@ -990,30 +963,12 @@ Result<PairwiseResult> FitRotation(const std::vector<Vec3>& from, const std::vec
   int budget = RansacSampleBudget(0.0);
   std::vector<size_t> candidate;
   for (int iteration = 0; iteration < budget; ++iteration) {
-    // **Drawn without replacement, so the confidence above is the confidence.** The first version
-    // drew three independent indices and `continue`d on a collision — which spends a draw on
-    // nothing. At `kMinimumCorrespondences = 8` the three are distinct only `8*7*6 / 8^3` of the
-    // time, so 574 draws were 377 samples and the 0.99 that `kRansacConfidence` names was really
-    // 0.9515. Shifting past the indices already taken costs two comparisons and makes every
-    // iteration a sample.
-    //
-    // **`from.size() >= 3` is a precondition of the draw below**, held by
-    // `EstimatePairwise`'s `fromAll.size() < kMinimumCorrespondences` refusal and by nothing in
-    // this function. `kMinimumCorrespondences`
-    // carries the explanation; this is a pointer to it rather than a second copy, because the
-    // first version of this note *was* a second copy and had both failure modes backwards within
-    // one round — it said the subtraction underflows at a size of two, when two is the modulus by
-    // zero, and it credited an early return in this function that does not exist. Swept over every
-    // size in [3, 512] under UBSan, 200k draws each: all distinct, all in range, all 56 triples
-    // reached at n = 8.
+    // Two different ones, so that no draw is spent on nothing.
     const size_t i = next(from.size());
     size_t j = next(from.size() - 1);
     if (j >= i) ++j;
-    size_t k = next(from.size() - 2);
-    if (k >= std::min(i, j)) ++k;
-    if (k >= std::max(i, j)) ++k;
     cv::Matx33d sampled;
-    if (!KabschRotation({from[i], from[j], from[k]}, {to[i], to[j], to[k]}, &sampled)) continue;
+    if (!KabschRotation({from[i], from[j]}, {to[i], to[j]}, &sampled)) continue;
     if (!withinBound(sampled)) continue;
     countInliers(sampled, &candidate);
     if (candidate.size() > bestInliers.size()) {
@@ -1121,39 +1076,19 @@ bool BearingsSpanAPlane(double largest, double second) {
 }
 
 /**
- * How many triples to draw before giving up, for correspondences of which `agreeing` are inliers.
+ * How many pairs of matches to draw, where `agreeing` of all the matches are right.
  *
- * **The budget is the acceptance gate turned into a number of draws, rather than a second knob.**
- * A triple drawn from a set in which a fraction `w` agree is all-inlier with probability `w^3`, so
- * `log(1 - p) / log(1 - w^3)` draws reach confidence `p` that at least one was. The first version
- * of this loop wrote 200 — the textbook figure for `w = 0.5` — and on a rendered ring the measured
- * ratios are a third of that, because a checkerboard panorama hands ORB hundreds of corners that
- * all look alike and the ratio test cannot separate them. At `w = 0.15` those 200 draws find an
- * all-inlier triple about half the time, and ORB refused three steps of eleven for exactly that
- * reason: `the best had 0`, `the best had 2`, and one consensus of 19 out of 141 that was fitted
- * well (0.82 px) and still under the gate. Nothing about the geometry was wrong; the search gave
- * up early and the harness could not tell the two apart.
+ * Two drawn from a share `w` that agree are both right with probability `w^2`, so `log(1 - p) /
+ * log(1 - w^2)` draws reach confidence `p` of having drawn such a pair at least once: 113 at the gate.
  *
- * **Lowering `kInlierFraction` costs cubically, and that is worth knowing before anyone does it.**
- * The gate is this function's floor, so the budget is `log(1-p)/log(1-gate^3)`: at 0.2 it is 574
- * draws and a call takes about twenty milliseconds, and at 0.01 it is 4.6 *million* and the same
- * call takes fifteen seconds. Measured, by lowering the constant and watching a twenty-millisecond
- * test become a fifteen-second one. That is the honest arithmetic rather than a defect — accepting
- * a one-percent consensus means searching hard enough to find one — but the cost lives here while
- * the knob is `kInlierFraction`, up with the other tuning constants, and the target device is a
- * phone.
- *
- * A ratio below `kInlierFraction` is raised to it, and that is the whole of the clamping: a
- * consensus smaller than the gate would be *refused* even if it were found, so the draws that
- * would find one buy nothing. It also makes this total — `ratio >= 0.2` puts `w^3` in
- * `[0.008, 1)`, where the logarithm is finite and negative — which is what lets the loop hand it
- * the two-in-a-hundred-and-fifty it is currently sitting on without special-casing.
+ * Never fewer than nothing, and never more than at the gate. A share under the gate can still be found
+ * and answered with, unaccepted, but it is not searched for: at a hundredth it would take 46,000 draws.
  */
 int RansacSampleBudget(double agreeing) {
-  const double ratio = agreeing > kInlierFraction ? agreeing : kInlierFraction;
-  const double all = ratio * ratio * ratio;
-  if (all >= 1.0) return 0;  // every correspondence agrees; there is nothing left to search for
-  return static_cast<int>(std::ceil(std::log(1.0 - kRansacConfidence) / std::log(1.0 - all)));
+  const double share = std::max(agreeing, kInlierFraction);
+  if (share >= 1.0) return 0;
+  return static_cast<int>(
+      std::ceil(std::log(1.0 - kRansacConfidence) / std::log(1.0 - share * share)));
 }
 
 Result<PairwiseResult> FeatureRegistrationEngine::EstimatePairwise(const FeatureSet& a,
