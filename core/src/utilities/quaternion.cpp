@@ -82,14 +82,15 @@ Quat FromAxisAngle(const Vec3& axis, double radians) {
 }
 
 double AngleBetween(const Quat& a, const Quat& b) {
-  const Quat p = Normalize(a);
-  const Quat q = Normalize(b);
-
-  // |dot| rather than dot: q and -q are the same rotation, and using the signed value would
-  // report a sign flip in the sensor stream as a 180-degree jump.
-  double dot = std::abs(p.w * q.w + p.x * q.x + p.y * q.y + p.z * q.z);
-  dot = std::clamp(dot, 0.0, 1.0);   // guard acos against rounding past 1
-  return 2.0 * std::acos(dot);
+  // Asked before either is normalised, because `Normalize` turns what is not a rotation into the
+  // identity, and the other would be measured against that.
+  if (!IsUsableRotation(a) || !IsUsableRotation(b)) return 0.0;
+  const Quat turn = Multiply(Conjugate(a), Normalize(b));
+  // From the sine as well as the cosine: near no turn the cosine is flat, and `acos` of it reads
+  // nothing under about two millionths of a degree. |w|, because q and -q are the same rotation and
+  // a sign flip in the sensor's stream is not a jump of half a turn.
+  const double sine = std::sqrt(turn.x * turn.x + turn.y * turn.y + turn.z * turn.z);
+  return 2.0 * std::atan2(sine, std::abs(turn.w));
 }
 
 Quat Multiply(const Quat& a, const Quat& b) {

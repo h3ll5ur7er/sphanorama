@@ -67,8 +67,30 @@ TEST(AngleBetween, NeverExceedsPi) {
   }
 }
 
-TEST(AngleBetween, IsFiniteForDegenerateInput) {
-  EXPECT_TRUE(std::isfinite(AngleBetween(Quat{0, 0, 0, 0}, Yaw(10))));
+// A caller's threshold reads the answer, so what is not a rotation has to read as no turn at all: not
+// NaN, which loses every comparison, and not the angle from a level phone, which is what measuring
+// against the identity `Normalize` puts in its place would give.
+TEST(AngleBetween, IsZeroWhereEitherIsNotARotation) {
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  for (const Quat& unusable : {Quat{0, 0, 0, 0}, Quat{nan, 0, 0, 0}, Quat{0, 1e200, 0, 0}}) {
+    ASSERT_FALSE(IsUsableRotation(unusable)) << "the premise";
+    EXPECT_EQ(AngleBetween(unusable, Yaw(180)), 0.0);
+    EXPECT_EQ(AngleBetween(Yaw(180), unusable), 0.0);
+    EXPECT_EQ(AngleBetween(unusable, unusable), 0.0);
+  }
+}
+
+// The cosine of half a small angle is one to rounding, so an angle read from it is noise below a
+// millionth of a degree, and a solver waiting for its answers to stop moving waits on that noise.
+TEST(AngleBetween, MeasuresATurnFarBelowAMillionthOfADegree) {
+  const Quat from = Normalize(Multiply(Yaw(37), FromAxisAngle(Vec3{1, 0.3, -0.2}, 0.9)));
+  for (const double radians : {1e-3, 1e-6, 1e-8, 1e-10, 1e-12}) {
+    const Quat to = Normalize(Multiply(from, FromAxisAngle(Vec3{0.2, -1, 0.5}, radians)));
+    EXPECT_NEAR(AngleBetween(from, to), radians, 1e-15) << radians;
+    EXPECT_NEAR(AngleBetween(Yaw(0), Yaw(180.0 - radians * kDegPerRad)),
+                std::numbers::pi - radians, 1e-15) << "and as near a half turn, " << radians;
+  }
+  EXPECT_LT(AngleBetween(from, from), 1e-15);
 }
 
 // An angle that is not a measurement gives the identity, like an axis that is not one.
