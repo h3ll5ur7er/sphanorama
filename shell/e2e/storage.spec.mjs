@@ -22,7 +22,7 @@ test('a document store that will not open is not read as having nothing', async 
                                                        { timeout: 15000 });
     await expect(page.locator('#stage')).toContainText('a new capture would clear one');
     await expect(page.locator('#stage')).toContainText('VersionError');
-    await expect(page.locator('#stage')).not.toContainText('enable the camera to continue');
+    await expect(page.locator('#stage')).not.toContainText('start a new capture');
     // Said where it stays up for the life of the page, since the stage line is rewritten by the
     // capture it warns about; and the diagnostic row does not count an unread store as empty.
     await expect(page.locator('#core-caps')).toContainText('not saving');
@@ -34,6 +34,7 @@ test('a document store that will not open is not read as having nothing', async 
     // And still on screen once a capture is running, which is when it matters: the panel folds
     // away when one starts and takes the capabilities row with it.
     await page.locator('#enable').click();
+    await page.locator('#ask-go').click();
     await expect(page.locator('#stage')).toContainText(/\d+ cells planned/, { timeout: 15000 });
     await expect(page.locator('#core-caps')).toBeHidden();
     await expect(page.locator('#panel-toggle')).toBeVisible();
