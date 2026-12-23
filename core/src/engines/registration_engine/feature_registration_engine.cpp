@@ -725,7 +725,13 @@ Result<PairwiseResult> FitRotation(const std::vector<Vec3>& from, const std::vec
       inTo.push_back(to[at]);
     }
     cv::Matx33d refined;
-    if (!KabschRotation(inFrom, inTo, &refined) || !withinBound(refined)) break;
+    if (!KabschRotation(inFrom, inTo, &refined)) break;
+    // The pixels put the pair past the bound. What the search found is inside it only by the noise of the
+    // two matches it was drawn from, and would answer with a turn that nothing says.
+    if (!withinBound(refined)) {
+      return Err<PairwiseResult>(StatusCode::RegistrationFailed, kComponent,
+                                 "the matches that agree turn the pair too far from its prior");
+    }
     countInliers(refined, &candidate);
     if (candidate.size() < kMinimumCorrespondences) break;
     best = refined;

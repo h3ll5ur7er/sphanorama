@@ -44,7 +44,8 @@ class IRegistrationEngine {
   // How it refuses:
   //
   // - `RegistrationFailed`: the two frames do not go together. Too few correspondences survived
-  //   matching, or too few of them agreed on one rotation. The detail says which, for a human.
+  //   matching, too few of them agreed on one rotation, or those that did turn the pair too far from the
+  //   prior. The detail says which, for a human.
   // - `InvalidArgument`: the inputs could not be read as a pair. An empty feature set, a set this
   //   engine's extractor did not produce (ADR 0058), a prior that is not a usable rotation, a lens that
   //   cannot project or that cannot be read for either set's frame, turned or not (ADR 0082), a keypoint
