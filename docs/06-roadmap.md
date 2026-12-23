@@ -10,8 +10,8 @@ On a phone, in the deployed app:
 - **A guided capture.** The core lays out the cells for the camera's shape and guides to each one. Two
   seconds held still take a burst of five photos (ADR 0043), which it ranks by sharpness, exposure and
   how still the phone was.
-- **Continuing after a reload** or after the browser was closed. The phone keeps one capture at a time;
-  starting another erases it, and the page asks first.
+- **Continuing after a reload** or after the browser was closed. The phone keeps every capture until you
+  delete it, in a list that also opens the older ones (ADR 0104).
 - **Looking at a cell's photos** and picking another one than the app did.
 - **A preview panorama,** 2048 pixels wide, that you can save as an image. The build also says how much of
   the sphere is still open, and adds cells for what is missing (ADR 0086).

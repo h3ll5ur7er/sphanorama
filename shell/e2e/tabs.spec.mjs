@@ -36,7 +36,6 @@ test('two tabs capture side by side, and each capture has its own photos', async
   const second = await context.newPage();
   await openPage(second, server);
   await second.locator('#enable').click();
-  await second.locator('#ask-go').click();
   await expect(second.locator('#stage')).toContainText('capturing', { timeout: 15000 });
   await shootACell(second);
   await shootACell(second);

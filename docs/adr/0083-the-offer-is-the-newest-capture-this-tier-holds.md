@@ -4,7 +4,8 @@
 whose offer was the newest capture anywhere, and closes the case
 [0081](0081-the-store-issues-project-ids.md) recorded as open; amended by
 [0097](0097-each-capture-has-its-own-files.md), under which it is the newest capture whose photos this
-device has
+device has, and by [0104](0104-a-new-capture-asks-about-room-and-the-list-makes-it.md), under which an
+unreadable capture is listed and not offered
 
 ## Context
 

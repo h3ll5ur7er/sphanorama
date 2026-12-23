@@ -40,6 +40,10 @@ Frames are most of the memory, so one component decides where their bytes are: t
 - **The spill file survives a reload,** with an index beside it that says where each frame is (ADR 0030).
   Each project has its own, which stays until the project is deleted. One tab at a time has a project's file
   open, and the worker opens it before it hands the core a `Begin`, a `Resume` or a `Delete` (ADR 0097).
+- **The page looks for room before a new capture.** It compares every photo of the plan, uncompressed, with
+  what the browser says is left, and asks whether to start where that is less. It does not refuse, because
+  the browser's number is an estimate, and Chromium's does not go down as the app stores more (ADR 0104). It
+  also asks the browser not to clear what is stored.
 - **A browser without that kind of file still captures and builds,** up to what fits in memory, and loses it
   all when the tab closes. The native build is the same, with a fixed ceiling.
 

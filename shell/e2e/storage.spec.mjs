@@ -18,7 +18,7 @@ test('a document store that will not open is not read as having nothing', async 
     await page.goto(server.appUrl);
     await expect(page.locator('#stage')).toContainText('the saved projects did not load',
                                                        { timeout: 15000 });
-    await expect(page.locator('#stage')).toContainText('a new capture would clear one');
+    await expect(page.locator('#stage')).toContainText('A new capture would not be saved');
     await expect(page.locator('#stage')).toContainText('VersionError');
     await expect(page.locator('#stage')).not.toContainText('start a new capture');
     // Said where it stays up for the life of the page, since the stage line is rewritten by the
@@ -174,7 +174,6 @@ test('a listing that failed is not read as one with nothing waiting', async ({ p
     await page.goto(server.appUrl);
     await expect(page.locator('#stage'))
       .toContainText('could not tell whether a capture is waiting', { timeout: 15000 });
-    await expect(page.locator('#stage')).toContainText('a new capture would clear one');
   } finally {
     await server.close();
   }

@@ -20,54 +20,82 @@ export const CORE_FROM_ANOTHER_UPDATE =
   'This page and the app behind it are from different updates. Wait a moment, then reload to '
   + 'finish updating.';
 
-const MESSAGES: Partial<Record<Status['code'], string>> = {
-  SensorPermissionDenied:
-    'Camera permission was declined. Allow the camera in your browser settings, then try again.',
-  // All that someone without a usable motion sensor sees (ADR 0044). The permission first: whoever
-  // declined it can still change that, and nothing else on the page says so. The camera has not been
-  // asked for by then. A page older than its core shows this too, for a core that cannot read its
-  // motion (ADR 0074).
-  SensorUnavailable:
-    'Capture needs motion sensors, and this browser reports none. If you declined the motion '
-    + 'permission, allow motion sensors in this site\'s settings (the icon beside the address) and '
-    + 'reload. On an iPhone, close the browser completely and open this page again. Otherwise this '
-    + 'device cannot tell which way it is pointing, and a sphere captured on it would have no way '
-    + 'to know where its photos belong.',
-  CameraUnavailable:
-    'No usable camera. Another tab of this app, or another app, may be holding it — '
-    + 'close them and try again. Otherwise this device has no camera facing that way.',
-  StorageQuotaExceeded:
-    'This phone has no room left for this app. Free some space on it, then reload.',
-  FrameStoreExhausted:
-    'Ran out of memory for photos. Close other tabs and apps, then reload.',
-};
+const SETTINGS = 'this site\'s settings (the icon beside the address)';
 
-/**
- * A sensor that said nothing in the time a start waits. One that is slow to wake up looks the same as a
- * laptop, which has the interfaces and no sensor.
- */
-export const SENSOR_SILENT =
+/** A device with no interface to a motion sensor, so that nobody was asked for one (ADR 0044). */
+export const NO_MOTION_SENSOR =
+  'Capture needs motion sensors, and this browser offers none. Without them the app cannot tell which '
+  + 'way the camera points. Open this page on a phone. If this is one, check that '
+  + `${SETTINGS} allow motion sensors, and reload.`;
+
+const MOTION_DECLINED =
+  'Capture needs motion sensors, and the permission to use them was declined. Allow motion sensors in '
+  + `${SETTINGS} and reload. On an iPhone, close the browser completely and open this page again.`;
+
+/** One that is slow to wake up looks the same as a laptop, which has the interfaces and no sensor. */
+const MOTION_SILENT =
   'Capture needs motion sensors, and no motion sensor has answered. On a phone, try again: it can '
-  + 'take a moment to wake up. If you declined the motion permission, allow motion sensors in this '
-  + 'site\'s settings (the icon beside the address) and reload. A computer has none, and cannot '
-  + 'capture a sphere.';
+  + `take a moment to wake up. If it does not, check that ${SETTINGS} allow motion sensors, and `
+  + 'reload. A computer has none, and cannot capture a sphere.';
+
+// One sentence for both: a disk that takes no photo fills the memory next. Not a reload, which loses
+// the photos that are only in memory.
+const NO_ROOM = 'There is no room for more photos. Free some space on this phone, close other tabs and '
+  + 'apps, and leave this page open.';
 
 /**
- * Unsupported means "this build does not do that yet" all over the core — the burst path, the
- * build pipeline, resume — and each of those failures arrives carrying the reason the component
- * gave. Only the camera adapter's version of it is about a secure origin, so only that one is
- * rewritten; mapping the code alone would replace every other explanation with an https message
- * that has nothing to do with what failed.
+ * A refusal in words that hold whatever was asked. Read off the code and never off the component's
+ * name: where one code means two things to a person, the function for what was asked tells them apart.
  */
-const CAMERA_ADAPTER = 'CameraAccess';
-
 export function describeFailure(status: Status): string {
-  if (status.code === 'Unsupported' && status.component === CAMERA_ADAPTER) {
-    return 'The camera needs a secure origin. This page must be served over https.';
+  switch (status.code) {
+    case 'StorageQuotaExceeded':
+    case 'FrameStoreExhausted':
+      return NO_ROOM;
+    case 'SensorUnavailable':
+      return 'The app cannot use this device\'s motion sensors. Reload the page to ask for them again.';
+    default:
+      // The raw reason, since it is all that a report of this can be read from.
+      return `Something in the app failed: ${
+        (status.detail || `${status.component} (${status.code})`).replace(/\.$/, '')}.`;
   }
-  // Falling back to the raw detail is deliberate: an unmapped code with no words is still more
-  // useful than "something went wrong", and it makes the gap visible enough to fix.
-  return MESSAGES[status.code] ?? (status.detail || `${status.component} failed (${status.code}).`);
+}
+
+/** Why the camera did not open. */
+export function describeCameraRefusal(status: Status): string {
+  switch (status.code) {
+    case 'SensorPermissionDenied':
+      return 'Camera permission was declined. Allow the camera in your browser settings, then try '
+        + 'again.';
+    case 'CameraUnavailable':
+      return 'No usable camera. Another tab of this app, or another app, may be holding it: close '
+        + 'them and try again. Otherwise this device has no camera facing that way.';
+    case 'Busy':
+      return 'Another tab or another app is using the camera. Close it, then try again.';
+    case 'Unsupported':
+      return 'The camera needs a secure address. Open this page at an address that begins with '
+        + 'https://.';
+    default:
+      return describeFailure(status);
+  }
+}
+
+export const OPEN_IN_ANOTHER_TAB =
+  'It is open in another tab of this app. Close that tab, then try again.';
+
+/** Why a capture is still there after somebody asked to delete it. */
+export function describeDeleteRefusal(status: Status): string {
+  return `That capture was not deleted. ${
+    status.code === 'Busy' ? OPEN_IN_ANOTHER_TAB : describeFailure(status)}`;
+}
+
+/** Why the sensor did not start, on a device that has the interfaces for one. */
+export function describeMotionRefusal(status: Status): string {
+  switch (status.code) {
+    case 'SensorPermissionDenied': return MOTION_DECLINED;
+    case 'SensorUnavailable': return MOTION_SILENT;
+    default: return describeFailure(status);
+  }
 }
 
 /** A failed tick, for the line beside the circle. The next one may do better, unless it is full. */

@@ -4,14 +4,16 @@ import type {
 } from '../../../../contracts/ts/contracts';
 import { createCameraHold } from './camera-hold';
 import { fakeDevice, held, ok, planOf, refused, settle } from './fakes';
+import { createQuestion, type Question } from '../question';
 import { createSession } from './session';
 
 const STORED = 5 as ProjectId;
 const MADE = 9 as ProjectId;
+const OTHER = 7 as ProjectId;
 const PLAN = planOf(1, 2, 3);
 const ALL_ON = { camera: true, sensor: true, loop: true };
 const ALL_OFF = { camera: false, sensor: false, loop: false };
-const QUESTION = { text: 'This erases the last one.', go: 'Erase and start new', stay: 'Keep it' };
+const QUESTION = { text: 'This one will be lost.', go: 'Start anyway', stay: 'Not now' };
 
 function rig() {
   document.body.innerHTML = `
@@ -22,10 +24,12 @@ function rig() {
   const el = <T extends HTMLElement = HTMLElement>(id: string) =>
     document.getElementById(id) as T;
   const ui = {
-    stage: el('stage'), motion: el('motion'), offers: el('offers'),
+    stage: el('stage'), motion: el('motion'),
     start: el<HTMLButtonElement>('start'), resume: el<HTMLButtonElement>('resume'),
-    ask: el('ask'), askText: el('text'),
-    askGo: el<HTMLButtonElement>('go'), askStay: el<HTMLButtonElement>('stay'),
+  };
+  const ask = {
+    instead: el('offers'), box: el('ask'), text: el('text'),
+    go: el<HTMLButtonElement>('go'), stay: el<HTMLButtonElement>('stay'),
   };
   /** What was asked of the browser and the core, in order. */
   const did: string[] = [];
@@ -38,6 +42,10 @@ function rig() {
   const world = {
     saving: true,
     photosKept: true,
+    /** How many times the loop still says that it is writing photos. */
+    unwritten: 0,
+    /** What is asked where there is no room for a plan. */
+    short: null as Question | null,
     sensor: 'GyroAccel',
     startMotion: async (): Promise<Result<void>> => ok(undefined),
     stopMotion: () => {},
@@ -45,6 +53,8 @@ function rig() {
     begin: async (_project: ProjectId, _spec: CapturePlanSpec): Promise<Result<SessionId>> =>
       ok(1 as SessionId),
     resume: async (_project: ProjectId): Promise<Result<SessionId>> => ok(1 as SessionId),
+    end: async (): Promise<Result<void>> => ok(undefined),
+    delete: async (_project: ProjectId): Promise<Result<void>> => ok(undefined),
     plan: async (): Promise<Result<CapturePlan>> => ok(PLAN),
   };
   const seen = {
@@ -57,13 +67,18 @@ function rig() {
     loop: [] as string[],
     running: false,
     plans: [] as CapturePlan[],
+    /** The plans that the phone was asked for room for, and how often it was asked to keep things. */
+    measured: [] as CapturePlan[],
+    kept: 0,
   };
   const session = createSession({
     core: {
       createProject: () => { did.push('create'); return world.create(); },
       begin: (project, spec) => { did.push('begin'); return world.begin(project, spec); },
       resume: (project) => { did.push('resume'); return world.resume(project); },
+      deleteProject: (project) => { did.push(`delete ${project}`); return world.delete(project); },
       getPlan: () => world.plan(),
+      end: () => { did.push('end'); return world.end(); },
     },
     motion: {
       capabilities: async () => ok(world.sensor),
@@ -83,20 +98,30 @@ function rig() {
       goOn: () => { seen.loop.push('go on'); seen.running = true; },
       stop: () => { seen.running = false; },
       replan: (plan) => { seen.plans.push(plan); },
+      saving: () => {
+        world.unwritten = Math.max(0, world.unwritten - 1);
+        return world.unwritten > 0;
+      },
     },
     saving: () => world.saving,
     photosKept: () => world.photosKept,
+    shortOfRoom: async (plan) => { seen.measured.push(plan); return world.short; },
+    keepStorage: () => { seen.kept += 1; },
     began: (project) => { seen.began.push(project); },
+    leaving: async () => { did.push('leaving'); },
+    left: () => { did.push('left'); },
+    pause: async () => { did.push('pause'); },
     openPanel: (open) => { seen.panel = open; },
+    question: createQuestion(ask),
     ui,
   });
   /** What a person could press now, by name. */
   const offered = () => [ui.resume, ui.start]
-    .filter((button) => !ui.offers.hidden && !button.hidden && !button.disabled)
+    .filter((button) => !ask.instead.hidden && !button.hidden && !button.disabled)
     .map((button) => button.textContent);
   const press = async (button: HTMLButtonElement) => { button.click(); await settle(); };
   return {
-    ...camera, hold, world, seen, did, session, ui, offered, press,
+    ...camera, hold, world, seen, did, session, ui, ask, offered, press,
     stage: () => ui.stage.textContent,
     /** What is switched on: a phone left with any of these on goes flat in a pocket. */
     on: () => ({ camera: hold.held(), sensor: seen.sensing, loop: seen.running }),
@@ -130,6 +155,7 @@ describe('starting a capture', () => {
     r.session.offer({ resume: null, question: null });
     r.ui.start.click();
     expect(r.did).toEqual(['motion']);
+    expect(r.seen.kept).toBe(1);
   });
 
   it('starts once, however often the button is pressed', async () => {
@@ -140,6 +166,8 @@ describe('starting a capture', () => {
     r.ui.start.click();
     r.ui.resume.click();
     await settle();
+    r.session.offer({ resume: STORED, question: null });
+    expect(r.offered()).toEqual([]);
     answer.give(ok(1 as SessionId));
     await settle();
     expect(r.seen.plans).toHaveLength(1);
@@ -200,7 +228,7 @@ describe('a start that comes to nothing', () => {
     r.world.startMotion = async () => refused('SensorPermissionDenied', 'permission denied');
     r.session.offer({ resume: null, question: null });
     await r.press(r.ui.start);
-    expect(r.stage()).toMatch(/declined the motion permission/);
+    expect(r.stage()).toMatch(/permission to use them was declined/);
     expect(r.offered()).toEqual([]);
   });
 
@@ -211,6 +239,11 @@ describe('a start that comes to nothing', () => {
     expect(r.offered()).toEqual([]);
     expect(r.on()).toEqual(ALL_OFF);
 
+    // Nor by asking again what is stored, which another look at the list does.
+    r.session.offer({ resume: STORED, question: null });
+    expect(r.offered()).toEqual([]);
+
+    r = rig();
     r.world.resume = async () => refused('SensorUnavailable');
     r.session.offer({ resume: STORED, question: null });
     await r.press(r.ui.resume);
@@ -222,20 +255,42 @@ describe('a start that comes to nothing', () => {
     r.world.plan = async () => refused('Internal', 'no plan.');
     r.session.offer({ resume: null, question: null });
     await r.press(r.ui.start);
-    expect(r.stage()).toBe('no plan. Reload to start again.');
+    expect(r.stage()).toMatch(/no plan\. Reload to start again\.$/);
     expect(r.offered()).toEqual([]);
     expect(r.on()).toEqual(ALL_OFF);
+    // A press in the list that gets further is no longer stuck.
+    r.world.plan = async () => ok(PLAN);
+    r.session.open(OTHER);
+    await settle();
+    expect(r.did.slice(-6)).toEqual(['leaving', 'end', 'left', 'motion', 'camera', 'resume']);
+    await r.session.release(OTHER);
+    expect(r.offered()).toEqual(['Start']);
   });
 
   it('can be tried again after the project could not be made', async () => {
     r.world.create = async () => refused('Internal', 'the store did not answer');
     r.session.offer({ resume: null, question: null });
     await r.press(r.ui.start);
-    expect(r.stage()).toBe('the store did not answer');
+    expect(r.stage()).toMatch(/the store did not answer/);
     expect(r.offered()).toEqual(['Try again']);
     r.world.create = async () => ok(MADE);
     await r.press(r.ui.start);
     expect(r.stage()).toMatch(/^capturing/);
+  });
+
+  it('leaves no empty project behind when the core does not begin on it', async () => {
+    const worlds = [async () => refused<SessionId>('Internal', 'no room'),
+                    async () => { throw new Error('no answer'); }];
+    for (const begin of worlds) {
+      r.world.begin = begin;
+      r.world.delete = async () => { throw new Error('no answer'); };
+      r.session.offer({ resume: null, question: null });
+      r.did.length = 0;
+      await r.press(r.ui.start);
+      expect(r.did.slice(-2)).toEqual(['begin', `delete ${MADE}`]);
+      expect(r.stage()).toMatch(/no room|no answer/);
+      expect(r.offered()).toEqual(['Try again']);
+    }
   });
 
   it('can be tried again after the camera was refused', async () => {
@@ -243,7 +298,7 @@ describe('a start that comes to nothing', () => {
     r.device.open = async () => refused('SensorPermissionDenied');
     r.session.offer({ resume: STORED, question: null });
     await r.press(r.ui.resume);
-    expect(r.stage()).toMatch(/permission/i);
+    expect(r.stage()).toMatch(/camera permission was declined/i);
     expect(r.offered()).toEqual(['Try again', 'Start']);
     expect(r.on()).toEqual(ALL_OFF);
     r.device.open = open;
@@ -268,7 +323,7 @@ describe('a start that comes to nothing', () => {
     await r.press(r.ui.start);
     r.world.saving = false;
     await r.press(r.ui.start);
-    expect(r.ui.askText.textContent).toMatch(/will be lost/);
+    expect(r.ask.text.textContent).toMatch(/will be lost/);
   });
 
   it('can be tried again after the core did not answer', async () => {
@@ -298,7 +353,7 @@ describe('picking a capture back up', () => {
 
   it('stays on offer after a refusal another press could clear, on the camera already open',
      async () => {
-    r.world.resume = async () => refused('FailedPrecondition', 'the store would not take it back');
+    r.world.resume = async () => refused('Internal', 'the store would not take it back');
     r.session.offer({ resume: STORED, question: null });
     await r.press(r.ui.resume);
     expect(r.stage()).toMatch(/would not take it back.*try again/);
@@ -318,7 +373,7 @@ describe('picking a capture back up', () => {
     expect(r.offered()).toEqual(['Start']);
     // The stored one is still kept, so a new one still costs it.
     await r.press(r.ui.start);
-    expect(r.ui.askText.textContent).toBe(QUESTION.text);
+    expect(r.ask.text.textContent).toBe(QUESTION.text);
   });
 });
 
@@ -326,21 +381,13 @@ describe('the question before a new capture', () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });
 
-  it('takes the place of the buttons, and asks nothing of the camera', async () => {
+  it('asks nothing of the camera, and goes back to where it was asked from', async () => {
     r.session.offer({ resume: STORED, question: QUESTION });
     await r.press(r.ui.start);
-    expect(r.ui.ask.hidden).toBe(false);
-    expect(r.ui.askText.textContent).toBe(QUESTION.text);
-    expect(document.activeElement).toBe(r.ui.askStay);
+    expect(r.ask.text.textContent).toBe(QUESTION.text);
     expect(r.offered()).toEqual([]);
     expect(r.did).toEqual([]);
-  });
-
-  it('goes back to where it was asked from', async () => {
-    r.session.offer({ resume: STORED, question: QUESTION });
-    await r.press(r.ui.start);
-    await r.press(r.ui.askStay);
-    expect(r.ui.ask.hidden).toBe(true);
+    await r.press(r.ask.stay);
     expect(r.offered()).toEqual(['Resume', 'Start']);
     expect(document.activeElement).toBe(r.ui.start);
   });
@@ -349,36 +396,55 @@ describe('the question before a new capture', () => {
     r.session.offer({ resume: STORED, question: QUESTION });
     await r.press(r.ui.start);
     await vi.advanceTimersByTimeAsync(600);
-    r.ui.askGo.click();
+    r.ask.go.click();
     expect(r.did).toEqual(['motion']);
     await settle();
     expect(r.stage()).toMatch(/^capturing/);
-  });
-
-  it('cannot be answered by the second tap of a double one', async () => {
-    r.session.offer({ resume: STORED, question: QUESTION });
-    await r.press(r.ui.start);
-    await r.press(r.ui.askGo);
-    expect(r.did).toEqual([]);
-  });
-
-  it('waits its own time, however soon after the last one it comes', async () => {
-    r.session.offer({ resume: STORED, question: QUESTION });
-    await r.press(r.ui.start);
-    await vi.advanceTimersByTimeAsync(450);
-    await r.press(r.ui.askStay);
-    await r.press(r.ui.start);
-    await vi.advanceTimersByTimeAsync(300);
-    expect(r.ui.askGo.disabled).toBe(true);
-    await vi.advanceTimersByTimeAsync(400);
-    expect(r.ui.askGo.disabled).toBe(false);
   });
 
   it('is asked where nothing is being saved, even if nothing would be lost by starting', async () => {
     r.session.offer({ resume: null, question: null });
     r.world.saving = false;
     await r.press(r.ui.start);
-    expect(r.ui.askText.textContent).toMatch(/will be lost/);
+    expect(r.ask.text.textContent).toMatch(/will be lost/);
+  });
+});
+
+describe('a new capture that there is no room for', () => {
+  const SHORT = { text: '530 MB are missing.', go: 'Start anyway', stay: 'Not now' };
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    r.world.short = SHORT;
+    r.session.offer({ resume: STORED, question: null });
+    await r.press(r.ui.start);
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('is asked about with nothing left on, open or stored while the answer is awaited', async () => {
+    expect(r.ask.text.textContent).toBe(SHORT.text);
+    expect(r.seen.measured).toEqual([PLAN]);
+    expect(r.did.slice(-3)).toEqual(['begin', 'end', `delete ${MADE}`]);
+    expect(r.session.current()).toBeNull();
+    expect(r.on()).toEqual(ALL_OFF);
+    expect(r.seen.began).toEqual([]);
+    expect(r.seen.panel).toBe(true);
+    await r.press(r.ask.stay);
+    expect(r.offered()).toEqual(['Resume', 'Start']);
+  });
+
+  it('starts all the same where the answer is yes, and is not asked twice', async () => {
+    await vi.advanceTimersByTimeAsync(600);
+    await r.press(r.ask.go);
+    expect(r.seen.measured).toHaveLength(1);
+    expect(r.stage()).toMatch(/^capturing/);
+    expect(r.on()).toEqual(ALL_ON);
+  });
+
+  it('is not asked about one that goes on, which has much of its room already', async () => {
+    await r.press(r.ask.stay);
+    await r.press(r.ui.resume);
+    expect(r.seen.measured).toHaveLength(1);
+    expect(r.stage()).toMatch(/^resumed/);
   });
 });
 
@@ -389,12 +455,12 @@ describe('a capture that stops', () => {
     r.did.length = 0;
   });
 
-  it('is switched off when the sphere is complete, and leads to the preview', () => {
+  it('is switched off when the sphere is complete, and leads to the preview or the next one', () => {
     r.session.ended('done');
     expect(r.on()).toEqual(ALL_OFF);
     expect(r.stage()).toMatch(/complete.*preview/);
     expect(r.seen.panel).toBe(true);
-    expect(r.offered()).toEqual([]);
+    expect(r.offered()).toEqual(['Start']);
   });
 
   it('says what is kept when the camera is taken away, and goes on with the same capture',
@@ -404,7 +470,7 @@ describe('a capture that stops', () => {
     expect(r.on()).toEqual(ALL_OFF);
     expect(r.stage()).toMatch(/taken away.*kept/);
     expect(r.seen.panel).toBe(true);
-    expect(r.offered()).toEqual(['Go on']);
+    expect(r.offered()).toEqual(['Go on', 'Start']);
     await r.press(r.ui.resume);
     // Nothing is asked of the core, which would refuse a second session, or of the person.
     expect(r.did).toEqual(['motion', 'camera']);
@@ -442,11 +508,11 @@ describe('a capture that stops', () => {
     r.device.open = async () => refused('CameraUnavailable');
     await r.press(r.ui.resume);
     expect(r.stage()).toMatch(/camera.*What you captured is kept/i);
-    expect(r.offered()).toEqual(['Go on']);
+    expect(r.offered()).toEqual(['Go on', 'Start']);
     expect(r.on()).toEqual(ALL_OFF);
     r.device.open = async () => { throw new Error('no answer'); };
     await r.press(r.ui.resume);
-    expect(r.offered()).toEqual(['Go on']);
+    expect(r.offered()).toEqual(['Go on', 'Start']);
     expect(r.on()).toEqual(ALL_OFF);
     r.device.open = open;
     await r.press(r.ui.resume);
@@ -475,11 +541,181 @@ describe('a capture that stops', () => {
     expect(r.stage()).toBe('capturing — 4 cells planned');
   });
 
+  it('goes back to the picture for a cell to be retaken, running or not', async () => {
+    r.seen.panel = true;
+    r.session.retake();
+    expect(r.seen.panel).toBe(false);
+    expect(r.did).toEqual([]);
+
+    r.session.ended('done');
+    r.session.retake();
+    await settle();
+    expect(r.on()).toEqual(ALL_ON);
+    expect(r.seen.panel).toBe(false);
+    expect(r.seen.plans).toEqual([PLAN, PLAN, PLAN]);
+
+    r.session.ended('camera');
+    r.device.open = async () => refused('CameraUnavailable');
+    r.session.retake();
+    await settle();
+    expect(r.seen.panel).toBe(true);
+    expect(r.offered()).toEqual(['Go on', 'Start']);
+  });
+
   it('only takes the new plan where it never stopped', async () => {
     r.session.grew(planOf(1, 2, 3, 4));
     await settle();
     expect(r.seen.plans).toHaveLength(2);
     expect(r.did).toEqual([]);
+  });
+});
+
+describe('changing to another capture', () => {
+  const capturing = async () => {
+    r.session.offer({ resume: STORED, question: null });
+    await r.press(r.ui.resume);
+    r.did.length = 0;
+  };
+
+  it('goes on with any stored one, inside the press where nothing is open yet', async () => {
+    r.session.offer({ resume: STORED, question: QUESTION });
+    r.session.open(OTHER);
+    expect(r.did).toEqual(['motion']);
+    await settle();
+    expect(r.seen.began).toEqual([OTHER]);
+    expect(r.session.current()).toBe(OTHER);
+    expect(r.stage()).toBe('resumed — 3 cells planned');
+  });
+
+  it('takes away a question about another start', async () => {
+    r.session.offer({ resume: STORED, question: QUESTION });
+    await r.press(r.ui.start);
+    r.session.open(OTHER);
+    await settle();
+    r.session.ended('camera');
+    expect(r.ask.box.hidden).toBe(true);
+    expect(r.offered()).toEqual(['Go on', 'Start']);
+  });
+
+  it('ends the open one first, with its last photos written', async () => {
+    await capturing();
+    r.world.unwritten = 3;
+    r.session.open(OTHER);
+    expect(r.on()).toEqual(ALL_OFF);
+    await settle();
+    expect(r.did).toEqual(['pause', 'pause', 'leaving', 'end', 'left', 'motion', 'camera', 'resume']);
+    expect(r.session.current()).toBe(OTHER);
+    expect(r.on()).toEqual(ALL_ON);
+  });
+
+  it('says so when the open one could not be saved to the end', async () => {
+    r.world.end = async () => refused('StorageQuotaExceeded');
+    await capturing();
+    r.session.open(OTHER);
+    await settle();
+    expect(r.stage()).toBe(
+      'resumed — 3 cells planned. Some photos of the last capture could not be saved.');
+    expect(r.on()).toEqual(ALL_ON);
+    r.world.resume = async () => refused('NotFound');
+    r.session.open(STORED);
+    await settle();
+    expect(r.stage()).toMatch(/not on this phone any more\. Some photos/);
+  });
+
+  it('starts a new one after a sphere is complete', async () => {
+    await capturing();
+    r.session.ended('done');
+    await r.press(r.ui.start);
+    expect(r.did.slice(0, 3)).toEqual(['leaving', 'end', 'left']);
+    expect(r.session.current()).toBe(MADE);
+    expect(r.offered()).toEqual([]);
+  });
+
+  it('asks first where photos of the open one are in memory only', async () => {
+    await capturing();
+    r.world.photosKept = false;
+    r.session.ended('done');
+    for (const leave of [() => r.session.open(OTHER), () => r.ui.start.click()]) {
+      leave();
+      await settle();
+      expect(r.ask.text.textContent).toMatch(/not all photos.*lost/i);
+      expect(r.did).toEqual([]);
+      await r.press(r.ask.stay);
+      expect(r.session.current()).toBe(STORED);
+    }
+  });
+
+  it('puts up what there was before when it is refused, and none of it as another try', async () => {
+    // The button that would say so goes on with the last capture, and this was not that one.
+    await capturing();
+    r.world.resume = async () => refused('Unsupported');
+    r.session.open(OTHER);
+    await settle();
+    expect(r.stage()).toMatch(/another version/);
+    expect(r.offered()).toEqual(['Resume', 'Start']);
+    expect(r.session.current()).toBeNull();
+    r.world.resume = async () => refused('Internal');
+    r.session.open(OTHER);
+    await settle();
+    expect(r.offered()).toEqual(['Resume', 'Start']);
+  });
+
+  it('puts nothing up while one is running, however often the list is read', async () => {
+    await capturing();
+    r.session.offer({ resume: STORED, question: null });
+    expect(r.offered()).toEqual([]);
+  });
+});
+
+describe('freeing a project, so that it can be deleted', () => {
+  it('ends the session that would write it back, and offers what is left', async () => {
+    r.session.offer({ resume: STORED, question: null });
+    await r.press(r.ui.resume);
+    r.session.ended('done');
+    r.did.length = 0;
+    expect(await r.session.release(STORED)).toBe(true);
+    expect(r.did).toEqual(['leaving', 'end', 'left']);
+    expect(r.on()).toEqual(ALL_OFF);
+    expect(r.offered()).toEqual(['Resume', 'Start']);
+    // Nothing brings it back, and nothing more is said of it.
+    r.ui.stage.textContent = 'what the page says now';
+    r.session.photosKeptChanged();
+    r.session.seen(false);
+    r.session.seen(true);
+    await settle();
+    expect(r.did).toEqual(['leaving', 'end', 'left']);
+    expect(r.stage()).toBe('what the page says now');
+    expect(r.offered()).toEqual(['Resume', 'Start']);
+  });
+
+  it('leaves a session on another project alone', async () => {
+    r.session.offer({ resume: STORED, question: null });
+    await r.press(r.ui.resume);
+    r.did.length = 0;
+    expect(await r.session.release(OTHER)).toBe(true);
+    expect(r.did).toEqual([]);
+    expect(r.on()).toEqual(ALL_ON);
+  });
+
+  it('waits for a start that is under way, which may be on it', async () => {
+    const answer = held<Result<SessionId>>();
+    r.world.resume = () => answer.answer;
+    r.session.offer({ resume: STORED, question: null });
+    await r.press(r.ui.resume);
+    const released = r.session.release(STORED);
+    await settle();
+    answer.give(ok(1 as SessionId));
+    expect(await released).toBe(true);
+    expect(r.did.at(-1)).toBe('left');
+    expect(r.on()).toEqual(ALL_OFF);
+  });
+
+  it('says that it is not free when the core did not answer', async () => {
+    r.session.offer({ resume: STORED, question: null });
+    await r.press(r.ui.resume);
+    r.world.end = async () => { throw new Error('no answer'); };
+    expect(await r.session.release(STORED)).toBe(false);
+    expect(r.offered()).toEqual(['Go on', 'Start']);
   });
 });
 
@@ -521,7 +757,7 @@ describe('leaving the page', () => {
       await settle();
       expect(r.did).toEqual([]);
     }
-    expect(r.offered()).toEqual(['Go on']);
+    expect(r.offered()).toEqual(['Go on', 'Start']);
   });
 
   it('leaves a camera that a refused resume had open switched off too', async () => {

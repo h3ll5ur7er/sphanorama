@@ -3,7 +3,7 @@
 // say when the core refuses to give it back.
 import { describe, expect, it } from 'vitest';
 
-import type { ProjectId, ProjectSummary } from '../../../../contracts/ts/contracts';
+import type { ProjectId, ProjectSummary, StatusCode } from '../../../../contracts/ts/contracts';
 import {
   askWhileNotSaving, describeResumeRefusal, photoStorage, resumableProject, startOffer,
 } from './resume';
@@ -41,125 +41,65 @@ describe('resumableProject', () => {
   });
 
   it('offers the newest capture rather than whichever the store listed first', () => {
-    // The store's listing is insertion-ordered rather than sorted (`DocumentHost.projectIds` walks a
-    // Map), so identity is what says which is newer.
+    // `DocumentHost.projectIds` walks a map, so the listing is in no order.
     expect(resumableProject([project(2, true), project(7, true), project(5, true)])).toBe(7);
   });
 
   it('is not hidden by a project made after it that was never captured into', () => {
-    // Taking the newest project outright, rather than the newest *with a session*, would answer
-    // "nothing to resume" for a capture that is still there in full.
     expect(resumableProject([project(4, true), project(9, false)])).toBe(4);
   });
 
-  it('offers the newest capture that still has its photos', () => {
-    // `Resume` refuses one without, and that refusal keeps the offer up (ADR 0039), so offering it would
-    // hide the one that is there on every load (ADR 0083).
+  it('passes over a capture without photos here, which could not go on', () => {
     expect(resumableProject([project(4, true), photosGone(9)])).toBe(4);
     expect(resumableProject([photosGone(9), project(4, true), project(2, true)])).toBe(4);
-  });
-
-  it('offers nothing when no capture has its photos', () => {
     expect(resumableProject([photosGone(3), photosGone(9)])).toBeNull();
   });
 
-  it('offers a capture this build cannot read only where no readable one is', () => {
-    // Its refusal says it is kept for a build that can read it (ADR 0039).
+  it('passes over a capture this build cannot read, which it would only refuse', () => {
     expect(resumableProject([project(4, true), unreadable(9)])).toBe(4);
-    expect(resumableProject([unreadable(9), photosGone(12)])).toBe(9);
-    expect(resumableProject([unreadable(3), unreadable(9)])).toBe(9);
+    expect(resumableProject([unreadable(9)])).toBeNull();
   });
 });
 
 describe('describeResumeRefusal', () => {
-  const unreadable = {
-    code: 'Unsupported' as const,
-    component: 'CaptureSessionManager',
-    detail: "this project's session document is from a shape this build cannot read",
-  };
-  const photosAreGone = {
-    code: 'FailedPrecondition' as const,
-    component: 'CaptureSessionManager',
-    detail: 'the photos of this capture are no longer on this device',
-  };
-
-  it('says what the core said rather than a sentence about https', () => {
-    // `Unsupported` is the core's word for "this build does not read that shape" and the camera
-    // adapter's word for "this page is not on a secure origin". A refusal rewritten into the
-    // second would send someone after a certificate for a document that simply cannot be parsed.
-    const { message } = describeResumeRefusal(unreadable);
-    expect(message).toContain('shape this build cannot read');
-    expect(message).not.toMatch(/https/i);
-  });
+  const said = (code: StatusCode, detail = 'the raw detail') =>
+    describeResumeRefusal({ code, component: 'X', detail });
 
   it('names the resume, so the reason is not read as a failure of whatever comes next', () => {
-    const { message } = describeResumeRefusal({
-      code: 'FrameStoreExhausted', component: 'MemoryFrameStoreAccess', detail: 'no room',
-    });
-    expect(message).toMatch(/resume/i);
-    // And still the sentence the shell already gives that code, rather than a second wording of
-    // it that would drift from the first.
-    expect(message).toMatch(/out of memory/i);
+    for (const code of ['Unsupported', 'Busy', 'NotFound', 'Internal', 'SensorUnavailable'] as const) {
+      expect(said(code).message).toMatch(/^Could not resume that capture\. /);
+    }
   });
 
-  it('keeps the offer up for a refusal another attempt could clear', () => {
-    // A `FailedPrecondition` is a statement about this attempt. Withdrawing the offer would make a
-    // device that is momentarily wrong look like a capture that is gone.
-    const refusal = describeResumeRefusal(photosAreGone);
-    expect(refusal.offerAgain).toBe(true);
-    expect(refusal.message).toMatch(/try again/i);
+  it('says what each refusal means to whoever holds the phone, not what the core calls it', () => {
+    expect(said('Unsupported').message).toMatch(/another version of this app.*kept/i);
+    expect(said('Busy').message).toMatch(/open in another tab.*close that tab/i);
+    expect(said('NotFound').message).toMatch(/not on this phone any more/i);
+    expect(said('FailedPrecondition').message).toMatch(/photos are not on this phone any more/i);
+    for (const code of ['Unsupported', 'Busy', 'NotFound', 'FailedPrecondition'] as const) {
+      expect(said(code).message).not.toMatch(/raw detail/);
+    }
+    // What nobody expected is said as it came, and that nothing is lost by it.
+    expect(said('Internal').message).toMatch(/raw detail.*kept/);
   });
 
-  it('takes the offer down when this device cannot place the frames at all', () => {
-    // ADR 0044. A resume needs a motion sensor and the host is told the capability once, inside
-    // `enable`, so a second press of either button re-runs the same refusal against the same
-    // answer — two dead controls under a sentence that had just said to change a setting and
-    // reload. What clears it is the reload, which rebuilds the offer from `hasSession` anyway.
-    const refusal = describeResumeRefusal({
-      code: 'SensorUnavailable', component: 'CaptureSessionManager',
-      detail: 'this device reports no motion sensors',
-    });
-    expect(refusal.offerAgain).toBe(false);
-    expect(refusal.message).not.toMatch(/try again/i);
-    // And the capture is still there. `Resume` refuses before it touches the document, so the
-    // sentence that ends the offer must not read as "your sphere was thrown away".
-    expect(refusal.message).toMatch(/kept/i);
-    // And neither is a fresh capture on offer, which is the half the first version of this missed:
-    // the refusal is about the device rather than the document, so `Begin` fails exactly as
-    // `Resume` just did and a way out that leads nowhere is one dead button instead of two.
-    expect(refusal.offerFresh).toBe(false);
+  it('keeps the offer up exactly where the sentence says to try again', () => {
+    // A document this build cannot read, a capture or its photos that were deleted, and a device that
+    // cannot tell where it points: no press changes those (ADR 0039, ADR 0044).
+    for (const code of ['Unsupported', 'NotFound', 'FailedPrecondition', 'SensorUnavailable'] as const) {
+      expect(said(code).offerAgain).toBe(false);
+      expect(said(code).message).not.toMatch(/try again/i);
+    }
+    for (const code of ['Busy', 'StorageQuotaExceeded', 'Internal'] as const) {
+      expect(said(code).offerAgain).toBe(true);
+      expect(said(code).message).toMatch(/try again/i);
+    }
   });
 
-  it('still offers a fresh capture for a refusal that is only about this document', () => {
-    // The distinction `offerFresh` exists for. Nothing a press can do makes this build read that
-    // document — so the resume offer goes — but a new sphere on the same device is untouched, and
-    // taking that away too would strand a user who has a working camera and a working sensor.
-    const refusal = describeResumeRefusal(unreadable);
-    expect(refusal.offerAgain).toBe(false);
-    expect(refusal.offerFresh).toBe(true);
-  });
-
-  it('takes the offer down for a refusal only a new build can change', () => {
-    // Nothing the user can do in this tab reads a document shape this build does not know, so an
-    // offer left up is one that fails identically every time it is pressed. It is withdrawn for
-    // this tab and no longer, which is the whole reason the page decides it rather than the core:
-    // a remembered refusal that outlived the build would suppress the offer in the one version
-    // that could finally honour it.
-    const refusal = describeResumeRefusal(unreadable);
-    expect(refusal.offerAgain).toBe(false);
-    expect(refusal.message).not.toMatch(/try again/i);
-    // And says the capture is still there. `Resume` keeps the document it cannot parse, so the
-    // sentence that ends the offer must not read as "your sphere was thrown away".
-    expect(refusal.message).toMatch(/kept/i);
-  });
-
-  it('reads the code rather than the component to decide whether pressing again helps', () => {
-    // The camera adapter's `Unsupported` is the secure-origin one, which a second press does not
-    // fix either — the origin is the page's own. Classifying by component would make this the
-    // exception, and the exception would be wrong.
-    expect(describeResumeRefusal({
-      code: 'Unsupported', component: 'CameraAccess', detail: 'insecure origin',
-    }).offerAgain).toBe(false);
+  it('still offers a new capture, except on a device that can make none', () => {
+    expect(said('Unsupported').offerFresh).toBe(true);
+    expect(said('SensorUnavailable').offerFresh).toBe(false);
+    expect(said('SensorUnavailable').message).toMatch(/kept/i);
   });
 });
 
@@ -189,34 +129,14 @@ describe('startOffer', () => {
     expect(offer.message).toBe(NEW_ONLY);
   });
 
-  it('asks before a new capture erases a stored one, and only then', () => {
-    const over = (projects: ProjectSummary[]) =>
-      startOffer({ ok: true, value: projects }, null, 'kept').question;
-    expect(over([])).toBeNull();
-    expect(over([project(1, false)])).toBeNull();
-    expect(over([photosGone(3)])).toBeNull();
-    expect(over([project(3, true)])).toMatchObject({ go: 'Erase and start new', stay: 'Keep it' });
-    expect(over([project(3, true)])?.text).toMatch(/erases the last one/);
-    // One kept for a newer version is erased as surely as one this version can read.
-    expect(over([unreadable(3)])?.go).toBe('Erase and start new');
-  });
-
-  it('erases a capture with no photos without asking', () => {
-    const counted = (nodesSatisfied: number) => startOffer(
-      { ok: true, value: [{ ...project(3, true), nodesTotal: 38, nodesSatisfied }] }, null, 'kept');
-    expect(counted(0).question).toBeNull();
-    expect(counted(0).resume).toBe(3);
-    expect(counted(1).question?.go).toBe('Erase and start new');
-  });
-
-  it('asks when the page could not tell whether a capture is stored', () => {
+  it('asks nothing before a new capture whose photos are kept, whatever is stored', () => {
     const status = { code: 'Internal', component: 'ProjectManager', detail: 'refused' } as const;
     for (const offer of [
+      startOffer({ ok: true, value: [] }, null, 'kept'),
+      startOffer({ ok: true, value: [project(3, true), unreadable(4), photosGone(5)] }, null, 'kept'),
       startOffer({ ok: false, status }, null, 'kept'),
-      startOffer({ ok: true, value: [] }, 'VersionError: the database is newer', 'kept'),
     ]) {
-      expect(offer.question?.go).toBe('Erase and start new');
-      expect(offer.question?.text).toMatch(/may be a capture/);
+      expect(offer.question).toBeNull();
     }
   });
 
@@ -227,23 +147,21 @@ describe('startOffer', () => {
       expect(question?.text).toMatch(/lost/);
       expect(question?.text).not.toMatch(/other tab/i);
     }
+    // And no hint of a capture that closing another tab would bring back.
     expect(startOffer({ ok: true, value: [photosGone(3)] }, null, 'none').message)
       .toBe(NEW_ONLY);
   });
 
-  it('asks when nothing is being saved, on top of what a new capture erases', () => {
+  it('asks when nothing is being saved, on top of what there is to ask anyway', () => {
     const asked = askWhileNotSaving(null);
     expect(asked).toMatchObject({ go: 'Start anyway', stay: 'Not now' });
-    expect(asked.text).toMatch(/lost/);
-    const { question } = startOffer({ ok: true, value: [project(3, true)] }, null, 'kept');
-    const both = askWhileNotSaving(question);
-    expect(both).toMatchObject({ go: 'Erase and start new', stay: 'Keep it' });
-    expect(both.text).toMatch(/lost/);
-    expect(both.text).toMatch(/erases the last one/);
+    expect(asked.text).toMatch(/nothing is being saved/i);
+    const { question } = startOffer({ ok: true, value: [] }, null, 'none');
+    expect(askWhileNotSaving(question).text).toMatch(/nothing is being saved.*no place to keep photos/i);
   });
 
   it('does not read a listing that failed as one with nothing to resume', () => {
-    // The listing could not say, so the line says that instead of "continue" (ADR 0078).
+    // The line says that it could not tell, instead of "start a new capture" (ADR 0078).
     const status = {
       code: 'StorageQuotaExceeded', component: 'ProjectManager', detail: 'full',
     } as const;
@@ -253,7 +171,7 @@ describe('startOffer', () => {
     // Named the way every other failure on the page is, not as a raw code.
     expect(offer.message).toContain(describeFailure(status));
     expect(offer.message).not.toContain('StorageQuotaExceeded');
-    expect(offer.message).toContain('reload');
+    expect(offer.message).toMatch(/reload/i);
     expect(offer.message).not.toBe(NEW_ONLY);
   });
 
@@ -266,7 +184,7 @@ describe('startOffer', () => {
     // And what a new capture would be, as well as what it would cost: nothing is written down.
     expect(offer.message).toContain('would not be saved');
     expect(offer.message).toContain('VersionError: the database is newer');
-    expect(offer.message).toContain('reload');
+    expect(offer.message).toMatch(/reload/i);
     expect(offer.message).not.toBe(NEW_ONLY);
   });
 });

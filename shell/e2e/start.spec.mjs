@@ -3,7 +3,8 @@ import { expect } from '@playwright/test';
 import { existsSync } from 'node:fs';
 
 import {
-  aimAtACell, captureOneCell, countCandidates, dist, expectReadable, openPage, reload, test,
+  aimAtACell, captureOneCell, countCandidates, dist, expectReadable, openPage, reload,
+  startCapturing, test,
 } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
@@ -27,11 +28,10 @@ test('the first screen shows how to start without scrolling, however the phone i
   await expect(page.locator('#core-caps')).toBeVisible();
 });
 
-test('a capture is offered back after a reload, and a new one asks before it erases it',
+test('a capture is offered back after a reload, and a new one starts beside it',
   async ({ page, server }) => {
   await page.setViewportSize({ width: 915, height: 412 });
   await openPage(page, server);
-  // With nothing stored there is nothing to ask, so this goes straight to a capture.
   await captureOneCell(page);
 
   await reload(page);
@@ -43,20 +43,8 @@ test('a capture is offered back after a reload, and a new one asks before it era
   });
   expect(gap).toBeGreaterThanOrEqual(16);
 
-  // The second tap of a double one, which lands where the button that erases has just appeared.
-  await page.evaluate(() => {
-    document.getElementById('enable').click();
-    document.getElementById('ask-go').click();
-  });
-  await expectReadable(page.locator('#ask-text'));
-  await expect(page.locator('#ask-text')).toContainText(/erases/);
-  await expect(page.locator('#ask-stay')).toBeFocused();
-  await expect(page.locator('#resume')).toBeHidden();
-  await expect(page.locator('#enable')).toBeHidden();
-  // Offered and asked without the camera (ADR 0036).
+  // Offered without the camera (ADR 0036).
   expect(await page.evaluate(() => document.querySelector('video').srcObject)).toBeNull();
-
-  await page.locator('#ask-stay').click();
   await page.locator('#resume').click();
   await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
   // The photos came back with the count: a sphere without them would build into nothing (ADR 0029).
@@ -64,13 +52,13 @@ test('a capture is offered back after a reload, and a new one asks before it era
   expect(await countCandidates(page)).toBe(5);
 
   await reload(page);
-  await page.locator('#enable').click();
-  await page.locator('#ask-go').click();
-  await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
+  await startCapturing(page);
   expect(await cellsDone(page)).toBe(0);
+  await page.locator('#panel-toggle').click();
+  await expect(page.locator('#library-list li')).toHaveCount(2);
 });
 
-test('a capture this version cannot read says so, is kept, and leaves a new one to start',
+test('a capture this version cannot read is listed with the reason, and a new one can start',
   async ({ page, server }) => {
   await openPage(page, server);
   // Written underneath the core, which has no way to write a document of this shape, and before the
@@ -93,16 +81,35 @@ test('a capture this version cannot read says so, is kept, and leaves a new one 
   });
   await reload(page);
 
-  await page.locator('#resume').click();
-  await expect(page.locator('#stage')).toContainText('Could not resume', { timeout: 15000 });
-  await expect(page.locator('#stage')).toContainText('this build cannot read');
+  const row = page.locator('#library-list li');
+  await expect(row).toContainText('made by another version of this app');
+  await expect(row.getByRole('button', { name: 'Open' })).toBeHidden();
+  await expect(row.getByRole('button', { name: 'Delete' })).toBeVisible();
   await expect(page.locator('#resume')).toBeHidden();
 
-  await page.locator('#enable').click();
-  await expect(page.locator('#ask-text')).toContainText(/erases/);
-  await page.locator('#ask-go').click();
-  await expect(page.locator('#stage')).toContainText(/capturing.*cells planned/, { timeout: 15000 });
+  await startCapturing(page);
   await aimAtACell(page);
+});
+
+test('a new capture says how much room is missing first, and starts all the same if told to',
+  async ({ page, server }) => {
+  await page.addInitScript(() => {
+    navigator.storage.estimate = async () => ({ quota: 500e6, usage: 100e6 });
+  });
+  await openPage(page, server);
+  await page.locator('#enable').click();
+  await expect(page.locator('#ask-text')).toContainText(/room for 400 MB: \d+ MB are missing/, {
+    timeout: 15000,
+  });
+  await expectReadable(page.locator('#ask-text'));
+  // Nothing waits with it: no light on the camera, no session and no project.
+  expect(await page.evaluate(async () => ({
+    camera: document.querySelector('video').srcObject,
+    plan: (await window.sphanoramaCore.captureSession.getPlan()).ok,
+    projects: (await window.sphanoramaCore.project.list()).value,
+  }))).toEqual({ camera: null, plan: false, projects: [] });
+  await page.locator('#ask-go').click();
+  await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
 });
 
 test('a layer that lets presses through still counts as painted over', async ({ page, server }) => {
