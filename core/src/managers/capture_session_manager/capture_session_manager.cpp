@@ -98,6 +98,12 @@ constexpr int64_t kSaveRetryNs = 5'000'000'000;
 // A frame's worth of samples at sensor rate, with room to spare.
 constexpr size_t kDrainBatch = 64;
 
+// A camera that is gone took its locks with it, and says that there is none to unlock.
+Status Unlock(ICameraAccess& camera) {
+  Status unlocked = camera.SetLocks(false, false, false);
+  return unlocked.code == StatusCode::FailedPrecondition ? Status::Ok() : unlocked;
+}
+
 // Two failures in one status. The cause keeps its code, since that is what a caller acts on.
 Status Also(Status cause, const Status& unlock) {
   if (unlock.ok()) return cause;
@@ -472,7 +478,7 @@ Result<CaptureGuidance> CaptureSessionManager::OnMotion() {
 
   SaveSome();
   if (session_->cameraStillLocked) {
-    session_->cameraStillLocked = !camera_.SetLocks(false, false, false).ok();
+    session_->cameraStillLocked = !Unlock(camera_).ok();
   }
 
   std::array<ImuSample, kDrainBatch> pulled{};
@@ -700,7 +706,7 @@ Status CaptureSessionManager::Disarm(bool rollBack) {
   session_->backlog.document = true;
 
   // Reported, since a viewfinder left locked is one the user cannot fix by pointing elsewhere.
-  const Status unlocked = camera_.SetLocks(false, false, false);
+  const Status unlocked = Unlock(camera_);
   session_->cameraStillLocked = !unlocked.ok();
   return unlocked;
 }
