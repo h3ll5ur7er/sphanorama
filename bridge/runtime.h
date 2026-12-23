@@ -72,9 +72,9 @@ class Runtime {
   // the operating system killing the tab, so the ceiling has to sit below that and above what a
   // burst needs.
   //
-  // **Natively it is still stated**, and that is not an oversight. The bench runs on a desktop
-  // where the failure mode does not exist, and 512 MB is chosen to be generous enough not to
-  // spill during a normal run and small enough that the spill path is still reached by a test.
+  // **Natively it is stated.** The native tests run on a desktop, where the failure mode does not
+  // exist, and 512 MB is generous enough not to spill in most of them and small enough that a test
+  // can still reach the spill path.
 #if defined(__EMSCRIPTEN__)
   static int64_t BrowserHeapCeilingBytes();
   static uint64_t FirstFrame();

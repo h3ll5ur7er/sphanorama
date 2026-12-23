@@ -1,7 +1,7 @@
 // Runs the shipped WASM module in a real browser, served the way GitHub Pages serves it.
 //
-// This is the only honest test of a `-sENVIRONMENT=web,worker` artifact: node cannot load it, and
-// building a node-flavoured variant would mean testing something other than what ships.
+// Node can run the module when it is handed the binary (tools/sphere_cost.mjs). This loads it as a page
+// does, by fetching it.
 import { test, expect } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
