@@ -16,11 +16,9 @@ namespace sphanorama {
 namespace {
 constexpr const char* kComponent = "CaptureSessionManager";
 
-// The first identity from `next` on that no recorded pick names. Picks outlive the counter that
-// issued them — a new tab's counter restarts at 1, and a pick an earlier build's door recorded, or
-// an edited one, can stand past the document's counter — and an identity issued again hands the
-// pick to a frame nobody chose, which a build then honours (ADR 0070). Only an absent pick is none: one that
-// cannot be read may name the very next identity.
+// The first candidate identity from `next` on that no recorded pick names. A pick can outlive the
+// counter it came from, and an identity issued twice would hand it to a frame nobody chose (ADR
+// 0070). Only an absent pick is skipped: one that cannot be read may name the next identity.
 Result<uint64_t> PastEveryPick(IProjectStoreAccess& projects, ProjectId project,
                                const CapturePlan& plan, uint64_t next) {
   for (const CoverageNode& node : plan.nodes) {
@@ -29,9 +27,7 @@ Result<uint64_t> PastEveryPick(IProjectStoreAccess& projects, ProjectId project,
       if (pick.status.code == StatusCode::NotFound) continue;
       return pick.status;
     }
-    // One that does not parse steps past nothing, and a build refuses it. One that does names a
-    // candidate some capture issued, since `SetSelection` takes no other, so stepping past it takes
-    // the counter nowhere a counter has not been — and it leaves headroom (`IdentityWithHeadroom`).
+    // One that does not parse steps past nothing, and a build refuses it.
     if (const auto named = ParseSelectionDocument(pick.value)) {
       next = std::max(next, named->value + 1);
     }
@@ -39,9 +35,8 @@ Result<uint64_t> PastEveryPick(IProjectStoreAccess& projects, ProjectId project,
   return Ok(next);
 }
 
-// Whether every identity a document names may have a counter stepped past it (`IdentityWithHeadroom`).
-// The counter itself may stand at the top of that range, one past the largest it would have issued,
-// and bounds the candidates too: the decoder raises it past every one.
+// Whether every counter these identities step stays inside what the decoder accepts. The candidate
+// counter bounds the candidates too, since the decoder raises it past each of them.
 bool LeavesHeadroom(const SessionDocument& stored) {
   if (!IdentityWithHeadroom(stored.session) || stored.nextCandidate > (uint64_t{1} << 52)) {
     return false;
@@ -50,81 +45,23 @@ bool LeavesHeadroom(const SessionDocument& stored) {
                      [](const Candidate& c) { return IdentityWithHeadroom(c.frame.id.value); });
 }
 
-// How long the camera has to be held on a cell before a burst fires by itself.
-//
-// About two seconds: long enough that a phone swinging past a cell does not trip it, short enough
-// that a sphere of thirty-two cells is not a chore. A starting point rather than a measurement —
-// the same standing as the pose engine's rate thresholds — and a config key's worth of tuning once
-// there are real captures to tune against (ADR 0043).
+// How long the camera is held on a cell before a burst fires by itself: long enough that swinging
+// past one does not. A starting point, not a measurement (ADR 0043).
 constexpr int64_t kDwellNs = 2'000'000'000;
-// The most one tick may add to a dwell, whatever the clock says passed since the last one.
-//
-// The dwell is meant to measure "the camera was held here", and it approximates that by adding
-// the interval since the previous tick, on ticks that carried a sample. The approximation breaks
-// where there were no ticks at all: a backgrounded tab suspends the render loop, and the first
-// tick after it returns carries a buffered sample and an interval of however long the user was
-// away. Thirty seconds banked in one go is a full dwell several times over, so a burst fires on
-// the frame the tab comes back — the failure ADR 0041 exists to stop, reached without anybody
-// holding anything.
-//
-// Three hundred milliseconds, and the number comes from the client rather than from an intuition
-// about one. `pump` asks for guidance on every animation frame and, when no sample has arrived,
-// on the first frame after 250 ms — a heartbeat it keeps deliberately, so the reticle stays live
-// on a still phone. That is a floor rather than a ceiling: the tick that follows it costs a frame
-// and a worker round trip, so a running loop's quiet gap is 250 ms *plus* those, and this bound
-// sits above the floor rather than above every possible tick. What it separates cleanly is a loop
-// that is running at all from one that is suspended for seconds, which is the failure below.
-//
-// Nothing ties this constant to the shell's 250 ms, and nothing can: they are on opposite sides of
-// the boundary and the core must not read a client's cadence. A client that ticked far more slowly
-// would want a larger number here, and would find this comment.
-//
-// A first draft said half a second and justified it as "far longer than any tick", which was an
-// invented figure: the shipped loop's own guarantee is the heartbeat, and 500 ms is twice it.
-// The difference is not academic — the residual is what a stalled loop banks on the tick it
-// resumes, and 500 ms against a two-second dwell completes one that was already past 75%.
-//
-// Bounded rather than refused outright, because neither extreme is honest. Whether the camera was
-// held through a gap no tick covered is simply unknown: crediting all of it is a guess, and
-// crediting none of it under-counts real elapsed time on a tick that was merely late. A bound
-// keeps the ordinary case exact and makes the unknown case cost at most a seventh of a dwell.
+// The most one tick adds to a dwell. A tab that was hidden comes back with one sample and an
+// interval of however long it was away, which would fire a burst at once. The page ticks at least
+// every 250 ms, so a running loop stays under this.
 constexpr int64_t kMaxDwellCreditNs = 300'000'000;
 constexpr double kRadToDeg = 180.0 / std::numbers::pi;
 
-// Puts a cell's candidates into the order the quality engine named.
-//
-// Quadratic in the size of a cell, which is single digits.
-// The alternative is a map keyed by candidate id, which costs more to build than this costs to
-// walk at that size and would have to be rebuilt on every change.
-//
-// A misbehaving ranking cannot change what the cell holds, only the order. It may name fewer
-// candidates than there are, and it may name one twice; neither is allowed to lose a captured
-// frame or invent one. A short list leaves the strays at the end, and a repeated id is placed
-// once — a cell with two entries carrying the same id has two frames as far as everything
-// downstream can tell, so the strip would show both in force and cooling and forgetting would
-// each run twice over one frame.
-// How many candidates a cell is worth keeping, and the reason it is a number at all.
-//
-// Ranking reads every candidate's pixels, so it faults the whole of a cell back into the heap at
-// once — cooling gives the bytes back and the next ranking takes them again. A cell that grows
-// with every retake therefore has a ranking that grows with it, and on an iPhone that arrived as
-// 25 candidates of 1280x960x4: 123 MB against the 128 MB the store falls back to when Safari
-// declines to report `navigator.deviceMemory` (ADR 0023). Cooling had done its job. The set
-// simply came back.
-//
-// The peak is what is kept plus the burst being ranked into it. At eight and a default burst of
-// five that is thirteen frames — 64 MB on that same phone, half the ceiling, with the rest left
-// for the preview frame the page keeps resident and the one being scored. Eight also leaves a
-// retake genuinely competing rather than merely replacing: five new frames ranked against eight
-// kept can win some places without taking all of them (ADR 0037).
+// How many candidates a cell keeps. Ranking reads them all back into the heap, and an uncapped cell
+// grows with every retake: 25 frames fill the 128 MB an iPhone gets (ADR 0037). Eight and a burst of
+// five are half of that.
 constexpr size_t kMostCandidatesPerCell = 8;
 
-// Rearranges a cell best-first and answers how many of its candidates the ranking actually named.
-//
-// The count is not a diagnostic. A candidate the ranking left out is appended after the ones it
-// named, which puts it at exactly the position a trim reaches for — and position is all a trim can
-// otherwise read, so it would end frames the engine never compared, silently. The prefix length is
-// what tells the two apart (ADR 0037).
+// Puts a cell best first, and answers how many of its candidates the ranking named. Those it left
+// out follow, and a trim must not read their place as the engine's judgement. A ranking that
+// repeats or omits one neither duplicates nor loses a frame.
 size_t Reorder(std::vector<Candidate>& cell, const std::vector<CandidateId>& order) {
   std::vector<Candidate> ranked;
   ranked.reserve(cell.size());
@@ -149,17 +86,10 @@ size_t Reorder(std::vector<Candidate>& cell, const std::vector<CandidateId>& ord
   return judged;
 }
 
-// One frame's worth at sensor rate, with room to spare. Anything older than the last few
-// frames is not worth integrating: the pose it would produce is already stale.
+// A frame's worth of samples at sensor rate, with room to spare.
 constexpr size_t kDrainBatch = 64;
 
-// Two failures and one Status to say them in.
-//
-// The cause is what the caller has to act on, so its code is the one that survives; the unlock
-// failure is folded into the detail rather than replacing it. Neither is discarded, which is the
-// point: a tick that failed *and* left the camera pinned to a burst's exposure is a viewfinder
-// the user cannot fix by pointing somewhere else, and reporting only one of the two facts leaves
-// nothing holding the other.
+// Two failures in one status. The cause keeps its code, since that is what a caller acts on.
 Status Also(Status cause, const Status& unlock) {
   if (unlock.ok()) return cause;
   if (!cause.detail.empty()) cause.detail += "; ";
@@ -201,12 +131,8 @@ std::vector<Candidate> CaptureSessionManager::AllCandidates() const {
 }
 
 void CaptureSessionManager::Discard(std::vector<Candidate>& candidates) {
-  // Releasing is not optional housekeeping: a full sphere of bursts is around 15 GB, so a
-  // replace-retake that leaked would exhaust the device inside one session.
-  //
-  // A refusal keeps the candidate: `Forget` goes on charging the budget for a frame it would not
-  // let go of, so dropping the row would lose the last handle to it. The next retake tries again.
-  // `NotFound` is not a refusal, since the store holds nothing to keep a handle to.
+  // A refusal keeps the candidate: the store still charges for the frame, and this is the last
+  // handle to it. `NotFound` is no refusal, since there is nothing left to hold.
   std::vector<Candidate> stuck;
   for (const auto& candidate : candidates) {
     const Status forgotten = frames_.Forget(candidate.frame);
@@ -219,28 +145,21 @@ void CaptureSessionManager::Discard(std::vector<Candidate>& candidates) {
 
 Result<SessionId> CaptureSessionManager::Begin(ProjectId project, const CapturePlanSpec& spec) {
   if (active_) {
-    // Replacing a live session silently dropped its candidate map, leaving every frame in it
-    // pinned in the store with nothing holding the handles — a full sphere of bursts leaked on a
-    // double-tap. Ending a session is how you end one; there is no second way.
+    // Replacing a live session would drop the only handles to its frames.
     return Err<SessionId>(StatusCode::FailedPrecondition, kComponent,
                           "a session is already in progress; end it first");
   }
 
-  // Checked first, and before the camera: End writes this session's document through the project
-  // store, and the store creates storage on demand — so beginning against an id nobody created
-  // leaves a titleless project behind in the user's list. Asking for camera permission for a
-  // session that cannot start would also be the wrong order to fail in.
+  // Before the camera, and because a write creates storage on demand: a session on an id nobody
+  // created would leave an untitled project in the user's list.
   if (!projects_.ReadDocument(project, "title").ok()) {
     return Err<SessionId>(StatusCode::NotFound, kComponent, "no such project");
   }
 
-  // Before the camera, and that ordering is load-bearing rather than tidy: `Open` is what lights
-  // the indicator and raises the permission prompt, so a session that cannot start must not ask
-  // for one on its way to saying so (ADR 0044). It is also the cheapest refusal available here.
+  // Before the camera, whose opening lights the indicator (ADR 0044).
   SPH_TRY(const MotionCapability motion, RequireMotion());
 
-  // The lens decides the tessellation, so the camera is opened before the plan is made rather
-  // than when the first burst fires.
+  // Before the plan, which is sized from the lens.
   auto opened = camera_.Open(CameraOpenSpec{});
   if (!opened.ok()) return opened.status;
 
@@ -252,62 +171,40 @@ Result<SessionId> CaptureSessionManager::Begin(ProjectId project, const CaptureP
   if (resolved.horizontalFovDeg <= 0.0) resolved.horizontalFovDeg = opened.value.horizontalFovDeg;
   if (resolved.verticalFovDeg <= 0.0) resolved.verticalFovDeg = opened.value.verticalFovDeg;
 
-  // The whole struct, kept rather than read once and dropped. This comment described one field of
-  // it — `maxBurstFps`, the floor on how fast a burst can honestly take distinct frames — from
-  // when the member was a `double`, and stayed put when the member became a struct and grew a
-  // second reader in `CameraInUse()`. `ArmBurst` refreshes it (ADR 0045); this is where a session
-  // starts from.
   camera_capabilities_ = opened.value;
 
   resolved.motion = motion;
 
-  // Everything from here can fail with the camera already open, because the lens has to be read
-  // before the plan can be made. Returning without closing it leaves the indicator lit for a
-  // session that never started — which the user reads, correctly, as the app watching them.
-  // Rejecting an unsupported strategy or a nonsense field of view is what makes this reachable.
+  // Every refusal from here on closes the camera, or its light stays on for a session that never
+  // was.
   auto plan = planner_.Plan(resolved, lens);
   if (!plan.ok()) {
     (void)camera_.Close();
     return plan.status;
   }
-  // The rule a resume will hold the stored spec to, held here too, so that what this writes that
-  // resume can read whatever planner is wired in: one looser than it began captures nothing could
-  // resume (ADR 0077). After the planner, whose own refusal says more, and before the tier is
-  // emptied.
+  // The rules a resume holds a stored spec and its cells to, held here too: a planner looser than
+  // they are would begin a capture nothing could resume (ADR 0077). The planner's own refusal comes
+  // first, since it says more.
   if (auto defect = SpecDefect(resolved)) {
     (void)camera_.Close();
     return Err<SessionId>(StatusCode::InvalidArgument, kComponent,
                           std::string("this capture would be planned from ") + *defect);
   }
-  // Then the cells, against the spec just held. Cells the decoder would refuse are a sphere whose
-  // document no resume or build could read from its first checkpoint (ADR 0077). `Internal`,
-  // since the caller's spec passed and `Plan` was handed a usable one. Cells reach `plan_` here,
-  // from a stored document, from a replan and from a fill, and all four ask `PlanDefect`, which is
-  // why `ArmBurst` does not.
+  // `Internal`, since the caller's spec has passed.
   if (auto defect = PlanDefect(plan.value.nodes, resolved)) {
     (void)camera_.Close();
     return Err<SessionId>(StatusCode::Internal, kComponent,
                           std::string("the planner laid a plan no resume could read: ") + *defect);
   }
-  // From where the last capture in this tab left off, so this one's identities stay distinct from
-  // those the page was already handed.
+  // From where the last capture in this tab left off: the page may still hold its identities.
   auto next = PastEveryPick(projects_, project, plan.value, next_candidate_);
   if (!next.ok()) {
     (void)camera_.Close();
     return next.status;
   }
 
-  // Late on purpose, and here rather than at the top of this function. Everything above can
-  // refuse, and the tier is holding the only copy of whatever sphere came before — a Begin that
-  // emptied it and then failed to plan would have destroyed a capture on its way to doing
-  // nothing. From here the only thing left that can refuse is the tracking below, and its own
-  // failure path closes the camera exactly as this one does.
-  //
-  // Why it happens at all: frame identities restart at 1 in every process while the tier outlives
-  // one (ADR 0030), so a capture beginning on top of an old one would issue identities the tier
-  // has already filled. The Checkpoint at the end of this function replaces the project's session
-  // document in the same breath, which is what keeps the two halves of an abandoned sphere from
-  // getting separated (ADR 0034).
+  // As late as it can be, since this destroys the last capture. It has to happen: frame identities
+  // restart at 1 in every process and the tier outlives one (ADR 0034).
   if (auto cleared = frames_.Clear(); !cleared.ok()) {
     (void)camera_.Close();
     return cleared;
@@ -316,9 +213,7 @@ Result<SessionId> CaptureSessionManager::Begin(ProjectId project, const CaptureP
   auto initialPose = StartTracking(resolved.motion);
   if (!initialPose.ok()) return initialPose.status;
 
-  // The spec asked for, whatever the planner handed back with its cells: the contract does not
-  // promise it unchanged, and it is what the page sizes its overlay from and what is written down
-  // with the cells, so it is kept once (ADR 0077).
+  // The spec asked for, since a planner may hand back another with its cells (ADR 0077).
   plan.value.spec = resolved;
   plan_ = std::move(plan.value);
   project_ = project;
@@ -328,21 +223,15 @@ Result<SessionId> CaptureSessionManager::Begin(ProjectId project, const CaptureP
   lens_ = lens;
   pose_state_ = initialPose.value;
   active_ = true;
+  // Now rather than only at `End`, which a reload never reaches.
   Checkpoint();
   return Ok(session_);
 }
 
 Result<MotionCapability> CaptureSessionManager::RequireMotion() {
-  // ADR 0044. A capture needs a motion sensor, and this is the one place either door checks for
-  // one. Without it the pose is the identity it was born with for the life of the session, and
-  // every cell the plan names gets filled with whatever the user happened to be pointing at —
-  // sharp frames, real scores, and a label nobody measured. That is not a worse sphere, it is a
-  // sphere with no evidence in it, and it stays invisible until a build stage this repo does not
-  // have yet. A sentence saying what is missing costs the user nothing by comparison.
-  //
-  // A probe that fails is refused alongside one that answers `None`: both mean nothing has
-  // established that this device can sense which way it is pointing, and only the detail
-  // distinguishes them for a log.
+  // Without a sensor the pose stays the identity it was born with, and every cell fills with
+  // whatever the phone was pointed at (ADR 0044). A probe that fails is refused alongside `None`:
+  // neither has shown that this device can sense a direction.
   auto capability = sensor_.Capabilities();
   if (!capability.ok()) {
     return Err<MotionCapability>(StatusCode::SensorUnavailable, kComponent,
@@ -358,10 +247,7 @@ Result<MotionCapability> CaptureSessionManager::RequireMotion() {
 }
 
 Result<PoseState> CaptureSessionManager::StartTracking(MotionCapability motion) {
-  // Always fused, because there is always something to fuse: `RequireMotion` has already turned
-  // away every caller that had no sensor (ADR 0044). `PoseMode::VisionOnly` stays in the contract
-  // — it is what a vision-only capture would select the day `RegistrationEngine` can carry one —
-  // and nothing selects it today, which is a fact about this build rather than about the enum.
+  // Always fused: `RequireMotion` has turned away every device with nothing to fuse.
   auto initial = pose_.Initial(PoseMode::Fused, motion);
   if (!initial.ok()) {
     (void)camera_.Close();
@@ -374,14 +260,13 @@ Result<PoseState> CaptureSessionManager::StartTracking(MotionCapability motion) 
 
 Result<SessionId> CaptureSessionManager::Resume(ProjectId project) {
   if (active_) {
+    // The document stays. The frames may still be on disk, in a tier this tab could not take.
     return Err<SessionId>(StatusCode::FailedPrecondition, kComponent,
                           "a session is already in progress; end it first");
   }
 
-  // Read before the camera is touched, for the same reason Begin checks the title first: asking
-  // for a camera on behalf of a session that cannot start is the worst order to fail in.
-  // Only `NotFound` is "no session"; any other failure is the store's, and its status comes back
-  // as the tier's does below. A read that failed has not said there is nothing (ADR 0078).
+  // Everything that can refuse does so before the camera opens. A read that failed has not said
+  // there is nothing to resume (ADR 0078).
   auto document = projects_.ReadDocument(project, kSessionDocumentKey);
   if (!document.ok()) {
     if (document.status.code != StatusCode::NotFound) {
@@ -393,36 +278,22 @@ Result<SessionId> CaptureSessionManager::Resume(ProjectId project) {
   }
   SessionDocument stored;
   if (!DecodeSessionDocument(document.value, stored)) {
-    // Kept, not deleted. The bytes it names may still be in the sink, and a build that can read
-    // this shape may yet come along; throwing away the only record of a capture because this
-    // build cannot parse it is the one unrecoverable move available here.
-    // `Unsupported` rather than a code of its own: it is what every other "this build does not
-    // read that" answer in the core uses, and the shell already turns it into the component's own
-    // words rather than a sentence about https (`describeFailure`).
+    // Kept, not deleted: a later build may read it, and it is the only record of the capture.
     return Err<SessionId>(StatusCode::Unsupported, kComponent,
                           "this project's session document is from a shape this build cannot read");
   }
-  // Each identity it names steps a counter — the session's, the candidates', the frame store's
-  // through `Adopt` — and one without headroom would have that counter issue what this very decoder
-  // refuses, at the next checkpoint. Only an edited document carries one, and it is kept, as above.
+  // Each identity steps a counter, and one stepped past the bound would write a document this
+  // decoder refuses. Only an edited document carries one.
   if (!LeavesHeadroom(stored)) {
     return Err<SessionId>(StatusCode::Unsupported, kComponent,
                           "this project's session document names an identity too near the top to resume");
   }
 
-  // The live capability rather than the stored one, and before anything with a side effect: the
-  // document says which sphere is being captured, never what the device it came back on can
-  // sense. A sphere begun on a phone with a sensor can be resumed on one without, or on the same
-  // phone after the user declined the prompt this time (ADR 0044).
+  // The live capability: the document does not say what this device can sense today.
   SPH_TRY(const MotionCapability motion, RequireMotion());
 
-  // Before the plan, the frames and the camera. `RequireMotion` above is cheaper still and asks a
-  // question about the device; this is the cheapest thing that can refuse for a reason belonging
-  // to *this capture*, and the one most likely to. `Begin` empties the tier and then reissues identities from 1, so
-  // a document belonging to a *different* project names frames that are now some other capture's
-  // — right identities, right size, really there, and a `Pin` of them succeeds with the wrong
-  // pixels. Nothing downstream of here can tell; only the tier can, and this is it asking
-  // (ADR 0035).
+  // Another capture's frames have the same identities, so a `Pin` would succeed with the wrong
+  // pixels. Only the tier can tell whose they are (ADR 0035).
   auto generation = frames_.TierGeneration();
   if (!generation.ok()) {
     return Err<SessionId>(generation.status.code, kComponent,
@@ -430,37 +301,21 @@ Result<SessionId> CaptureSessionManager::Resume(ProjectId project) {
                               + generation.status.detail);
   }
   if (stored.generation != generation.value) {
-    // Refused, and the document is left where it is. A mismatch says this tier is not the one
-    // those frames went into, which is not the same as saying they are gone: a session that could
-    // not take the resident pair and fell back to a tier of its own (ADR 0030) says exactly this
-    // about frames that are still on disk, and the next run that gets the resident pair resumes
-    // them. Deleting here would turn a device that is momentarily wrong into a capture that is
-    // permanently lost.
     return Err<SessionId>(StatusCode::FailedPrecondition, kComponent,
                           "this project's session was captured into a spill tier this device no "
                           "longer holds");
   }
 
-  // From the document, not from the camera, and not from the planner either where the document says
-  // what the plan was. Node ids name cells of one tessellation, and the planner that laid it is not
-  // the one a later build ships: replanned from the spec, a capture begun before a planner change
-  // filed every candidate under whichever cell now held its id (ADR 0077). A version-2 document
-  // predates the cells and is replanned from its spec and lens, as every resume was. Either way
-  // nothing here needs a camera, so everything that can refuse this does before the indicator
-  // lights.
-  //
-  // Every refusal of the document's own bytes below is `Unsupported`, as the decoder's is: the
-  // core's word for "this build cannot act on these bytes", since a resume pressed again would be
-  // refused again. The planner is a pure function, so its refusal of a stored spec is one of those.
-  //
-  // The spec is held to the resume's rule on either path. The page reads it back to size its
-  // overlay, no planner runs where the cells are stored, and one that does may be looser than the
-  // rule; asked without one, since a later planner may refuse what an earlier one accepted.
+  // Every refusal of the document's own bytes is `Unsupported`, since a resume pressed again would
+  // be refused again. The spec is held to the rule on either path: the page sizes its overlay from
+  // it.
   if (auto defect = SpecDefect(stored.spec)) {
     return Err<SessionId>(StatusCode::Unsupported, kComponent,
                           std::string("this project's session document carries ") + *defect);
   }
   Result<CapturePlan> plan = Ok(CapturePlan{});
+  // The stored cells, since a later planner may lay others under the same ids (ADR 0077). A
+  // version-2 document has none and is replanned.
   if (stored.nodes.empty()) {
     plan = planner_.Plan(stored.spec, stored.lens);
     if (!plan.ok()) {
@@ -471,20 +326,14 @@ Result<SessionId> CaptureSessionManager::Resume(ProjectId project) {
   } else {
     plan.value.nodes = stored.nodes;
   }
-  // Once, after both branches: the stored spec is what this capture is, whichever way its cells
-  // came, and two copies of this line let one path drift to the device it resumed on.
   plan.value.spec = stored.spec;
-  // Held to the rule `Begin` holds a plan to, or the next checkpoint would overwrite a document
-  // that could be read with one that could not. Only a replan can fail it: the decoder held stored
-  // cells to it already.
+  // Only a replan can fail this; the decoder has held stored cells to it.
   if (auto defect = PlanDefect(plan.value.nodes, stored.spec)) {
     return Err<SessionId>(StatusCode::Unsupported, kComponent,
                           std::string("this build's planner laid a plan no resume could read: ")
                               + *defect);
   }
 
-  // Every candidate has to name a cell of this plan: this is where an edited or torn document
-  // naming a cell its own cells do not include is refused (`FilesEveryCandidate`, ADR 0077).
   if (!FilesEveryCandidate(plan.value.nodes, stored.candidates)) {
     return Err<SessionId>(StatusCode::Unsupported, kComponent,
                           "this project's session document names a cell this plan does not have");
@@ -492,19 +341,9 @@ Result<SessionId> CaptureSessionManager::Resume(ProjectId project) {
 
   SPH_TRY(const uint64_t next, PastEveryPick(projects_, project, plan.value, stored.nextCandidate));
 
-  // The frames come back before the session does. A store that will not take them leaves a
-  // coverage map claiming cells whose pixels nothing can reach, which is worse than refusing:
-  // the capture would look finished and build into nothing.
-  //
-  // A failure here leaves the frames it already took, on purpose, and an earlier draft of this
-  // undid them with `Forget` — which takes the sink's copy with it. That is the capture: undoing
-  // a half-finished restore that way would delete the user's sphere in order to tidy up after a
-  // failure, and every later attempt would pin-fail against a file with nothing in it.
-  //
-  // They are not orphans either. The document still names them, which is the whole point of it,
-  // so a frame taken back under the identity it was given is exactly the frame the next attempt
-  // asks for — and `Adopt` is idempotent for one it already holds, so the retry is cheaper rather
-  // than impossible.
+  // Before the session, since a store that will not take a frame leaves a coverage map naming
+  // pixels nothing can reach. A failure partway leaves the frames it took: forgetting one would
+  // delete the user's photo, and `Adopt` takes it again on the next try.
   for (const Candidate& candidate : stored.candidates) {
     if (auto taken = frames_.Adopt(candidate.frame); !taken.ok()) {
       return Err<SessionId>(taken.code, kComponent,
@@ -512,10 +351,7 @@ Result<SessionId> CaptureSessionManager::Resume(ProjectId project) {
     }
   }
 
-  // Last, once nothing left can refuse. Opening is what lights the indicator and raises the
-  // permission prompt, and a resume that was going to fail on its document, its plan or its
-  // frames has no business doing either on the way there — the same rule Begin follows when it
-  // checks the project exists before touching the camera.
+  // Last, once nothing left can refuse: this lights the indicator and raises the prompt.
   auto opened = camera_.Open(CameraOpenSpec{});
   if (!opened.ok()) return opened.status;
   camera_capabilities_ = opened.value;
@@ -526,60 +362,31 @@ Result<SessionId> CaptureSessionManager::Resume(ProjectId project) {
   plan_ = std::move(plan.value);
   project_ = project;
   session_ = SessionId{stored.session};
-  // The stored spec, whole, including `motion` — and that last part was briefly "fixed" and is
-  // deliberately back. A review round called the stored capability stale, since `Resume` decides
-  // on the live one; the answer is that it is not a record of this device, it is an input the
-  // sphere was planned with. A document from before the plan's cells were stored is replanned from
-  // exactly these bytes (ADR 0077), so overwriting a field of them with something the phone in
-  // hand reports made the tessellation device-dependent — and node ids are indices into a
-  // particular tessellation, so the next resume on a different phone would file every restored
-  // candidate under a different cell. That is the failure this whole line exists to prevent, seeded
-  // one field at a time.
-  //
-  // No planner reads `motion` today (`docs/03-architecture.md` says so), so the overwrite was harmless in this build. It would not have
-  // stayed harmless, and a defect that waits for a feature is the expensive kind. It is the plan's
-  // own spec, set from the document on both paths above.
   lens_ = stored.lens;
   candidates_.clear();
   for (const Candidate& candidate : stored.candidates) {
     candidates_[candidate.node.value].push_back(candidate);
   }
-  // Stepped past what the document already used, or the next burst of this session would issue
-  // candidate ids that name restored frames — and past every pick, since one an earlier build's
-  // door recorded, or an edited one, can stand past the document's counter.
+  // Past what the document used and past every pick, or the next burst would reissue a restored
+  // candidate's identity.
   next_candidate_ = next;
   if (stored.session >= next_session_) next_session_ = stored.session + 1;
   pose_state_ = initialPose.value;
   active_ = true;
-  // Written down when a pick moved it, so a build started now reads the counter this session issues
-  // from: behind it, the pick would read as newer than the document and refuse the build while the
-  // review strip shows the ranking in force.
+  // A build started now reads the counter from the document, and refuses a pick beyond it.
   if (next != stored.nextCandidate) Checkpoint();
   return Ok(session_);
 }
 
 void CaptureSessionManager::ResetDwell() {
-  // A dwell belongs to the session that counted it. Nothing used to clear this: a session that
-  // ended mid-dwell left `dwell_node_` naming a cell and `dwell_marked_ns_` naming a moment, and
-  // the next session's first tick added every nanosecond since. The latch `Fire` used to set hid
-  // one shape of this and not the shape below — it was only ever set *after* a dwell completed,
-  // so a session ended part-way through one carried nothing to suppress it. Node ids are indices into a tessellation, so the stale cell matches the new
-  // session's target by construction rather than by luck — a burst on the first tick of a capture
-  // nobody had started aiming yet.
   dwell_ns_ = 0;
   dwell_node_ = std::nullopt;
   dwell_marked_ns_ = clock_.MonotonicNs();
 }
 
 Status CaptureSessionManager::WriteSessionDocument() const {
-  // Which tier these frames are in, asked at the moment the claim is written down rather than
-  // remembered from the start of the session. The answer belongs to the tier, and this is the
-  // only place that repeats it.
-  //
-  // Nothing is written when the store cannot say. A document whose tier line was invented would
-  // be one a later resume could match — the failure this field exists to remove — while no
-  // document costs a resume on a device that is already half-updated, and costs the capture in
-  // front of the user nothing at all.
+  // Asked now rather than remembered, since the answer is the tier's. A document with an invented
+  // one could be matched to another capture later, so without an answer nothing is written.
   auto generation = frames_.TierGeneration();
   if (!generation.ok()) return generation.status;
 
@@ -595,11 +402,8 @@ Status CaptureSessionManager::WriteSessionDocument() const {
 }
 
 void CaptureSessionManager::Checkpoint() const {
-  // Not reported, and there is nobody to report it to: this runs on the way out of a burst or
-  // a discarding retake the caller has already been told about. A write that fails costs
-  // the resume and the build — a build refuses a document naming frames a retake has since let go
-  // of, until the next write lands — but not the capture: the frames are still in the store and
-  // the session is still live.
+  // Nobody to report it to: the frames are still in the store and the session is live. A write that
+  // fails costs the resume and the build until the next one lands.
   (void)WriteSessionDocument();
 }
 
@@ -613,142 +417,76 @@ Result<CaptureGuidance> CaptureSessionManager::OnMotion() {
 
   std::array<ImuSample, kDrainBatch> pulled{};
   std::span<const ImuSample> batch;
-  // A port that cannot be read has nothing new to say, which is the empty batch below.
+  // A port that cannot be read has nothing new to say, which is an empty batch.
   if (auto drained = sensor_.Drain(std::span<ImuSample>(pulled)); drained.ok()) {
-    // Clamped to what was offered, since a count taken on faith would read past this array.
+    // A count taken on faith would read past the array.
     const int64_t count = std::clamp<int64_t>(drained.value, 0, kDrainBatch);
     batch = std::span<const ImuSample>(pulled.data(), static_cast<size_t>(count));
   }
 
-  // An empty batch is the common case, not an error: the loop calls this every frame whether or
-  // not the sensor produced anything.
-  //
-  // Every failure below goes through `Abandon`. A burst is advanced at the end of this call and a
-  // client may stop ticking once calls fail, so a plain return would leave it armed with the
-  // exposure locked and nothing to release it.
+  // Every failure from here on goes through `Abandon`: a client may stop ticking once calls fail,
+  // and a burst left armed would hold the camera's locks for good.
   if (!batch.empty()) {
     auto advanced = pose_.Integrate(pose_state_, batch);
     if (!advanced.ok()) return Abandon(advanced.status);
     pose_state_ = advanced.value;
   }
 
-  // Coverage is asked for on every tick rather than cached, so guidance cannot aim at a cell that
-  // a burst finished a moment ago. It is a scan of the plan against the candidates — a few
-  // thousand comparisons for a sphere this size — against a cached answer that would have to be
-  // invalidated at every one of the five places candidates change, and a missed one would put the
-  // reticle back on a captured cell with nothing to show it had happened.
+  // Asked every tick rather than cached, so guidance cannot aim at a cell a burst has just
+  // finished.
   auto covered = planner_.Evaluate(plan_, AllCandidates());
   if (!covered.ok()) return Abandon(covered.status);
 
-  // A pose the solve would refuse is no measurement, whatever its confidence claims. Located as it
-  // stands it faces the identity: guidance holds still over a cell `ArmBurst` then refuses, and the
-  // dwell fires into that refusal every cycle, locking and releasing the camera each time
-  // (ADR 0065). So guidance is asked with the claim dropped, the way `Resume` restores one.
+  // A pose the solve would refuse is no measurement, whatever its confidence says. Left as it
+  // stands it faces the identity, and the dwell fires into a cell `ArmBurst` refuses (ADR 0065).
   PoseSample aim = pose_state_.pose;
   if (PoseSampleDefect(aim)) aim.confidence = 0.0;
   auto located = planner_.Locate(aim, plan_, covered.value);
   if (!located.ok()) return Abandon(located.status);
   CaptureGuidance guidance = located.value;
 
-  // Derived here as well as inside the engine, and this is the copy a client reads.
-  //
-  // Not distrust of the engine. Three readers derive the same fact and all three must agree:
-  // `Locate` chooses between naming the cell the camera is inside and waiting for a reading,
-  // `ArmBurst` refuses what nothing has measured, and the page parks its reticle and stops
-  // correcting for roll. There is exactly one source they can agree on — `confidence`, the
-  // contract's own word for whether anything ever anchored the orientation, read through
-  // `PoseSampleDefect` as `ArmBurst` reads it, which is why this reads `aim` rather than the pose.
-  // What this line removes is a *published* answer disagreeing with the one the refusal uses: a
-  // planner leaving the field at its default would park the page's reticle on a phone whose pose
-  // is perfectly well measured, and every burst the dwell then fired would look to the user like a
-  // control that had stopped working.
-  //
-  // `stability` below and `targetNode` in the burst block are written here for reasons of their
-  // own, not this one: the first because only this call holds the batch to estimate it from, the
-  // second because a burst in flight is filed under the cell it was armed at.
+  // Derived here rather than taken from the planner, so the page parks its reticle on the same fact
+  // that `ArmBurst` refuses on.
   guidance.aimKnown = aim.confidence > 0.0;
 
-  // Stability is advisory: an engine that cannot estimate it yet must not fail the whole call.
+  // Advisory: an engine that cannot estimate it yet does not fail the tick.
   if (auto stability = pose_.Stability(batch); stability.ok()) {
     guidance.stability = stability.value;
   }
 
-  // The burst rides on this tick because it is the only call the client makes often enough to
-  // pace one (ADR 0018). It is folded in after the pose so the frame is scored against the
-  // attitude this batch produced, not the previous one.
+  // After the pose, so the frame is scored against the attitude this batch produced (ADR 0018).
   if (firing_) {
-    // The armed cell, not the nearest one: a burst that retargeted itself mid-flight because the
-    // user drifted would end up with candidates from two cells in one set.
+    // The armed cell, not the nearest: a burst that followed the user would mix two cells in one
+    // set.
     guidance.targetNode = burst_node_;
-    // AdvanceBurst abandons the burst itself on the way out, so this needs no guard of its own.
     SPH_TRY(const BurstTick advanced, AdvanceBurst());
     guidance.action = advanced == BurstTick::Filled    ? GuidanceAction::CellDone
                       : advanced == BurstTick::Dropped ? GuidanceAction::TooFast
                                                        : GuidanceAction::Firing;
   }
 
-  // The dwell, last, so it sees the action a burst in flight has already overwritten (ADR 0043).
-  //
-  // Counted here rather than in a client because a client cannot count it correctly. It has to
-  // restart when the *cell* changes even though the action does not — a slow pan along a row holds
-  // `HoldStill` continuously while the target moves under it, and a dwell keyed on the action alone
-  // accumulates across three cells and fires into whichever one it lands on, which is the shape of
-  // the bug ADR 0041 exists to stop. And it must not run over a stretch no pose arrived in: a page
-  // reading `performance.now()` cannot tell a still phone from a stalled sensor, and firing on the
-  // second is firing at a cell the phone may have left.
+  // The dwell, after the burst has had its say about the action (ADR 0043). It starts again when
+  // the *cell* changes though the action does not: a slow pan holds `HoldStill` across several.
   const int64_t now = clock_.MonotonicNs();
   const bool held = guidance.action == GuidanceAction::HoldStill;
   const bool sameCell = dwell_node_.has_value() && dwell_node_->value == guidance.targetNode.value;
   if (!held || !sameCell) {
-    // Nothing to hold on, or something else to hold on. Either way this is a new dwell.
     dwell_ns_ = 0;
     dwell_node_ = held ? std::optional<NodeId>(guidance.targetNode) : std::nullopt;
+  // Only a tick with a sample adds time, since a silent sensor may have left the cell. The clamp
+  // also stops a clock that stepped back from taking away dwell the user held.
   } else if (!batch.empty()) {
-    // Only a tick that carried a sample adds time. The mark moves on every tick either way, so a
-    // stalled stretch is skipped rather than banked and charged to the next sample.
-    //
-    // Clamped below as well, because a clock that stepped back would otherwise take away dwell the
-    // user really did hold. This is the only place a bad delta can enter, so it is also why
-    // `heldFraction` needs no lower bound.
     dwell_ns_ += std::clamp(now - dwell_marked_ns_, int64_t{0}, kMaxDwellCreditNs);
   }
   dwell_marked_ns_ = now;
-  // Written on every tick, not only on held ones: the fraction is the manager's answer, and
-  // `Locate` may leave anything in it.
-  //
-  // Capped, because the page draws an arc from it and one tick can credit up to
-  // `kMaxDwellCreditNs`, so the tick that completes a dwell can hold more than a whole one.
+  // On every tick, since `Locate` may leave anything in it; capped, because one tick can pass the
+  // end.
   guidance.heldFraction = held ? std::min(1.0, static_cast<double>(dwell_ns_) / kDwellNs) : 0.0;
   if (held) {
     if (dwell_ns_ >= kDwellNs) {
-      // An edge, and the counter restarts rather than latching. The client arms on this; the
-      // manager cannot arm for itself, because a burst is paced by the client's ticks over a
-      // frame the client keeps resident (ADR 0018).
-      //
-      // Restarting is what makes it possible to try again, and that matters more since ADR 0044
-      // than it did when this was written: the shutter used to be the way out of a `Fire` the
-      // client could not act on, and there is no shutter. A refused arm — a lock write that timed
-      // out, a camera busy for an instant — used to strand the capture with the ring full, the
-      // line still saying "hold still", and nothing that would ever fire again; measured at
-      // twenty seconds of holding one cell for zero candidates, escapable only by looking away
-      // and back. Now the dwell simply runs again.
-      //
-      // A whole dwell rather than the next tick, so a client that is merely slow is not pelted
-      // with offers while it answers the first. That is a bound on how often, not a promise that
-      // the previous offer has been resolved: an arm can take longer than a dwell. `armOnce` in
-      // the shipped page waits on a lock write bounded at three seconds and has been measured at
-      // 3007 ms, against a two-second dwell — so a second `Fire` really can be reported while the
-      // first arm is still crossing the worker.
-      //
-      // Which is safe, and is a division of labour rather than an oversight, because the core
-      // cannot know how long a client takes to answer and any figure here would be a guess about
-      // one. Two things hold it: `ArmBurst` refuses outright while a burst is in flight, and the
-      // page ignores a `Fire` it already has an arm out for (`armAt`'s `arming`). A client that
-      // did neither would collect a refusal rather than a second burst. The contract says so.
-      //
-      // And a burst that *does* start overwrites the action above, so `held` goes false and the
-      // dwell resets on its own — no second `Fire` follows one that took. A latched flag was
-      // tried first and did that half without allowing a retry at all.
+      // An edge, and the dwell starts again: the client may be refused the arm, and nothing else
+      // would ever fire. A client slower than a dwell sees a second one while the first arm is out,
+      // which `ArmBurst` refuses and the page ignores.
       guidance.action = GuidanceAction::Fire;
       dwell_ns_ = 0;
     }
@@ -758,70 +496,29 @@ Result<CaptureGuidance> CaptureSessionManager::OnMotion() {
 
 Status CaptureSessionManager::ArmBurst(NodeId node, const BurstSpec& burst) {
   if (auto status = RequireSession(); !status.ok()) return status;
-  // One lookup, kept, rather than asking whether the cell exists here and asking again for the
-  // cell itself thirty lines below: two lookups make the second one's dereference depend on the
-  // first one staying above it, and a later edit that reorders the guards turns that into a null
-  // dereference with nothing local to say why.
   const CoverageNode* aimed = FindNode(node);
   if (aimed == nullptr) return Fail(StatusCode::NotFound, kComponent, "no such cell in the plan");
   if (burst.frameCount <= 0) {
     return Fail(StatusCode::InvalidArgument, kComponent, "a burst needs at least one frame");
   }
+  // Below zero, either wait makes every frame overdue instead of failing.
   if (burst.intervalMs < 0) {
-    // Checked before the locks are taken, and checked at all because the arithmetic below turns a
-    // negative interval into a frame that is always overdue — so instead of failing it would
-    // quietly capture on every tick, at whatever rate the client happens to run.
     return Fail(StatusCode::InvalidArgument, kComponent, "a burst interval cannot be negative");
   }
   if (burst.settleMs < 0) {
-    // The same arithmetic and the same reason: a negative settle makes the first frame overdue
-    // the moment the burst is armed, which is precisely the behaviour the settle exists to
-    // remove — and it would come back silently rather than as a refusal (ADR 0032).
     return Fail(StatusCode::InvalidArgument, kComponent, "a burst settle cannot be negative");
   }
+  // The burst in flight holds the locks and frames it has not committed.
   if (firing_) {
-    // Refused rather than replacing: the burst in flight holds the exposure lock and frames it
-    // has not committed, and a second arm would strand both. One burst at a time is also all a
-    // single camera can honestly serve.
     return Fail(StatusCode::FailedPrecondition, kComponent, "a burst is already in flight");
   }
 
-  // The camera has to be looking at the cell it is about to fill.
+  // A burst files whatever the camera sees under this cell, so the camera has to be on it: the
+  // phone may have moved since the tick that said `Fire` (ADR 0041).
   //
-  // A burst records whatever the camera sees; the node is only a name to file it under. Arming
-  // against a cell somewhere else therefore stores a good picture in the wrong place, which is
-  // undetectable afterwards — the frames are sharp, the scores are real, and the stitch is wrong.
-  // Nothing checked it. A client can see most of it — the page holds every cell's cone and gets
-  // the angular error every tick, which is what closes the reticle — but seeing is not checking,
-  // and since ADR 0043 the client does not decide at all: the core counts the dwell and reports
-  // `Fire`, and the page arms on it. The gap this closes is the one between the tick that said
-  // `Fire` and the arm arriving back over the worker, in which the phone has moved.
-  //
-  // The same cone the planner guides with, so "the reticle is closed" and "this will arm" are the
-  // same condition rather than two that nearly agree.
-  //
-  // Two conditions, and the cone is only the second.
-  //
-  // Something has to have measured where the camera is pointing at all. This check used to stand
-  // down on a zero `PoseSample.confidence` — the contract's word for "no reading has ever
-  // anchored this orientation" — so that a phone with no motion sensor could reach every cell of
-  // its own plan by eye. ADR 0044 refuses that phone at `Begin` instead, and the first draft of
-  // this change concluded that the cone could therefore be enforced unconditionally and the
-  // confidence read deleted.
-  //
-  // That was wrong by exactly one cell, and a review caught it. An unanchored pose sits at the
-  // identity it was born with, so for whichever node happens to sit *there* `offBy` is 0.0 and a
-  // cone check accepts — filing real pixels under a cell picked by an accident of initialisation,
-  // which is the failure this ADR exists to remove, surviving inside the change that removed it.
-  // What is left of zero confidence is transient (a session's opening ticks, and a stream
-  // carrying rates with no attitude) and it is still a direction nobody chose. There is nothing
-  // to check, so there is nothing to allow — including the cell the accident points at.
-  //
-  // The predicate is asked first. A pose the solve would refuse, from an engine that claims it
-  // measured one, read below as facing the identity and armed on a cell the phone never faced; a
-  // broken collaborator, refused with the broken plan's code before anything is locked (ADR 0065).
-  // Asked second, a NaN or negative confidence was reported as a reading not yet taken, and a
-  // defect is not that.
+  // First that anything has measured a direction. An unanchored pose sits at the identity, dead on
+  // whichever cell is there (ADR 0044). A broken pose is asked about before that, since it is a
+  // defect and not a reading still to come (ADR 0065).
   if (const std::optional<std::string_view> defect = PoseSampleDefect(pose_state_.pose)) {
     return Fail(StatusCode::FailedPrecondition, kComponent,
                 "the pose engine reported a pose with " + std::string(*defect));
@@ -835,79 +532,30 @@ Status CaptureSessionManager::ArmBurst(NodeId node, const BurstSpec& burst) {
       AngleBetweenDirections(Direction(pose_state_.pose.orientation),
                              Direction(aimed->targetOrientation)) * kRadToDeg;
 
-  // `offBy > cone` is enough because of what a cell had to be to get into `plan_`, not because of
-  // anything about the arithmetic. Cells reach it from `Begin`, the replan in `Resume` and the
-  // decoder, and all three refuse a cone that is not a positive angle under a right angle and
-  // inside the capture's own, and a target that is not a unit rotation (`PlanDefect`, ADR 0077).
-  // The right angle is `PlanDefect`'s own, not borrowed from `SpecDefect`, so it holds whatever
-  // order the two are asked in and for a caller that asks only one. This used to ask both questions
-  // again: an infinite cone satisfies the comparison legitimately, and a degenerate target measures
-  // as dead on from every aim, so neither shows up here as wrong arithmetic. Holding cells to the
-  // decoder's rule on the way in left those guards nothing to refuse. The pose is a rotation by
-  // `PoseSampleDefect` above, and two rotations give an angle in `[0, π]`, so the naive comparison
-  // and the NaN-proof `!(offBy <= cone)` agree on every value either can take.
+  // A plain comparison, since `PlanDefect` has held every cell of the plan to a usable cone and
+  // target.
   if (offBy > aimed->acceptanceConeDeg) {
     return Fail(StatusCode::FailedPrecondition, kComponent,
                 "the camera is not aimed at that cell");
   }
 
-  // Every frame in a burst must share an exposure, or selection compares brightness rather than
-  // sharpness and the blend bands across the cell. The lock is taken here and held across the
-  // ticks that follow, which is why Disarm exists.
+  // One exposure for the whole burst, or selection compares brightness rather than sharpness.
   if (auto locked = camera_.SetLocks(burst.lockExposure, burst.lockWhiteBalance, burst.lockFocus);
       !locked.ok()) {
     return locked;
   }
 
-  // Re-asked here rather than remembered from `Open`, because arming is where the number is
-  // consumed and *after* the locks that most often change it (ADR 0045). A camera whose exposure
-  // has just been pinned long is exactly the one that drops from 30 fps to 15, so a floor read at
-  // `Begin` is stale in the direction that reintroduces the defect it exists to prevent — a burst
-  // taking frames faster than the camera makes them fills with duplicates of one exposure, which
-  // selection then ranks against copies of itself.
-  //
-  // After `SetLocks`, deliberately: before it, the answer would be the pre-lock rate and this
-  // would be a more expensive way of trusting `Open`.
-  //
-  // A refusal is not fatal. If the port cannot say, the burst runs on what the session already
-  // had: declining to capture because a figure could not be refreshed trades a real capture for
-  // an accurate number, which is backwards.
+  // Asked again, and after the locks: a camera whose exposure has just been pinned long is the one
+  // that drops from 30 fps to 15, and a stale rate fills the burst with duplicates (ADR 0045). A
+  // refusal keeps what the session had.
   if (auto refreshed = camera_.Capabilities(); refreshed.ok()) {
-    // Zero never overwrites a number we had. Zero is the contract's word for "the platform will
-    // not say", which is the same fact a *refused* refresh reports — so an `Ok` carrying zero and
-    // a refusal have to leave the session in the same state, and they did not: the refusal kept
-    // the value and this discarded it. The browser port is the likely producer of the second,
-    // since `ReadCapabilities` maps a missing or non-finite metric to `0.0` and answers `Ok`.
-    //
-    // Two measured facts, kept whole rather than field by field. That distinction is the second
-    // correction this guard has had: applied to `maxBurstFps` alone it let a silent refresh
-    // replace a real resolution with zeros, and applied to all five fields *independently* it
-    // produced something worse — a struct describing no camera that ever existed.
-    //
-    // The angles are a function of the geometry, not a measurement beside it: the browser reports
-    // no field of view at all, and the host derives the pair from width and height against an
-    // assumed lens. So a refresh that says nothing about the geometry still carries a full pair —
-    // `deriveFieldOfView(0, 0)` answers the 4:3 landscape fallback rather than zeros — and keeping
-    // the four independently paired a real 1080x1920 portrait resolution with a landscape lens.
-    // A silence about the frame is a silence about its angles; they move together or not at all.
-    //
-    // The booleans stay out, and the reason is not that they cannot be silent — through the
-    // browser they can, and `describe()` renders an absent capability and a refused one as the
-    // same `false`. It is that `CameraCapabilities` has nowhere to put the difference, so there is
-    // no silence *here* to detect. That asymmetry is the same one `docs/06-roadmap.md` records for
-    // the white-balance lock, and it wants the same contract change.
+    // Zero is "the platform will not say", so it replaces nothing. The rate stands by itself; the
+    // frame and its angles describe one shape and are kept or taken together.
     const CameraCapabilities kept = camera_capabilities_;
     camera_capabilities_ = refreshed.value;
     if (!(camera_capabilities_.maxBurstFps > 0.0)) {
       camera_capabilities_.maxBurstFps = kept.maxBurstFps;
     }
-    //
-    // Tested both ways round, because "they move together" is a claim about both. A silence about
-    // the frame was the case a reviewer found; a silence about the *angles* beside a real frame is
-    // the same pairing from the other side, and it walked past a guard that only asked about
-    // width and height. It is reachable through `BrowserCameraAccess::ReadCapabilities`, which
-    // zeroes the angle pair when it cannot derive one — so the port answering honestly is what
-    // produces it.
     const bool anglesDerived = std::isfinite(camera_capabilities_.horizontalFovDeg) &&
                                camera_capabilities_.horizontalFovDeg > 0.0 &&
                                std::isfinite(camera_capabilities_.verticalFovDeg) &&
@@ -927,33 +575,17 @@ Status CaptureSessionManager::ArmBurst(NodeId node, const BurstSpec& burst) {
   burst_cone_deg_ = aimed->acceptanceConeDeg;
   burst_spec_ = burst;
   pending_.clear();
-  // The burst does not start when it is armed: the locks applied a line ago are what the camera
-  // now has to converge to, and the first frame waits for that (ADR 0032).
+  // The camera now has to converge on the locks, and the first frame waits for it (ADR 0032).
   next_frame_ns_ = clock_.MonotonicNs() + BurstSettleNs();
   return Status::Ok();
 }
 
 int64_t CaptureSessionManager::CameraFramePeriodNs() const {
-  // `!(x > 0)` rather than `x <= 0`, so a NaN rate lands on "will not say" with the zero that
-  // means the same thing.
+  // Spelled so that a NaN rate is "will not say" too.
   if (!(camera_capabilities_.maxBurstFps > 0.0)) return 0;
 
-  // Capped before the conversion, because the conversion is the undefined part. `maxBurstFps` is
-  // a double crossing a resource-access contract, and a manager does not get to assume a platform
-  // reports a sane one: at 1e-10 fps the reciprocal is 1e19 ns, which does not fit in an
-  // `int64_t`, and converting a floating value outside the destination's range is undefined
-  // rather than merely wrong. UBSan says so — "1e+19 is outside the range of representable values
-  // of type 'long int'" — but only with `float-cast-overflow`, which GCC leaves out of
-  // `-fsanitize=undefined`; the sanitizer job could not see this until that flag was named.
-  //
-  // What the undefined conversion actually did is worth recording, because it is not a crash: on
-  // the usual hardware it yields `INT64_MIN`, which loses every `byCamera > …` comparison and so
-  // *removes* the floor it was computing. A camera saying "I cannot give you a frame this hour"
-  // produced a burst that fired immediately.
-  //
-  // An hour, because a camera that cannot manage one frame an hour cannot be burst from at all,
-  // and there is no useful difference between waiting an hour and waiting three hundred years.
-  // The cap keeps the value representable and lets the ordinary floor arithmetic run on it.
+  // Capped before the conversion, since a double past int64's range converts to anything at all, a
+  // negative period included. A camera slower than a frame an hour cannot be burst from.
   constexpr int64_t kSlowestUsefulFramePeriodNs = 3'600'000'000'000;
   const double period = 1000000000.0 / camera_capabilities_.maxBurstFps;
   if (!(period < static_cast<double>(kSlowestUsefulFramePeriodNs))) {
@@ -965,14 +597,8 @@ int64_t CaptureSessionManager::CameraFramePeriodNs() const {
 int64_t CaptureSessionManager::BurstIntervalNs() const {
   int64_t interval = static_cast<int64_t>(burst_spec_.intervalMs) * 1000000;
 
-  // The camera's own rate is a second floor under the spec's, and it is the one that bites. A
-  // burst asking for 0 ms between frames on a 30 fps camera would take a frame on every tick of a
-  // 60 Hz loop — and PeekPreviewFrame borrows the *latest* frame, so half of those ticks would
-  // hand back the one already taken. The burst would fill with duplicates and selection would
-  // rank a single exposure against copies of itself, which is worse than a slower burst because
-  // it looks like a fast one.
-  //
-  // Zero means the platform will not say, in which case the tick rate is the only floor there is.
+  // `PeekPreviewFrame` hands back the *latest* frame, so asking faster than the camera makes them
+  // fills the burst with duplicates of one exposure.
   const int64_t byCamera = CameraFramePeriodNs();
   if (byCamera > interval) interval = byCamera;
   return interval;
@@ -981,15 +607,7 @@ int64_t CaptureSessionManager::BurstIntervalNs() const {
 int64_t CaptureSessionManager::BurstSettleNs() const {
   int64_t settle = static_cast<int64_t>(burst_spec_.settleMs) * 1000000;
 
-  // The camera's own rate floors this too, and for a reason one step earlier than the interval's.
-  // PeekPreviewFrame borrows the *latest* preview frame: inside one frame period of arming, the
-  // latest frame is one the camera produced before the locks landed, so the first frame of the
-  // burst would be the last frame of the viewfinder before it — which is the failure this settle
-  // was written for, in its cheapest form.
-  //
-  // Zero still means "the platform will not say", and then the tick rate is the only floor there
-  // is. A caller asking for no settle at all on a camera that reports its rate gets one frame
-  // period, which is the least that can be asked for and still mean anything.
+  // Within one frame period of arming, the latest frame is one from before the locks.
   const int64_t byCamera = CameraFramePeriodNs();
   if (byCamera > settle) settle = byCamera;
   return settle;
@@ -1004,40 +622,27 @@ Status CaptureSessionManager::Disarm(bool rollBack) {
   pending_.clear();
   firing_ = false;
 
-  // Every way out of a burst passes through here, which is why the cooling is here and not on the
-  // path that succeeds. A retake scores against its siblings, and scoring reads pixels — so the
-  // cell's spilled frames are faulted back into the heap by the attempt itself. A burst that then
-  // ends any other way would leave them resident for the rest of the session, holding the ceiling
-  // this policy exists to keep clear, by the one route that skipped the policy.
-  //
-  // Nothing reads a ranked cell's pixels until the build or the review client asks, and both of
-  // those go through Pin, which faults them back in.
+  // Here because every way out of a burst passes here: scoring a retake brings the cell's spilled
+  // frames back into the heap however the burst ends.
   Cool(candidates_[burst_node_.value]);
 
-  // Written down here rather than only at End, because End is the one way out of a session a
-  // reload never takes. A burst that finished is evidence, and what a crash costs is whatever
-  // happened after the last one of these.
+  // Now rather than at the next burst: a build reads the document (ADR 0070), and the one from
+  // before this names frames the store has just forgotten.
   Checkpoint();
 
-  // Attempted unconditionally and reported rather than discarded. A burst that ends leaving the
-  // exposure pinned to whatever the cell needed is a viewfinder the user cannot fix by pointing
-  // somewhere else, and a caller told the cell was captured would have no reason to look.
+  // Reported, since a viewfinder left locked is one the user cannot fix by pointing elsewhere.
   return camera_.SetLocks(false, false, false);
 }
 
 Status CaptureSessionManager::Abandon(const Status& cause) {
-  // Disarm is a no-op when nothing is armed, so this needs no guard — and its failure is folded
-  // in rather than dropped. A pose failure that coincides with an unlock rejection used to return
-  // the pose failure alone, and a client may stop ticking on failed calls: the lock would then
-  // outlive the session with nobody informed it was ever taken.
+  // A no-op when nothing is armed. The refused unlock is folded in, not dropped.
   return Also(cause, Disarm(true));
 }
 
 void CaptureSessionManager::Cool(const std::vector<Candidate>& candidates) {
   for (const auto& candidate : candidates) {
     // Not reported: the cell is captured whatever this answers. A store with no sink says
-    // `Unsupported`, which caps a sphere at what fits in RAM, and a sink out of quota leaves the
-    // frame in the heap, still readable (ADR 0023).
+    // `Unsupported`, and a full one leaves the frame in the heap, still readable (ADR 0023).
     (void)frames_.Demote(candidate.frame, Residency::Spilled);
   }
 }
@@ -1045,10 +650,8 @@ void CaptureSessionManager::Cool(const std::vector<Candidate>& candidates) {
 void CaptureSessionManager::Trim(std::vector<Candidate>& cell, size_t judged) {
   if (cell.size() <= kMostCandidatesPerCell) return;
 
-  // Best-first by the time this runs, so the surplus is the tail. But a candidate the ranking never
-  // named is appended there too, and it is not one the engine called worst: only inside `judged` is
-  // a candidate this manager's to end. So an engine that leaves some out can leave a cell over the
-  // cap, and `Allocate` still refuses at the ceiling underneath.
+  // The surplus is the tail, but a candidate the ranking never named is there too, and nobody
+  // called it worst. Only inside `judged` is one this manager's to end.
   std::vector<Candidate> kept;
   kept.reserve(cell.size());
   for (size_t position = 0; position < cell.size(); ++position) {
@@ -1057,8 +660,8 @@ void CaptureSessionManager::Trim(std::vector<Candidate>& cell, size_t judged) {
       kept.push_back(candidate);
       continue;
     }
-    // Forgotten rather than cooled: a candidate nothing will rank again is not evidence, and
-    // leaving it spilled would bound the cell and not the disk. A refusal keeps it, as in `Discard`.
+    // Forgotten rather than cooled, or the cell would be bounded and the disk not. A refusal keeps
+    // it, as in `Discard`.
     const Status forgotten = frames_.Forget(candidate.frame);
     if (!forgotten.ok() && forgotten.code != StatusCode::NotFound) {
       kept.push_back(candidate);
@@ -1069,23 +672,17 @@ void CaptureSessionManager::Trim(std::vector<Candidate>& cell, size_t judged) {
 
 Result<CaptureSessionManager::BurstTick> CaptureSessionManager::AdvanceBurst() {
   const int64_t now = clock_.MonotonicNs();
-  // One deadline for both waits, because from here they are the same question: the settle set it
-  // when the burst was armed, every frame since has set it one interval ahead.
+  // One deadline for both waits: arming sets it a settle ahead, each frame an interval ahead.
   if (now < next_frame_ns_) return Ok(BurstTick::Filling);   // not due yet; the burst keeps waiting
 
-  // `ArmBurst` checked the pose it armed on; this is the one that breaks mid-burst, which would
-  // file every later frame as a candidate no `Refine` could use. Same code as at the arm (ADR 0065).
+  // A pose that broke since the arm would file frames no `Refine` could use (ADR 0065).
   if (const std::optional<std::string_view> defect = PoseSampleDefect(pose_state_.pose)) {
     return Abandon(Fail(StatusCode::FailedPrecondition, kComponent,
                         "the pose engine reported a pose with " + std::string(*defect)));
   }
 
-  // And the condition the arm checked, asked of every frame rather than of the first: a burst
-  // records whatever the camera sees, so a frame taken off the cell is a good picture filed in the
-  // wrong place (ADR 0041). The build places it where it really looked, which leaves the cell's own
-  // direction to whatever overlaps it — a capture whose phone turned during the burst had gaps
-  // (ADR 0075). Dropped whole, as every early end of a burst is, and answered rather than failed:
-  // the user moved, and a failed tick reads on the page as guidance having stopped working.
+  // The arm's condition, asked of every frame (ADR 0075). Answered rather than failed: the user
+  // moved, and a failed tick reads on the page as guidance having stopped working.
   if (!OnArmedCell()) {
     if (Status released = Disarm(true); !released.ok()) return released;
     return Ok(BurstTick::Dropped);
@@ -1093,9 +690,8 @@ Result<CaptureSessionManager::BurstTick> CaptureSessionManager::AdvanceBurst() {
 
   auto frame = camera_.PeekPreviewFrame();
   if (!frame.ok()) {
-    // Not a dropped tick. Preview is running by the time a burst is armed, so a camera that
-    // cannot produce a frame has failed — and retrying every tick forever would hold the exposure
-    // lock while doing it.
+    // The preview was running when the burst was armed, so the camera has failed. Retrying would
+    // hold the exposure lock for as long as it stayed so.
     return Abandon(frame.status);
   }
   next_frame_ns_ = now + BurstIntervalNs();
@@ -1106,22 +702,15 @@ Result<CaptureSessionManager::BurstTick> CaptureSessionManager::AdvanceBurst() {
   candidate.frame = frame.value;
   candidate.pose = pose_state_.pose;
 
-  // Scored against the cell as it stands plus what this burst has already taken: siblings are
-  // what an inter-candidate comparison needs, and the frames in flight are siblings whether or
-  // not they have been committed yet.
-  // One vector so the span has something to point at. It copies the cell per frame, which is a
-  // burst's worth of candidates and not a sphere's — and the alternative is scoring a frame
-  // against siblings that leave out the rest of its own burst.
+  // The cell as it stands and what this burst has taken so far.
   std::vector<Candidate> siblings = candidates_[burst_node_.value];
   siblings.insert(siblings.end(), pending_.begin(), pending_.end());
   NodeContext context;
   context.siblings = siblings;
   auto scored = quality_.Score(frame.value, pose_state_.pose, context);
   if (!scored.ok()) {
-    // A default QualityScore is what a genuinely terrible frame gets, so using it for "the scorer
-    // failed" makes the two indistinguishable — and the cell would then count toward coverage,
-    // reporting a sphere complete that nothing ever judged. Selection would pick a best frame
-    // from a set of placeholders. The frames this burst took go back with it.
+    // Not a default score: that is what a terrible frame gets, and the cell would then count as
+    // covered by frames nothing judged.
     (void)frames_.Forget(frame.value);
     return Abandon(scored.status);
   }
@@ -1132,41 +721,28 @@ Result<CaptureSessionManager::BurstTick> CaptureSessionManager::AdvanceBurst() {
     return Ok(BurstTick::Filling);
   }
 
-  // The burst is full, so it becomes evidence: appended to the cell and ranked as one set. Until
-  // this line the frames are not in the cell at all, which is what keeps Coverage from reporting
-  // a cell satisfied by a burst that could still roll back.
+  // Only now in the cell, so coverage never counts a burst that could still roll back.
   std::vector<Candidate>& cell = candidates_[burst_node_.value];
   const size_t before = cell.size();
   cell.insert(cell.end(), pending_.begin(), pending_.end());
 
-  // Ranking is what turns a burst into a choice, so a set nobody could rank is not a captured
-  // cell — and discarding the failure would leave the cell holding candidates the selection
-  // engine had already failed on, with the burst reporting success.
   auto ranked = quality_.Rank(cell, SelectionPolicy{});
   if (!ranked.ok()) {
-    // Back to what was there before this burst. `Abandon` forgets the pending frames.
+    // Back to what was there before; `Abandon` forgets the pending frames.
     cell.resize(before);
     return Abandon(ranked.status);
   }
-  // Kept, because `Candidates` answers best-first.
   const size_t judged = Reorder(cell, ranked.value);
 
-  // A cell that kept every retake would have a ranking that grows with it, and ranking is what
-  // faults the whole set back into the heap (ADR 0037).
   Trim(cell, judged);
 
-  // Committed, so the rollback is off the table: Disarm keeps the frames and only unlocks. If the
-  // unlock fails the cell is still captured and the caller is told anyway, because a camera left
+  // The cell is captured even if this is refused, and the caller is told, since a camera left
   // locked is not something to discover later.
   if (auto unlocked = Disarm(false); !unlocked.ok()) return unlocked;
   return Ok(BurstTick::Filled);
 }
 
 bool CaptureSessionManager::OnArmedCell() const {
-  // The arm's condition, read the same way. The cone and the cell's direction were checked usable
-  // when it armed, and `AdvanceBurst` has just checked the pose for defects, so the plain
-  // comparison is the whole question (see `ArmBurst`). Confidence is not asked again: the arm
-  // required a measured pose, and zero means nothing has *ever* anchored one.
   const double offBy = AngleBetweenDirections(Direction(pose_state_.pose.orientation),
                                               Direction(burst_aim_)) * kRadToDeg;
   return !(offBy > burst_cone_deg_);
@@ -1174,9 +750,7 @@ bool CaptureSessionManager::OnArmedCell() const {
 
 Result<CameraCapabilities> CaptureSessionManager::CameraInUse() const {
   if (auto status = RequireSession(); !status.ok()) return status;
-  // The copy the session is pacing bursts by, refreshed at `ArmBurst` (ADR 0045) — not a fresh
-  // read. Asking the camera here would answer a different question from the one a caller wants:
-  // "what is this burst being timed against", which is the copy.
+  // What the bursts are paced by, not a fresh read (ADR 0045).
   return Ok(camera_capabilities_);
 }
 
@@ -1188,8 +762,7 @@ Result<CoverageState> CaptureSessionManager::Coverage() const {
 
 Result<std::vector<Candidate>> CaptureSessionManager::Candidates(NodeId node) const {
   if (auto status = RequireSession(); !status.ok()) return status;
-  // NotFound rather than an empty success, matching RequestRetake: a cell that
-  // is not in the plan and a cell nobody has captured yet are different answers.
+  // Not an empty success: outside the plan and not yet captured are different answers.
   if (!HasNode(node)) {
     return Err<std::vector<Candidate>>(StatusCode::NotFound, kComponent,
                                        "no such cell in the plan");
@@ -1208,8 +781,6 @@ Result<FramePreview> CaptureSessionManager::CandidatePreview(NodeId node, Candid
   const Candidate* found = nullptr;
   if (cell != candidates_.end()) {
     for (const Candidate& held : cell->second) {
-      // Stops at the first match rather than the last. Identical either way — a cell cannot hold
-      // two candidates under one identity — and stopping says so.
       if (held.id.value == candidate.value) {
         found = &held;
         break;
@@ -1217,35 +788,19 @@ Result<FramePreview> CaptureSessionManager::CandidatePreview(NodeId node, Candid
     }
   }
   if (found == nullptr) {
-    // Ordinary rather than exceptional: a replace-retake forgets a cell's frames while a review
-    // client is still holding the strip it fetched before that happened.
+    // Ordinary: a page can still show the strip from before a replacing retake.
     return Err<FramePreview>(StatusCode::NotFound, kComponent,
                              "this cell holds no such candidate");
   }
 
-  // Where the frame's bytes were before this read, so that the read can put them back. Pin faults
-  // a spilled frame into the heap and leaves it there, so a user opening cell after cell would
-  // fill the heap by browsing — the caller with no natural finished moment that ADR 0023 named
-  // and left open. Here the moment is exact: the reduced copy exists, and nothing wants the frame
-  // again.
-  //
-  // Asked as a Result rather than for its value, because a `Result`'s value on a failure is
-  // whatever `T{}` is — here `HeapPinned`, the first enumerator, which happens to mean "do not
-  // restore" and would silently become "always demote" if anyone reordered the enum. A store that
-  // cannot say where a frame is gets nothing done to it, which is the answer either way.
+  // `Reduce` pins the frame, which brings a spilled one into the heap and leaves it there, so
+  // browsing would fill it. Kept as a `Result`, since a refusal's value would read as a tier (ADR
+  // 0038).
   const auto before = frames_.ResidencyOf(found->frame);
   auto reduced = preview_.Reduce(found->frame, maxEdge);
-  // Any tier but `HeapPinned`, which is not a tier a demotion may assert — it is what `Pin`
-  // establishes, and a frame found pinned was pinned by somebody else whose pin outlives this
-  // call anyway. Everything else is restored by name rather than by case: `Spilled` is the tier
-  // this exists for, `HeapEncoded` is where `Release` already left it and asks for nothing, and a
-  // store with a `GpuTexture` tier gets its frame back where it had it instead of silently
-  // keeping it in the heap. The contract promises the residency a frame had, not the one this
-  // manager happened to enumerate.
+  // Pinned is somebody else's pin, and no tier a demotion may name. A refused demotion leaves the
+  // frame in the heap, readable and accounted for.
   if (before.ok() && before.value != Residency::HeapPinned) {
-    // Discarded for the same reason `Cool` discards one: by here the preview has either been
-    // produced or failed, and a store that cannot take the frame back leaves it exactly where it
-    // is — readable, in the heap, and accounted for.
     (void)frames_.Demote(found->frame, before.value);
   }
   return reduced;
@@ -1255,23 +810,14 @@ Status CaptureSessionManager::RequestRetake(NodeId node, bool replace) {
   if (auto status = RequireSession(); !status.ok()) return status;
   if (!HasNode(node)) return Fail(StatusCode::NotFound, kComponent, "no such cell in the plan");
 
-  // Keeping evidence is the default: a blurred cell is worth adding to, and only a cell whose
-  // frames are actively wrong — a mover walked through it — is worth discarding.
-  // A retake of the cell being fired at aborts that burst first: its frames were taken for the
-  // set the caller is about to change, and its rollback mark points into a vector Discard is
-  // about to empty.
   if (firing_ && burst_node_.value == node.value) {
-    // Reported, and before the candidate set is touched. A retake that answered Ok while the
-    // camera stayed pinned to the abandoned burst's exposure would send the caller off to re-aim
-    // at a viewfinder that cannot respond. The burst itself is gone either way, so a caller that
-    // sees this failure and asks again gets the retake it wanted on the second attempt.
+    // Reported before the cell is touched: the user is about to aim again through a viewfinder that
+    // cannot respond. The burst is gone, so asking again gets the retake.
     if (auto disarmed = Disarm(true); !disarmed.ok()) return disarmed;
   }
 
   if (replace) {
     if (auto it = candidates_.find(node.value); it != candidates_.end()) Discard(it->second);
-    // Written down now rather than at the next burst: a build reads the document (ADR 0070), and
-    // one written before this names frames the store has just forgotten.
     Checkpoint();
   }
   return Status::Ok();
@@ -1279,9 +825,7 @@ Status CaptureSessionManager::RequestRetake(NodeId node, bool replace) {
 
 Result<CapturePlan> CaptureSessionManager::FillGaps(const FoundGaps& found) {
   if (Status session = RequireSession(); !session.ok()) return session;
-  // A burst's cell and the cells around it are what its frames are judged against; a plan that
-  // grows under it is one more thing a burst would have to be robust to for no gain, since the
-  // page holds its calls until the burst is done.
+  // A burst's frames are judged against its cell and the ones around it.
   if (firing_) {
     return Err<CapturePlan>(StatusCode::FailedPrecondition, kComponent,
                             "a burst is under way; fill once it is done");
@@ -1292,10 +836,8 @@ Result<CapturePlan> CaptureSessionManager::FillGaps(const FoundGaps& found) {
     highest = std::max(highest, node.id.value);
     ring = std::max(ring, node.ringIndex);
   }
-  // A build of a capture with cells still to shoot finds their directions open, and the guide
-  // already leads there; filled now, each would get a second cell beside it, and filled after they
-  // were shot, cells at directions already taken. The plan's own fill cells count too, which is
-  // what keeps a second press from filling the same gaps again.
+  // Cells still to shoot are open in the build too, so filled now each would get a second cell
+  // beside it. The fill's own cells count, which is what refuses a second press.
   SPH_TRY(const CoverageState coverage, planner_.Evaluate(plan_, AllCandidates()));
   if (const int32_t unshot = coverage.nodesTotal - coverage.nodesSatisfied; unshot > 0) {
     return Err<CapturePlan>(StatusCode::FailedPrecondition, kComponent,
@@ -1304,13 +846,9 @@ Result<CapturePlan> CaptureSessionManager::FillGaps(const FoundGaps& found) {
                                               + " cells of the plan are still to shoot; fill "
                                                 "once they are");
   }
-  // And judged against the capture as it stands. Gaps describe the document the build read, and
-  // a cell shot since — during the build, or under a checkpoint the store refused — is open in it
-  // and shot here, so its gap would be filled beside it. Every frame steps the counter, so the
-  // revision says whether anything was shot since; a second press of the same gaps after this
-  // refusal is held to it too. Written down before the refusal, since a capture with every cell
-  // shot fires no burst to checkpoint it, and a document left behind would leave every later
-  // build as stale as this one.
+  // The gaps describe the document the build read, and a cell shot since is open in it. Every frame
+  // steps the counter, so it says whether any was. The document is caught up before the refusal:
+  // with every cell shot no burst would do it, and the next build would be as stale.
   if (found.judged.project != project_ || found.judged.session != session_
       || found.judged.nextCandidate != next_candidate_) {
     if (Status written = WriteSessionDocument(); !written.ok()) return written;
@@ -1320,22 +858,18 @@ Result<CapturePlan> CaptureSessionManager::FillGaps(const FoundGaps& found) {
   }
   const std::vector<CoverageGap>& gaps = found.gaps;
   if (gaps.empty()) return Ok(plan_);
-  // Each new cell steps both counters; one at the top of its range has nowhere to step, and a ring
-  // index stepped past it is undefined behaviour rather than a plan `PlanDefect` can refuse.
+  // Each new cell steps both, and a ring index stepped past its top is undefined behaviour.
   if (!IssuableIdentity(highest + std::min<uint64_t>(gaps.size(), kMostCellsAPlanHolds))
       || ring == std::numeric_limits<int32_t>::max()) {
     return Err<CapturePlan>(StatusCode::InvalidArgument, kComponent,
                             "this plan leaves no room for a cell past its own");
   }
-  // Appended to a copy and held to the rule a stored plan is — which is also what refuses more
-  // cells than a plan may hold — so a refusal leaves the plan and the document as they were, and
-  // what is written down is what a resume can read (ADR 0077).
+  // A copy, held to the rule a stored plan is (ADR 0077), so a refusal changes nothing.
   CapturePlan filled = plan_;
   filled.nodes.reserve(plan_.nodes.size() + std::min(gaps.size(), kMostCellsAPlanHolds + 1));
   for (const CoverageGap& gap : gaps) {
     if (filled.nodes.size() > kMostCellsAPlanHolds) break;
-    // Asked before `Normalize`, which answers the identity for what is not a rotation: a cell aimed
-    // straight ahead for a target nobody gave.
+    // Before `Normalize`, which answers the identity for what is not a rotation.
     if (!IsUsableRotation(gap.target)) {
       return Err<CapturePlan>(StatusCode::InvalidArgument, kComponent,
                               "a gap whose target is not a rotation");
@@ -1351,12 +885,9 @@ Result<CapturePlan> CaptureSessionManager::FillGaps(const FoundGaps& found) {
     return Err<CapturePlan>(StatusCode::InvalidArgument, kComponent,
                             "these gaps make a plan no resume could read: " + *defect);
   }
-  // A fill cell takes an identity no cell had, and a pick an earlier capture of this project
-  // recorded under it names a candidate this one never issued; stepped past, as `Begin` and
-  // `Resume` step past every pick of their plan (ADR 0070).
+  // A pick recorded under a fill cell's identity is an earlier capture's (ADR 0070).
   SPH_TRY(const uint64_t next, PastEveryPick(projects_, project_, filled, next_candidate_));
-  // Written down before it is answered, since a resume is what makes the cells the capture's: a
-  // write the store refuses puts the plan and the counter back and refuses the fill.
+  // Written down before it is answered, since a resume is what makes the cells the capture's.
   CapturePlan before = std::exchange(plan_, std::move(filled));
   const uint64_t counter = std::exchange(next_candidate_, next);
   if (Status written = WriteSessionDocument(); !written.ok()) {
@@ -1370,17 +901,10 @@ Result<CapturePlan> CaptureSessionManager::FillGaps(const FoundGaps& found) {
 Status CaptureSessionManager::End() {
   if (auto status = RequireSession(); !status.ok()) return status;
 
-  // A burst still in flight never became a ranked set, so its frames are not evidence: keeping
-  // them would let a half-burst count toward coverage on the next resume. It also puts the
-  // camera's locks back before the camera is closed.
-  //
-  // Held rather than returned here: the rest of this must happen whatever the unlock did, or a
-  // session that failed halfway through ending would leave the sensor running and the camera
-  // open, with `active_` still true and no way to end it.
+  // Half a burst is not evidence. Held rather than returned: the rest must happen whatever the
+  // unlock did, or the sensor and the camera stay on with no way to end the session.
   const Status disarmed = Disarm(true);
 
-  // Metadata is persisted; the pixels stay wherever the frame store has put them, which is what
-  // makes resuming a document read plus an Adopt rather than a restore (docs/04 §4.3).
   Checkpoint();
 
   (void)sensor_.Stop();
@@ -1391,26 +915,11 @@ Status CaptureSessionManager::End() {
   camera_capabilities_ = CameraCapabilities{};
   candidates_.clear();
   plan_ = CapturePlan{};
-  // Beside the rest of this session's state, and the only place that does it.
-  //
-  // `Begin` and `Resume` had one of these too, on the reasoning that a session should start clean
-  // whatever came before. A reviewer showed each of the three was individually removable with the
-  // whole suite green, which is the signal this repo treats as meaning a line is dead rather than
-  // defensive — and it is: `Begin` refuses while a session is active, `Abandon` leaves it active,
-  // and every failure path through `End` reaches this block, so ending here is the only way a
-  // session stops. Three resets meant none of them was tested.
-  //
-  // What would make this insufficient is a way to stop a session that does not come through here
-  // — a fatal `Abandon` that cleared `active_`, say. Whoever adds one adds a reset with it, and
-  // `ANewSessionDoesNotInheritTheLastOnesDwell` is what fails if they do not.
+  // Here only, since this is the one way a session ends.
   ResetDwell();
 
-  // The session is over regardless — every field above is cleared before this returns, so there
-  // is nothing here for a caller to retry. What is left worth reporting is the camera, and only
-  // while it is still open: a close that succeeded stopped the track and took the burst's locks
-  // with it, which makes a failed unlock moot rather than hidden. A close that *failed* leaves a
-  // camera that is both open and possibly still locked, and that is worth saying even though the
-  // session ended cleanly.
+  // A camera that closed took its locks with it, so a refused unlock matters only if it stayed
+  // open.
   if (!closed.ok()) return Also(closed, disarmed);
   return Status::Ok();
 }
