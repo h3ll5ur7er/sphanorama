@@ -303,8 +303,8 @@ TEST_P(PanoramaBuildAccuracy, ACaptureWithThePhoneTurnedPartwayThroughDrawsThePh
   std::printf("[built-turned] detector=%d mean=%.3f\n", static_cast<int>(GetParam()),
               built.meanError);
   EXPECT_EQ(built.equatorCovered, 1.0);
-  // Measured: 1.322 (ORB), 0.989 (AKAZE) and 0.559 (SIFT), against the unturned ring's 0.768, 0.595
-  // and 0.402. A turned frame is 50 degrees across and not 66, so turned neighbours share 20
+  // Measured: 1.541 (ORB), 0.987 (AKAZE) and 0.578 (SIFT), against the unturned ring's 0.860, 0.620
+  // and 0.380. A turned frame is 50 degrees across and not 66, so turned neighbours share 20
   // degrees of the world and not 36. The two pairs where the phone turned are a quarter turn apart,
   // which costs ORB and AKAZE half a pixel (ADR 0061, ADR 0082). A bound for each detector, because
   // one for all three would be ORB's.
