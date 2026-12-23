@@ -5,12 +5,35 @@ import { dist, serve } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
 
+/**
+ * Makes this page a phone held upright and still: Chromium sends the attitude, once, to whoever starts
+ * listening. Without it the machine is a laptop, with every sensor constructor and never a reading.
+ */
+async function holdUpright(page) {
+  const devtools = await page.context().newCDPSession(page);
+  await devtools.send('DeviceOrientation.setDeviceOrientationOverride', { alpha: 0, beta: 90, gamma: 0 });
+}
+
+/** Records every line the stage shows, so a test can say that a word never appeared on it. */
+async function watchStage(page) {
+  await page.evaluate(() => {
+    const stage = document.getElementById('stage');
+    window.__stageSaid = [stage.textContent];
+    new MutationObserver(() => window.__stageSaid.push(stage.textContent))
+      .observe(stage, { childList: true, characterData: true, subtree: true });
+  });
+  return () => page.evaluate(() => window.__stageSaid);
+}
+
+/** The cells the core has planned, or -1 where no session was begun. */
+const plannedCells = (page) => page.evaluate(async () => {
+  const plan = await window.sphanoramaCore.captureSession.getPlan();
+  return plan.ok ? plan.value.nodes.length : -1;
+});
+
 test('asks iOS for motion before it goes anywhere near the camera', async ({ browser }) => {
-  // Reported from an iPhone: `motion unavailable`, in every orientation, forever. iOS grants
-  // DeviceOrientationEvent only during a transient user activation, and awaiting a permission
-  // prompt spends it — so a motion request made after `getUserMedia` is refused unread, and the
-  // phone can never aim itself. The adapter was already careful not to spend the activation
-  // between its own two requests; the activation was gone before it was called at all.
+  // iOS takes the question only during a press, and waiting for the camera's answer ends the press. Asked
+  // after it, an iPhone answers `motion unavailable` for ever and can never aim.
   const context = await browser.newContext();
   const page = await context.newPage();
   await page.addInitScript(() => {
@@ -25,9 +48,8 @@ test('asks iOS for motion before it goes anywhere near the camera', async ({ bro
       window.__asked.push('camera');
       return real(constraints);
     };
-    // The iOS gate, which Chromium does not have. Recording when it is *called* rather than when
-    // it resolves is the whole point: what iOS checks is whether the gesture was still live at
-    // the moment of the call.
+    // Recorded when it is called and not when it resolves: what iOS checks is whether the press was still
+    // going on at the call.
     window.DeviceOrientationEvent.requestPermission = async () => {
       window.__asked.push('motion');
       return 'granted';
@@ -38,10 +60,11 @@ test('asks iOS for motion before it goes anywhere near the camera', async ({ bro
     };
   });
 
+  await holdUpright(page);
   const server = await serve();
   try {
     await page.goto(server.appUrl);
-    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
     await page.locator('#enable').click();
     await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
 
@@ -55,10 +78,8 @@ test('asks iOS for motion before it goes anywhere near the camera', async ({ bro
 });
 
 test('says why motion is unavailable rather than only that it is', async ({ browser }) => {
-  // One word for every cause is what made the iPhone reading unreadable: a declined grant, a
-  // gesture that had expired and a device with no sensors all printed `unavailable`, and the
-  // status that told them apart was thrown away at this line. The `locks` row learned this
-  // lesson already (ADR 0022).
+  // A declined question, a press that had ended and a device with no sensors need different answers from
+  // whoever reads the row, and `unavailable` alone is the same for all three.
   const context = await browser.newContext();
   const page = await context.newPage();
   await page.addInitScript(() => {
@@ -74,7 +95,7 @@ test('says why motion is unavailable rather than only that it is', async ({ brow
   const server = await serve();
   try {
     await page.goto(server.appUrl);
-    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
     await page.locator('#enable').click();
 
     await expect(page.locator('#motion-state')).toContainText(/gesture/i, { timeout: 15000 });
@@ -84,25 +105,108 @@ test('says why motion is unavailable rather than only that it is', async ({ brow
   }
 });
 
-test('an orientation event moves the pose through the sensor port', async ({ page }) => {
-  // The pull path end to end: a browser event lands in the adapter's buffer, the client hands it
-  // to the host, IMotionSensorAccess::Drain reads it out of the heap as flat doubles, and
-  // PoseEngine folds it in. A silently empty drain would leave guidance sitting on whatever cell
-  // the identity orientation happens to be nearest, which is why the assertion is that the target
-  // cell *changes* rather than that guidance merely exists.
+test('a laptop, with sensor constructors and no sensor, is told so and never seems to capture',
+  async ({ page }) => {
+  // Every desktop browser has the constructors, so only a reading says that there is a sensor. A capture
+  // begun without one would fold the panel away and wait for ever.
   const server = await serve();
   try {
     await page.goto(server.appUrl);
-    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
+    expect(await page.evaluate(() => [
+      'AbsoluteOrientationSensor', 'DeviceOrientationEvent', 'DeviceMotionEvent',
+    ].filter((name) => !(name in window)))).toEqual([]);
+    const said = await watchStage(page);
+    await page.locator('#enable').click();
+
+    const stage = page.locator('#stage');
+    await expect(stage).toContainText(/needs motion sensors/i, { timeout: 15000 });
+    await expect(page.locator('#motion-state')).toContainText(/no reading/i);
+    expect((await said()).filter((line) => /capturing/.test(line))).toEqual([]);
+    expect(await plannedCells(page)).toBe(-1);
+  } finally {
+    await server.close();
+  }
+});
+
+test('a phone whose quaternion sensor works is read through that sensor', async ({ page }) => {
+  const devtools = await page.context().newCDPSession(page);
+  await devtools.send('Emulation.setSensorOverrideEnabled', { enabled: true, type: 'absolute-orientation' });
+  const h = Math.SQRT1_2;
+  await devtools.send('Emulation.setSensorOverrideReadings', {
+    type: 'absolute-orientation', reading: { quaternion: { x: h, y: 0, z: 0, w: h } },
+  });
+  const server = await serve();
+  try {
+    await page.goto(server.appUrl);
+    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
+    await page.locator('#enable').click();
+    await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
+    await expect(page.locator('#motion-state')).toContainText('AbsoluteOrientationSensor');
+    await expect(page.locator('#orientation')).toContainText('el 0°');
+  } finally {
+    await server.close();
+  }
+});
+
+test('Chrome is asked for motion during the press, and a no is explained', async ({ browser }) => {
+  // Chrome asks for the motion sensors as iOS does. This is its own answer, not a stand-in's: headless
+  // refuses whatever a context does not grant.
+  const context = await browser.newContext({ permissions: [] });
+  const page = await context.newPage();
+  await page.addInitScript(() => {
+    window.__asked = [];
+    for (const [name, event] of [
+      ['motion', window.DeviceOrientationEvent], ['rates', window.DeviceMotionEvent],
+    ]) {
+      const real = event.requestPermission.bind(event);
+      event.requestPermission = () => {
+        window.__asked.push([name, navigator.userActivation.isActive]);
+        return real();
+      };
+    }
+    const media = navigator.mediaDevices;
+    const open = media.getUserMedia.bind(media);
+    media.getUserMedia = (constraints) => {
+      window.__asked.push(['camera', navigator.userActivation.isActive]);
+      return open(constraints);
+    };
+  });
+  const server = await serve();
+  try {
+    await page.goto(server.appUrl);
+    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
+    const said = await watchStage(page);
+    await page.locator('#enable').click();
+
+    const stage = page.locator('#stage');
+    await expect(stage).toContainText(/permission/i, { timeout: 15000 });
+    await expect(stage).toContainText(/site.s settings/i);
+    await expect(page.locator('#motion-state')).toContainText(/permission denied/i);
+    expect((await said()).filter((line) => /capturing/.test(line))).toEqual([]);
+
+    const asked = await page.evaluate(() => window.__asked);
+    expect(asked.slice(0, 2)).toEqual(expect.arrayContaining([['motion', true], ['rates', true]]));
+  } finally {
+    await server.close();
+    await context.close();
+  }
+});
+
+test('an orientation event moves the pose through the sensor port', async ({ page }) => {
+  // The pull path end to end: from a browser event, through the adapter's buffer, the host and the core's
+  // `Drain`, to the pose. A drain that is silently empty leaves guidance on whichever cell it began with,
+  // so what is asserted is that the cell changes.
+  await holdUpright(page);
+  const server = await serve();
+  try {
+    await page.goto(server.appUrl);
+    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
     await page.locator('#enable').click();
     await expect(page.locator('#guidance')).toContainText(/cell \d+/, { timeout: 15000 });
-    // AbsoluteOrientationSensor exists in this browser and refuses to start — there is no
-    // gyroscope behind it — so the adapter hands over to the event. Waiting for that rather than
-    // assuming it is what makes the dispatch below land somewhere, and it exercises the fallback
-    // on a real engine rather than only against a fake.
-    await expect(page.locator('#motion-state')).toContainText('DeviceOrientation', {
-      timeout: 15000,
-    });
+    // AbsoluteOrientationSensor exists in this browser and refuses to start, having no gyroscope
+    // behind it, so this is the adapter's fallback on a real engine.
+    await expect(page.locator('#motion-state')).toContainText('DeviceOrientation');
 
     const before = await page.locator('#guidance').textContent();
 
@@ -130,7 +234,7 @@ test('the horizon rolls in place instead of swinging across the screen', async (
   const server = await serve();
   try {
     await page.goto(server.appUrl);
-    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
 
     const hubs = await page.evaluate(async () => {
       const group = document.getElementById('horizon-group');
@@ -158,19 +262,20 @@ test('the horizon rolls in place instead of swinging across the screen', async (
 });
 
 test('a sensor that dies mid-session says so instead of going quiet', async ({ browser }) => {
-  // Reported from a phone: motion simply stopped, with nothing on screen to say why. The
-  // quaternion sensor reports a missing gyroscope or a refused grant asynchronously — long after
-  // start() returned ok — and the fallback it hands over to can fail on its own, with no caller
-  // left to return a failure to. The readout went to 'none' and that was the whole story.
+  // Seen on a phone: motion simply stopped, with nothing on screen to say why. The fallback can fail
+  // too, with no caller left to return the failure to.
   const context = await browser.newContext();
   const page = await context.newPage();
   await page.addInitScript(() => {
-    // Starts, then errors: Chromium's own way of reporting a device with no gyroscope, and the
-    // one path where the failure arrives after the adapter has already claimed the source.
     window.AbsoluteOrientationSensor = class {
-      constructor() { this.quaternion = null; this.timestamp = null; this.listeners = {}; }
+      constructor() {
+        this.quaternion = [Math.SQRT1_2, 0, 0, Math.SQRT1_2];
+        this.timestamp = 1;
+        this.listeners = {};
+        window.__loseSensor = () => this.listeners.error();
+      }
       addEventListener(type, callback) { this.listeners[type] = callback; }
-      start() { setTimeout(() => this.listeners.error?.(), 0); }
+      start() { setTimeout(() => this.listeners.reading(), 0); }
       stop() {}
     };
     // Nowhere to fall back to, which is what turns a handover into a dead session.
@@ -179,8 +284,10 @@ test('a sensor that dies mid-session says so instead of going quiet', async ({ b
   const server = await serve();
   try {
     await page.goto(server.appUrl);
-    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
     await page.locator('#enable').click();
+    await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
+    await page.evaluate(() => window.__loseSensor());
 
     // The reason the fallback could not take over, on the line that already carries the source.
     await expect(page.locator('#motion-state')).toContainText(/orientation events/i, {
@@ -194,17 +301,8 @@ test('a sensor that dies mid-session says so instead of going quiet', async ({ b
 
 test('a phone with no motion sensors is told what is required and what is missing',
   async ({ browser }) => {
-  // Declining motion on iOS lands here, and so does any desktop without sensors. This test used
-  // to be called `a phone with no motion sensors still captures` and asserted the opposite: the
-  // core treated the device as a supported configuration, the pose went vision-only, and the page
-  // started a session that said "capturing without motion — 32 cells planned, aim by hand".
-  //
-  // It did capture. What it produced was a folder of pictures with a plan's worth of guessed
-  // labels: nothing anywhere verified that a cell's frames came from that cell's direction, and
-  // the failure was invisible until a build stage this repo does not have yet. ADR 0044 refuses
-  // it instead, and the message is the whole deliverable — it has to say that motion is required,
-  // that this browser reports none, and the one thing worth trying, because for a user who
-  // declined the prompt this is a choice they can unmake and nothing else on the page says so.
+  // The message is the whole deliverable (ADR 0044). It has to say that motion is required, that this
+  // browser has none, and what is worth trying, because somebody who said no can still change that.
   const context = await browser.newContext();
   const page = await context.newPage();
   await page.addInitScript(() => {
@@ -229,12 +327,10 @@ test('a phone with no motion sensors is told what is required and what is missin
   const server = await serve();
   try {
     await page.goto(server.appUrl);
-    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
     await page.locator('#enable').click();
 
-    // Unavailable *and why*, which for this device is the honest answer that it has none. The
-    // exact-text assertion this replaced was pinning the very thing that made an iPhone reading
-    // unreadable: one word for a declined grant, an expired gesture and a phone with no sensors.
+    // Unavailable, and why.
     await expect(page.locator('#motion-state')).toContainText('unavailable');
     await expect(page.locator('#motion-state')).toContainText(/no motion sensors/i);
 
@@ -243,7 +339,7 @@ test('a phone with no motion sensors is told what is required and what is missin
     const stage = page.locator('#stage');
     await expect(stage).toContainText(/motion sensors/i, { timeout: 15000 });
     await expect(stage).toContainText(/needs/i);
-    await expect(stage).toContainText(/settings/i);
+    await expect(stage).toContainText(/site.s settings/i);
     // Not the status code and not the component's own words.
     await expect(stage).not.toContainText('SensorUnavailable');
     // And no session behind it. Both halves: the word `beginSession` writes when one started, and
@@ -253,27 +349,14 @@ test('a phone with no motion sensors is told what is required and what is missin
     // and only one of them is what a refused session leaves behind. The sibling assertion in
     // `a camera that dies while the page is still enabling...` uses the same sentinel for the
     // same reason.
-    const planned = await page.evaluate(async () => {
-      const got = await window.sphanoramaCore.captureSession.getPlan();
-      return got.ok ? got.value.nodes.length : -1;
-    });
-    expect(planned).toBe(-1);
+    expect(await plannedCells(page)).toBe(-1);
 
-    // And the camera was never asked for. A user who cannot capture must not be made to answer a
-    // permission prompt on the way to being told so, which is the ordering ADR 0044 exists to get
-    // right and the one the page — not the core — is the only place that can honour: `enable`
-    // calls `getUserMedia` before the core is reached at all.
+    // And the camera was never asked for: nobody has to answer a question on the way to being told that
+    // they cannot capture (ADR 0044).
     expect(await page.evaluate(() => window.__cameraAsked)).toBe(0);
 
-    // And nothing left to press. The offer goes rather than going grey: no press changes the
-    // answer, and a live control under a sentence that says to change a setting and reload is the
-    // same two-dead-buttons failure the resume path was fixed for one commit earlier.
-    //
-    // Only `#enable` is asserted here, and that is the point of the restraint. This page has no
-    // stored capture, so `#resume` and `#new-capture` ship hidden and would pass a `toBeHidden`
-    // whatever the code did — a reviewer showed that reverting `resumeButton.hidden` left those
-    // two green. The resume offer is asserted where it can be false, in
-    // `a stored capture is offered back and then withdrawn...` below.
+    // And nothing is left to press, because no press changes the answer. Only `#enable` can tell here: with
+    // no stored capture the other two are hidden anyway.
     await expect(page.locator('#enable')).toBeHidden();
   } finally {
     await server.close();

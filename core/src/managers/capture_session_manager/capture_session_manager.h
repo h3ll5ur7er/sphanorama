@@ -1,5 +1,6 @@
 #pragma once
 
+#include <deque>
 #include <map>
 #include <optional>
 #include <vector>
@@ -17,11 +18,8 @@
 
 namespace sphanorama {
 
-// Owns a live capture session: the plan, the per-cell candidate sets, the current pose.
-//
-// It decides *when* to ask each engine and never *what* the answer is. It does not decide where a
-// reticle sits (V4), what "best" means (V6), or where bytes live (V11) — asking those questions in
-// the right order is the entire job, and it is the part most likely to change with the UX.
+// Owns the live capture session: the plan, each cell's candidates, the pose. It decides when to ask
+// each engine and never what the answer is.
 class CaptureSessionManager final : public ICaptureSessionManager {
  public:
   CaptureSessionManager(ICoveragePlannerEngine& planner, IPoseEngine& pose,
@@ -44,71 +42,112 @@ class CaptureSessionManager final : public ICaptureSessionManager {
   Status End() override;
 
  private:
+  // The time the camera has been held on one cell, which fires a burst with nobody pressing
+  // anything (ADR 0043). Added up a tick at a time, since a start time would also count a stretch
+  // the sensor was silent through, and the phone may have left the cell in it.
+  struct Dwell {
+    std::optional<NodeId> node;
+    int64_t heldNs = 0;
+    int64_t markedNs = 0;
+  };
+
+  struct Burst {
+    NodeId node;
+    // The cell's direction and cone, which cannot change while a burst is armed (ADR 0086).
+    Quat aim;
+    double coneDeg = 0.0;
+    BurstSpec spec;
+    // Held apart from the cell until the whole burst ranks: a cell with any candidate counts as
+    // covered, and this burst can still roll back.
+    std::vector<Candidate> pending;
+    int64_t nextFrameNs = 0;
+  };
+
+  // What the disk has yet to take. A session document names only frames that have been offered to
+  // the tier, and a frame is forgotten only once no document on disk names it (ADR 0093).
+  struct Backlog {
+    // Left in the heap by a finished burst, and written out one a tick: a frame takes some 30 ms.
+    std::deque<FrameRef> frames;
+    // Turned down by the tier, and offered again now and then.
+    std::deque<FrameRef> refused;
+    // Ranked out of a full cell while these are on the disk and what took their place may not be. The
+    // document names them until it is.
+    std::vector<Candidate> displaced;
+    // In no cell any more, and still to be forgotten.
+    std::vector<FrameRef> dropped;
+    bool document = false;
+    bool documentRefused = false;
+    int64_t retryNs = 0;
+  };
+
+  struct Session {
+    ProjectId project;
+    SessionId id;
+    CapturePlan plan;
+    // Here and not in the engine, since only a manager holds state (ADR 0016).
+    PoseState pose;
+    // When the pose last caught up with the readings. It keeps its confidence after the sensor stops.
+    int64_t lastSampleNs = 0;
+    std::map<uint64_t, std::vector<Candidate>> candidates;
+    // Asked again at every arm (ADR 0045).
+    CameraCapabilities camera;
+    Dwell dwell;
+    std::optional<Burst> burst;
+    Backlog backlog;
+    // A finished burst's locks, which the camera would not give back yet.
+    bool cameraStillLocked = false;
+  };
+
   Status RequireSession() const;
-  // Writes the session down, so a tab that dies has left something to come back to. Called when a
-  // cell is committed rather than only at End: a burst that finished is evidence, and a crash
-  // costs whatever happened after the last one of these.
-  void Checkpoint() const;
-  // What `Checkpoint` writes, with the store's answer, for the caller whose answer depends on it.
-  Status WriteSessionDocument() const;
-  // Everything both entry points do once a plan exists: the pose the session starts from, the
-  // sensor, the preview. It closes the camera itself if the pose engine refuses, because by here
-  // the camera is already open and a session that cannot start must not leave the indicator lit.
-  //
-  // The motion capability is the live one on both paths, including a resume: a stored session
-  // says which sphere is being captured, never what the device it comes back on can sense.
-  Result<PoseState> StartTracking(MotionCapability motion);
-  /**
-   * What both doors check before anything else: this device can sense which way it is pointing.
-   * Answers the capability on success and `SensorUnavailable` when the sensor reports none or
-   * cannot say (ADR 0044).
-   */
+  // Refuses a device that cannot sense which way it points, or cannot say (ADR 0044).
   Result<MotionCapability> RequireMotion();
-  /** Clears the dwell, so no session inherits one another session counted. */
-  void ResetDwell();
+  // The pose the session starts from, the sensor and the preview. A refusal by any of them turns the
+  // camera, which is open by now, off again.
+  Result<PoseState> StartTracking(MotionCapability motion);
+  // Turns the sensor, the preview and the camera off, and answers whether the camera closed.
+  Status StopDevices();
+
+  Status WriteSessionDocument() const;
+  // Offers every waiting frame to the tier, writes the document and forgets what it stopped naming.
+  // A refused write is tried again by later ticks.
+  Status Save();
+  // One tick's share of the backlog.
+  void SaveSome();
+  void SpillNext();
+  // Saves for the last time. What the tier refuses once more leaves the capture, and the answer
+  // says so.
+  Status SaveTheLast();
+  // Ok, too, where there is nothing left to do about this frame.
+  Status Spill(const FrameRef& frame);
+  // Whether something is waiting that nothing has refused.
+  bool IsBehind() const;
+  // Forgets a frame no document names, now or once the store lets go of it.
+  void Forget(const FrameRef& frame);
+
   bool HasNode(NodeId node) const;
-  /** The cell by id, or null. Callers that need the cone rather than merely its existence. */
   const CoverageNode* FindNode(NodeId node) const;
   std::vector<Candidate> AllCandidates() const;
-  void Discard(std::vector<Candidate>& candidates);
-  // Sends a cell's frames to whatever cheaper tier the store has. The session knows when a frame
-  // stops being looked at, and the store knows what cheaper means.
+  // Puts a cell's frames in line for the store's cheaper tier (ADR 0023).
   void Cool(const std::vector<Candidate>& candidates);
+  // Drops a ranked cell's surplus, of the first `judged` candidates only (ADR 0037).
+  void Trim(std::vector<Candidate>& cell, size_t judged);
 
-  // How far apart the armed burst's frames have to be, in nanoseconds: the larger of what the
-  // spec asked for and what the camera says it can deliver.
-  // The camera's own frame period in nanoseconds, or zero when the platform will not say.
-  //
-  // One place rather than the reciprocal spelled twice, because the reciprocal is the part that
-  // needs care: `maxBurstFps` is a double from a resource-access contract and nothing bounds
-  // 1e9 divided by it.
+  // The camera's own frame period, or zero when the platform will not say.
   int64_t CameraFramePeriodNs() const;
   int64_t BurstIntervalNs() const;
-  // How long the armed burst waits after arming before its first frame, in nanoseconds, on the
-  // same two floors — a different quantity from the interval, and the camera's rate bounds it for
-  // a different reason (ADR 0032).
+  // A wait of its own rather than an interval, though the camera's rate is a floor for both
+  // (ADR 0032).
   int64_t BurstSettleNs() const;
-  // Drops a cell's surplus candidates, best-first order assumed, and forgets their frames — but
-  // never one past `judged`, the length of the prefix the ranking actually named (ADR 0037).
-  void Trim(std::vector<Candidate>& cell, size_t judged);
-  // What one tick did to the armed burst, so OnMotion can say CellDone, and TooFast, exactly once.
-  enum class BurstTick { Filling, Filled, Dropped };
-  // Takes at most one frame for the armed burst, and only while the camera is on the armed cell.
-  Result<BurstTick> AdvanceBurst();
-  // Whether the camera is still inside the armed cell's cone, where the arm required it to be.
+  enum class BurstTick { Filling, Filled, LeftTheCell, SensorSilent };
+  // Takes at most one frame, and only with the sensor reporting the camera on the armed cell.
+  // `interrupted` is readings that had stopped, and started again with this tick.
+  Result<BurstTick> AdvanceBurst(bool interrupted);
+  bool SensorIsSilent() const;
   bool OnArmedCell() const;
-  // Puts the camera back and forgets a burst in progress. Every path out of a burst goes through
-  // here — completion, failure, retake, end of session — because a burst that leaves the exposure
-  // locked is a viewfinder the user cannot fix by pointing somewhere else.
-  //
-  // Returns whether the unlock itself succeeded. The port is fallible, and a caller that
-  // discarded this would report a captured cell while the camera stayed locked, with nothing left
-  // holding the knowledge that it is.
+  // Ends a burst and releases the camera's locks. Every way out of a burst comes through here, and
+  // it answers whether the unlock took.
   Status Disarm(bool rollBack);
-  // Abandons an armed burst and hands back the status that caused it. Every early return from a
-  // tick goes through here: a burst is only advanced at the end of OnMotion, so a pose or planner
-  // failure before that would otherwise leave it armed and locked with the client — which stops
-  // ticking once a call fails — never able to reach the cleanup.
+  // Rolls a burst back and hands on what caused it. Every failing tick comes through here.
   Status Abandon(const Status& cause);
 
   ICoveragePlannerEngine& planner_;
@@ -121,61 +160,8 @@ class CaptureSessionManager final : public ICaptureSessionManager {
   IProjectStoreAccess& projects_;
   IClock& clock_;
 
-  bool active_ = false;
-  ProjectId project_;
-  SessionId session_;
-  CapturePlan plan_;
-  // The session's pose state. It lives here rather than inside PoseEngine because a
-  // manager is the only thing allowed to be stateful (docs/03 §3.3 rule 4, ADR 0016).
-  PoseState pose_state_;
-  std::map<uint64_t, std::vector<Candidate>> candidates_;
-  Intrinsics lens_;
-
-  // What the camera reports it can do, whole rather than the one field a burst is timed by, and
-  // refreshed at every `ArmBurst` (ADR 0045) rather than held from `Open`.
-  //
-  // It was `double max_burst_fps_` with a comment above it saying the value was read "when it was
-  // opened", was "in frames per second", and that "nothing else reads it". All three are now
-  // false, and that comment survived the change that falsified it — which is the shape this
-  // branch's reviews have caught four times, so it is called out rather than quietly replaced.
-  //
-  // The geometry in here is what the camera says *now*. What the plan was sized from is `lens_`,
-  // which is deliberately never refreshed: a camera that changes resolution mid-session has
-  // invalidated the plan, and adopting the new numbers here would hide that rather than handle it.
-  CameraCapabilities camera_capabilities_;
-
-  // The burst in flight, if any. It is session state and it lives here for the same reason the
-  // pose does: a manager is the only thing allowed to be stateful (docs/03 §3.3 rule 4).
-  bool firing_ = false;
-  NodeId burst_node_;
-  // The armed cell's direction and cone, kept from the arm rather than looked up per frame: no cell
-  // changes during a session — a fill only appends, and not while a burst is armed (ADR 0086) —
-  // and a lookup would need an answer for a cell that is not there, which nothing can reach.
-  Quat burst_aim_{};
-  double burst_cone_deg_ = 0.0;
-  BurstSpec burst_spec_;
-  // The frames this burst has taken, held apart from the cell until the whole burst ranks: a cell
-  // with any candidate counts as covered, and this burst can still roll back.
-  std::vector<Candidate> pending_;
-  // When the next frame of the armed burst is due. Arming sets it a settle ahead and each frame
-  // taken sets it an interval ahead, so the one comparison in AdvanceBurst serves both waits —
-  // and there is no moment at which the deadline has to be inferred from a frame that has not
-  // been taken yet, which is what the old "last frame" reading needed a backdated clock for.
-  int64_t next_frame_ns_ = 0;
-
-  // The dwell that fires a burst without anyone pressing anything (ADR 0043).
-  //
-  // Accumulated rather than measured from a start time, because the two differ exactly where this
-  // has to be careful: a start time plus "now" counts the stretch when the sensor stopped
-  // delivering, and firing on that is firing into a cell the phone may have left. Only a tick that
-  // carried a sample adds to it.
-  //
-  // `std::optional` rather than a node id plus a flag: "which cell is being held" and "is anything
-  // being held" are one fact, and a zero node id is a real cell.
-  int64_t dwell_ns_ = 0;
-  int64_t dwell_marked_ns_ = 0;
-  std::optional<NodeId> dwell_node_;
-
+  std::optional<Session> session_;
+  // Outside the session, since the page may still hold an identity the last one issued.
   uint64_t next_session_ = 1;
   uint64_t next_candidate_ = 1;
 };

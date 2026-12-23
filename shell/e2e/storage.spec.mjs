@@ -1,10 +1,20 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './phone.mjs';
 import { resolve } from 'node:path';
 import { existsSync } from 'node:fs';
 
-import { commitNewerDatabase, dist, serve } from './support.mjs';
+import {
+  aimAtACell, commitNewerDatabase, countCandidates, dist, openPage, reload, serve, shoot, shootACell,
+  startCapturing, untilSaved, viewfinderIsLive,
+} from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
+
+/** What another app that takes the camera looks like from here. */
+const loseTheCamera = (page) => page.evaluate(() => {
+  for (const track of document.querySelector('video').srcObject.getTracks()) {
+    track.dispatchEvent(new Event('ended'));
+  }
+});
 
 test('a document store that will not open is not read as having nothing', async ({ page }) => {
   // A newer build's database, which an older build meets after a rollback. The host starts empty and
@@ -46,7 +56,7 @@ test('a store that stops saving mid-session says so, and stops once it saves', a
   const server = await serve();
   try {
     await page.goto(server.appUrl);
-    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
     await expect(page.locator('#core-caps')).toContainText('SIMD');
     await expect(page.locator('#core-caps')).not.toContainText('not saving');
 
@@ -80,7 +90,7 @@ test('a store whose site data is cleared mid-session says so for the rest of the
   const server = await serve();
   try {
     await page.goto(server.appUrl);
-    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
     await expect(page.locator('#core-caps')).not.toContainText('not saving');
     expect(await page.evaluate(async () => {
       await window.sphanoramaCore.project.create('before');
@@ -189,8 +199,126 @@ test('a page whose storage is switched off still loads', async ({ page }) => {
   const server = await serve();
   try {
     await page.goto(server.appUrl);
-    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
     await expect(page.locator('#enable')).toBeEnabled();
+  } finally {
+    await server.close();
+  }
+});
+
+const cellsDone = (page) => page.evaluate(async () => (
+  (await window.sphanoramaCore.captureSession.coverage()).value.nodesSatisfied));
+
+test('a cell whose photos found no room is open again after a reload', async ({ page }) => {
+  // Why a reloaded page could not have the stored photos is only ever said here.
+  const warnings = [];
+  page.on('console', (message) => {
+    if (message.type() === 'warning' && message.text().includes('spill')) warnings.push(message.text());
+  });
+  const server = await serve();
+  try {
+    await openPage(page, server);
+    await startCapturing(page);
+    await shootACell(page);
+    await untilSaved(page);
+
+    // Room for what is written about a capture, and for no photo.
+    const origin = new URL(server.appUrl).origin;
+    const cdp = await page.context().newCDPSession(page);
+    const used = await page.evaluate(async () => (await navigator.storage.estimate()).usage);
+    await cdp.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: used + 1_000_000 });
+    await shootACell(page);
+    await expect(page.locator('#panel-toggle')).toContainText('not saving', { timeout: 15000 });
+    expect(await cellsDone(page)).toBe(2);
+    expect(await page.evaluate(() => window.sphanoramaHost.flush())).toBeNull();
+
+    // The room comes back only once the old page is gone, or it could still save the photos in it.
+    await reload(page);
+    await cdp.send('Storage.overrideQuotaForOrigin', { origin });
+    expect(warnings).toEqual([]);
+    await expect(page.locator('#stage')).toContainText('Resume');
+    await page.locator('#resume').click();
+    await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+    expect(await cellsDone(page)).toBe(1);
+    expect(await countCandidates(page)).toBe(5);
+    // And the capture goes on from there.
+    await shootACell(page);
+    await untilSaved(page);
+    expect(await cellsDone(page)).toBe(2);
+  } finally {
+    await server.close();
+  }
+});
+
+test('a cell that finishes as the page goes out of sight is there after a reload', async ({ page }) => {
+  // Its photos are written after it is done, one at a time, and a page out of sight gets no more paints.
+  const server = await serve();
+  try {
+    await openPage(page, server);
+    await startCapturing(page);
+    const aimed = await aimAtACell(page);
+    await viewfinderIsLive(page);
+    await page.evaluate(() => {
+      const line = document.getElementById('guidance');
+      new MutationObserver((_, watching) => {
+        if (!/captured/.test(line.textContent)) return;
+        watching.disconnect();
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+        window.requestAnimationFrame = () => 0;
+        document.dispatchEvent(new Event('visibilitychange'));
+      }).observe(line, { childList: true, characterData: true, subtree: true });
+    });
+    expect(await shoot(page, aimed)).toBe(true);
+    await expect(page.locator('#camera-state')).toHaveText('off', { timeout: 15000 });
+    await page.waitForTimeout(3000);
+    await reload(page);
+    await page.locator('#resume').click();
+    await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+    expect(await cellsDone(page)).toBe(1);
+    expect(await countCandidates(page)).toBe(5);
+  } finally {
+    await server.close();
+  }
+});
+
+test('a capture at rest does not call anything kept once the site data is cleared',
+  async ({ page }) => {
+  const server = await serve();
+  try {
+    await openPage(page, server);
+    await startCapturing(page);
+    await loseTheCamera(page);
+    await expect(page.locator('#stage')).toContainText('What you captured is kept');
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Storage.clearDataForOrigin',
+                   { origin: new URL(server.appUrl).origin, storageTypes: 'indexeddb' });
+    await expect(page.locator('#stage')).toContainText('may be lost when you close it');
+  } finally {
+    await server.close();
+  }
+});
+
+test('photos that found no room are saved once there is some, though the capture has stopped',
+  async ({ page }) => {
+  const server = await serve();
+  try {
+    await openPage(page, server);
+    await startCapturing(page);
+    const origin = new URL(server.appUrl).origin;
+    const cdp = await page.context().newCDPSession(page);
+    const used = await page.evaluate(async () => (await navigator.storage.estimate()).usage);
+    await cdp.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: used + 1_000_000 });
+    await shootACell(page);
+    await expect(page.locator('#panel-toggle')).toContainText('not saving', { timeout: 15000 });
+    await loseTheCamera(page);
+    await expect(page.locator('#stage')).toContainText('Not all of your photos are saved');
+
+    await cdp.send('Storage.overrideQuotaForOrigin', { origin });
+    await expect(page.locator('#stage')).toContainText('What you captured is kept', { timeout: 15000 });
+    await reload(page);
+    await page.locator('#resume').click();
+    await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+    expect(await countCandidates(page)).toBe(5);
   } finally {
     await server.close();
   }

@@ -18,6 +18,7 @@ class FakeSpillSink final : public ISpillSink {
  public:
   Status Write(uint64_t frame, std::span<const uint8_t> bytes) override;
   Status Read(uint64_t frame, std::span<uint8_t> bytes) override;
+  Result<bool> Has(uint64_t frame, int64_t size) override;
   Status Drop(uint64_t frame) override;
   Status Clear() override;
   Result<uint64_t> Generation() override;
@@ -40,6 +41,7 @@ class FakeSpillSink final : public ISpillSink {
   void FailReads(bool fail) { fail_reads_ = fail; }
   void FailDrops(bool fail) { fail_drops_ = fail; }
   void FailClears(bool fail) { fail_clears_ = fail; }
+  void AnswerGeneration(uint64_t generation) { generation_ = generation; }
   // A tier that cannot say which capture it holds, which is a page whose worker script is older
   // than the module calling it — the same half-updated page the browser sink's `clear` guards
   // against. Without it the store's and the manager's answers to that are unreachable.
@@ -48,6 +50,8 @@ class FakeSpillSink final : public ISpillSink {
     fail_generations_ = fail;
     generation_refusal_ = code;
   }
+  // A host too old to have the question, which the browser's refuses the same way.
+  void FailHas(bool fail) { fail_has_ = fail; }
   // How many frames are still down here. `Holds` answers about one frame; a clear is about all of
   // them, and a test that only checked the frame it knew about could not tell a sink that dropped
   // everything from one that dropped the entry it was asked about last.
@@ -62,6 +66,7 @@ class FakeSpillSink final : public ISpillSink {
   std::string write_refusal_ = "no room to spill this frame";
   bool lose_on_failed_write_ = false;
   bool fail_reads_ = false;
+  bool fail_has_ = false;
   bool fail_drops_ = false;
   int clears_ = 0;
   bool fail_clears_ = false;

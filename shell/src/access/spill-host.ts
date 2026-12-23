@@ -21,7 +21,7 @@ export interface SpillFile {
   write(bytes: Uint8Array, at: number): number;
   read(into: Uint8Array, at: number): number;
   truncate(size: number): void;
-  /** What `FileSystemSyncAccessHandle.getSize` reports. The index needs it; the frame file does not. */
+  /** What `FileSystemSyncAccessHandle.getSize` reports, which can be short of what an index says. */
   size(): number;
   close(): void;
 }
@@ -29,6 +29,11 @@ export interface SpillFile {
 export interface SpillHost {
   write(frame: number, bytes: Uint8Array): boolean;
   read(frame: number, into: Uint8Array): boolean;
+  /**
+   * Whether a whole copy of `size` bytes is here, asked without reading it. `null` is "cannot tell":
+   * the file will not answer, and a "no" would have a resume capture the cell again over it.
+   */
+  has(frame: number, size: number): boolean | null;
   drop(frame: number): boolean;
   /**
    * Empties the file, for a capture that is starting over rather than resuming.
@@ -111,6 +116,10 @@ const INDEX_VERSION = 2;
 // allocate; past this, the file is broken rather than large.
 const INDEX_CEILING = 8 * 1024 * 1024;
 
+// The index file grows by this much and never shrinks. A whole sphere's index fits in one block, so a
+// disk that fills up halfway through a capture seldom has to find room for a longer one.
+const INDEX_BLOCK = 16 * 1024;
+
 /**
  * A token for the capture the tier is holding, unrelated to the last one.
  *
@@ -150,7 +159,8 @@ function readIndex(index: SpillFile | undefined, slots: Map<number, Slot>,
     if (size <= 0 || size > INDEX_CEILING) return fresh();
     const bytes = new Uint8Array(size);
     if (index.read(bytes, 0) !== size) return fresh();
-    text = new TextDecoder().decode(bytes);
+    // Grown and not yet written: see `writeIndex`.
+    text = new TextDecoder().decode(bytes).replace(/\0+$/, '');
   } catch {
     return fresh();
   }
@@ -226,23 +236,37 @@ export function createSpillHost(file: SpillFile, index?: SpillFile): SpillHost {
   // Whether the index on disk now says what it was handed. Separated from `persist` because the
   // two callers want opposite things from a failure: an ordinary write can carry on without its
   // index, and a clear cannot.
+  //
+  // A reload ends the worker between any two of these calls, and an index cut short would lose the
+  // whole capture. So the file is made longer first, which leaves the old index readable, and the new
+  // one goes over all of it in a single write, with spaces to the end. A full disk refuses the first
+  // step and the old index stands.
   const writeIndex = (stored: StoredIndex): boolean => {
     if (!index) return true;   // no index file: nothing that can fall out of step
+    const text = new TextEncoder().encode(JSON.stringify(stored));
+    let bytes: Uint8Array;
     try {
-      const bytes = new TextEncoder().encode(JSON.stringify(stored));
-      index.truncate(bytes.length);
-      if (index.write(bytes, 0) !== bytes.length) {
-        // A phone out of quota mid-spill. The truncate above means what survives is a prefix of
-        // this document, and no prefix of it parses — so the next session would start empty
-        // anyway. Emptying it outright is the difference between that being true by construction
-        // and true because of the shape of JSON.
-        index.truncate(0);
-        return false;
-      }
+      const had = index.size();
+      const size = Math.max(had > INDEX_CEILING ? 0 : had,
+                            Math.ceil(text.length / INDEX_BLOCK) * INDEX_BLOCK);
+      if (size !== had) index.truncate(size);
+      bytes = new Uint8Array(size).fill(0x20);
+      bytes.set(text);
     } catch {
       return false;
     }
-    return true;
+    try {
+      if (index.write(bytes, 0) === bytes.length) return true;
+    } catch {
+      // As a short write: some of it may be there.
+    }
+    try {
+      // The start of one index over the rest of another might name a photo where none is. Empty is safe.
+      index.truncate(0);
+    } catch {
+      // The handle is gone, and with it every way to say so.
+    }
+    return false;
   };
 
   const held = (): StoredIndex => ({
@@ -264,6 +288,21 @@ export function createSpillHost(file: SpillFile, index?: SpillFile): SpillHost {
     const holes = free.get(slot.length);
     if (holes) holes.push(slot.offset);
     else free.set(slot.length, [slot.offset]);
+  };
+
+  // Gives back the slot of a write that was refused. At the end of the file its bytes go too: a browser
+  // fills the disk up before it refuses, and the session document still has to find room.
+  const giveBack = (slot: Slot): void => {
+    if (slot.offset + slot.length !== end) {
+      release(slot);
+      return;
+    }
+    end = slot.offset;
+    try {
+      file.truncate(end);
+    } catch {
+      // They stay until the next photo is written over them.
+    }
   };
 
   const take = (length: number): number => {
@@ -291,8 +330,8 @@ export function createSpillHost(file: SpillFile, index?: SpillFile): SpillHost {
       const slot = { offset: take(bytes.length), length: bytes.length };
       try {
         if (file.write(bytes, slot.offset) !== bytes.length) {
-          // A quota exhausted mid-write is how this fails on a real device. The slot goes back on
-          // the free list and the frame stays unknown — including its previous copy, which a
+          // A quota exhausted mid-write is how this fails on a real device. The slot is given back
+          // and the frame stays unknown — including its previous copy, which a
           // same-size rewrite has already partly overwritten, since the free list is exact-fit
           // and hands the same offset straight back.
           //
@@ -300,12 +339,12 @@ export function createSpillHost(file: SpillFile, index?: SpillFile): SpillHost {
           // session would ask for that frame again — the store keeps one it could not spill in
           // the heap — but a reload asks, and an index still naming the old slot would answer it
           // out of bytes that are now half of each frame, and report success.
-          release(slot);
+          giveBack(slot);
           persist();
           return false;
         }
       } catch {
-        release(slot);
+        giveBack(slot);
         persist();
         return false;
       }
@@ -325,6 +364,17 @@ export function createSpillHost(file: SpillFile, index?: SpillFile): SpillHost {
         return file.read(into, slot.offset) === into.length;
       } catch {
         return false;
+      }
+    },
+
+    has(frame, size) {
+      const slot = slots.get(frame);
+      if (slot === undefined || slot.length !== size) return false;
+      try {
+        // The index and the frames are written apart, so a slot can outlive bytes that never landed.
+        return slot.offset + slot.length <= file.size();
+      } catch {
+        return null;
       }
     },
 

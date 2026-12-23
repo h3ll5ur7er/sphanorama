@@ -33,7 +33,7 @@ export type BuildId = number & { readonly __brand: 'BuildId' };
 export type BufferId = number & { readonly __brand: 'BufferId' };
 
 /** No exceptions cross a layer boundary; every fallible call returns Result<T>. */
-export type StatusCode = 'Ok' | 'InvalidArgument' | 'NotFound' | 'FailedPrecondition' | 'Cancelled' | 'Unsupported' | 'SensorPermissionDenied' | 'SensorUnavailable' | 'CameraUnavailable' | 'FrameStoreExhausted' | 'StorageQuotaExceeded' | 'ComputeUnavailable' | 'RegistrationFailed' | 'InsufficientCoverage' | 'CodecFailure' | 'Internal';
+export type StatusCode = 'Ok' | 'InvalidArgument' | 'NotFound' | 'FailedPrecondition' | 'Cancelled' | 'Unsupported' | 'SensorPermissionDenied' | 'SensorUnavailable' | 'CameraUnavailable' | 'FrameStoreExhausted' | 'StorageQuotaExceeded' | 'Busy' | 'RegistrationFailed' | 'InsufficientCoverage' | 'CodecFailure' | 'Internal' | 'NotAimed';
 
 export interface Status {
   code: StatusCode;
@@ -56,7 +56,10 @@ export interface Quat {
   z: number;
 }
 
-/** Estimated during a build, never configured by hand: phone lenses are unknown. */
+/**
+ * A guess from a field of view until a build scales its focal length (`GlobalSolution::focalScale`),
+ * never configured by hand: phone lenses are unknown.
+ */
 export interface Intrinsics {
   fx: number;
   fy: number;
@@ -76,21 +79,6 @@ export interface Intrinsics {
   height: number;
   /** 0 == global shutter / unknown */
   rollingShutterLineTimeNs: number;
-  /**
-   * Whether any field was estimated from frames rather than assumed — today only the focal length
-   * can be (ADR 0066). It travels with the lens, so a lens a device kept from an earlier capture is
-   * still an estimate; whether *this* call fitted it is `GlobalSolution::lensFitted`.
-   */
-  estimated: boolean;
-  /**
-   * How far the focal length could be from the truth, as a standard deviation in its natural log —
-   * about the fraction it could be out. Infinity, the default, is a guess, which is what a lens read
-   * from a reported field of view is; zero is a lens known exactly. A fitted lens carries its fit's
-   * `focalSpread` and `focalModelError` combined, and `Refine` takes a fit only where that is less
-   * than the lens it was handed (ADR 0067). Not read by `IsUsableLens`: it says how well the lens is
-   * known, not where a direction lands.
-   */
-  focalUncertainty: number;
 }
 
 export interface ImuSample {
@@ -101,32 +89,19 @@ export interface ImuSample {
   acceleration: Vec3;
   hasMagnetometer: boolean;
   magneticField: Vec3;
-  /**
-   * Platforms that report a fused absolute orientation rather than raw rates fill these.
-   * MotionCapability::OrientationOnly promises exactly that, and without somewhere to put it the
-   * contract described a device it had no way to carry data from — which is what the browser
-   * turns out to be: DeviceOrientation gives an orientation, not a rate.
-   */
+  /** What a platform that fuses its sensors itself reports, which is what a browser does. */
   hasOrientation: boolean;
   orientation: Quat;
   /**
-   * Whether `angularVelocity` is a measurement. It is the same distinction `hasOrientation` draws
-   * and for the same reason: zero is a real rate, so a zeroed field cannot say whether the device
-   * is still or the platform never looked. Reading "not measured" as "not moving" is how a phone
-   * mid-swing was once reported as perfectly still (ADR 0025).
-   * A platform that reports a fused attitude and no gyroscope leaves this false, and so does one
-   * whose DeviceMotionEvent fires with a null rotationRate — which some desktops do.
+   * Whether `angularVelocity` is a measurement. Zero is a real rate, so an empty field cannot say
+   * whether the device is still or nobody looked (ADR 0025).
    */
   hasAngularVelocity: boolean;
   /**
-   * How far the page is turned under the device, in degrees: the angle the adapter converted this
-   * sample's attitude and rate with — the attitude is the device's turned by minus this angle
-   * about +Z, the axis out of the display and the one the camera looks along, and the rate is the
-   * device's turned by plus it (ADR 0017 for the attitude, ADR 0025 for the rate). Both arrive
-   * converted, so nothing applies the angle
-   * again. What is used is its change: a page turn steps the frame both are reported in, and
-   * whatever carries state from one sample to the next has to carry it into the new frame
-   * (ADR 0074). A port with no screen leaves it at zero.
+   * How far the page is turned under the device, in degrees. The attitude and the rate arrive already
+   * converted by it (ADR 0017, ADR 0025). What is used is its change: a page turn steps the frame both
+   * are reported in, and whatever is carried from one sample to the next is carried into the new one
+   * (ADR 0074). Zero for a port with no screen.
    */
   screenAngleDeg: number;
 }
@@ -136,24 +111,11 @@ export interface PoseSample {
   orientation: Quat;
   angularVelocity: Vec3;
   /**
-   * How much the orientation above is worth, in [0,1].
-   * **Zero means no reading has ever anchored it**, which is not the same as "nothing has moved
-   * it": integrating a gyroscope's rates turns the orientation degrees away from where it started
-   * and says nothing whatever about where that was. A stream of rates alone reports zero for its
-   * whole life, however far it has turned — measured at 8.709° off the identity, still zero — and
-   * that is the honest answer, because the direction it is 8.709° away from is one nobody chose.
-   * Callers act on the zero rather than on the number's size: `Locate` prefers the cell the camera
-   * is inside only for an anchored pose, and names no cell as held otherwise (ADR 0041).
-   * `ArmBurst` used to stand its cone check down on a zero and no longer does — there is nothing
-   * to check against an identity nobody chose, so there is nothing to allow (ADR 0044). Above
-   * zero, 1.0 is an absolute reading and 0.5 is dead reckoning
-   * *from* one — drifting away from a direction somebody measured, which is worth aiming with and
-   * an unanchored integration is not.
-   * The old gloss said zero meant nothing had moved the orientation. An engine written against it
-   * reports 0.5 for a heading nobody measured, and every rule above then fires on it: zero of
-   * thirty-two cells armable on the shipped tessellation, with the client in aimed mode so nothing
-   * on screen says why. This sentence is what a second `IPoseEngine` is written against, so it is
-   * the sentence that has to be right.
+   * How much the orientation above is worth, in [0,1]: 1.0 for an absolute reading, 0.5 for dead
+   * reckoning from one, and zero while no reading has ever anchored it.
+   * Zero is not "nothing has moved it". Rates alone turn the orientation away from a start nobody
+   * chose, and it stays zero however far they turn it, which is what keeps a burst from being armed on
+   * it (ADR 0041, ADR 0044).
    */
   confidence: number;
   visuallyCorrected: boolean;
@@ -179,27 +141,7 @@ export interface FrameRef {
   height: number;
   stride: number;
   timestampNs: number;
-  /**
-   * Build-graph fingerprinting — and **nothing populates it yet**, which is worth knowing before
-   * anything is built on it. `Allocate` leaves it 0 and no other writer exists outside the generated
-   * wire decoder, so a session serialised and restored carries 0 for every frame. The store's own
-   * `ContentHash` answers a real hash for a resident or spilled frame (it computes one when a frame
-   * is demoted). An *adopted* frame answers 0 — but only while it is still cold: `ContentHash`
-   * returns the carried value for a spilled frame and hashes the bytes for a resident one, so the
-   * first `Pin` faults the frame in and the answer silently becomes a real hash. A reviewer
-   * measured that pair too: 0 adopted-and-cold, 11223140263402054339 after a pin, with no write in
-   * between. `IFrameStoreAccess::ContentHash` carries the other half of this note.
-   * A reviewer measured the pair: 10201025586445714307 before a reload, 0 after. Nothing consumes it
-   * today — the incremental build graph is Phase 3 — which is why this is a note rather than a fix.
-   * But that graph's central invariant is "an incremental rebuild equals a full rebuild", and it is
-   * going to be written against a field that is 0 for exactly the frames a retake is about.
-   * Two closures suggest themselves and **only one of them works**, which a reviewer had to say
-   * after this note first offered them as equivalent. Populating the field — at `Allocate`, or
-   * wherever the bytes first exist — closes it. Having `Adopt` refuse a 0, the way it already
-   * refuses a 0 `id`, does not: `ContentHash` branches on *residency*, so a cold frame and a
-   * faulted-in one still answer differently whatever value was carried. That residency branch is
-   * the third shape the decision has, and it is named on `IFrameStoreAccess::ContentHash`.
-   */
+  /** Nothing fills this in: every frame, and every saved capture, carries zero. */
   contentHash: bigint;
 }
 
@@ -251,11 +193,7 @@ export interface CapturePlan {
   spec: CapturePlanSpec;
 }
 
-/**
- * A frame where a solve placed it, which is what coverage is judged from once a capture is built:
- * the sensor's pose and the page's lens are the two things a gap comes from, and registration is
- * what sees past both (ADR 0084).
- */
+/** A frame where a solve placed it, which is what coverage is judged from after a build (ADR 0084). */
 export interface PlacedFrame {
   /** camera to world, as `GlobalSolution::rotations` */
   rotation: Quat;
@@ -264,30 +202,25 @@ export interface PlacedFrame {
 }
 
 /**
- * Part of the sphere no placed frame covers with a margin to spare, and where to aim to fill it:
- * a seam where two frames overlap by less than about 2.5 degrees is a gap too, though imaged
- * (ADR 0084). A gap wider than one frame is answered as several, each one a frame aimed anywhere
- * in the plan's cone around `target` covers.
+ * Part of the sphere no placed frame covers with a margin of about 2.5 degrees to spare, and where to
+ * aim to fill it. A gap wider than one frame is answered as several, each of which a frame aimed
+ * anywhere in the plan's cone around `target` covers (ADR 0084).
  */
 export interface CoverageGap {
   /** Looking at the gap, level: nothing about a gap says which way up to hold the phone. */
   target: Quat;
   /**
-   * Of the whole sphere. Zero for a gap of directions on a line, which is no share of it: a band of
-   * only its horizon ring answers for the horizon alone, and the horizon is a line. A gap's
-   * existence is the target, not its share.
+   * Of the whole sphere. Zero for a gap that is a line, such as the horizon of a band of one ring, so
+   * the existence of a gap is not to be read from it.
    */
   solidAngleFraction: number;
 }
 
 /**
- * Which state of a capture something was judged against, as its session document said: the
- * project, the session within it — sessions are counted per core, so another tab's can share one
- * — and how far its candidate counter had gone. Every frame a capture takes steps the counter, so
- * two equal ones have taken no frame since; a replace-retake lets frames go without stepping it,
- * and a cell it empties is unshot. A fill may step it past a pick, and its cells are unshot until
- * a frame does. A build's gaps are fillable only while the capture is still the one it read
- * (ADR 0086).
+ * Which state of a capture something was judged against, as its session document said. Every frame
+ * taken steps the counter, so two equal ones have taken none since. A build's gaps can be filled only
+ * while the capture is still the one it read (ADR 0086). The project is here because sessions are
+ * counted per core, and another tab's can share a number.
  */
 export interface CaptureRevision {
   project: ProjectId;
@@ -301,28 +234,25 @@ export interface FoundGaps {
   judged: CaptureRevision;
 }
 
-export type NodeState = 'Pending' | 'Capturing' | 'Captured' | 'Satisfied' | 'Flagged' | 'Retaking';
-
+/**
+ * What was measured of one frame. None of it is the order a burst comes out in, which only
+ * `IFrameQualityEngine::Rank` knows, because it sees the whole set.
+ */
 export interface QualityScore {
-  /** higher is better */
+  /** higher is better at one exposure; grows with the brightness */
   sharpness: number;
-  /** estimated px of smear, lower is better */
+  /** px of smear. Not measured, and 0 */
   motionBlur: number;
+  /** with the cell's frames before this one, up to 1 */
   exposureAgreement: number;
-  /** px, vs the cell's other candidates */
+  /** px, vs the cell's other candidates. Not measured, and 0 */
   alignmentResidual: number;
-  /** from intra-cell disagreement */
+  /** from intra-cell disagreement. Not measured, and 0 */
   moverPenalty: number;
-  /**
-   * A per-frame readout, **not** the number selection sorts on — which this line claimed until a
-   * reviewer read it against the engine that fills it. `IFrameQualityEngine::Rank` normalises
-   * sharpness across the candidate set before weighting it, and the set is the only place that
-   * range can be known, so a value computed here from one frame is not on the same scale as the one
-   * Rank orders by. `SharpnessFrameQualityEngine` says so in its own comment; the contract was
-   * written before that tension was visible. Rank takes the policy and `Score` does not, so Rank is
-   * the authority and this is a number to look at beside it.
-   */
+  /** not filled, and 0 */
   aggregate: number;
+  /** mean brightness, 0 to 255. 0 is also "not measured" */
+  meanLuma: number;
 }
 
 export interface Candidate {
@@ -356,75 +286,58 @@ export interface BurstSpec {
 
 /**
  * What the user should do about the cell guidance is naming.
- * `CellDone` is an *edge*: the manager emits it on the one tick a burst fills, and callers act on
- * it once — **unless that tick fails**. Releasing the camera's locks is the last thing a filled
- * burst does, and a track that refuses returns that failure from `OnMotion`, so the cell is
- * committed and no action announces it. The failure winning is deliberate (a camera left locked is
- * the worse problem), which makes this a caller's problem: anything mirroring coverage off
- * `CellDone` has to re-read it on a failed tick too. `AlreadyCaptured` is a *level*: the camera is resting inside the cone of a cell that
- * already holds a capture, and it is true on every tick the phone stays there. They were briefly
- * the same value, which turned a once-per-cell refresh into one per animation frame.
- * `TooFast` is an edge too: the tick a burst was dropped because the camera left the cell it was
- * armed at before the burst was full (ADR 0075). Nothing the burst took is kept, and the cell is
- * still wanted, so the dwell starts again once the camera is back on it. Unless that tick fails,
- * as `CellDone`'s can: a track that refuses to drop its locks returns that failure instead, and
- * the burst is dropped all the same.
- * Appended rather than inserted: the wire carries the index.
+ * `CellDone`, `TooFast`, `SensorSilent` and `Fire` are edges: each is said on one tick, and a client
+ * acts on it once. The rest are said for as long as they hold.
+ * - `CellDone`: the burst is full and the cell is captured.
+ * - `TooFast`: the burst was dropped with everything it took, because the camera left the cell
+ *   (ADR 0075). The cell is still wanted.
+ * - `SensorSilent`: the same, because the motion sensor stopped reporting (ADR 0093). Not `TooFast`,
+ *   since a phone that lies still can do it, and holding it stiller does not help.
+ * - `AlreadyCaptured`: the camera is resting on a cell that holds a capture.
+ * - `Fire`: the dwell is full and the client arms a burst, as only its ticks can pace one (ADR 0043).
+ *   One it could not act on is said again after another dwell.
+ * Append only, since the wire carries the index.
  */
-export type GuidanceAction = 'Seek' | 'HoldStill' | 'Firing' | 'CellDone' | 'SphereDone' | 'TooFast' | 'AlreadyCaptured' | 'Fire';
+export type GuidanceAction = 'Seek' | 'HoldStill' | 'Firing' | 'CellDone' | 'SphereDone' | 'TooFast' | 'AlreadyCaptured' | 'Fire' | 'SensorSilent';
+
+/**
+ * Whether what has been captured would survive the tab (ADR 0093).
+ * `Saving` lasts for a few ticks after a cell: its photos go out one a tick and the session document
+ * after them, so a client goes on ticking until it is over, also when it has stopped capturing.
+ * `NotSaving` is a refusal, by a full disk for one, that later ticks go on trying to undo. A device
+ * with no spill tier at all reads `Saved`, since the page knows that before a capture starts.
+ */
+export type SaveState = 'Saved' | 'Saving' | 'NotSaving';
 
 export interface CaptureGuidance {
   targetNode: NodeId;
   angularErrorDeg: number;
   /**
-   * How far the phone is rolled about its own view, in degrees and in (-180, 180]: positive is
-   * clockwise as the user, looking along the view, sees the phone turn, and it wraps at a half-turn
-   * (ADR 0072). It is the roll from level where the phone looks, whichever cell is the target, so a
-   * level phone reads zero and, aimed at the centre of a cell at least 15 degrees from a pole, a
-   * phone reads the roll its frame will have. Within 15 degrees of straight up or down it fades,
-   * and within 5 it is zero, so a cell at a pole asks for none. Unsteady only for a phone turned a
-   * half-turn from level between 5 and 15 degrees from a pole: upside down, or pitched back past
-   * straight up or down.
+   * How far the phone is rolled from level about its own view, in degrees and in (-180, 180]:
+   * positive is clockwise as the user looking along the view sees it. It is the same whichever cell
+   * is the target. It fades within 15 degrees of straight up or down and is zero within 5, so a cell
+   * at a pole asks for no roll (ADR 0072).
    */
   rollErrorDeg: number;
   /** [0,1] */
   stability: number;
   action: GuidanceAction;
   /**
-   * Whether the orientation this answer was computed from was a measurement at all.
-   * It is here because a client has to know which of two answers it is reading and has no other
-   * way to find out. With no aim, `angularErrorDeg` is measured from an identity nobody chose and
-   * comes back near zero for whichever cell happens to sit there — so a page that drew its
-   * reticle from it would show a closed ring on a pose nothing had measured, and a horizon rolled
-   * against nothing. It parks both instead.
-   * Guessing from "the sensor started" is not the same fact: it is wrong for every tick before
-   * the first sample arrives, which is what turned twelve browser tests red when the page tried.
-   * It used to gate a shutter as well, on a device that captured without an aim at all. That
-   * device is refused now (ADR 0044) and the shutter is gone with it; this field is presentation.
-   * Appended rather than inserted, because field order is wire order.
+   * Whether a sensor has measured the direction the rest was worked out from. Without one the errors
+   * are measured from a direction nobody chose, and can read zero.
    */
   aimKnown: boolean;
   /**
-   * How much of the dwell the camera has served on this cell, in [0,1]. One at the moment `action`
-   * is `Fire`, zero whenever there is nothing to hold on.
-   * Published so the ring the user watches and the trigger that fires are **the same number in the
-   * same message**. A client counting its own dwell would be a second copy of a fact this manager
-   * already holds, and the two would disagree exactly when it mattered — a progress bar that
-   * filled and did not fire, or fired before it filled.
-   * It can fill more than once for one cell, and that is not the disagreement above. `Fire` is
-   * re-offered after another full dwell when nothing acted on it, so a client whose arm was
-   * refused — or is simply still crossing the worker — sees the ring restart from zero and climb
-   * again. The ring and the trigger still agree; what a client owes its user in that window is a
-   * word about the arm, because a ring that fills twice with nothing happening reads as a control
-   * that has stopped working.
-   * The dwell is counted here rather than in a client for a reason a client cannot work around:
-   * `performance.now()` keeps moving when the sensor stops delivering, so a page counting elapsed
-   * time matures its dwell on guidance about a cell the phone may have left. This manager has the
-   * sample timestamps and `IClock` side by side, and declines to accumulate over an interval no
-   * pose arrived in (ADR 0043).
-   * Appended, for the same reason as the field above.
+   * How much of the dwell has been served on this cell, in [0,1]: one on the tick that says `Fire`,
+   * and zero with nothing to hold. Drawn as it stands, the ring fills when the burst fires.
    */
   heldFraction: number;
+  /**
+   * Whether the camera would not let go of a finished burst's locks. The cell is captured all the
+   * same, and the next ticks try again.
+   */
+  cameraStillLocked: boolean;
+  saveState: SaveState;
 }
 
 export interface CoverageState {
@@ -439,6 +352,10 @@ export type Projection = 'Equirectangular' | 'Cubemap';
 
 export type QualityTier = 'Preview' | 'Standard' | 'Maximum';
 
+/**
+ * Only a preview that leaves movers alone can be built, so that is the default, and `Start` refuses
+ * the rest.
+ */
 export interface BuildSpec {
   tier: QualityTier;
   projection: Projection;
@@ -455,18 +372,21 @@ export interface BuildProgress {
   tilesReady: number;
   tilesTotal: number;
   failure: Status;
-}
-
-export interface GhostRegion {
-  node: NodeId;
-  centerAzimuthDeg: number;
-  centerElevationDeg: number;
-  radiusDeg: number;
-  confidence: number;
-}
-
-export interface GhostReport {
-  regions: GhostRegion[];
+  /**
+   * Known once the solve is done, and zero until then. A frame no pair reached is placed by what
+   * the sensor said, which is degrees out, and frames that do not join up are separate pieces.
+   */
+  framesTotal: number;
+  /**
+   * Known once the solve is done, and zero until then. A frame no pair reached is placed by what
+   * the sensor said, which is degrees out, and frames that do not join up are separate pieces.
+   */
+  framesPlacedBySensor: number;
+  /**
+   * Known once the solve is done, and zero until then. A frame no pair reached is placed by what
+   * the sensor said, which is degrees out, and frames that do not join up are separate pieces.
+   */
+  pieces: number;
 }
 
 export type EncodeFormat = 'Jpeg' | 'Avif' | 'Png';
@@ -567,13 +487,16 @@ export interface PoseState {
   screenAngleDeg: number;
 }
 
+/**
+ * What each reading is worth when a cell's candidates are ranked. `IFrameQualityEngine::Rank` brings
+ * each to between 0 and 1 before it weighs them, so the weights compare.
+ */
 export interface SelectionPolicy {
   weightSharpness: number;
-  weightMotionBlur: number;
+  /** for being as bright as the other candidates */
   weightExposure: number;
-  weightAlignment: number;
-  weightMover: number;
-  preferPoseAccuracy: boolean;
+  /** for how slowly the phone was turning */
+  weightStillness: number;
 }
 
 export interface NodeContext {
@@ -586,22 +509,14 @@ export interface NodeContext {
 
 /**
  * Features extracted from one frame, with the bytes left in the frame store.
- * `descriptors` and `keypoints` are `FrameRef`s rather than bare buffers, and ADR 0051 says why:
- * the store allocates frames and nothing else, so a `BufferId` here named a resource nothing could
- * produce. They are `Gray8` allocations of `count` rows — which is honest about the layout, tightly
- * packed with `stride == width`, and a lie about the content, since a descriptor is not a pixel.
- * That is a cost the ADR records rather than hides; the alternative was a `PixelFormat::Opaque`.
- * **Both of these frames belong to the caller, who must `Forget` each.** They are new; the frame
- * they were extracted from stays the caller's and its pixels are unchanged — but *not* untouched,
- * which an earlier draft of this comment claimed. Extraction pins it, and a pin/release cycle
- * leaves a frame resident in the heap whatever tier it was in before: a spilled frame is faulted
- * back in, and `Release` assigns the resident tier rather than restoring the one it found. `IFramePreviewEngine::Reduce`
- * has the same mechanics and is careful to promise only that the frame is released; this promises
- * the same and no more. A caller extracting over a sphere's worth of cold frames should expect the
- * heap to fill, and cool them again itself.
+ * `descriptors` and `keypoints` are frames because that is what the store allocates (ADR 0051): `Gray8`,
+ * `count` rows, packed with `stride == width`, and not a picture.
+ * **Both of these frames belong to the caller, who must `Forget` each.** They are new; the frame they
+ * were extracted from stays the caller's, and is left resident in the heap whatever tier it was in, so
+ * a caller extracting over a sphere's worth of cold frames should expect the heap to fill, and cool them
+ * again itself. A `count` of zero means no frames were allocated and there is nothing to forget.
  * Not every frame a contract hands back is the caller's to `Forget`: a panorama and a cell's
  * candidates are still held by the core.
- * A `count` of zero means no frames were allocated and there is nothing to forget.
  */
 export interface FeatureSet {
   frame: FrameId;
@@ -618,49 +533,25 @@ export interface FeatureSet {
    */
   height: number;
   /**
-   * Rows are **best-first**: descending by the detector's own response, ties in the order it found
-   * them.
-   * The engine sorts rather than trusting the detector, because the detectors do not agree on this
-   * and two of them do not do it at all. It is also what makes the cap honest: keeping the first
-   * `count` of an unsorted list would discard better features than it kept, which for ORB — whose
-   * pyramid levels are capped separately and concatenated — is not hypothetical. Asked for 500 on a
-   * frame ruled into eight-pixel squares at 768 square, ORB returns 1,145 and SIFT 740.
-   * **"Best" is the detector's own word, and it is not a promise about scale.** ORB's response is a
-   * Harris score computed at each pyramid level and never normalised across them, so ordering by it
-   * orders largely by octave: on this repository's texture at 768 square, where the full set spans
-   * eight octaves, the top 50 rows are 48 octave-0 features and the top 100 are 85. An earlier
-   * version of this comment told a matcher it "can take the first `k` rows and stop", which is true
-   * about strength and misleading about everything else — those `k` are the strongest responses and
-   * they are nearly all at one scale. A caller wanting features spread across scales has to arrange
-   * that itself; this order will not give it.
+   * Rows are best-first: descending by the detector's own response, ties in the order it found them.
+   * Which rows there are can be decided by where they lie as well as by strength — ORB's are spread
+   * over the frame (ADR 0095) — so the first are the strongest of those kept, not of all the frame
+   * has. A response is not comparable between scales, and the first rows are nearly all at one.
    */
   count: number;
   /** count rows x the detector's descriptor width */
   descriptors: FrameRef;
   /**
-   * Eight bytes a row: two little-endian `float32`s, x then y, in pixels of the frame named above.
-   * Written down here because it was a constant in the engine's anonymous namespace and nowhere a
-   * caller could read it, which made a row of this frame undecodable from the contract alone.
-   * The response the rows are ordered *by* is not carried. That is deliberate — its scale is
-   * detector-specific and not comparable between frames, so a caller thresholding on it would be
-   * reading a number that means something different for every detector — but the cost is real and
-   * belongs here rather than in a commit message: the best-first promise above is one a caller has
-   * to take on trust, because nothing in this struct lets them check it.
+   * Eight bytes a row: two little-endian `float32`s, x then y, in pixels of the frame named above. The
+   * response the rows are ordered by is not carried, because its scale is the detector's own and is not
+   * comparable between frames, so the order is one a caller takes on trust.
    */
   keypoints: FrameRef;
   /**
-   * Which extractor produced these descriptors, opaque to everyone but the implementation that
-   * stamped it. An engine refuses any set whose stamp is not its own, so a caller may pair only sets
-   * that came back from the same engine — which is the obligation, not a guarantee the engine can
-   * make: an implementation is free to give two of its instances the same identity, and the one in
-   * this tree does (ADR 0058 records what that costs). Comparing the two sets to *each other* is the
-   * blind rule this replaced, and it
-   * passes two sets that agree because one foreign extractor wrote both. The bytes carry no record
-   * of the metric they want, so an engine handed a foreign set matches them under its own and
-   * answers confidently. Zero means nobody stamped it, which is also a refusal.
-   * Not a detector enum, because a caller never chooses the detector and an implementation with no
-   * notion of ORB should still satisfy this interface. The values are an implementation's private
-   * business; the only operation the contract defines on them is equality.
+   * Which extractor produced these descriptors, opaque to everyone but the implementation that stamped
+   * it. The bytes carry no record of the metric they want, so an engine refuses any set whose stamp is
+   * not its own, and a caller may pair only sets that came from the same engine (ADR 0058). Zero means
+   * nobody stamped it, which is also a refusal.
    */
   extractor: number;
 }
@@ -670,9 +561,8 @@ export interface FeatureSet {
  * frame `b`, in pixels. Pixels rather than directions, because a direction is a pixel already taken
  * through a lens, and the matches exist to let a lens be fitted after the fact (ADR 0066). Floats,
  * because the detectors' keypoints are floats and the matches are what bounds a pair's memory.
- * **Not a pixel until something writes one**, as `PairwiseResult::relativeRotation` is not a
- * rotation: zero would be the image's corner matched to itself — finite, counted, and in a
- * reviewer's probe enough to pull a fit 3% out. `Refine` refuses a match that is not finite.
+ * **Not a pixel until something writes one**: zero would be the image's corner matched to itself.
+ * `Refine` refuses a match that is not finite.
  */
 export interface PixelMatch {
   ax: number;
@@ -685,59 +575,36 @@ export interface PairwiseResult {
   a: FrameId;
   b: FrameId;
   /**
-   * **Not a rotation until something writes one**, unlike `Quat`'s own default, which is the
-   * identity: a pair whose counts were filled in and whose rotation was not would otherwise claim
-   * its two frames share an orientation, and `Refine` would believe it at full weight. The solver's
-   * own edge type defaults the same way for the same reason.
+   * **Not a rotation until something writes one**, unlike `Quat`'s own default, which is the identity
+   * and would claim that the two frames face the same way.
    */
   relativeRotation: Quat;
   inliers: number;
   /**
-   * How many correspondences the inliers are counted *out of*, which is the denominator `accepted`
-   * is decided by. **Zero only on a result no engine filled in**, which a caller never sees: every
-   * `Ok` return from `EstimatePairwise` sets it, and a refusal carries no result at all. That is an
-   * invariant rather than a type guarantee, so it is asserted where it could break — the acceptance
-   * test requires it positive on every answer — rather than left to the reader to infer from a
-   * default that would make `inliers / correspondences` undefined.
-   * **Without it `accepted` is a verdict a caller cannot re-derive or refine.** The field below is
-   * one bit, and a global solve told to weigh a weak edge holds `inliers` alone: eleven agreeing
-   * out of forty and eleven out of a hundred and twenty-eight are the same number here and are not
-   * the same evidence. Carrying the denominator is what turns "the engine decided" into "the
-   * engine measured and a caller may decide differently" — which is the shape every other refusal
-   * in this core takes, and which ADR 0056's Rejected section claims for this one.
+   * How many correspondences the inliers are counted out of, which is what `accepted` is decided by.
+   * Eleven agreeing of forty and eleven of a hundred and twenty-eight are not the same evidence. Zero
+   * only on a result no engine filled in.
    */
   correspondences: number;
   /**
-   * Over the inliers, so it is bounded by the estimator's own inlier radius by construction. It
-   * says how *tightly* the rotation fits the correspondences that back it and nothing at all about
-   * how many those are — taking it over every correspondence instead was tried and is worse, since
-   * a matcher leaves a majority of junk by design and the number became a property of the junk.
+   * Over the inliers, so it says how tightly the rotation fits what backs it, and nothing at all of how
+   * much that is.
    */
   medianResidualPx: number;
   /**
-   * **Whether a global solve should use this edge, which is not the same question as whether an
-   * answer exists.** A refusal means no rotation gathered enough agreement to be worth returning;
-   * `accepted` false with an answer present means one did, and a minority of the correspondences
-   * back it. Those are different facts and the field earns its place only because they come apart
-   * in practice. On a checkerboard ring three of eleven ORB pairs fail the gate, and **they do not
-   * fail it the same way**: two return a rotation that fits its own support to under a pixel — 20
-   * correspondences of 141, and 13 of 154 — while the third gathers no consensus at all and is
-   * refused. An earlier version of this comment called all three "a rotation that fits its support",
-   * which collapses the very distinction this field exists to draw, in the paragraph drawing it.
-   * So a caller may read `relativeRotation` on an unaccepted result — it is the best the pixels
-   * offered — but should not chain it: `Refine` leaves it out (ADR 0065), and a caller wanting it
-   * counted should ask for another frame. An earlier implementation set this from the same condition that decided the
-   * refusal, which made it a constant `true` on every returned result and told a caller nothing.
+   * **Whether a global solve should use this edge, which is not the same question as whether an answer
+   * exists** (ADR 0056). A refusal means no rotation gathered enough agreement to be worth returning.
+   * False here means one did, and only a minority of the correspondences back it: the best the pixels
+   * offered, not to be chained. `Refine` leaves it out, and a caller wanting it counted should ask for
+   * another frame.
    */
   accepted: boolean;
   /**
-   * The correspondences the returned rotation agrees with, which `inliers` counts — so on an engine's
-   * answer the two are the same number, and `Refine` refuses an accepted pair where they are not.
-   * Carried because the focal length is invisible to a pair and visible to a loop of them: `Refine`
-   * refits every accepted pair between frames the solve places from these, under each lens it tries
-   * (ADR 0066). At most one per feature of frame `a`, so bounded by the detector's cap. Empty on a
-   * pair built without them, whose rotation cannot be refitted, and then — if the solve places both
-   * its frames — `Refine` passes the lens through.
+   * The correspondences the returned rotation agrees with, as many as `inliers`. Carried because the
+   * focal length is invisible to a pair and visible to a loop of them: `Refine` refits the pairs from
+   * these under each focal length it tries (ADR 0066), and weighs a pair by how far they spread over the
+   * frame (ADR 0095). At most one a feature of frame `a`. Empty on a pair built without them, whose
+   * rotation cannot be refitted, and then `Refine` passes the lens through.
    */
   inlierMatches: PixelMatch[];
 }
@@ -771,8 +638,7 @@ export interface FramePrior {
 
 /**
  * One consistent set of absolute rotations for the frames of a capture, and how far to trust it.
- * **Every figure is in degrees because the solve is over rotations**, including when the lens was
- * fitted: the fit is scored by how well the pairs agree as rotations (ADR 0066).
+ * Every figure is in degrees, because the solve is over rotations.
  */
 export interface GlobalSolution {
   /**
@@ -784,20 +650,34 @@ export interface GlobalSolution {
   /** parallel to frames */
   rotations: Quat[];
   /**
-   * The lens the rotations are expressed under, which a compositor needs beside them: `Refine`'s
-   * `initial` with the focal length fitted where `lensFitted` says so, and every field as given
-   * where it does not (ADR 0066).
+   * The lens the rotations are expressed under, which a compositor needs beside them: the one handed
+   * in, with its focal lengths times `focalScale`.
    */
   intrinsics: Intrinsics;
   /**
+   * How much longer the focal length is that the pairs close best under, or one where they do not say
+   * precisely enough (ADR 0066).
+   * Not a measure of the camera. It puts right a lens guessed wrong, and it also takes up the arm's
+   * length: a phone held out turns about the person, which moves near things as a longer lens would,
+   * and 20 cm in a furnished room reads as 1.12. So it belongs to this capture's rotations, and is not
+   * the lens to start the next capture from (ADR 0095).
+   */
+  focalScale: number;
+  /**
    * How far the answer leaves the pairs it used, and over how many. Read them together: no
    * disagreement over eleven pairs and none over zero are the same two figures and not the same fact.
-   * Where `lensFitted`, "the pairs" are each pair refitted from its matches under the fitted lens,
-   * not the `relativeRotation` it was handed: those were measured under the lens the fit replaced.
+   * Under a `focalScale` that was fitted, each pair is read again from its matches, and its own
+   * `relativeRotation` is not what it is compared with.
    */
   medianEdgeErrorDeg: number;
   maxEdgeErrorDeg: number;
   edgesUsed: number;
+  /**
+   * How many accepted pairs were left out because the others agree with each other and not with them,
+   * under the focal length this answer has (ADR 0095). Never one that is all that joins two pieces:
+   * nothing contradicts it, and without it the sphere would have a seam more.
+   */
+  pairsLeftOut: number;
   /**
    * How many priors were anchored rotations, and so had a say in which way the answer faces. The
    * edge figures cannot tell a reconstruction twelve priors agreed on from one a single surviving
@@ -806,7 +686,7 @@ export interface GlobalSolution {
   priorsUsed: number;
   /**
    * How many pieces the accepted pairs join the placed frames into. The pairs place frames within a
-   * piece, the priors pulling on them only at a weight far below a pair's; only the priors place
+   * piece, the priors pulling on them far more weakly than the pairs hold them; only the priors place
    * one piece against another, so above one the answer has seams that rest on the priors' degrees
    * rather than the pixels' hundredths — and nothing else here says so.
    * A frame placed on its prior alone is a piece of one.
@@ -830,63 +710,6 @@ export interface GlobalSolution {
   ambiguousFrames: FrameId[];
   /** False when the solve ran out of sweeps; the rotations are the best it reached. */
   converged: boolean;
-  /**
-   * Whether this call fitted the focal length, rather than `intrinsics.estimated`, which says
-   * whether a lens was ever estimated and is passed through with the rest of an unfitted one — a
-   * lens a device kept from an earlier capture is an estimate this call did not make. False where
-   * the fit is not an answer (ADR 0066): the placed frames' accepted pairs close no loop; one of
-   * them keeps fewer than three matches with a direction at the shortest focal length searched; any
-   * trial of the search, the misread one below included, could not be scored on those matches; the cost does not rise on both sides
-   * of its least, as at an end of the range or with no least at all; the lens gives the frame's
-   * corner no direction; or the least is not precise — `focalSpread` and `focalModelError`, combined
-   * as independent errors, over two tenths of a percent, or not less than the lens handed in's own
-   * `focalUncertainty` (ADR 0067) — however far it lies from the lens handed in.
-   */
-  lensFitted: boolean;
-  /**
-   * Where the least puts the focal length, as a multiple of `intrinsics`' own, wherever it is
-   * precise — every condition above but the last, whether or not it was taken — and zero, which is
-   * never a scale, where it is not. So one where `lensFitted`. A lens a device keeps is amended with
-   * every precise least, including one this call did not take because the kept lens handed in was
-   * surer: a capture of a shape the kept lens was made from shares its model error, so it is surer
-   * only where its noise is below the kept lens's, and it measured the lens either way (ADR 0067).
-   */
-  focalScale: number;
-  /**
-   * How far the focal length's least could be from where it is, as a standard deviation in its
-   * natural log — about the fraction it could be out — from the scatter the pairs' own residuals put
-   * on it (ADR 0066). The pairs' noise alone, which more matches or another capture of the same lens
-   * average down; what a lens model a little wrong does is `focalModelError`, which they do not.
-   * Reported wherever the search reached a least — the cost rising on both sides of it — taken or
-   * not, so a caller can weigh a fitted lens against others and see how near a refused one came;
-   * infinite where it did not: no loop, too few matches, a trial not scored, or a least at an end of
-   * the range. Loops that cannot see the focal length leave a cost flat but for rounding, which may
-   * still rise either side of some scale: they report infinity or a spread of tens of percent and
-   * more, never one a fit could be taken on.
-   */
-  focalSpread: number;
-  /**
-   * How far the least moves, in the same units, under a lens whose furthest corner is misread by a
-   * thousandth of the focal length — on a 65-degree lens half a pixel at 640 x 480, a pixel at 1280 —
-   * as a k1 the
-   * lens does not carry. A fraction of the focal length, not pixels, so it does not change with the
-   * size of the frame. Not noise: a lens's distortion is the same in every capture, so more captures
-   * do not shrink it, and more matches move it only by where they sit — the misreading grows toward
-   * the corner — which is why it is reported apart from `focalSpread`. On a 65-degree lens, 0.02 to
-   * 0.05% where loops see the focal length well, as a ring or a grid does, and more where the matches
-   * crowd one edge of the frame: 0.09% for a ring whose every other pair keeps only its top row. 0.27
-   * to 0.33% on a lone small loop or a chain of them, which read distortion through the same curve of
-   * the tangent they read the focal length through. Less on a wider lens, whose corner is further
-   * out — 0.025% and 0.058% at 104 degrees — and more on a narrower one. A scale, not a bound: other radial errors of the same size move a
-   * least from a quarter to three times as far, and tangential distortion or a rolling shutter by
-   * more. Infinite where `focalSpread` is, and where the lens gives the frame's corner no direction.
-   */
-  focalModelError: number;
-}
-
-export interface GainMap {
-  perFrameGain: number[];
-  frames: FrameId[];
 }
 
 /**
@@ -969,43 +792,36 @@ export interface CameraOpenSpec {
   preferRearCamera: boolean;
 }
 
-export interface FrameStoreBudget {
-  /** measured at startup, not assumed */
-  heapCeilingBytes: number;
-  heapUsedBytes: number;
-  spilledBytes: number;
-}
-
 export interface ProjectSummary {
   id: ProjectId;
   title: string;
-  createdAtMs: number;
-  nodesTotal: number;
-  nodesSatisfied: number;
-  hasBuild: boolean;
   /**
-   * Whether this project has a capture session written down — something to come back to.
-   * The fact, not a promise: `ICaptureSessionManager::Resume` is still free to refuse this
-   * document, and a client that treated the flag as a guarantee would have nowhere to put that
-   * refusal. What it buys is that a page never has to *try* a resume to find out whether to
-   * offer one — a successful attempt opens the camera and starts tracking, so probing commits to
-   * a resume nobody asked for (ADR 0036).
+   * The cells of its capture's plan, and how many of them hold a photo. A total of zero is "not
+   * known", never "empty": there is no capture, this build cannot read it, or it was saved before
+   * the cells were.
+   */
+  nodesTotal: number;
+  /**
+   * The cells of its capture's plan, and how many of them hold a photo. A total of zero is "not
+   * known", never "empty": there is no capture, this build cannot read it, or it was saved before
+   * the cells were.
+   */
+  nodesSatisfied: number;
+  /**
+   * Whether a capture is written down here to come back to. The fact, not a promise: `Resume` may
+   * still refuse it. A page reads this and does not try, since a resume that works opens the camera
+   * (ADR 0036).
    */
   hasSession: boolean;
   /**
-   * Whether that session's document names a spill tier other than the one this store holds, or
-   * names frames on a store with no tier, so that `Resume` would refuse it (ADR 0035): zero
-   * matches zero, but such a store adopts no frame. Only one tier is resident at a time, and a tab
-   * beside the one holding it captures into a tier of its own (ADR 0063); this is how a page
-   * offers the capture its own tier can give back rather than the newest anywhere (ADR 0083).
-   * False where there is no session, and for a document this build cannot read, which cannot say
-   * which tier it names; that one says so below.
+   * Whether its photos are in a tier other than the one this store holds, or were in none, so that
+   * `Resume` would refuse it: a second tab captures into a tier of its own (ADR 0063, ADR 0083).
+   * False where there is no session, and where this build cannot read which tier it names.
    */
   sessionInAnotherTier: boolean;
   /**
-   * Whether that session's document is one this build cannot read. It is offered only where no
-   * readable capture in this tier is, so its refusal can say it is kept for a build that can read
-   * it (ADR 0039) without hiding a capture this tier can give back (ADR 0083).
+   * Whether this build cannot read it. The page offers one only where there is no other, to say
+   * that it is kept for a version that can (ADR 0039).
    */
   sessionUnreadable: boolean;
 }
@@ -1028,46 +844,52 @@ export interface ExportSpec {
  * candidate sets, the current pose estimate.
  * It decides *when* to ask each engine, never *how*: it does not decide what "best" means (V6),
  * where a reticle sits (V4), or how bytes are stored (V11).
+ * What each code means here. A refusal by a port or a store keeps its own code.
+ *   FailedPrecondition   no session is open; for `Begin` and `Resume`, one is
+ *                        `Resume`: the photos on disk are another capture's by now
+ *                        `FillGaps`: a cell is still to shoot, or the capture has changed since the
+ *                        build that found the gaps
+ *   NotFound             no such project, no capture to resume, no such cell, no such candidate
+ *   SensorUnavailable    `Begin`, `Resume`: nothing here says which way the phone points (ADR 0044)
+ *   NotAimed             `ArmBurst`: the camera is off the cell, or no recent reading says where it is
+ *   Busy                 `ArmBurst`, `FillGaps`: a burst is under way
+ *   InvalidArgument      a plan spec, burst spec or gap that means nothing
+ *   Unsupported          `Resume`: a document no capture could have written, which is kept
+ *   Internal             an engine answered a plan or a pose that nothing could use
  */
 export interface CaptureSessionManager {
   /**
-   * Opens a capture session on a project that already exists.
-   * Refuses before the camera opens: `NotFound` for no such project, `SensorUnavailable` when no
-   * motion sensor can place a frame (ADR 0044). `InvalidArgument` for a spec, and `Internal` for a
-   * plan, that no resume could read back (ADR 0077). It never issues a candidate identity that a
-   * recorded pick of this plan names (ADR 0070), and the store's status when a pick cannot be read.
+   * Opens a session on a project that already exists, and turns on the camera and the sensor. A
+   * refusal turns them off again and leaves the last capture as it was; success ends it.
+   * It never issues a candidate identity that a recorded pick of this plan names (ADR 0070).
    */
   begin(project: ProjectId, spec: CapturePlanSpec): Promise<Result<SessionId>>;
   /**
-   * Picks a session back up from its stored document, on the cells it was captured against and
-   * with the frames the store still holds. Motion is asked again, and refused as `Begin` does.
-   * `NotFound` when nothing was captured, the store's own status when it could not be read
-   * (ADR 0078), and `Unsupported`, with the document kept, for one no capture could have written.
-   * A candidate whose stored pose is unusable comes back with its frame and no aim (ADR 0065).
+   * Picks a session back up from its document, on the cells it was captured against.
+   * A cell whose photos are gone is a hole again, and a photo whose stored pose is unusable comes
+   * back without an aim (ADR 0065). A store that cannot say whether it has a photo reopens nothing.
    */
   resume(project: ProjectId): Promise<Result<SessionId>>;
   getPlan(): Promise<Result<CapturePlan>>;
   /**
    * The session's tick, called from the capture loop whether or not the sensor has anything new:
    * it takes what `IMotionSensorAccess` holds, folds it into the pose and answers where to go.
-   * It also takes at most one frame of an armed burst, since a port cannot wait (ADR 0018). The
-   * action reads `Firing` until the burst is full, then `CellDone`, or `TooFast` if the camera has
-   * left the armed cell, which drops the burst (ADR 0075). A failing tick drops it too, and
-   * releases its locks.
+   * It also takes at most one frame of an armed burst (ADR 0018) and writes at most one photo of an
+   * earlier one to disk (ADR 0093). A failing tick drops the burst and releases its locks. Ticks may
+   * stop for as long as the page likes: a burst does not outlive that, and the session does.
    */
   onMotion(): Promise<Result<CaptureGuidance>>;
   /**
-   * Locks the camera and arms a burst at a cell. The ticks that follow take its frames, the first
-   * no sooner than `burst.settleMs`, the rest no closer than `burst.intervalMs` or the camera's
-   * own frame period, and `Candidates` has them once a tick says `CellDone`.
-   * `FailedPrecondition` while another burst is in flight, or unless a measured pose is inside the
-   * cell's acceptance cone: a burst files whatever the camera sees under this cell (ADR 0041).
+   * Locks the camera and arms a burst at a cell, which the camera has to be on: a burst files
+   * whatever it sees under that cell (ADR 0041).
+   * The ticks that follow take its frames, the first no sooner than `burst.settleMs`, the rest no
+   * closer than `burst.intervalMs` or the camera's own frame period.
    */
   armBurst(node: NodeId, burst: BurstSpec): Promise<Result<void>>;
   /**
    * What the camera can do, as this session last read it: at `Begin`, `Resume` and every
    * `ArmBurst`. A metric the platform would not say keeps its last known value, and zero means it
-   * never said (ADR 0045). `FailedPrecondition` with no session open.
+   * never said (ADR 0045).
    */
   cameraInUse(): Promise<Result<CameraCapabilities>>;
   coverage(): Promise<Result<CoverageState>>;
@@ -1078,130 +900,98 @@ export interface CaptureSessionManager {
   candidates(node: NodeId): Promise<Result<Candidate[]>>;
   /**
    * One candidate's pixels, reduced to a long edge of `maxEdge`, which is at most
-   * `kFramePreviewMaxEdge` (ADR 0038).
-   * `NotFound` for a cell not in the plan or a candidate it no longer holds, which a page showing
-   * a strip from before a retake can ask for. The frame is put back in the tier it was found in,
-   * so browsing does not fill the heap.
+   * `kFramePreviewMaxEdge` (ADR 0038). The frame is put back in the tier it was found in, so
+   * browsing does not fill the heap.
    */
   candidatePreview(node: NodeId, candidate: CandidateId, maxEdge: number): Promise<Result<FramePreview>>;
   /**
    * Makes a cell ready to be shot again, dropping a burst in flight on it.
-   * With `replace`, its frames are forgotten and it is a hole that guidance leads back to. A frame
-   * the store will not forget stays, and so does the cell's coverage. Without `replace` they are
-   * kept, so the cell still reads as captured and nothing asks for the new burst by itself.
+   * With `replace`, its photos are deleted and it is a hole that guidance leads back to. That is
+   * written down first, so a store that will not write it keeps the photos. Without `replace` they
+   * stay: the cell still reads as captured, and nothing asks for the new burst by itself.
    */
   requestRetake(node: NodeId, replace: boolean): Promise<Result<void>>;
   /**
    * Appends a cell at each gap's target, so guidance leads there, writes the plan down and answers
-   * it (ADR 0086). No existing cell is moved or renumbered.
-   * `FailedPrecondition` with no session, while a burst is armed, while a cell is still to shoot,
-   * or for gaps judged against this capture as it no longer stands. `InvalidArgument` for a target
-   * that is not a rotation, or past 2000 cells. The store's own status where it would not write.
-   * Any refusal leaves the plan as it was.
+   * it (ADR 0086). No existing cell is moved or renumbered, and a refusal leaves the plan as it was.
+   * A plan holds at most 2000 cells.
    */
   fillGaps(found: FoundGaps): Promise<Result<CapturePlan>>;
-  /** Writes the session down for a resume, drops a burst in flight and closes the camera. */
+  /**
+   * Drops a burst in flight, turns off the camera and the sensor, and writes the session down for a
+   * resume. The session is over whatever it answers. A refusal says that something will not come
+   * back: a photo that found no room, whose cell a resume opens again, or what the last document
+   * missed.
+   */
   end(): Promise<Result<void>>;
 }
 
 /** V2 — how a panorama is built, including incremental rebuild. */
 export interface PanoramaBuildManager {
   /**
-   * Builds from what the project's capture wrote down: its session document, one frame per cell —
-   * the cell's manual pick where one was recorded and the cell still holds it, and otherwise the
-   * best-ranked frame the capture wrote down whose pose was measured — and the capture's field of
-   * view at the frames' long and short edges, the wider angle across the longer (ADR 0070), each
-   * frame read through it as that frame was held (ADR 0082). Frames are paired only where their
-   * poses were measured, so a cell whose frame was not — a pick of one, or a cell with no other —
-   * is left out of the panorama, and the build still completes. What it reads is what the capture
-   * last managed to write down: a rewrite that failed leaves the document behind the capture, and a
-   * build started meanwhile uses the older ranking — refused only where a recorded pick is newer
-   * than it, which an earlier build's `SetSelection` or an edited store can leave.
-   * Only the checks happen here. The work is done by `Poll`, one step a call — a frame's features,
-   * a pair, the solve, its gaps, the preview — so that no call holds the core's one thread for a
-   * whole build. A capture that predates its stored cells is replanned in the gaps' step, not here.
-   * `NotFound` for a project that does not exist or holds no capture; `Unsupported` for a document
-   * this build cannot read, as `ICaptureSessionManager::Resume` answers; `FailedPrecondition` while
-   * another build is running, on a store with no spill tier, for a capture with nothing in it, one
-   * whose frames the store no longer holds — a tab reloaded without resuming, or a tier a newer
-   * capture emptied, or a document a failed rewrite left naming frames a retake had discarded — one
-   * naming a frame in two cells, one with no measured pose, frames of more than one size either way
-   * round, a field of view that is not a lens, and a recorded pick newer than the document, which
-   * an earlier build's `SetSelection` or an edited store can leave; `Internal` for a recorded pick
-   * that is not a candidate at all; the store's own status, whole, where it could not read the
-   * title, the document or a pick, say which tier it holds, or say where a frame is — none of which
-   * says the thing is absent; `Unsupported` for a cubemap and `InvalidArgument` for an output
-   * narrower than two. Starting after a build has finished releases the finished one's panorama,
-   * and if the store will not, this refuses with the store's status and the finished build stands.
+   * Builds from what the project's capture last managed to write down (ADR 0070): one frame a cell,
+   * the one picked for it where the cell still holds that, and otherwise the best-ranked whose pose
+   * was measured. A cell with no such frame is left out of the panorama, and the build still
+   * completes. Each frame is read through the capture's field of view, the way round it was held
+   * (ADR 0082).
+   * Only the checks happen here. `Poll` does the work a step a call, so that no call holds the
+   * core's one thread for a whole build. Starting releases the panorama of a build that has
+   * finished; if the store will not, this refuses with the store's status and the finished build
+   * stands.
+   *   NotFound            no such project, or it holds no capture
+   *   Busy                another build is running
+   *   Unsupported         a document this build cannot read; a cubemap, a tier above `Preview` or a
+   *                       `ghostAware` build, which are not built yet
+   *   InvalidArgument     an output narrower than two pixels
+   *   FailedPrecondition  a capture with nothing in it, none of whose poses was measured, whose photos
+   *                       this page does not hold, or whose frames are not one size either way round;
+   *                       a field of view that is not a lens; a pick newer than the document
+   *   Internal            a recorded pick that is not a candidate at all
+   * Otherwise the store's own status, whole, where it could not read a document, say which tier it
+   * holds or say where a frame is: none of those says that the thing is absent.
    */
   start(project: ProjectId, spec: BuildSpec): Promise<Result<BuildId>>;
   /**
-   * Does the build's next step and says where it has got to. A step that fails puts back any
-   * capture frame it left out of its tier, and what the store will not put back yet is retried by
-   * `Cancel` and the next `Start`, as the build's own frames are. Putting back only ever cools a
-   * frame and releases only the pin an engine left, once, so a retry leaves a frame something else
-   * has moved or pinned since where that component put it. The preview is not drawn when a frame's
-   * tier cannot be read, since that is what a refusal would need to put it back.
-   * A finished build — `Complete` or
-   * `Failed` — answers the same progress however often it is asked, and `failure` says why one
-   * failed. `fraction` counts steps: it never goes back, and it is one exactly when the build is
-   * complete.
+   * Does the build's next step and says where it has got to. `fraction` counts steps: it never goes
+   * back, and is one exactly when the build is complete. A build that has ended, `Complete` or
+   * `Failed`, answers the same however often it is asked, and `failure` says why one failed.
+   * A step that fails puts back any capture frame it left out of its tier. What the store will not
+   * take back yet is retried by `Cancel` and by the next `Start`. That only ever cools a frame, and
+   * releases only the pin an engine left, so a frame that something else has moved or pinned since
+   * is left alone.
    */
   poll(build: BuildId): Promise<Result<BuildProgress>>;
   /**
    * A complete build's panorama: today only its preview, an equirectangular `RGBA8` frame no wider
-   * than the spec's `outputWidth` or 2048, and no tiles. **The core holds it**, until the build is
-   * cancelled or another is started, so a caller reads it and does not `Forget` it.
-   * `FailedPrecondition` for a build that has not completed, and for one whose panorama the store
-   * no longer holds — a new capture empties the store it is in; the store's own status where it
-   * could not say.
+   * than the spec's `outputWidth` or 2048, and no tiles. **The core holds it** until the build is
+   * cancelled or another is started, so a caller does not `Forget` it. `FailedPrecondition` for a
+   * build that has not completed, and for a preview the store no longer holds, since a new capture
+   * empties it.
    */
   panorama(build: BuildId): Promise<Result<PanoramaRef>>;
   /**
-   * The same preview as pixels, for the page to draw: it has no store to resolve the handle
-   * `Panorama` answers against. The whole preview, unreduced — the caller chose its size in the
-   * spec it started with, and the build already holds it at that size (ADR 0071). Refused as
-   * `Panorama` refuses, and with the store's own status where it would not read the preview or let
-   * go of it after; a pin left by a release the store refused is the build's, and `Cancel` gives it
-   * back with the rest.
+   * The same preview as pixels, for the page to draw, which has no store to look a handle up in. At
+   * its full size, since the caller chose that in the spec (ADR 0071). Refused as `Panorama`
+   * refuses, and with the store's own status where it would not read the preview or let go of it
+   * after.
    */
   panoramaPreview(build: BuildId): Promise<Result<FramePreview>>;
   /**
-   * `Unsupported` for a build that exists, because nothing detects movers yet — an empty report
-   * would read as a scene with none.
-   */
-  ghosts(build: BuildId): Promise<Result<GhostReport>>;
-  /**
-   * Where a complete build's sphere is open, and where to aim to fill it: the capture's plan
-   * judged against each frame where the solve placed it, through the solve's lens, which is also
-   * the lens a fill frame is judged through (ADR 0084, ADR 0085). That lens is the capture's own
-   * except where the loops saw its focal length (ADR 0066), so only there does a wrong lens show
-   * as gaps. Asked in a step of its own after the solve, so `Poll` stays one step a call.
-   * Empty is nothing open that the plan asks for: a plan of bands without caps is judged only up to
-   * its highest cell, so its poles are not judged at all. A gap wider than one frame comes back as
-   * several, so the count is of fill frames rather than of holes. A plan
-   * `ICaptureSessionManager::Resume` would not take as the capture's is answered `Unsupported`, as
-   * `Resume` answers it and by the same rules — a spec no plan could be laid from, cells this
-   * build cannot replan or that no document could hold, a candidate filed under no cell — and only
-   * a judgement `FindGaps` itself refuses, such as a fill lens too narrow, with the planner's own
-   * status. Either way the build completes regardless: the panorama does not depend on it.
-   * `FailedPrecondition` for a build that has not completed, or that failed. Answered with the
-   * capture it judged, as the document `Start` read says, which a fill is held to (ADR 0086).
+   * Where a complete build's sphere is open, and where to aim to fill it: the capture's plan judged
+   * against each frame where the solve placed it, through the lens the solve settled on (ADR 0084,
+   * ADR 0085). With the capture it judged, which a fill is held to (ADR 0086).
+   * One entry is one frame to take, so a gap wider than a frame is several. None is nothing open
+   * that the plan asks for: a plan of bands without caps says nothing of the poles.
+   * `FailedPrecondition` for a build that has not completed. `Unsupported` for a plan
+   * `ICaptureSessionManager::Resume` would not take either, by the same rules, and the planner's
+   * own status where it could not judge. The build completes regardless: its panorama does not need
+   * this.
    */
   gaps(build: BuildId): Promise<Result<FoundGaps>>;
   /**
-   * The mechanism behind both retakes and manual candidate switching: recompute only the
-   * transitive closure downstream of the changed cells (docs/04 §4.8). An incremental rebuild
-   * must equal a full rebuild bit for bit — that invariant is the safety net under the feature.
-   * `Unsupported` for a build that exists, until that rebuild does: a success here would be a
-   * panorama claiming a retake it never saw. Starting a new build is the whole rebuild meanwhile.
-   */
-  invalidate(build: BuildId, dirty: NodeId[]): Promise<Result<void>>;
-  /**
-   * Ends a build, running or finished, and gives back everything it holds — the features it had
-   * read and the panorama it made. After it the build is `NotFound`. A frame the store will not
-   * release or forget is kept, the store's status is answered, and cancelling again retries it; one
-   * the store no longer holds at all is given back already.
+   * Ends a build, running or finished, and gives back everything it holds. After it the build is
+   * `NotFound`. Where the store will not let go of a frame, its status is answered and cancelling
+   * again retries it.
    */
   cancel(build: BuildId): Promise<Result<void>>;
 }
@@ -1209,82 +999,60 @@ export interface PanoramaBuildManager {
 /** V3 — project lifecycle and export. The only manager that touches IExportAccess. */
 export interface ProjectManager {
   /**
-   * No Resume here, deliberately. Picking a capture back up means handing a live session to
-   * whatever owns session state, and that is `ICaptureSessionManager` — this manager could only
-   * ever have returned a SessionId it had no way to make (ADR 0029).
-   * `hasSession` is not that method coming back. It reports that a session document exists, which
-   * is metadata about a project and nothing a caller could mistake for a session: there is no
-   * SessionId in a summary, and nothing here hands back what is in the document — `SetSelection`
-   * reads its candidate counter and nothing else (ADR 0070). It is what lets a page offer a resume
-   * rather than discover one by attempting it (ADR 0036).
-   * Only a document that is not there is "no session". A read that failed any other way fails the
-   * listing with the store's status, because a summary saying there is none is what keeps a
-   * capture from being offered back, and the page's other press empties the tier holding its
-   * frames (ADR 0078). So does a tier that cannot say which capture it holds, when a session needs
-   * placing against it: a listing that answered "not elsewhere" for it would offer a capture
-   * `Resume` refuses (ADR 0083).
+   * Every project that has a title, which is what makes it one (ADR 0094), and whether it holds a
+   * capture to come back to. Coming back is `ICaptureSessionManager::Resume`, since only that
+   * manager can hand out a live session (ADR 0029); this lets a page offer it without trying it
+   * (ADR 0036).
+   * It reads each capture's whole document, to say whether this build can read it and whether its
+   * photos are in this tier. Where the store cannot read one, or cannot say which tier it holds,
+   * the listing fails with the store's status: a capture listed as absent is one the page's next
+   * press erases (ADR 0078, ADR 0083).
    */
   list(): Promise<Result<ProjectSummary[]>>;
   /** `InvalidArgument` for a title that is empty, is not UTF-8, or holds an ASCII control character. */
   create(title: string): Promise<Result<ProjectId>>;
+  /**
+   * Removes the project's documents. End a live capture of it first: its next checkpoint writes
+   * them again, under an id that no longer has a title.
+   */
   delete(project: ProjectId): Promise<Result<void>>;
   /**
-   * A manual override of automatic burst selection, read by the next build's `Start` — a partial
-   * rebuild from one dirty node is the design (ADR 0004) and not built yet, so today a pick takes
-   * effect on a new build (ADR 0070). A pick of a candidate the cell no longer holds is accepted
-   * here and gives way to the ranking there.
-   * An unset cell or candidate is refused. Zero is what `GetSelection` answers for "nobody has
-   * chosen here", so writing one would put the two halves of this pair in contradiction: a
-   * document the writer accepted and the reader has to call corrupt.
-   * So is a candidate at or past the candidate counter the project's session document recorded,
-   * and one at or past 2^52 whatever the counter says. Every pick is a point the tab's candidate
-   * counter is stepped past, so one past every counter would move it where no capture has been, and
-   * every identity it then issued would be one this refuses (ADR 0070). The counter is the tab's
-   * rather than the project's, so a candidate another project's capture issued is accepted, and at
-   * the build gives way to the ranking as any pick the cell does not hold does. A project no capture
-   * was ever begun in is `FailedPrecondition`, a document that cannot be read answers as `Start`
-   * does, and a pick of a frame whose checkpoint has not been written is refused as newer than the
-   * document, as the build would refuse it.
+   * The user's own choice of a cell's photo, over the ranking's. It takes effect at the next
+   * build's `Start` (ADR 0070). Rebuilding only what it changes (ADR 0004) is not built yet. A
+   * photo the cell no longer holds is accepted here, and gives way to the ranking there.
+   *   InvalidArgument     an unset cell or candidate, since zero is what `GetSelection` answers for
+   *                       "nobody chose"; a candidate newer than the capture's document, since every
+   *                       later identity is issued past every pick (ADR 0070)
+   *   NotFound            no such project
+   *   FailedPrecondition  a project that holds no capture
+   *   Unsupported         a capture this build cannot read
    */
   setSelection(project: ProjectId, node: NodeId, candidate: CandidateId): Promise<Result<void>>;
   /**
-   * What was chosen for a cell, or nothing.
-   * The counterpart of `SetSelection`, and it exists because nothing else could answer: a pick was
-   * written here and read nowhere, so a review client's only way to show which candidate was in
-   * force was to remember its own writes — which a reload forgets, along with the choice the user
-   * had just made.
-   * **A zero candidate means nobody has chosen here, and it is a success.** `Id::valid()` is
-   * `value != 0` and every counter in these contracts starts at 1, so zero is a value no selection
-   * can have. It is deliberately not `NotFound`: a caller reads a Result's status to tell a call
-   * that failed from one that worked, and folding "no override" into the failure branch would make
-   * a project this build cannot read look exactly like one nobody has edited. A project that does
-   * not exist is still a failure, because that is a question about the project rather than an
-   * answer about the cell — and so is an unset cell, which nothing can have written a selection
-   * for. The sentinel only means something because every other answer is a real one.
+   * What was chosen for a cell. **A zero candidate means nobody has chosen, and it is a success.**
+   * Every identity starts at 1, so no choice can be zero, and as a failure it would look like a
+   * store that could not be read. A project that does not exist and an unset cell are failures.
    */
   getSelection(project: ProjectId, node: NodeId): Promise<Result<CandidateId>>;
   /**
-   * Writes a build's panorama to a file and hands it to the device (ADR 0087): encoded by
-   * `IImageCodecAccess` and always tagged as a photo sphere, whatever `attachGPanoXmp` says, since
-   * an equirectangular file without the tag opens as a wide photograph; then shared where the spec
-   * asks and the device can, and saved otherwise. The panorama is what
-   * `IPanoramaBuildManager::Panorama` answers, which the client hands across: the managers never
-   * call each other. Its preview is what is written, since a build has nothing else yet.
-   * `NotFound` for a project that does not exist; `InvalidArgument` for a spec with no filename, or
-   * one that holds a separator or an ASCII control character, or does not end in its format's
-   * extension after a stem (`ExportSpec::filename`), since once saved a file's name is all that
-   * says what it holds, and a panorama with no preview; `FailedPrecondition` for one whose preview
-   * the store no longer holds, since a new capture empties it, which is what
-   * `IPanoramaBuildManager::Panorama` says of the same handle. `Unsupported` for what this build
-   * cannot write or hand over: a projection other than equirectangular, a format the codec does not
-   * write, and a device with no way to take a file. Otherwise the codec's own status where it would
-   * not write the panorama, and the device's where it would not take the file. Nothing is handed
-   * over unless the whole file is.
+   * Writes a build's panorama to a file and hands it to the device (ADR 0087): its preview, since a
+   * build has nothing else yet, encoded and always tagged as a photo sphere, whatever
+   * `attachGPanoXmp` says, since without the tag the file opens as a wide photograph; then shared
+   * where the spec asks and the device can, and saved otherwise. The client hands across what
+   * `IPanoramaBuildManager::Panorama` answered: the managers never call each other.
+   * It names no project because it can vouch for none. A `PanoramaRef` is the client's word for
+   * what it holds, and any frame the store has is written under it, so that this is the panorama
+   * the file is named after is the client's to get right.
+   * `InvalidArgument` for a panorama with no preview and for a filename `ExportSpec::filename` does
+   * not allow, since once saved a file's name is all that says what it holds; `FailedPrecondition`
+   * for a preview the store no longer holds, since a new capture empties it; `Unsupported` for a
+   * projection other than equirectangular, a format the codec does not write, and a device with no
+   * way to take a file. Otherwise the codec's own status, or the device's. Nothing is handed over
+   * unless the whole file is.
    * The manager's own refusals come before the store is asked, and the store before the codec, so a
-   * panorama that is gone is said to be before it is encoded; a stale one asked for a format or
-   * quality the codec refuses is said to be gone first.
+   * panorama that is gone is said to be before it is encoded.
    */
-  export(project: ProjectId, panorama: PanoramaRef, spec: ExportSpec): Promise<Result<void>>;
+  export(panorama: PanoramaRef, spec: ExportSpec): Promise<Result<void>>;
 }
 
 /**

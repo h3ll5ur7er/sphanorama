@@ -22,24 +22,10 @@ Vec3 Subtract(const Vec3& a, const Vec3& b) { return Vec3{a.x - b.x, a.y - b.y, 
 
 Vec3 Scaled(const Vec3& v, double s) { return Vec3{v.x * s, v.y * s, v.z * s}; }
 
-// Whether this sample's rate is a measurement rather than a zeroed field nobody filled in.
-//
-// Asked of the sample rather than of the session's capability. A capability is a claim about the
-// platform and the two can disagree: a DeviceMotionEvent that fires with a null rotationRate is a
-// device that has the API and is reporting nothing, and a capability answered before the first
-// sample arrived cannot know either way. Where they disagree the sample is the one that knows
-// (ADR 0025).
-//
-// Both flags are *claims* about what the platform put in the sample, not guarantees about what it
-// put there. A port can set `hasOrientation` beside a zero or NaN quaternion, and the value that
-// reaches the estimate then is neither refused nor marked unknown: `Normalize` answers a
-// degenerate rotation with `Quat{}`, which is the identity — an ordinary attitude pointing
-// straight ahead, at a direction a capture plan names a cell at. Same for a non-finite rate, which
-// integrates to a non-finite quaternion and collapses onto the identity by the same route.
-//
-// So the claim is checked against its own contents here, once, and every branch below reads these
-// rather than the flags. `IsUsableRotation` and `IsUsableVector` are the questions "will
-// `Normalize` derive something from this, or fall back?" and "is every component a number?".
+// Whether this sample's rate, or attitude, is a measurement. Asked of the sample and not of the
+// session's capability, since a device can have the API and report nothing (ADR 0025). The flags are
+// claims, so what is beside them is checked too: `Normalize` makes a broken rotation the identity,
+// which is an ordinary direction that some cell lies in.
 bool Measured(const ImuSample& sample) {
   return sample.hasAngularVelocity && IsUsableVector(sample.angularVelocity);
 }
@@ -54,17 +40,11 @@ bool Attitude(const ImuSample& sample) {
 // attitude decides where the estimate ends up, the gyroscope decides how it gets there, and
 // neither has to be trusted in the band where it is bad.
 //
-// **Both are times, not per-sample fractions, and that is deliberate.** A gain expressed as "this
-// fraction of the error, every sample" behaves differently on a 60 Hz browser stream and a 200 Hz
-// native one — the same filter would smooth four times harder on the faster device, which is the
-// device that needed it least. Expressed as a time constant, the elapsed time in each sample does
-// the work and the sensor's rate stops being a tuning parameter nobody chose.
+// Both are times rather than a share of the error per sample, which would smooth harder the faster a
+// device's sensor reports.
 //
-// The values are starting points rather than measurements, the same standing as
-// kUnusableRateRadPerSec above, and they become config keys once there are real captures to tune
-// against. What they were chosen against is the shape of the failure at either extreme: correct
-// faster and noise in the reading's tilt reaches the reticle, which then shivers on a target it is
-// already holding; correct slower and the estimate ignores a device that has genuinely turned.
+// Starting points rather than measurements. Correct faster, and noise in the reading's tilt makes the
+// reticle shiver; slower, and the estimate ignores a phone that has turned.
 //
 // The offset is learned over minutes, for tilt and heading alike, because a gyroscope's offset
 // changes over minutes and anything faster learns something else. Learned in half a second, it
@@ -150,12 +130,9 @@ Result<PoseState> OrientationPoseEngine::Integrate(const PoseState& prior,
   PoseState state = prior;
 
   for (const ImuSample& sample : samples) {
-    // A page turn steps the frame the attitude and the rates are reported in, about the axis the
-    // camera looks down, and changes nothing about the phone. So the estimate and the offset are
-    // carried into the sample's frame before anything is compared with it, and the filter carries
-    // on as though nothing had happened — because nothing did. Left in the old frame, the offset
-    // points a quarter-turn wrong and is learned again over minutes; recognised from the readings
-    // instead, a page turn is missed whenever the estimate lags a creeping compass (ADR 0074).
+    // A page turn steps the frame the attitude and the rates are reported in and says nothing about
+    // the phone, so the estimate and the offset are carried into the sample's frame before anything is
+    // compared with it (ADR 0074).
     if (std::isfinite(sample.screenAngleDeg) && sample.screenAngleDeg != state.screenAngleDeg) {
       const Quat turn = FrameTurn(state.screenAngleDeg, sample.screenAngleDeg);
       state.pose.orientation = Normalize(Multiply(state.pose.orientation, turn));
@@ -163,30 +140,12 @@ Result<PoseState> OrientationPoseEngine::Integrate(const PoseState& prior,
       state.screenAngleDeg = sample.screenAngleDeg;
     }
 
-    // Whether there is a gyroscope reading worth fusing this attitude with. Per sample rather
-    // than per session: a stream can carry rates on some samples and not others, and a zeroed
-    // angularVelocity means "not measured" wherever nothing filled it in. Blending a reading with
-    // a gyroscope that is not there would only add lag to the one signal there is, which is why
-    // every platform reporting an attitude alone behaves exactly as it did before this existed.
+    // Asked of each sample, since a stream can carry rates on some and not on others.
     const bool fusing = Measured(sample);
-    // Two questions, and they were one flag. `elapsed` is whether there is an interval to integrate
-    // a rate over — a clock, which the first measuring sample of a stream sets whether or not it
-    // estimated anything. `predictable` is whether there is an *estimate* worth predicting forward
-    // and correcting back from, which is a stronger thing: dead reckoning can start from the
-    // identity, and a complementary filter cannot, because it would blend the first real reading
-    // with a guess nobody measured. At a 16 ms gap the correction share is about 15%, so getting
-    // that wrong leaves the pose most of a turn from a reading it should simply have taken.
+    // Whether there is an interval to integrate a rate over.
     const bool elapsed = state.observed && sample.timestampNs > state.pose.timestampNs;
-    // `absolute`, not "something moved it". A prediction is only worth blending against a reading
-    // when it descends from a reading: dead reckoning moves the orientation too, so a stream
-    // opening with rate-only samples reached the first attitude holding an estimate integrated
-    // from the identity it was born with — a direction nobody chose — and correcting a fraction of
-    // the way towards the first real reading kept most of that arbitrary origin. Third route to
-    // the same 25.5°.
-    //
-    // It narrows the branch rather than disabling it: `absolute` is set by both attitude branches,
-    // so once a stream is anchored the filter runs normally, and it goes false only where the
-    // estimate really has stopped descending from a reading.
+    // And whether what would be predicted descends from a reading. Dead reckoning can start from the
+    // identity; a filter cannot, or most of a direction nobody chose survives the first real reading.
     const bool predictable = state.absolute && elapsed;
     const double seconds =
         elapsed ? static_cast<double>(sample.timestampNs - state.pose.timestampNs) * 1e-9 : 0.0;
@@ -233,8 +192,7 @@ Result<PoseState> OrientationPoseEngine::Integrate(const PoseState& prior,
       if (Magnitude(tilt) > kLargestTiltRadians) {
         state.pose.orientation = Normalize(sample.orientation);
       } else {
-        // Exponential rather than a fixed share, so that ten samples of 1 ms correct as much as one
-        // sample of 10 ms and no more.
+        // Exponential, so that ten samples of 1 ms correct as much as one of 10 ms.
         const double share = 1.0 - std::exp(-seconds / kCorrectionSeconds);
         const double headingShare = 1.0 - std::exp(-seconds / kHeadingCorrectionSeconds);
         state.pose.orientation =
@@ -258,70 +216,41 @@ Result<PoseState> OrientationPoseEngine::Integrate(const PoseState& prior,
         state.gyroBias = Subtract(state.gyroBias, Scaled(heading, headingCharge));
       }
       state.absolute = true;
-      // Anchored here as well as in the branch above, because both are branches that fold in a
-      // reading and that is what anchoring is.
-      //
-      // It was briefly absent, on a proof that had gone stale under my own hand: the argument was
-      // that this branch is reached only when `predictable` held and `predictable` requires the
-      // flag — true when `predictable` was `state.estimated && elapsed`, and false since it became
-      // `state.absolute && elapsed` one round later. Deleting the line left the suite green
-      // because every caller in this repository reaches here with both flags set, which is an
-      // invariant nothing states and nothing asserts — and `Integrate`'s prior is a caller's
-      // value, not this engine's. A prior with `absolute` and not `anchored` ran the whole
-      // complementary filter, moved 4.6 degrees from a real reading, and came back at confidence
-      // zero: the contract's word for "nothing estimated this".
+      // Not implied by `absolute`: the prior is a caller's value.
       state.anchored = true;
     } else if (elapsed && fusing) {
       // Dead reckoning, where nothing corrects the offset at all: an offset left in the rate
       // integrates straight into the answer.
       //
-      // Gated on a measured rate, and the gate is not decorative: a sample with
-      // neither an attitude nor a measured rate carries a zero-filled `angularVelocity`, so
-      // subtracting a learned offset from it and integrating the result would turn "nothing was
-      // reported" into a rotation backwards at the offset's own rate. A sample that reports
-      // nothing should move nothing.
+      // Only with a measured rate, or the learned offset would be subtracted from an empty field and
+      // turn the phone backwards.
       const Vec3 rate = Subtract(sample.angularVelocity, state.gyroBias);
       if (Magnitude(rate) > 1e-9) {
         state.pose.orientation = Turned(state.pose.orientation, rate, seconds);
-        // No anchor here, and that is the point of the flag. Integrating a rate says how far the
-        // device has turned and nothing about where it started, so a stream that has never carried
-        // an attitude is turning away from an identity nobody chose. `anchored` stays false, the
-        // confidence below stays zero, and every rule that asks "is there an aim" gets the honest
-        // answer for the whole stream rather than for its first sample only.
-        // Dead reckoning from here on. Leaving the flag set would keep reporting an integrated
-        // pose with the confidence of a measured one, and the drift would be invisible.
+        // `anchored` stays as it was: a rate says how far the phone turned and not from where.
         state.absolute = false;
       }
       // Across a gap the rate says nothing about the turn either, still or not, so the estimate
       // stops descending from the reading before it whatever the rate integrated to.
       if (!spanned) state.absolute = false;
     }
-    // The clock only moves forward. A sample too old to have an interval of its own is too old to
-    // become the interval for the next one: adopting its timestamp unconditionally refused it and
-    // then fabricated a gap for its successor, so one stale sample in a 60 Hz stream handed the
-    // following sample a window hundreds of times too long — and the bias learned over that window
-    // is charged as though the device had really been turning for it.
-    //
-    // And only for a sample that measured something. One that carries neither an attitude nor a
-    // rate says nothing about the interval before it, and timed from it, a reading after a gap
-    // would be predicted across the few milliseconds since rather than the gap itself.
-    // `observed` with it, or a silent first sample starts a clock it never set, and the first rate
-    // after it is integrated across its whole timestamp.
+    // The clock only moves forward, or one stale sample would hand its successor an interval it never
+    // had. And only for a sample that measured something: timed from an empty one, a reading after a
+    // gap would be predicted across the few milliseconds since.
     if (Attitude(sample) || Measured(sample)) {
       state.pose.timestampNs = std::max(state.pose.timestampNs, sample.timestampNs);
       state.observed = true;
     }
   }
 
-  if (!samples.empty()) state.pose.angularVelocity = samples.back().angularVelocity;
-  // Zero until an absolute reading has been folded in: a caller reading confidence 0 knows it is
-  // holding a direction nobody measured, whether that is the identity the state was born with or
-  // an integration away from it.
-  //
-  // Keyed on `anchored` rather than on `observed` — a sample can arrive and inform nothing, and
-  // both used to come back at 0.5 — and rather than on "something moved it", which is the same
-  // mistake one sample later: a gyroscope-only stream moves the orientation on its second sample
-  // and has still never been told where it is pointing.
+  // Zero where none was measured, since a port may leave anything in the field, and one number that is
+  // not finite makes the session document unreadable.
+  if (!samples.empty()) {
+    state.pose.angularVelocity =
+        Measured(samples.back()) ? samples.back().angularVelocity : Vec3{};
+  }
+  // Zero until an absolute reading has been folded in. A stream of rates alone turns the orientation and
+  // has never been told where it started.
   state.pose.confidence = !state.anchored ? 0.0 : (state.absolute ? 1.0 : 0.5);
   return Ok(state);
 }
@@ -333,28 +262,9 @@ Result<double> OrientationPoseEngine::Stability(std::span<const ImuSample> sampl
                        "no samples to judge stability from");
   }
 
-  // Measured rates when a platform supplies them, differences between attitudes when it does not.
-  //
-  // The distinction is not academic. A browser with no gyroscope adapted reports an attitude and
-  // no rates, so every sample it produces carries a zeroed angularVelocity standing in for "not
-  // measured" — and reading those zeros as a measurement reported a phone mid-swing as perfectly
-  // still. Nothing fires on this today; it is the signal a burst would be held back by, and still
-  // is the direction such a gate could not afford it to be wrong in.
-  //
-  // `hasAngularVelocity` is what tells the two apart. It used to be `hasOrientation`, on the
-  // reasoning that a sample carrying an attitude came from a platform reporting no rates — true
-  // until a platform reported both, at which point a phone swung between two attitudes that
-  // happened to match came back perfectly still with the gyroscope in the same sample saying
-  // otherwise (ADR 0025).
-  // Per interval rather than per batch, which is the correction a mixed stream forced. Choosing
-  // once for the whole batch meant a single measured rate — a zero one, from a device that was
-  // still a moment ago — switched the attitude fallback off for every sample after it, so a batch
-  // that opened still and then swept through ninety degrees came back perfectly still. Each gap
-  // between samples is now judged by the better signal available for *that* gap.
-  //
-  // Differentiating filtered attitudes is noisier than a gyroscope in exactly the band that
-  // matters, so it remains the fallback wherever a rate was measured, and the only evidence
-  // wherever one was not.
+  // Each gap between samples is judged by the better signal there is for *that* gap: a measured rate,
+  // or the difference between two attitudes, which is noisier. Chosen once for the batch, one measured
+  // zero at its start would hide a swing after it (ADR 0025).
   double peak = 0.0;
   bool measured = false;
   const ImuSample* previous = nullptr;

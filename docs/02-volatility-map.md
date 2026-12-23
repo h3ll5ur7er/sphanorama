@@ -18,7 +18,7 @@ wrong place.
 | V3 | **What a saved project is and how its lifecycle runs** — listing, deleting, versioning, export targets | Product features, platform sharing APIs | `ProjectManager` |
 | V4 | **How the sphere is tessellated and coverage is judged** — ring/FoV layout vs geodesic, overlap targets, hole detection, which cell needs a retake | Lens FoV, capture strategy research, quality bar | `CoveragePlannerEngine` |
 | V5 | **How orientation is estimated** — complementary vs Madgwick vs EKF fusion, gyro-only, vision-only | Device sensor quality, browser API availability | `PoseEngine` |
-| V6 | **What makes a frame "the best of the burst"** — sharpness metric, motion-blur estimate, exposure agreement, mover-content penalty, user override | Algorithm research; this is the feature most likely to be tuned | `FrameQualityEngine` |
+| V6 | **What makes a frame "the best of the burst"** — sharpness metric, how still the phone was, exposure agreement, user override | Algorithm research; this is the feature most likely to be tuned | `FrameQualityEngine` |
 | V7 | **How frames are aligned** — ORB/AKAZE/SIFT, matcher, RANSAC model (homography vs pure rotation), sensor-prior weighting, global refinement | Algorithm research, speed/quality tiers | `RegistrationEngine` |
 | V8 | **How pixels become one image** — exposure compensation, seam finding, ghost masking, blend (feather/multiband), projection (equirect/cubemap), resampling | Algorithm research and output format | `CompositionEngine` |
 | V9 | **Where camera frames come from** — a canvas over `getUserMedia` today; `ImageCapture`, WebCodecs `VideoFrame` or files instead | Browser API churn, headless testing | `ICameraAccess` |
@@ -28,10 +28,11 @@ wrong place.
 | V13 | **How images are encoded and metadata written** — which codec, JPEG or another format, XMP GPano | Format support, output requirements | `IImageCodecAccess` |
 | V15 | **How a result leaves the device** — download, Web Share, File System Access, clipboard | Platform APIs | `IExportAccess` |
 | V16 | **How a stored frame is made small enough to look at** — the reduction factor, the filter, the pixel format it lands in | The surface doing the reviewing, and what a crossing costs | `FramePreviewEngine` |
-| V17 | **What this device's camera is known to be** — the lens kept between captures and how one more capture amends it | Device, the browser's camera identity, how estimates are combined | `utilities/kept_lens` (ADR 0067). Nothing calls it yet, so no lens is kept |
 
 The code cites these numbers, so a number is never reused. V14 was where heavy work executes. It has
 one answer today, the CPU of the core's worker, and gets a component when there is a second one.
+V17 was what a device's camera is known to be from one capture to the next. The focal length a build fits
+is a scale for that capture alone (ADR 0095), so nothing is kept.
 
 Three notes on where the borders are:
 

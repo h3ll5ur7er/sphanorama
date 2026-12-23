@@ -11,11 +11,8 @@ constexpr const char* kComponent = "OpfsSpillSink";
 // is the entire reason the core is in a worker (ADR 0019).
 //
 // Frame ids cross as doubles because that is what a JavaScript number is. They come from the
-// store's own counter, which `Adopt` steps past a restored frame's id — and `Resume` adopts nothing
-// from a document naming one at or past 2^52 (`IdentityWithHeadroom`), which leaves the counter half
-// the range below 2^53. Only an edited document comes near even that: a pick, the one identity the
-// page writes, names only a candidate a capture issued. So the exactness limit is not reachable here, unlike project ids, which
-// arrive from storage and are range-checked before use.
+// store's own counter, and `Adopt` refuses to step it past 2^52 (`IdentityWithHeadroom`), so every
+// one of them is exact.
 //
 // The byte spans cross as a pointer and a length, viewed through HEAPU8 rather than copied. The
 // view is taken and used inside one synchronous call with no allocation in between, so memory
@@ -34,6 +31,13 @@ EM_JS(int32_t, host_spill_write, (double frame, const uint8_t* bytes, int32_t si
 EM_JS(int32_t, host_spill_read, (double frame, uint8_t* into, int32_t size), {
   if (!Module.sphSpill) return 0;
   return Module.sphSpill.read(frame, HEAPU8.subarray(into, into + size)) ? 1 : 0;
+});
+
+EM_JS(int32_t, host_spill_has, (double frame, double size), {
+  // Asked for, since a page whose cached worker script is older than its .wasm lacks it.
+  if (!Module.sphSpill || typeof Module.sphSpill.has !== 'function') return -1;
+  const held = Module.sphSpill.has(frame, size);
+  return held === null ? -1 : held ? 1 : 0;
 });
 
 EM_JS(int32_t, host_spill_drop, (double frame), {
@@ -83,6 +87,14 @@ Status OpfsSpillSink::Read(uint64_t frame, std::span<uint8_t> bytes) {
     return Fail(StatusCode::Internal, kComponent, "the spilled frame could not be read back");
   }
   return Status::Ok();
+}
+
+Result<bool> OpfsSpillSink::Has(uint64_t frame, int64_t size) {
+  const int32_t said = host_spill_has(static_cast<double>(frame), static_cast<double>(size));
+  if (said < 0) {
+    return Err<bool>(StatusCode::Unsupported, kComponent, "this spill host cannot say what it holds");
+  }
+  return Ok(said != 0);
 }
 
 Status OpfsSpillSink::Clear() {

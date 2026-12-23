@@ -25,8 +25,12 @@ function elements(): BuildElements {
 
 const ok = { code: 'Ok', component: '', detail: '' } as Status;
 
-function progress(stage: BuildStage, fraction: number, failure: Status = ok): BuildProgress {
-  return { id: 1 as BuildId, stage, fraction, tilesReady: 0, tilesTotal: 0, failure };
+/** Every frame matched and in one piece, unless told otherwise. */
+function progress(
+  stage: BuildStage, fraction: number, failure: Status = ok, placed: Partial<BuildProgress> = {},
+): BuildProgress {
+  return { id: 1 as BuildId, stage, fraction, tilesReady: 0, tilesTotal: 0, failure,
+    framesTotal: 12, framesPlacedBySensor: 0, pieces: 1, ...placed };
 }
 
 const preview: FramePreview = {
@@ -337,6 +341,63 @@ describe('building a preview', () => {
     expect(ui.canvas.hidden).toBe(false);
   });
 
+  it('says how many frames the sensor placed, and not that nothing is missing', async () => {
+    // A frame no photo confirmed the place of is degrees out, so the sphere it closes on paper has
+    // not been seen to be closed.
+    const { core } = scriptedCore([
+      progress('Projecting', 0.9, ok, { framesTotal: 32, framesPlacedBySensor: 8, pieces: 9 }),
+      progress('Complete', 1, ok, { framesTotal: 32, framesPlacedBySensor: 8, pieces: 9 }),
+    ]);
+    const ui = elements();
+    await createBuildClient(ui, core, drawing(), immediately).build();
+    expect(ui.status.textContent).toBe('Built: a 4 by 2 preview.'
+      + ' 8 of 32 frames could not be matched and were placed by the sensor.');
+    expect(ui.canvas.hidden).toBe(false);
+  });
+
+  it('says it of one frame, beside what is open', async () => {
+    const { core } = scriptedCore(
+      [progress('Complete', 1, ok, { framesTotal: 3, framesPlacedBySensor: 1, pieces: 2 })],
+      [gap(0.012)],
+    );
+    const ui = elements();
+    await createBuildClient(ui, core, drawing(), immediately).build();
+    expect(ui.status.textContent).toBe('Built: a 4 by 2 preview.'
+      + ' 1 of 3 frames could not be matched and was placed by the sensor.'
+      + ' About 1.2% of the sphere is open; 1 more frame would complete the capture\'s plan.');
+  });
+
+  it('says it even where the gaps could not be judged', async () => {
+    const { core } = scriptedCore(
+      [progress('Complete', 1, ok, { framesTotal: 32, framesPlacedBySensor: 8, pieces: 9 })]);
+    core.gaps = async () => ({
+      ok: false, status: { code: 'Unsupported', component: '', detail: 'no plan' } as Status });
+    const ui = elements();
+    await createBuildClient(ui, core, drawing(), immediately).build();
+    expect(ui.status.textContent).toContain('8 of 32 frames could not be matched');
+    expect(ui.status.textContent).toContain('could not be judged: no plan.');
+  });
+
+  it('says when the matched frames do not all join up', async () => {
+    // Ten pieces, eight of which are the frames already counted: the other two were matched.
+    const { core } = scriptedCore(
+      [progress('Complete', 1, ok, { framesTotal: 32, framesPlacedBySensor: 8, pieces: 10 })]);
+    const ui = elements();
+    await createBuildClient(ui, core, drawing(), immediately).build();
+    expect(ui.status.textContent).toBe('Built: a 4 by 2 preview.'
+      + ' 8 of 32 frames could not be matched and were placed by the sensor.'
+      + ' The others are in 2 pieces that may not line up.');
+  });
+
+  it('says so where every frame was matched, too', async () => {
+    const { core } = scriptedCore(
+      [progress('Complete', 1, ok, { framesTotal: 32, framesPlacedBySensor: 0, pieces: 2 })]);
+    const ui = elements();
+    await createBuildClient(ui, core, drawing(), immediately).build();
+    expect(ui.status.textContent).toBe('Built: a 4 by 2 preview.'
+      + ' The frames are in 2 pieces that may not line up.');
+  });
+
   it('names one frame as one, and a share too small to round as under a tenth', async () => {
     const { core } = scriptedCore([progress('Complete', 1)], [gap(0.0004)]);
     const ui = elements();
@@ -472,7 +533,7 @@ describe('waiting between polls', () => {
 });
 
 describe('whether the capture needs the core', () => {
-  const idle = { stopped: false, arming: false, armed: false, firing: false };
+  const idle = { stopped: false, saving: false, arming: false, armed: false, firing: false };
 
   it('does while a burst is arming, armed or firing', () => {
     expect(captureNeedsCore({ ...idle, arming: true })).toBe(true);
@@ -487,7 +548,14 @@ describe('whether the capture needs the core', () => {
   it('does not once the capture has stopped, whatever its last tick left', () => {
     // A stopped capture has no next tick to finish a burst with, so a flag it left set would hold
     // a build for the life of the tab — a camera taken away mid-burst leaves `firing` true.
-    expect(captureNeedsCore({ stopped: true, arming: true, armed: true, firing: true })).toBe(false);
+    expect(captureNeedsCore({ ...idle, stopped: true, arming: true, armed: true, firing: true }))
+      .toBe(false);
+  });
+
+  it('does until the photos of the last burst are written, stopped or not', () => {
+    // A build reads what is written down, and would leave that cell out (ADR 0093).
+    expect(captureNeedsCore({ ...idle, saving: true })).toBe(true);
+    expect(captureNeedsCore({ ...idle, saving: true, stopped: true })).toBe(true);
   });
 });
 

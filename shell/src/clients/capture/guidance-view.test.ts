@@ -1,0 +1,130 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CaptureGuidance, NodeId } from '../../../../contracts/ts/contracts';
+import { covering, guidance, LEVEL, planOf } from './fakes';
+import { createGuidanceView } from './guidance-view';
+
+const CONE = 4;
+const DONE = { nodesSatisfied: 2, nodesTotal: 5 };
+
+function rig() {
+  document.body.innerHTML = `
+    <video id="viewfinder"></video>
+    <svg><circle id="reticle"></circle><g id="horizon"></g></svg>
+    <div id="cells"></div>
+    <div id="arrow" hidden><svg></svg><span class="arrow-away"></span></div>
+    <p id="aim-off"></p><p id="line"></p>`;
+  const el = <T extends Element = HTMLElement>(id: string) =>
+    document.getElementById(id) as unknown as T;
+  let nowMs = 0;
+  const ui = {
+    line: el('line'), aimOff: el('aim-off'), reticle: el('reticle'), horizon: el('horizon'),
+    cells: el('cells'), arrow: el('arrow'), picture: el<HTMLVideoElement>('viewfinder'),
+  };
+  const view = createGuidanceView(ui, () => nowMs);
+  return {
+    ui, view,
+    wait: (ms: number) => { nowMs += ms; },
+    line: () => ui.line.textContent,
+    ring: () => ({ r: ui.reticle.getAttribute('r'), locked: ui.reticle.classList.contains('locked') }),
+    horizon: () => ui.horizon.getAttribute('transform'),
+    rings: () => ui.cells.querySelectorAll('.cell-ring:not([hidden])').length,
+    show: (over: Partial<CaptureGuidance> = {}) => view.guide(guidance(over), CONE, DONE),
+  };
+}
+
+let r: ReturnType<typeof rig>;
+beforeEach(() => { r = rig(); });
+
+describe('the circle and the horizon', () => {
+  it('closes on the target and turns with the hand', () => {
+    r.show({ angularErrorDeg: 1, rollErrorDeg: 10 });
+    expect(r.ring()).toEqual({ r: '7.0', locked: true });
+    expect(r.horizon()).toBe('rotate(-10.0 50 50)');
+    r.show({ angularErrorDeg: 30 });
+    expect(r.ring().locked).toBe(false);
+  });
+
+  it('claims no aim and no tilt before a pose was measured', () => {
+    // Both are then measured from an attitude nobody estimated, and zero looks like perfect aim.
+    r.show({ aimKnown: false, angularErrorDeg: 0, rollErrorDeg: 25 });
+    expect(r.ring()).toEqual({ r: '44.0', locked: false });
+    expect(r.horizon()).toBe('rotate(0.0 50 50)');
+  });
+
+  it('takes the short way round when the phone rolls past upside down', () => {
+    r.show({ rollErrorDeg: 179 });
+    r.show({ rollErrorDeg: -179 });
+    expect(r.horizon()).toBe('rotate(-181.0 50 50)');
+  });
+});
+
+describe('the line beside the circle', () => {
+  it('keeps the angle out of the line, which a screen reader reads out on every change', () => {
+    r.show({ action: 'Seek', angularErrorDeg: 12 });
+    const line = r.line();
+    expect(r.ui.aimOff.textContent).toBe('12° off');
+    const written = vi.spyOn(r.ui.line, 'textContent', 'set');
+    for (const angularErrorDeg of [11, 10, 9, 8]) r.show({ action: 'Seek', angularErrorDeg });
+    expect(r.ui.aimOff.textContent).toBe('8° off');
+    expect(r.line()).toBe(line);
+    expect(written).not.toHaveBeenCalled();
+  });
+
+  it('holds what was said long enough to read it, while the circle goes on moving', () => {
+    r.view.say('capturing without focus lock');
+    r.show({ action: 'Firing', angularErrorDeg: 1 });
+    r.wait(1000);
+    r.show({ action: 'Seek', angularErrorDeg: 30 });
+    expect(r.line()).toBe('capturing without focus lock');
+    expect(r.ring().locked).toBe(false);
+    r.wait(300);
+    r.show({ action: 'Seek' });
+    expect(r.line()).toMatch(/^cell 1/);
+  });
+
+  it('shows news at once, and holds that too', () => {
+    // A cell is done on one tick only, so a held line that kept it out would have deleted it.
+    r.view.say('capturing without focus lock');
+    r.show({ action: 'CellDone' });
+    expect(r.line()).toMatch(/captured/);
+    r.wait(50);
+    r.show({ action: 'Seek' });
+    expect(r.line()).toMatch(/captured/);
+  });
+
+  it('leaves a note about the camera long enough to be read too', () => {
+    r.show({ action: 'Seek', cameraStillLocked: true });
+    expect(r.line()).toMatch(/still locked/);
+    r.wait(50);
+    r.show({ action: 'Seek' });
+    expect(r.line()).toMatch(/still locked/);
+    r.wait(1200);
+    r.show({ action: 'Seek' });
+    expect(r.line()).toBe('cell 1 · 2/5 done');
+  });
+
+  it('starts a new session with no line held over', () => {
+    r.view.say('the camera was taken away — not capturing');
+    r.view.begin();
+    r.show({ action: 'HoldStill' });
+    expect(r.line()).toMatch(/hold still/);
+  });
+});
+
+describe('the markers', () => {
+  const plan = planOf(1);
+  const sighted = {
+    plan, coverage: covering(plan), attitude: LEVEL, targetNode: 1 as NodeId, holding: 0,
+  };
+
+  it('are taken down with the circle and the horizon when there is no pose', () => {
+    r.view.markers(sighted);
+    r.show({ angularErrorDeg: 0, rollErrorDeg: 30 });
+    expect(r.rings()).toBe(1);
+    r.view.clear();
+    expect(r.rings()).toBe(0);
+    expect(r.ui.arrow.hidden).toBe(true);
+    expect(r.ring()).toEqual({ r: '44.0', locked: false });
+    expect(r.horizon()).toBe('rotate(0 50 50)');
+  });
+});

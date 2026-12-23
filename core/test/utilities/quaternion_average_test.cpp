@@ -102,8 +102,7 @@ TEST(AverageQuaternions, TwoTurnsAboutOneAxisAverageToTheAngleBetweenThem) {
  * the conditioning, eps over `a.b`, decides the error rather than the solver, so no pair here goes
  * further. Each pair is here for the mutation it catches, measured in the debug and the fused
  * build: the first fails a stop loosened from 1e-30 to 1e-28 or anything looser (1e-29 passes), the
- * second a sweep budget cut from 24 to 4 (5 passes). Compared component by component, because the
- * angle between two quaternions this close is below what `acos` resolves.
+ * second a sweep budget cut from 24 to 4 (5 passes).
  */
 TEST(AverageQuaternions, TwoRotationsAnyDistanceApartAverageToTheirNormalisedSum) {
   struct Pair { Vec3 axis; double deg; Vec3 turnAxis; double turnDeg; const char* catches; };

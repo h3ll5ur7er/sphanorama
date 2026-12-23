@@ -20,6 +20,9 @@ Status FakeMotionSensorAccess::Start(int32_t requestedHz) {
   if (requestedHz <= 0) {
     return Fail(StatusCode::InvalidArgument, kComponent, "sample rate must be positive");
   }
+  if (start_refusal_ != StatusCode::Ok) {
+    return Fail(start_refusal_, kComponent, "the sensor would not start");
+  }
   requested_hz_ = requestedHz;
   running_ = true;
   return Status::Ok();
@@ -29,6 +32,7 @@ Result<int32_t> FakeMotionSensorAccess::Drain(std::span<ImuSample> out) {
   if (!running_) {
     return Err<int32_t>(StatusCode::FailedPrecondition, kComponent, "sensor is not running");
   }
+  if (streaming_ && pending_.empty()) pending_.push_back(last_);
   const auto count = static_cast<int32_t>(
       std::min(out.size(), pending_.size()));
   for (int32_t i = 0; i < count; ++i) {
@@ -40,10 +44,15 @@ Result<int32_t> FakeMotionSensorAccess::Drain(std::span<ImuSample> out) {
 
 Status FakeMotionSensorAccess::Stop() {
   running_ = false;
+  // As the browser's does: the next session does not start on readings from before this one ended.
+  pending_.clear();
   return Status::Ok();
 }
 
-void FakeMotionSensorAccess::Enqueue(const ImuSample& sample) { pending_.push_back(sample); }
+void FakeMotionSensorAccess::Enqueue(const ImuSample& sample) {
+  pending_.push_back(sample);
+  last_ = sample;
+}
 
 void FakeMotionSensorAccess::EnqueueSpin(int count, int64_t intervalNs,
                                          double radiansPerSecondYaw) {

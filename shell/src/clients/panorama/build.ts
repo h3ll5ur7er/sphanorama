@@ -60,6 +60,27 @@ const doing: Partial<Record<BuildStage, string>> = {
 const why = (status: Status | undefined) => status?.detail || status?.code || 'no reason given';
 
 /**
+ * How many frames no photo confirmed the place of, and whether the rest hang together; nothing where
+ * all of them do. Said because the picture alone does not: a frame the sensor placed is degrees out,
+ * and looks like a bad stitch. Each of those frames is a piece of its own in the core's count.
+ */
+export function describePlacement(
+  { framesTotal, framesPlacedBySensor, pieces }: BuildProgress,
+): string {
+  const said: string[] = [];
+  if (framesPlacedBySensor > 0) {
+    said.push(`${framesPlacedBySensor} of ${framesTotal} frames could not be matched and`
+      + ` ${framesPlacedBySensor === 1 ? 'was' : 'were'} placed by the sensor.`);
+  }
+  const matched = pieces - framesPlacedBySensor;
+  if (matched > 1) {
+    const which = framesPlacedBySensor > 0 ? 'others' : 'frames';
+    said.push(`The ${which} are in ${matched} pieces that may not line up.`);
+  }
+  return said.join(' ');
+}
+
+/**
  * The gaps as a sentence: how much of the sphere is open, and how many frames would complete the
  * capture's plan. Each entry is a fill frame's target, not a hole — one hole wider than a frame is
  * several (ADR 0084) — so the count is of frames. The share is of the whole sphere, as
@@ -97,6 +118,7 @@ export function yieldWhile(busy: () => boolean, retryMs = 50): () => Promise<voi
 /** Where the capture is, as far as whether a build may take the core's thread. */
 export interface CaptureState {
   readonly stopped: boolean;
+  readonly saving: boolean;
   readonly arming: boolean;
   readonly armed: boolean;
   readonly firing: boolean;
@@ -106,9 +128,13 @@ export interface CaptureState {
  * Whether a burst is under way that the build's next call would split. Not once the capture has
  * stopped: it has no next tick to finish a burst with, so whatever its last tick left set would
  * hold a build for the life of the tab — and a camera taken away mid-burst leaves `firing` set.
+ *
+ * Nor before the last burst's photos are written, stopped or not: a build reads what is written down,
+ * and would leave their cell out (ADR 0093).
  */
 export function captureNeedsCore(capture: CaptureState): boolean {
-  return !capture.stopped && (capture.arming || capture.armed || capture.firing);
+  return capture.saving
+    || (!capture.stopped && (capture.arming || capture.armed || capture.firing));
 }
 
 /**
@@ -142,8 +168,8 @@ export function createBuildClient(
   ui: BuildElements, core: BuildCore, paint: PaintPanorama,
   yieldToPage: () => Promise<void> = yieldWhile(() => false),
   filled: (plan: CapturePlan) => void = () => {},
-  // Whether the capture could act on a fill now: its loop is running, so there is a guide to lead
-  // to the new cells, and every planned cell is shot, so a gap is not a cell the guide already
+  // Whether the capture could act on a fill now: the core still answers, so a fill starts a capture
+  // again that had stopped, and every planned cell is shot, so a gap is not a cell the guide already
   // leads to (ADR 0086). Asked as a build starts, when its offer is made, when it is pressed and
   // when the fill has answered.
   canFill: () => boolean = () => true,
@@ -177,6 +203,7 @@ export function createBuildClient(
       ui.status.textContent = `The build was refused: ${why(started.status)}.`;
       return;
     }
+    let placement = '';
     for (;;) {
       await yieldToPage();
       const polled = await core.poll(started.value);
@@ -190,7 +217,10 @@ export function createBuildClient(
         ui.status.textContent = `The build failed: ${why(failure)}.`;
         return;
       }
-      if (stage === 'Complete') break;
+      if (stage === 'Complete') {
+        placement = describePlacement(polled.value);
+        break;
+      }
       ui.status.textContent = `Building a preview: ${doing[stage] ?? stage}.`;
     }
     await yieldToPage();
@@ -205,7 +235,8 @@ export function createBuildClient(
       return;
     }
     showPicture(true);
-    const built = `Built: a ${preview.value.width} by ${preview.value.height} preview.`;
+    const size = `Built: a ${preview.value.width} by ${preview.value.height} preview.`;
+    const built = placement === '' ? size : `${size} ${placement}`;
     ui.status.textContent = built;
     await yieldToPage();
     // Caught here rather than by `build`: the panorama is on screen, and a worker that goes away
@@ -217,10 +248,16 @@ export function createBuildClient(
       console.error('sphanorama build: the gaps call did not answer', reason);
       gaps = { ok: false, status: { detail: 'the core did not answer' } as Status };
     }
-    ui.status.textContent = gaps.ok
-      ? `${built} ${describeGaps(gaps.value.gaps)}`
-      : `${built} Whether the sphere has gaps could not be judged: ${why(gaps.status)}.`;
-    if (gaps.ok && gaps.value.gaps.length > 0 && couldFill && canFill()) {
+    if (!gaps.ok) {
+      ui.status.textContent =
+        `${built} Whether the sphere has gaps could not be judged: ${why(gaps.status)}.`;
+      return;
+    }
+    // A sphere closed by frames that are degrees out has not been seen to be closed.
+    if (gaps.value.gaps.length > 0 || placement === '') {
+      ui.status.textContent = `${built} ${describeGaps(gaps.value.gaps)}`;
+    }
+    if (gaps.value.gaps.length > 0 && couldFill && canFill()) {
       found = gaps.value;
       ui.fill.hidden = false;
     }
@@ -235,8 +272,8 @@ export function createBuildClient(
     }
     const count = offered.gaps.length;
     const cells = count === 1 ? '1 cell' : `${count} cells`;
-    // Asked again, of the capture the fill was asked of: a loop that stopped while the fill was in
-    // flight has no guide, though the cells are written down and a resume leads to them. Before
+    // Asked again, of the capture the fill was asked of: a core that stopped while the fill was in
+    // flight leads nowhere, though the cells are written down and a resume leads to them. Before
     // `filled`, which hands the loop a plan whose new cells are unshot, so asked after it this
     // would answer for a capture that can take no fill rather than for one with no guide.
     const toThem = canFill() ? 'follow the guide to them' : 'reload to be guided to them';

@@ -1,8 +1,10 @@
 # 0067 — A device keeps its lens, and a fit is taken only where it is surer than the lens it replaces
 
-**Status:** accepted; amends [0066](0066-refine-fits-the-focal-length-from-the-ring.md) decision 3
-by one condition; amended by [0082](0082-a-lens-is-read-as-each-frame-was-held.md), under which a
-kept lens is one lens whichever way round its frames were grabbed
+**Status:** superseded by
+[0095](0095-spread-features-a-tight-prior-and-a-solver-that-drops-a-wrong-pair.md): a fitted focal
+length takes up how far the phone was held out as well as the camera, so nothing may keep it. It had
+amended [0066](0066-refine-fits-the-focal-length-from-the-ring.md) and been amended by
+[0082](0082-a-lens-is-read-as-each-frame-was-held.md)
 
 ## Context
 

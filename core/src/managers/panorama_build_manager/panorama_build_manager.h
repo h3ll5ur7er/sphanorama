@@ -27,9 +27,7 @@ class PanoramaBuildManager final : public IPanoramaBuildManager {
   Result<BuildProgress> Poll(BuildId build) override;
   Result<PanoramaRef> Panorama(BuildId build) override;
   Result<FramePreview> PanoramaPreview(BuildId build) override;
-  Result<GhostReport> Ghosts(BuildId build) override;
   Result<FoundGaps> Gaps(BuildId build) override;
-  Status Invalidate(BuildId build, std::span<const NodeId> dirty) override;
   Status Cancel(BuildId build) override;
 
  private:
@@ -42,8 +40,20 @@ class PanoramaBuildManager final : public IPanoramaBuildManager {
     bool pinOwed = true;
   };
 
+  struct Build;
+
+  // One `Poll`'s work: what the page is told is being done, what does it, and to which of the
+  // build's frames or pairs, where the stage has one step for each.
+  struct Step {
+    BuildStage stage;
+    Status (PanoramaBuildManager::*run)(Build& build, size_t index);
+    size_t index;
+  };
+
   struct Build {
     BuildProgress progress;
+    // Everything the build does, in order, laid out once `Start` knows its frames and pairs.
+    std::vector<Step> steps;
     Intrinsics lens;
     int32_t previewWidth = 0;
     // One per cell, in the order of their node ids, with the pose each was taken at.
@@ -56,10 +66,9 @@ class PanoramaBuildManager final : public IPanoramaBuildManager {
     std::vector<PairwiseResult> estimated;
     GlobalSolution solution;
     // What the capture was planned with: its cells, empty in a document that predates them, and
-    // the spec and lens to replan one from. And once the step after the solve has run, the gaps,
+    // the spec to replan one from. And once the step after the solve has run, the gaps,
     // or why there are none to give (ADR 0085).
     CapturePlan plan;
-    Intrinsics plannedLens;
     // Every candidate the capture wrote down, which the plan has to file to be this capture's.
     std::vector<Candidate> candidates;
     Result<std::vector<CoverageGap>> gaps;
@@ -72,19 +81,18 @@ class PanoramaBuildManager final : public IPanoramaBuildManager {
     size_t done = 0;
   };
 
-  size_t StepCount(const Build& build) const;
-  Status Step(Build& build);
+  static std::vector<Step> StepsFor(const Build& build);
   Status ExtractFeatures(Build& build, size_t frame);
   // Back to the tier it was found in, since reading it faulted it in. Records how far it got.
   Status PutBack(Misplaced& frame);
   Status PutBackOrKeep(Build& build, const FrameRef& frame, Residency found);
   Status EstimatePair(Build& build, size_t pair);
-  Status Solve(Build& build);
+  Status Solve(Build& build, size_t);
   // The solve's frames as the build read them, in the solve's order; `Internal` for one it never
   // read, or a solve whose rotations are not one a frame.
   Result<std::vector<FrameRef>> Placed(const Build& build) const;
-  Status JudgeGaps(Build& build);
-  Status Compose(Build& build);
+  Status JudgeGaps(Build& build, size_t);
+  Status Compose(Build& build, size_t);
   // Everything the build holds, given back. Answers the first refusal and keeps what was refused.
   Status Release(Build& build);
   Status ForgetFeatures(Build& build);

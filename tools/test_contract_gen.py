@@ -243,6 +243,14 @@ class InterfaceTest(unittest.TestCase):
                     f"{slashes} @boundary @facade\nclass IProjectManager {{\n public:\n"
                     "  virtual Status Delete(ProjectId project) = 0;\n};\n"))
 
+    def test_a_type_it_cannot_read_is_refused_and_not_left_out(self):
+        for head in ("struct [[nodiscard]] Thing", "struct Thing final", "struct Thing\n",
+                     "enum Colour", "class [[nodiscard]] IThing"):
+            with self.subTest(head=head), self.assertRaises(contract_gen.ContractSyntaxError):
+                parse(f"{head} {{\n  int32_t count = 0;\n}};\n")
+        # A forward declaration has nothing to leave out.
+        self.assertEqual(parse("struct [[nodiscard]] Thing;\nclass IThing;\n").declarations, [])
+
     def test_a_marker_inside_a_sentence_is_refused_not_guessed_at(self):
         # Either reading would be silent: the interface crosses unasked, or does not cross.
         for comment in ("// V3, things. @boundary @facade", "// Not marked @boundary: it moves bytes.",

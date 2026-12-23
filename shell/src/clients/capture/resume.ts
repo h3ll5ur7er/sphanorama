@@ -106,12 +106,8 @@ export interface ResumeRefusal {
  * the document simply resumes it.
  */
 export function describeResumeRefusal(status: Status): ResumeRefusal {
-  // `SensorUnavailable` joined `Unsupported` on the withdrawing side with ADR 0044, and for the
-  // same reason rather than a similar one: nothing a press can do changes it. The host is told
-  // the motion capability inside `enable`, once, and a second press of either button re-runs the
-  // same refusal against the same answer — so "try again, or start a new one" offered two dead
-  // buttons under a sentence that had just said to change a setting and reload. What makes the
-  // capture readable again is the reload, which rebuilds the offer from `hasSession` anyway.
+  // No press changes either of these: another version of the app does, or a setting and a reload,
+  // which builds the offer from `hasSession` again (ADR 0044).
   const stuck = status.code === 'Unsupported' || status.code === 'SensorUnavailable';
   // Only this one says nothing else can start either. `Unsupported` is a fact about the stored
   // document, so a new sphere is untouched by it and the way out stays on offer.
@@ -189,6 +185,8 @@ export function askWhileNotSaving(question: StartQuestion | null): StartQuestion
     : { ...question, text: `${lost} ${question.text}` };
 }
 
+const RESUME_OR_NEW = 'Resume the last capture, or start a new one.';
+
 /**
  * What the page offers once the core is up: the capture to resume, if any, and the line saying
  * which presses are on offer.
@@ -223,7 +221,7 @@ export function startOffer(listed: Result<ProjectSummary[]>, storageError: strin
       resume: null,
       question: questionBeforeNew('unknown', photos),
       message:
-        'core ready, but it could not tell whether a capture is waiting: the saved projects did ' +
+        'The app could not tell whether a capture is waiting: the saved projects did ' +
         `not load (${storageError}) — reload to try again; a new capture would clear one ` +
         'that is, and would not be saved',
     };
@@ -233,15 +231,17 @@ export function startOffer(listed: Result<ProjectSummary[]>, storageError: strin
       resume: null,
       question: questionBeforeNew('unknown', photos),
       message:
-        'core ready, but it could not tell whether a capture is waiting: ' +
+        'The app could not tell whether a capture is waiting: ' +
         `${describeFailure(listed.status)} — reload to try again; a new capture would clear one ` +
         'that is',
     };
   }
   const resume = resumableProject(listed.value);
-  const question = questionBeforeNew(resume === null ? 'none' : 'one', photos);
-  const readableOffered = listed.value.some(
-    (project) => project.id === resume && !project.sessionUnreadable);
+  const offered = listed.value.find((project) => project.id === resume);
+  // A listing that counts no cells at all has not counted the photos either, so that one is asked.
+  const holdsNone = offered !== undefined && offered.nodesTotal > 0 && offered.nodesSatisfied === 0;
+  const question = questionBeforeNew(offered === undefined || holdsNone ? 'none' : 'one', photos);
+  const readableOffered = offered !== undefined && !offered.sessionUnreadable;
   if (!readableOffered && photos === 'own'
       && listed.value.some((project) => project.hasSession && project.sessionInAnotherTier)) {
     // An unreadable capture is still offered, and the line names that press first, apart from the
@@ -250,17 +250,17 @@ export function startOffer(listed: Result<ProjectSummary[]>, storageError: strin
       resume,
       question,
       message: resume === null
-        ? 'core ready — a capture may be waiting in storage this page could not take: reload, ' +
-          'closing any other tab of this app, to find out; or start a new one'
-        : 'core ready — resume the last capture, or start a new one; a capture this page could ' +
-          'not take may also be waiting: reload, closing any other tab of this app, to find out',
+        ? 'A capture may be waiting that this page could not open. Close any other tab of this ' +
+          'app and reload to find out, or start a new one.'
+        : `${RESUME_OR_NEW} A capture that this page could not open may also be waiting. Close ` +
+          'any other tab of this app and reload to find out.',
     };
   }
   return {
     resume,
     question,
     message: resume === null
-      ? 'core ready — start a new capture'
-      : 'core ready — resume the last capture, or start a new one',
+      ? 'Start a new capture. Your phone may ask to use its camera and motion sensors.'
+      : RESUME_OR_NEW,
   };
 }

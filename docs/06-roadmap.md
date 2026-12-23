@@ -8,7 +8,8 @@ What works, what is next, what is open. How we got here is in `git log` and the
 On a phone, in the deployed app:
 
 - **A guided capture.** The core lays out the cells for the camera's shape and guides to each one. Two
-  seconds held still take a burst of five photos (ADR 0043), which it ranks by sharpness and exposure.
+  seconds held still take a burst of five photos (ADR 0043), which it ranks by sharpness, exposure and
+  how still the phone was.
 - **Continuing after a reload** or after the browser was closed. The phone keeps one capture at a time;
   starting another erases it, and the page asks first.
 - **Looking at a cell's photos** and picking another one than the app did.
@@ -16,15 +17,14 @@ On a phone, in the deployed app:
   the sphere is still open, and adds cells for what is missing (ADR 0086).
 
 A Pixel 9 Pro XL has captured full spheres. An iPhone has opened the app and has not captured one. The
-preview shows seams, and ordinary rooms can go wrong in it: bare walls, the same picture hanging twice, or
-furniture close by, because the phone swings around you (`core/test/engines/whole_capture_test.cpp`
-measures how much). The core can write the panorama as a file that viewers recognise as a sphere
+preview shows seams, and some rooms still go wrong in it: almost empty ones, and small ones, because the
+phone swings around you ([how much](#how-accurate-it-is)). The core can write the panorama as a file that viewers recognise as a sphere
 (ADR 0087), but the page cannot hand it over yet.
 
 ## What is next
 
-1. **The repairs in [FIX-PLAN.md](../FIX-PLAN.md):** rooms that do not stitch, a file for each capture,
-   retaking a cell, sharing the panorama, speed.
+1. **The repairs in [FIX-PLAN.md](../FIX-PLAN.md):** a file for each capture, retaking a cell, sharing the panorama,
+   speed.
 2. **A full-size panorama** (phase 2): even exposure, seams, blending, larger photos. *Done when* a real capture
    exports a file that Google Photos and a VR viewer open as a sphere, and the time a build takes is
    recorded for each kind of phone.
@@ -41,25 +41,33 @@ ORB, the fastest.
 
 | Detector | Pairs matched | One pair after another: median, worst | Solved as a ring: median, worst | Solved, focal length 5 to 10% wrong: median |
 | --- | --- | --- | --- | --- |
-| ORB | 11 of 11 | 0.101°, 0.155° | 0.046°, 0.141° | 0.047° to 0.052° |
-| AKAZE | 11 of 11 | 0.061°, 0.133° | 0.029°, 0.066° | 0.029° to 0.034° |
-| SIFT | 11 of 11 | 0.024°, 0.044° | 0.014°, 0.033° | 0.010° to 0.019° |
+| ORB | 11 of 11 | 0.098°, 0.147° | 0.042°, 0.168° | 0.044° to 0.068° |
+| AKAZE | 11 of 11 | 0.033°, 0.090° | 0.033°, 0.068° | 0.027° to 0.034° |
+| SIFT | 11 of 11 | 0.023°, 0.040° | 0.011°, 0.030° | 0.011° to 0.016° |
 
 This is one ring in one large hall, with a perfect lens and no noise or blur. It says that the method
 works, not how well a phone does. When they change, `registration_accuracy_test.cpp`
 lists every other place that quotes them.
+
+Whole spheres of 32 photos in drawn rooms are harder (`whole_capture_test.cpp`, ORB):
+
+| Room | Photos placed by their pixels | Median, worst |
+| --- | --- | --- |
+| Furnished | 32 | 0.07°, 0.14° |
+| Where the same picture hangs twice | 30 | 0.22°, 3.0° |
+| An almost empty office | 29 | 0.22°, 3.1° |
+| Furnished, with the phone held 20 cm out | 32 | 1.8°, 2.4° |
+
+A photo that matches no neighbour keeps the sensor's direction, which is three degrees out here. And a phone
+at the end of an arm in a small room still misses the target. The photos are then taken from different
+places, and no rotation puts that right.
 
 ## What is open
 
 In the [issue tracker](https://github.com/h3ll5ur7er/sphanorama/issues):
 [#81](https://github.com/h3ll5ur7er/sphanorama/issues/81), a capture on an iPhone and the peak memory of one,
 is what is left of the first phase;
-[#50](https://github.com/h3ll5ur7er/sphanorama/issues/50),
-[#52](https://github.com/h3ll5ur7er/sphanorama/issues/52),
-[#53](https://github.com/h3ll5ur7er/sphanorama/issues/53),
-[#55](https://github.com/h3ll5ur7er/sphanorama/issues/55),
-[#56](https://github.com/h3ll5ur7er/sphanorama/issues/56) and
-[#59](https://github.com/h3ll5ur7er/sphanorama/issues/59) are defects.
+[#52](https://github.com/h3ll5ur7er/sphanorama/issues/52) is a defect.
 
 Only written down here:
 

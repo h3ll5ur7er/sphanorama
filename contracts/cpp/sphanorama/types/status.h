@@ -19,12 +19,19 @@ enum class StatusCode : uint16_t {
   CameraUnavailable,
   FrameStoreExhausted,
   StorageQuotaExceeded,
-  ComputeUnavailable,
+  Busy,                         // something this needs is in use: the same call works later
   RegistrationFailed,
   InsufficientCoverage,
   CodecFailure,
   Internal,
+  NotAimed,                     // the sensor gives no direction, or the camera points off the cell
 };
+
+// Neither can be dropped without a cast to void, which says that it was meant. Marked here and not
+// where they are defined, because the generator that mirrors them reads a bare `struct Status {`.
+struct [[nodiscard]] Status;
+template <typename T>
+struct [[nodiscard]] Result;
 
 struct Status {
   StatusCode code = StatusCode::Ok;
@@ -39,10 +46,14 @@ struct Result {
   Status status;
   T value{};
 
-  Result() = default;
+  // Not a success, and nor is one made from an Ok status: the value would be a zero that reads like
+  // an answer.
+  Result() : Result(Status::Ok()) {}
   // Implicit on purpose: `return someFailedStatus;` from a Result-returning function is the
   // single most common line in error handling here, and spelling it out adds nothing.
-  Result(Status s) : status(std::move(s)) {}
+  Result(Status s) : status(std::move(s)) {
+    if (status.ok()) status = Status{StatusCode::Internal, "Result", "no value was given"};
+  }
   Result(Status s, T v) : status(std::move(s)), value(std::move(v)) {}
 
   bool ok() const { return status.ok(); }

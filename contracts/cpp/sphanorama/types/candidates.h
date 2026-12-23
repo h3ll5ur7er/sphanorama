@@ -8,20 +8,16 @@
 
 namespace sphanorama {
 
+// What was measured of one frame. None of it is the order a burst comes out in, which only
+// `IFrameQualityEngine::Rank` knows, because it sees the whole set.
 struct QualityScore {
-  double sharpness = 0;        // higher is better
-  double motionBlur = 0;       // estimated px of smear, lower is better
-  double exposureAgreement = 0;
-  double alignmentResidual = 0;   // px, vs the cell's other candidates
-  double moverPenalty = 0;        // from intra-cell disagreement
-  // A per-frame readout, **not** the number selection sorts on — which this line claimed until a
-  // reviewer read it against the engine that fills it. `IFrameQualityEngine::Rank` normalises
-  // sharpness across the candidate set before weighting it, and the set is the only place that
-  // range can be known, so a value computed here from one frame is not on the same scale as the one
-  // Rank orders by. `SharpnessFrameQualityEngine` says so in its own comment; the contract was
-  // written before that tension was visible. Rank takes the policy and `Score` does not, so Rank is
-  // the authority and this is a number to look at beside it.
-  double aggregate = 0;
+  double sharpness = 0;           // higher is better at one exposure; grows with the brightness
+  double motionBlur = 0;          // px of smear. Not measured, and 0
+  double exposureAgreement = 0;   // with the cell's frames before this one, up to 1
+  double alignmentResidual = 0;   // px, vs the cell's other candidates. Not measured, and 0
+  double moverPenalty = 0;        // from intra-cell disagreement. Not measured, and 0
+  double aggregate = 0;           // not filled, and 0
+  double meanLuma = 0;            // mean brightness, 0 to 255. 0 is also "not measured"
 };
 
 struct Candidate {

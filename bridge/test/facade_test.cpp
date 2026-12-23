@@ -323,25 +323,27 @@ TEST(Facade, AListCountIsRefusedWhenThePayloadCouldNotPossiblyHoldThatMany) {
   // small message ask for a very large allocation.
   constexpr int32_t kClaimed = 100000;
   wire::Writer args;
-  args.PutF64(1.0);
   args.PutCount(kClaimed);
   std::vector<uint8_t> payload = args.bytes();
   payload.resize(payload.size() + kClaimed, 0);   // one byte per element promised
 
-  Response response = Call("PanoramaBuildManager.invalidate", payload);
+  Response response = Call("CaptureSessionManager.fillGaps", payload);
   ASSERT_FALSE(response.bytes.empty());
   wire::Reader in = response.reader();
-  EXPECT_EQ(ReadStatus(in).code, StatusCode::InvalidArgument);
+  const Status refused = ReadStatus(in);
+  EXPECT_EQ(refused.code, StatusCode::InvalidArgument);
+  EXPECT_EQ(refused.detail, "malformed arguments") << "before the manager was asked";
 }
 
 TEST(Facade, ATruncatedListArgumentIsReportedAsAStatus) {
   wire::Writer args;
-  args.PutF64(1.0);
-  args.PutCount(4);          // four cells promised, none supplied
-  Response response = Call("PanoramaBuildManager.invalidate", args.bytes());
+  args.PutCount(4);          // four gaps promised, none supplied
+  Response response = Call("CaptureSessionManager.fillGaps", args.bytes());
   ASSERT_FALSE(response.bytes.empty());
   wire::Reader in = response.reader();
-  EXPECT_EQ(ReadStatus(in).code, StatusCode::InvalidArgument);
+  const Status refused = ReadStatus(in);
+  EXPECT_EQ(refused.code, StatusCode::InvalidArgument);
+  EXPECT_EQ(refused.detail, "malformed arguments") << "before the manager was asked";
 }
 
 TEST(Facade, AnIdThatIsNotAWholeNumberIsRefused) {

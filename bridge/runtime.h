@@ -109,10 +109,9 @@ class Runtime {
   BoxFramePreviewEngine preview_{frames_};
 
   // The engines a build runs, beside the other pixel readers for the same reason (ADR 0071). ORB,
-  // because a preview cannot show what the slower detectors buy: they register the photograph ring
-  // to a median of 0.03 and 0.01 degrees against ORB's 0.05, and a 2048-wide preview spends 0.18
-  // degrees on a pixel, while ORB extracts three to six times faster in the browser — and a phone
-  // waits on extraction once per cell. The 500-feature cap is the engine's own
+  // because it is the fastest, and a phone waits on extraction once per cell. What the slower ones
+  // buy does not show: ORB places the photograph ring to a median of 0.04 degrees, and a 2048-wide
+  // preview spends 0.18 on a pixel. The 500-feature cap is the engine's own
   // (`kMaxFeaturesPerFrame`).
   FeatureRegistrationEngine registration_{frames_, FeatureDetector::Orb};
   NearestCentreCompositionEngine composition_{frames_};

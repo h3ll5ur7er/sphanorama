@@ -5,6 +5,7 @@
 
 #include <memory>
 #include <set>
+#include <vector>
 
 #include "sphanorama/resource_access/camera_access.h"
 #include "support/fake_camera_access.h"
@@ -204,13 +205,14 @@ TEST(FakeCamera, PeekedFramesCarryDistinctPixelsSoSelectionIsObservable) {
     taken.push_back(frame.value);
   }
 
-  std::set<uint64_t> hashes;
+  std::set<std::vector<uint8_t>> contents;
   for (const auto& frame : taken) {
-    auto hash = camera.store()->ContentHash(frame);
-    ASSERT_TRUE(hash.ok());
-    hashes.insert(hash.value);
+    auto pinned = camera.store()->Pin(frame);
+    ASSERT_TRUE(pinned.ok());
+    contents.emplace(pinned.value.begin(), pinned.value.end());
+    ASSERT_TRUE(camera.store()->Release(frame).ok());
   }
-  EXPECT_EQ(hashes.size(), 3u);
+  EXPECT_EQ(contents.size(), 3u);
 }
 
 }  // namespace

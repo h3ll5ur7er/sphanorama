@@ -1,8 +1,9 @@
 # 0066 — `Refine` fits the focal length, from the inlier matches each pair now carries
 
-**Status:** accepted; decision 3 amended by
-[0067](0067-a-device-keeps-its-lens-and-a-fit-must-beat-it.md), which adds that a fit must also be
-surer than the lens handed in
+**Status:** accepted; amended by
+[0095](0095-spread-features-a-tight-prior-and-a-solver-that-drops-a-wrong-pair.md): what is
+fitted is a scale for one capture and not the camera's lens. That withdraws the condition
+[0067](0067-a-device-keeps-its-lens-and-a-fit-must-beat-it.md) had added to decision 3
 
 ## Context
 

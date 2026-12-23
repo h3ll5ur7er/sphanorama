@@ -19,8 +19,7 @@ TEST_F(CaptureSession, TheHeldFractionIsTheManagersAnswerRatherThanWhateverThePl
   // the page would draw an arc from a number nothing in the core decided. `aimKnown` is re-derived
   // unconditionally a few lines above for the same reason and says so in a comment.
   CarelessCoveragePlannerEngine careless(5.0);
-  CaptureSessionManager manager(careless, pose, quality, preview, *camera, *sensor, *store,
-                                *projects, clock);
+  CaptureSessionManager manager = Manager({.planner = &careless});
   ASSERT_TRUE(manager.Begin(kProject, Spec()).ok());
 
   ImuSample sample;
@@ -49,8 +48,7 @@ TEST_F(CaptureSession, ARateOnlyStreamNeverMaturesADwell) {
   // guard rather than driving it: it passes before ADR 0044 and after, which is the point.
   RingsCoveragePlannerEngine rings;
   OrientationPoseEngine tracking;
-  CaptureSessionManager manager(rings, tracking, quality, preview, *camera, *sensor, *store,
-                                *projects, clock);
+  CaptureSessionManager manager = Manager({.planner = &rings, .pose = &tracking});
   ASSERT_TRUE(manager.Begin(kProject, Spec()).ok());
 
   // Fed a few samples per tick rather than all at once, and this is the arrangement rather than a
@@ -104,8 +102,8 @@ TEST_F(CaptureSession, OnMotionReturnsGuidanceForACell) {
 // A planner that gets `aimKnown` wrong, which is the one thing the manager must not pass through.
 class BlindClaimingPlannerEngine final : public ICoveragePlannerEngine {
  public:
-  Result<CapturePlan> Plan(const CapturePlanSpec& spec, const Intrinsics& lens) override {
-    return inner_.Plan(spec, lens);
+  Result<CapturePlan> Plan(const CapturePlanSpec& spec) override {
+    return inner_.Plan(spec);
   }
   Result<CaptureGuidance> Locate(const PoseSample& current, const CapturePlan& plan,
                                  const CoverageState& coverage) override {
@@ -290,48 +288,35 @@ class RewindingClock final : public IClock {
   int64_t now_ns_ = 0;
 };
 
-TEST(CaptureSessionClock, TimeRunningBackwardsDoesNotTakeBackDwellTheUserHeld) {
+TEST_F(CaptureSession, TimeRunningBackwardsDoesNotTakeBackDwellTheUserHeld) {
   // The dwell banks `now - dwell_marked_ns_`, both from the clock. A clock that stepped back would
   // bank a negative number, which does not merely publish a fraction below zero — it *unwinds* a
   // dwell the user really did hold, so the ring empties under a phone that never moved and the
   // burst that was about to fire does not. Nothing on screen would say why.
-  auto store = std::make_shared<MemoryFrameStoreAccess>(1 << 22);
-  FakeCameraAccess camera(store);
-  FakeMotionSensorAccess sensor;
-  FakeProjectStoreAccess projects;
-  (void)projects.WriteDocument(kProject, "title", "test project");
-  OneCellCoveragePlannerEngine planner;
-  AimablePoseEngine pose;
-  CaptureOrderQualityEngine quality;
-  RefusingFramePreviewEngine preview;
-  RewindingClock clock;
-  CaptureSessionManager manager(planner, pose, quality, preview, camera, sensor, *store, projects,
-                                clock);
-
-  CapturePlanSpec spec;
-  spec.acceptanceConeDeg = 5.0;
-  ASSERT_TRUE(manager.Begin(kProject, spec).ok());
+  RewindingClock rewinding;
+  CaptureSessionManager manager = Manager({.clock = &rewinding});
+  ASSERT_TRUE(manager.Begin(kProject, Spec()).ok());
   pose.LookAt(manager.GetPlan().value.nodes.front().targetOrientation);
 
   ImuSample sample;
   sample.hasOrientation = true;
   const auto tick = [&]() {
-    sample.timestampNs = clock.MonotonicNs();
-    sensor.Enqueue(sample);
+    sample.timestampNs = rewinding.MonotonicNs();
+    sensor->Enqueue(sample);
     auto guided = manager.OnMotion();
     EXPECT_TRUE(guided.ok()) << guided.status.detail;
     return guided.ok() ? guided.value : CaptureGuidance{};
   };
 
   ASSERT_EQ(tick().action, GuidanceAction::HoldStill) << "the fixture expects a held cell";
-  clock.Set(200'000'000);
+  rewinding.Set(200'000'000);
   const double banked = tick().heldFraction;
   ASSERT_GT(banked, 0.0) << "the dwell never started, so there is nothing to take back";
 
   // Back to where it was. Under the bare `std::min` this credits -200 ms and the ring returns to
   // empty; the floor makes it a tick that banked nothing, which is what a stalled stretch already
   // does.
-  clock.Set(0);
+  rewinding.Set(0);
   const double afterRewind = tick().heldFraction;
   EXPECT_GE(afterRewind, banked) << "a clock that stepped back took away dwell the user held";
 }
@@ -513,8 +498,7 @@ TEST_F(CaptureSession, TheDwellStartsAgainWhenTheCellChangesEvenIfTheActionDoesN
   // elsewhere to aim at.
   RingsCoveragePlannerEngine rings;
   AimablePoseEngine aiming;
-  CaptureSessionManager aimed(rings, aiming, quality, preview, *camera, *sensor, *store, *projects,
-                              clock);
+  CaptureSessionManager aimed = Manager({.planner = &rings, .pose = &aiming});
   CapturePlanSpec spec;
   spec.horizontalFovDeg = 66.0;
   spec.verticalFovDeg = 50.0;
@@ -560,6 +544,7 @@ TEST_F(CaptureSession, ADwellDoesNotRunOnATickNoPoseArrivedFor) {
   // a cell the phone may have left — and fires into it. Here the clock jumps a long way with no
   // sample behind it, and the dwell does not move.
   Begin();
+  sensor->Stream(false);
   Tick(*manager, *sensor);
 
   clock.AdvanceMs(10'000);
@@ -588,8 +573,7 @@ TEST_F(CaptureSession, WhetherThereIsAnAimIsTheManagersAnswerRatherThanTheEngine
   // `ArmBurst`, deriving the fact for itself, then enforces the cone and refuses. Every press
   // refused, for a reason the page has already concluded cannot apply.
   BlindClaimingPlannerEngine lying;
-  CaptureSessionManager manager(lying, pose, quality, preview, *camera, *sensor, *store, *projects,
-                                clock);
+  CaptureSessionManager manager = Manager({.planner = &lying});
   ASSERT_TRUE(manager.Begin(kProject, Spec()).ok());
 
   auto guided = manager.OnMotion();
@@ -627,8 +611,7 @@ TEST_F(CaptureSession, GuidanceTargetsTheArmedCellWhileFiring) {
   // which it did not, until a deliberate sabotage of the line under test failed to turn it red.
   RingsCoveragePlannerEngine rings;
   AimablePoseEngine aiming;
-  CaptureSessionManager real(rings, aiming, quality, preview, *camera, *sensor, *store, *projects,
-                             clock);
+  CaptureSessionManager real = Manager({.planner = &rings, .pose = &aiming});
   CapturePlanSpec spec = Spec();
   spec.horizontalFovDeg = 66.0;
   spec.verticalFovDeg = 50.0;

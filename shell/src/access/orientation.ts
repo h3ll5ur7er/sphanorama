@@ -1,20 +1,13 @@
 /**
  * Platform attitude readings, translated into the frame the core plans in.
  *
- * Three conventions meet here and none is negotiable. `DeviceOrientationEvent` reports intrinsic
- * Z-X'-Y'' Tait-Bryan angles against an east-north-up earth frame; `AbsoluteOrientationSensor`
- * reports the same rotation as a quaternion in `[x, y, z, w]` order; and the core plans in a Y-up
- * frame whose -Z is forward, which is what `FromAzimuthElevation` and `Direction` are written
- * against.
+ * `DeviceOrientationEvent` reports intrinsic Z-X'-Y'' Tait-Bryan angles against an east-north-up earth
+ * frame; `AbsoluteOrientationSensor` reports the same rotation as a quaternion in `[x, y, z, w]` order;
+ * the core plans in a Y-up frame whose -Z is forward.
  *
- * Both platform readings describe the *chassis*, and the app is not aimed with the chassis — it is
- * aimed with the viewfinder, which the browser re-orients under the user when the phone is turned.
- * `screen.orientation.angle` is the difference, and applying it here is what makes the core's +X
- * axis mean "the right edge of the picture" (ADR 0017).
- *
- * Doing all of this in the browser adapter is deliberate: which angles a platform reports is V10,
- * so a second platform reporting a rotation matrix or a replayed log changes this file and nothing
- * above it.
+ * Both readings describe the chassis, and the app is aimed with the viewfinder, which the browser turns
+ * as the phone is turned. `screen.orientation.angle` is the difference, and applying it here is what
+ * makes the core's +X mean "the right edge of the picture" (ADR 0017).
  */
 import type { ImuSample, Quat, Vec3 } from '../../../contracts/ts/contracts';
 import type { OrientationSample } from './motion';
@@ -34,12 +27,9 @@ function multiply(a: Quat, b: Quat): Quat {
 }
 
 /**
- * The chassis attitude as the viewfinder's, in the core's frame.
- *
- * The screen turns under the device by `-angle` about the axis out of the display, and that axis
- * is the one the camera looks along — so this changes the horizon and provably cannot change the
- * aim, which is the property the tests pin down. Post-multiplied because the screen's rotation is
- * expressed in the device's own frame, not the earth's.
+ * The chassis attitude as the viewfinder's, in the core's frame. The screen turns about the axis the
+ * camera looks along, so this changes the horizon and cannot change the aim. Post-multiplied, because
+ * that rotation is expressed in the device's own frame.
  */
 function toCoreFrame(device: Quat, screenAngleDeg: number): Quat {
   const half = (screenAngleDeg * DEG_TO_RAD) / 2;
@@ -57,25 +47,10 @@ function rotate(q: Quat, v: Vec3): Vec3 {
 /**
  * `DeviceMotionEvent.rotationRate` as the viewfinder's angular velocity, in rad/s.
  *
- * Three conversions, and each of them is a mistake someone will otherwise make later.
- *
- * **The axes are named, not ordered.** The platform reports `alpha` about the device's Z, `beta`
- * about X and `gamma` about Y — the same axes the orientation triple is composed from and in a
- * different order from how they are written. Reading the three numbers positionally puts the
- * yaw rate on the pitch axis.
- *
- * **The units are degrees per second** and the contract's are radians. A factor of 57 makes a
- * filter look broken rather than mis-scaled.
- *
- * **The screen rotation applies here too, inverted.** The attitude is turned into the
- * viewfinder's by post-multiplying the screen rotation (see `toCoreFrame`), and a rate is a
- * body-frame vector: post-multiplying the attitude by `s` re-expresses body vectors through
- * `s⁻¹`. So a rate about the chassis' long axis is a rate about a different axis of the picture,
- * and in landscape — which is how this app is actually held — it is a different axis by 90°.
- *
- * Only the screen rotation appears. `EARTH_TO_CORE` is a change of *world* frame and a body-frame
- * rate does not see it, which is why the pose engine can post-multiply this straight onto an
- * attitude.
+ * The platform's names are not in axis order: `alpha` is about the device's Z, `beta` about X, `gamma`
+ * about Y, all in degrees per second. The screen's rotation applies inverted here, because a rate is a
+ * vector in the body's frame: post-multiplying the attitude by `s` turns such vectors by `s⁻¹`.
+ * `EARTH_TO_CORE` changes the world's frame, which a body rate does not see.
  */
 export function angularVelocityFromRotationRate(
   alphaDegPerSec: number, betaDegPerSec: number, gammaDegPerSec: number, screenAngleDeg: number,
@@ -91,11 +66,10 @@ export function angularVelocityFromRotationRate(
 }
 
 /**
- * A DeviceOrientation triple as the viewfinder's attitude: apply it to -Z and you get the
- * direction the camera is looking, in the same frame the plan's target orientations live in.
+ * A DeviceOrientation triple as the viewfinder's attitude: applied to -Z it is where the camera looks.
  *
- * The screen angle is a required argument rather than an optional one because forgetting it is
- * not a visible mistake — the reticle still tracks, and only the horizon is a quarter turn out.
+ * The screen angle is required because leaving it out is easy to miss: the reticle still tracks, and
+ * only the horizon is a quarter turn out.
  */
 export function quaternionFromDeviceOrientation(
   alphaDeg: number, betaDeg: number, gammaDeg: number, screenAngleDeg: number,
@@ -120,13 +94,7 @@ export function quaternionFromDeviceOrientation(
   return toCoreFrame(device, screenAngleDeg);
 }
 
-/**
- * The same thing from a Generic Sensor reading, which arrives already composed.
- *
- * `OrientationSensor.quaternion` is `[x, y, z, w]` — the opposite end first from how a quaternion
- * is usually written — and is read against the device reference frame, so it is the same rotation
- * the Euler triple describes and goes through the same conversion.
- */
+/** The same from an `OrientationSensor.quaternion`, which is `[x, y, z, w]` in the device's frame. */
 export function quaternionFromSensorReading(
   reading: ArrayLike<number>, screenAngleDeg: number,
 ): Quat {
@@ -137,14 +105,8 @@ export function quaternionFromSensorReading(
 }
 
 /**
- * A motion sample as the contract's IMU sample.
- *
- * Both flags are the same idea and both matter: `hasOrientation` says the attitude is real
- * (ADR 0015) and `hasAngularVelocity` says the rate is (ADR 0025). Zero is a real rate, so a
- * struct field alone cannot say whether the device was still or nothing measured it — and the
- * engine fuses or does not fuse on exactly that distinction.
- *
- * Acceleration and the magnetometer are still unfilled and still say so.
+ * A motion sample as the contract's IMU sample. The flags say what was measured, because zero is a real
+ * rate (ADR 0015, ADR 0025). Acceleration and the magnetometer are not read.
  */
 export function toImuSample(sample: OrientationSample): ImuSample {
   const zero = { x: 0, y: 0, z: 0 };

@@ -9,6 +9,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <limits>
 #include <memory>
 #include <span>
 #include <sstream>
@@ -39,10 +40,9 @@ namespace sphanorama {
 
 inline constexpr ProjectId kProject{1};
 
-// What the capture loop does: arm a cell, then keep ticking. A burst takes one frame per tick and
-// no faster than its interval (ADR 0018), so the clock has to move for it to finish — and a helper
-// that ticked forever would turn a burst that never completes into a hung test rather than a
-// failing one.
+// What the capture loop does: arm a cell, then keep ticking until the burst is full and what it took
+// is on disk. A burst takes one frame a tick and no faster than its interval (ADR 0018), so the clock
+// has to move. Bounded, so a burst that never ends fails a test rather than hanging it.
 inline Status FireBurstOn(ICaptureSessionManager& manager, ManualClock& clock, NodeId node,
                    const BurstSpec& burst) {
   if (auto armed = manager.ArmBurst(node, burst); !armed.ok()) return armed;
@@ -52,7 +52,13 @@ inline Status FireBurstOn(ICaptureSessionManager& manager, ManualClock& clock, N
   for (int32_t tick = 0; tick < burst.frameCount * 4 + 8; ++tick) {
     auto guidance = manager.OnMotion();
     if (!guidance.ok()) return guidance.status;
-    if (guidance.value.action == GuidanceAction::CellDone) return Status::Ok();
+    if (guidance.value.action == GuidanceAction::CellDone) {
+      for (int saving = 0; saving < 32 && guidance.value.saveState == SaveState::Saving; ++saving) {
+        guidance = manager.OnMotion();
+        if (!guidance.ok()) return guidance.status;
+      }
+      return Status::Ok();
+    }
     clock.AdvanceMs(burst.intervalMs);
   }
   return Fail(StatusCode::Internal, "test", "the burst never finished");
@@ -62,7 +68,7 @@ inline Status FireBurstOn(ICaptureSessionManager& manager, ManualClock& clock, N
 // need not aim. Everything asked of that plan is answered by the real planner.
 class OneCellCoveragePlannerEngine final : public ICoveragePlannerEngine {
  public:
-  Result<CapturePlan> Plan(const CapturePlanSpec& spec, const Intrinsics&) override {
+  Result<CapturePlan> Plan(const CapturePlanSpec& spec) override {
     CapturePlan plan;
     plan.spec = spec;
     CoverageNode node;
@@ -220,19 +226,51 @@ class ReversedQualityEngine final : public IFrameQualityEngine {
   bool repeat_ = false;
 };
 
+// What a manager is built from. A test names the parts it is about, and its fixture has the rest.
+struct ManagerParts {
+  ICoveragePlannerEngine* planner = nullptr;
+  IPoseEngine* pose = nullptr;
+  IFrameQualityEngine* quality = nullptr;
+  IFramePreviewEngine* preview = nullptr;
+  ICameraAccess* camera = nullptr;
+  IMotionSensorAccess* sensor = nullptr;
+  IFrameStoreAccess* frames = nullptr;
+  IProjectStoreAccess* projects = nullptr;
+  IClock* clock = nullptr;
+};
+
+inline CaptureSessionManager BuildManager(const ManagerParts& named, const ManagerParts& rest) {
+  const auto either = [](auto* one, auto* other) -> auto& { return one ? *one : *other; };
+  return CaptureSessionManager(either(named.planner, rest.planner), either(named.pose, rest.pose),
+                               either(named.quality, rest.quality),
+                               either(named.preview, rest.preview),
+                               either(named.camera, rest.camera), either(named.sensor, rest.sensor),
+                               either(named.frames, rest.frames),
+                               either(named.projects, rest.projects),
+                               either(named.clock, rest.clock));
+}
+
 class CaptureSession : public ::testing::Test {
  protected:
   void SetUp() override {
     store = std::make_shared<MemoryFrameStoreAccess>(1 << 22);
     camera = std::make_unique<FakeCameraAccess>(store);
     sensor = std::make_unique<FakeMotionSensorAccess>();
+    sensor->Stream(true);
     projects = std::make_unique<FakeProjectStoreAccess>();
     // A session belongs to a project that already exists. Creating one here rather than letting
     // Begin conjure it is the point of the test below.
     (void)projects->WriteDocument(kProject, "title", "test project");
 
-    manager = std::make_unique<CaptureSessionManager>(planner, pose, quality, preview, *camera,
-                                                      *sensor, *store, *projects, clock);
+    manager.reset(new CaptureSessionManager(Manager()));
+  }
+
+  ManagerParts Parts() {
+    return {&planner, &pose, &quality, &preview, camera.get(), sensor.get(),
+            store.get(), projects.get(), &clock};
+  }
+  CaptureSessionManager Manager(const ManagerParts& named = {}) {
+    return BuildManager(named, Parts());
   }
 
   Status FireBurst(NodeId node, const BurstSpec& burst) {
@@ -288,7 +326,7 @@ class CarelessCoveragePlannerEngine final : public ICoveragePlannerEngine {
  public:
   explicit CarelessCoveragePlannerEngine(double cone) : cone_(cone) {}
 
-  Result<CapturePlan> Plan(const CapturePlanSpec&, const Intrinsics&) override {
+  Result<CapturePlan> Plan(const CapturePlanSpec&) override {
     CapturePlan plan;
     CoverageNode node;
     node.id = id_;
@@ -346,11 +384,11 @@ class CarelessCoveragePlannerEngine final : public ICoveragePlannerEngine {
 class RefusingFrameQualityEngine final : public IFrameQualityEngine {
  public:
   Result<QualityScore> Score(const FrameRef&, const PoseSample&, const NodeContext&) override {
-    return Err<QualityScore>(StatusCode::ComputeUnavailable, "test", "cannot score");
+    return Err<QualityScore>(StatusCode::Cancelled, "test", "cannot score");
   }
   Result<std::vector<CandidateId>> Rank(std::span<const Candidate>,
                                         const SelectionPolicy&) override {
-    return Err<std::vector<CandidateId>>(StatusCode::ComputeUnavailable, "test", "cannot rank");
+    return Err<std::vector<CandidateId>>(StatusCode::Cancelled, "test", "cannot rank");
   }
 };
 
@@ -366,18 +404,25 @@ inline constexpr int64_t kPreviewFrameBytes = 32 * 24 * 4;
 
 class CaptureSessionUnderPressure : public ::testing::Test {
  protected:
-  // Eight frames: enough for a burst of three, the siblings a retake faults back in to score
-  // against, and nothing like enough for the sphere the test below captures.
+  // Eight frames: enough for a burst, and nothing like enough for the sphere a test captures.
   static constexpr int64_t kCeilingBytes = kPreviewFrameBytes * 8;
 
   void SetUp() override {
     store = std::make_shared<MemoryFrameStoreAccess>(kCeilingBytes, &sink);
     camera = std::make_unique<FakeCameraAccess>(store);
     sensor = std::make_unique<FakeMotionSensorAccess>();
+    sensor->Stream(true);
     projects = std::make_unique<FakeProjectStoreAccess>();
     (void)projects->WriteDocument(kProject, "title", "test project");
-    manager = std::make_unique<CaptureSessionManager>(rings, aiming, quality, preview, *camera,
-                                                      *sensor, *store, *projects, clock);
+    manager.reset(new CaptureSessionManager(Manager()));
+  }
+
+  ManagerParts Parts() {
+    return {&rings, &aiming, &quality, &preview, camera.get(), sensor.get(),
+            store.get(), projects.get(), &clock};
+  }
+  CaptureSessionManager Manager(const ManagerParts& named = {}) {
+    return BuildManager(named, Parts());
   }
 
   Status FireBurst(NodeId node, const BurstSpec& burst) {
@@ -425,28 +470,33 @@ class ResumedSession : public CaptureSession {
   FakeSpillSink sink;
 };
 
-// A store that takes a stated number of frames back and then refuses, and that can be told to
-// refuse a clear outright. Everything else is the real store's: what is under test is what the
-// *manager* does with a refusal partway through, and a hand-written stub would have had to
-// reimplement the tiering to get there.
+// The real store, except that it can be told to take only so many frames back, or to refuse a clear,
+// a forget, or the adoption of one frame.
 class StubbornStore final : public IFrameStoreAccess {
  public:
-  StubbornStore(std::shared_ptr<IFrameStoreAccess> inner, int adoptions)
+  explicit StubbornStore(std::shared_ptr<IFrameStoreAccess> inner,
+                         int adoptions = std::numeric_limits<int>::max())
       : inner_(std::move(inner)), adoptions_(adoptions) {}
 
-  Result<FrameStoreBudget> Budget() override { return inner_->Budget(); }
   Result<FrameRef> Allocate(int32_t w, int32_t h, PixelFormat f) override {
     return inner_->Allocate(w, h, f);
   }
   Result<std::span<uint8_t>> Pin(const FrameRef& f) override { return inner_->Pin(f); }
   Status Release(const FrameRef& f) override { return inner_->Release(f); }
   Result<Residency> ResidencyOf(const FrameRef& f) override { return inner_->ResidencyOf(f); }
-  Status Demote(const FrameRef& f, Residency t) override { return inner_->Demote(f, t); }
-  Status Forget(const FrameRef& f) override { return inner_->Forget(f); }
+  Result<bool> Has(const FrameRef& f) override { return inner_->Has(f); }
+  Status Demote(const FrameRef& f, Residency t) override {
+    ++demotions_;
+    return inner_->Demote(f, t);
+  }
+  Status Forget(const FrameRef& f) override {
+    if (refuse_forget_) return Fail(StatusCode::Internal, "test", "not letting go");
+    return inner_->Forget(f);
+  }
   Result<uint64_t> TierGeneration() override { return inner_->TierGeneration(); }
-  Result<uint64_t> ContentHash(const FrameRef& f) override { return inner_->ContentHash(f); }
 
   Status Adopt(const FrameRef& frame) override {
+    if (frame.id == unadoptable_) return Fail(unadoptable_code_, "test", "not this one");
     if (adoptions_-- <= 0) return Fail(StatusCode::Internal, "test", "not taking any more");
     return inner_->Adopt(frame);
   }
@@ -458,12 +508,22 @@ class StubbornStore final : public IFrameStoreAccess {
   }
 
   void RefuseClear(bool refuse) { refuse_clear_ = refuse; }
+  void RefuseForget(bool refuse) { refuse_forget_ = refuse; }
+  void RefuseToAdopt(FrameId frame, StatusCode code) {
+    unadoptable_ = frame;
+    unadoptable_code_ = code;
+  }
   int Clears() const { return clears_; }
+  int Demotions() const { return demotions_; }
 
  private:
   std::shared_ptr<IFrameStoreAccess> inner_;
   int adoptions_;
+  int demotions_ = 0;
   bool refuse_clear_ = false;
+  bool refuse_forget_ = false;
+  FrameId unadoptable_;
+  StatusCode unadoptable_code_ = StatusCode::Ok;
   int clears_ = 0;
 };
 

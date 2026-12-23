@@ -7,6 +7,7 @@
 
 #include "utilities/camera_model.h"
 #include "utilities/quaternion.h"
+#include "utilities/saved_capture.h"
 #include "utilities/session_document.h"
 
 namespace sphanorama {
@@ -19,6 +20,10 @@ constexpr int32_t kWidestPreview = 2048;
 
 std::string Named(const char* what, uint64_t id) {
   return std::string(what) + " " + std::to_string(id);
+}
+
+bool Ended(BuildStage stage) {
+  return stage == BuildStage::Complete || stage == BuildStage::Failed;
 }
 }  // namespace
 
@@ -34,51 +39,29 @@ Result<BuildId> PanoramaBuildManager::Start(ProjectId project, const BuildSpec& 
   if (spec.projection != Projection::Equirectangular) {
     return Err<BuildId>(StatusCode::Unsupported, kComponent, "only an equirectangular panorama");
   }
+  if (spec.tier != QualityTier::Preview || spec.ghostAware) {
+    return Err<BuildId>(StatusCode::Unsupported, kComponent,
+                        "only a preview can be built, with whatever moved left in it");
+  }
   if (spec.outputWidth < 2) {
     return Err<BuildId>(StatusCode::InvalidArgument, kComponent,
                         "a panorama narrower than two pixels has no pixel to draw");
   }
-  if (build_ && build_->progress.stage != BuildStage::Complete
-      && build_->progress.stage != BuildStage::Failed) {
-    return Err<BuildId>(StatusCode::FailedPrecondition, kComponent,
-                        "a build is already running; cancel it first");
+  if (build_ && !Ended(build_->progress.stage)) {
+    return Err<BuildId>(StatusCode::Busy, kComponent, "a build is already running; cancel it first");
   }
 
-  // Only an absent title is an absent project; any other failure is the store's, and says so.
-  if (auto title = projects_.ReadDocument(project, "title"); !title.ok()) {
-    if (title.status.code != StatusCode::NotFound) return title.status;
-    return Err<BuildId>(StatusCode::NotFound, kComponent,
-                        Named("project", project.value) + " does not exist");
+  if (Status exists =
+          ProjectExists(project, projects_.ReadDocument(project, kTitleKey), kComponent);
+      !exists.ok()) {
+    return exists;
   }
-  auto text = projects_.ReadDocument(project, kSessionDocumentKey);
-  if (!text.ok()) {
-    if (text.status.code == StatusCode::NotFound) {
-      return Err<BuildId>(StatusCode::NotFound, kComponent,
-                          Named("project", project.value) + " holds no capture");
-    }
-    return text.status;
-  }
-  SessionDocument document;
-  if (!DecodeSessionDocument(text.value, document)) {
-    return Err<BuildId>(StatusCode::Unsupported, kComponent,
-                        "this project's capture was written by a build that cannot be read here");
-  }
-
-  // The tier first, because it decides whether the identities below name this capture's pixels at
-  // all (ADR 0035).
-  SPH_TRY(const uint64_t generation, frames_.TierGeneration());
-  // Zero is a store with no spill tier, whose frames cannot outlive the tab — so a document it
-  // wrote names identities that restart with every tab, and a stale one matches a live capture's
-  // frames by id alone. There is nothing here that can tell the two apart; `Resume` is refused on
-  // such a store by `Adopt`, and a build is refused here, rather than made from another capture's
-  // pixels.
-  if (generation == 0) {
+  SPH_TRY(const SessionDocument document,
+          ReadCapture(project, projects_.ReadDocument(project, kSessionDocumentKey), kComponent));
+  SPH_TRY(const uint64_t tier, frames_.TierGeneration());
+  if (!TierHolds(tier, document)) {
     return Err<BuildId>(StatusCode::FailedPrecondition, kComponent,
-                        "a device with no spill tier cannot say whose frames a capture names");
-  }
-  if (generation != document.generation) {
-    return Err<BuildId>(StatusCode::FailedPrecondition, kComponent,
-                        "the frames this capture names belong to another capture's tier");
+                        "this page does not hold the photos of this capture");
   }
 
   // Cells in node order, each cell's candidates in the order the document lists them — the order
@@ -95,8 +78,9 @@ Result<BuildId> PanoramaBuildManager::Start(ProjectId project, const BuildSpec& 
   for (const auto& [node, candidates] : cells) {
     // By rank, the best frame whose pose was measured: one that was not is paired with nothing and
     // dropped by the solve, and choosing it would leave the cell out of a build that still
-    // completes. A cell with no measured frame gives its best all the same, and loses it. The review
-    // strip marks the same frame (`shell/src/clients/review/candidates.ts`); the two move together.
+    // completes. A cell with no measured frame gives its best all the same, and loses it. The
+    // review strip marks the same frame (`shell/src/clients/review/candidates.ts`); the two move
+    // together.
     const auto measured = std::find_if(candidates.begin(), candidates.end(),
                                        [](const Candidate* c) { return c->pose.confidence > 0.0; });
     const Candidate* chosen = measured != candidates.end() ? *measured : candidates.front();
@@ -130,18 +114,7 @@ Result<BuildId> PanoramaBuildManager::Start(ProjectId project, const BuildSpec& 
     build.poses.push_back(chosen->pose);
   }
 
-  // Two cells naming one frame would give it two priors, which the solve refuses — after every
-  // extraction and pair had been paid for.
-  for (size_t a = 0; a < build.frames.size(); ++a) {
-    for (size_t b = a + 1; b < build.frames.size(); ++b) {
-      if (build.frames[a].id == build.frames[b].id) {
-        return Err<BuildId>(StatusCode::FailedPrecondition, kComponent,
-                            "this capture names " + Named("frame", build.frames[a].id.value)
-                                + " in two cells");
-      }
-    }
-  }
-  // Nor does the solve face a panorama nothing anchored, and it would say so only at the end.
+  // The solve cannot face a panorama nothing anchored, and would say so only at the end.
   if (std::none_of(build.poses.begin(), build.poses.end(),
                    [](const PoseSample& pose) { return pose.confidence > 0.0; })) {
     return Err<BuildId>(StatusCode::FailedPrecondition, kComponent,
@@ -194,11 +167,11 @@ Result<BuildId> PanoramaBuildManager::Start(ProjectId project, const BuildSpec& 
     }
   }
   build.previewWidth = std::min(spec.outputWidth, kWidestPreview);
+  build.steps = StepsFor(build);
 
   // Kept for the step after the solve, which judges the gaps against them; a document without
   // cells is replanned there rather than here, since a tessellation is work and this is the checks.
   build.plan = CapturePlan{document.nodes, document.spec};
-  build.plannedLens = document.lens;
   build.candidates = document.candidates;
   build.judged.project = project;
   build.judged.session = SessionId{document.session};
@@ -215,31 +188,37 @@ Result<BuildId> PanoramaBuildManager::Start(ProjectId project, const BuildSpec& 
   return Ok(build_->progress.id);
 }
 
-size_t PanoramaBuildManager::StepCount(const Build& build) const {
-  return build.frames.size() + build.pairs.size() + 3;
+std::vector<PanoramaBuildManager::Step> PanoramaBuildManager::StepsFor(const Build& build) {
+  using Self = PanoramaBuildManager;
+  const struct {
+    BuildStage stage;
+    decltype(Step::run) run;
+    size_t steps;
+  } stages[] = {
+      {BuildStage::Features, &Self::ExtractFeatures, build.frames.size()},
+      {BuildStage::PairwiseMatching, &Self::EstimatePair, build.pairs.size()},
+      {BuildStage::GlobalSolve, &Self::Solve, 1},
+      {BuildStage::CoverageCheck, &Self::JudgeGaps, 1},
+      {BuildStage::Projecting, &Self::Compose, 1},
+  };
+  std::vector<Step> steps;
+  for (const auto& [stage, run, count] : stages) {
+    for (size_t index = 0; index < count; ++index) steps.push_back({stage, run, index});
+  }
+  return steps;
 }
 
 Result<BuildProgress> PanoramaBuildManager::Poll(BuildId id) {
   SPH_TRY(Build* const build, Find(id));
-  const BuildStage stage = build->progress.stage;
-  if (stage == BuildStage::Complete || stage == BuildStage::Failed) return Ok(build->progress);
-  if (Status stepped = Step(*build); !stepped.ok()) {
+  if (Ended(build->progress.stage)) return Ok(build->progress);
+  const Step& step = build->steps[build->done];
+  if (Status stepped = (this->*step.run)(*build, step.index); !stepped.ok()) {
     Abandon(*build, std::move(stepped));
   } else {
     ++build->done;
     Report(*build);
   }
   return Ok(build->progress);
-}
-
-Status PanoramaBuildManager::Step(Build& build) {
-  const size_t frames = build.frames.size();
-  const size_t pairs = build.pairs.size();
-  if (build.done < frames) return ExtractFeatures(build, build.done);
-  if (build.done < frames + pairs) return EstimatePair(build, build.done - frames);
-  if (build.done == frames + pairs) return Solve(build);
-  if (build.done == frames + pairs + 1) return JudgeGaps(build);
-  return Compose(build);
 }
 
 Status PanoramaBuildManager::ExtractFeatures(Build& build, size_t index) {
@@ -313,7 +292,7 @@ Status PanoramaBuildManager::EstimatePair(Build& build, size_t index) {
   return Status::Ok();
 }
 
-Status PanoramaBuildManager::Solve(Build& build) {
+Status PanoramaBuildManager::Solve(Build& build, size_t) {
   // With no pairs at all the features were never needed past their extraction.
   if (build.pairs.empty()) {
     if (Status forgotten = ForgetFeatures(build); !forgotten.ok()) return forgotten;
@@ -328,6 +307,10 @@ Status PanoramaBuildManager::Solve(Build& build) {
   if (!solved.ok()) return solved.status;
   build.solution = std::move(solved.value);
   build.estimated.clear();
+  build.progress.framesTotal = static_cast<int32_t>(build.frames.size());
+  build.progress.framesPlacedBySensor =
+      static_cast<int32_t>(build.solution.priorOnlyFrames.size());
+  build.progress.pieces = build.solution.pieces;
   return Status::Ok();
 }
 
@@ -356,7 +339,7 @@ Result<std::vector<FrameRef>> PanoramaBuildManager::Placed(const Build& build) c
   return Ok(std::move(frames));
 }
 
-Status PanoramaBuildManager::JudgeGaps(Build& build) {
+Status PanoramaBuildManager::JudgeGaps(Build& build, size_t) {
   SPH_TRY(const std::vector<FrameRef> frames, Placed(build));
   // The plan is judged only where `Resume` would take it as this capture's, on either path, and by
   // the same rules (`utilities/session_document`): a fill appends to it and writes it down, so
@@ -373,7 +356,7 @@ Status PanoramaBuildManager::JudgeGaps(Build& build) {
   // before they were written down is replanned from what it carried, as `Resume` replans it.
   const bool replanning = build.plan.nodes.empty();
   if (replanning) {
-    Result<CapturePlan> replanned = planner_.Plan(build.plan.spec, build.plannedLens);
+    Result<CapturePlan> replanned = planner_.Plan(build.plan.spec);
     if (!replanned.ok()) {
       return refuse("this build's planner cannot plan this capture: " + replanned.status.detail);
     }
@@ -389,8 +372,8 @@ Status PanoramaBuildManager::JudgeGaps(Build& build) {
                       ? "this build's planner does not lay the cells this capture was taken in"
                       : "this capture's document names a cell its plan does not have");
   }
-  // Each frame through the solve's lens as it was held, and the fill frames through it too: where
-  // the loops fitted it, it is what the camera sees, and a gap from the guess it replaced shows.
+  // Each frame through the solve's lens as it was held, and the fill frames through it too: it is what
+  // the preview is drawn through, so a gap found under it is a gap in the picture.
   std::vector<PlacedFrame> placed;
   placed.reserve(frames.size());
   for (size_t i = 0; i < frames.size(); ++i) {
@@ -402,7 +385,7 @@ Status PanoramaBuildManager::JudgeGaps(Build& build) {
   return Status::Ok();
 }
 
-Status PanoramaBuildManager::Compose(Build& build) {
+Status PanoramaBuildManager::Compose(Build& build, size_t) {
   SPH_TRY(const std::vector<FrameRef> frames, Placed(build));
   // Asked before the call, so a refusal that leaves a frame out of place can be put right
   // (`RenderPreview`): the frames are the capture's, not the build's. A tier that cannot be asked
@@ -413,7 +396,7 @@ Status PanoramaBuildManager::Compose(Build& build) {
     SPH_TRY(const Residency tier, frames_.ResidencyOf(frame));
     tiers.push_back(tier);
   }
-  auto preview = composition_.RenderPreview(build.solution, frames, GainMap{}, build.previewWidth);
+  auto preview = composition_.RenderPreview(build.solution, frames, build.previewWidth);
   if (!preview.ok()) {
     for (size_t i = 0; i < frames.size(); ++i) {
       if (Status restored = PutBackOrKeep(build, frames[i], tiers[i]); !restored.ok()) {
@@ -507,26 +490,9 @@ void PanoramaBuildManager::Abandon(Build& build, Status why) {
 }
 
 void PanoramaBuildManager::Report(Build& build) {
-  const size_t frames = build.frames.size();
-  const size_t pairs = build.pairs.size();
-  const size_t total = StepCount(build);
-  if (build.done == total) {
-    build.progress.stage = BuildStage::Complete;
-    build.progress.fraction = 1.0;
-    return;
-  }
   // Named for the step the next `Poll` does.
-  if (build.done < frames) {
-    build.progress.stage = BuildStage::Features;
-  } else if (build.done < frames + pairs) {
-    build.progress.stage = BuildStage::PairwiseMatching;
-  } else if (build.done == frames + pairs) {
-    build.progress.stage = BuildStage::GlobalSolve;
-  } else if (build.done == frames + pairs + 1) {
-    build.progress.stage = BuildStage::CoverageCheck;
-  } else {
-    build.progress.stage = BuildStage::Projecting;
-  }
+  const size_t total = build.steps.size();
+  build.progress.stage = build.done < total ? build.steps[build.done].stage : BuildStage::Complete;
   build.progress.fraction = static_cast<double>(build.done) / static_cast<double>(total);
 }
 
@@ -581,12 +547,6 @@ Result<FramePreview> PanoramaBuildManager::PanoramaPreview(BuildId id) {
   return Ok(std::move(preview));
 }
 
-Result<GhostReport> PanoramaBuildManager::Ghosts(BuildId id) {
-  SPH_TRY(Build* const build, Find(id));
-  (void)build;
-  return Err<GhostReport>(StatusCode::Unsupported, kComponent, "nothing detects movers yet");
-}
-
 Result<FoundGaps> PanoramaBuildManager::Gaps(BuildId id) {
   SPH_TRY(Build* const build, Find(id));
   if (build->progress.stage != BuildStage::Complete) {
@@ -597,17 +557,10 @@ Result<FoundGaps> PanoramaBuildManager::Gaps(BuildId id) {
   return Ok(FoundGaps{std::move(gaps), build->judged});
 }
 
-Status PanoramaBuildManager::Invalidate(BuildId id, std::span<const NodeId>) {
-  SPH_TRY(Build* const build, Find(id));
-  (void)build;
-  return Fail(StatusCode::Unsupported, kComponent,
-              "an incremental rebuild is not built yet; start a new build");
-}
-
 Status PanoramaBuildManager::Cancel(BuildId id) {
   SPH_TRY(Build* const build, Find(id));
   if (Status released = Release(*build); !released.ok()) {
-    if (build->progress.stage != BuildStage::Complete) {
+    if (!Ended(build->progress.stage)) {
       build->progress.stage = BuildStage::Failed;
       build->progress.failure = Fail(StatusCode::Cancelled, kComponent, "cancelled");
     }

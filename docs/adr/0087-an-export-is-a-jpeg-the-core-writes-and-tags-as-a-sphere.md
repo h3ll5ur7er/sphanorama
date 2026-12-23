@@ -3,7 +3,8 @@
 **Status:** accepted; the first of two steps. This one writes the file; the next gives the browser a
 port to hand it to and the page a button. Amends [0002](0002-cpp-wasm-core-ts-shell.md), whose list
 of TypeScript adapters named the image codec; amended by
-[0089](0089-contracts-declare-only-what-is-called.md), which removed the codec's `Decode`
+[0089](0089-contracts-declare-only-what-is-called.md), which removed the codec's `Decode`, and by
+[0094](0094-a-capture-is-read-in-one-place.md), under which `Export` names no project
 
 ## Context
 

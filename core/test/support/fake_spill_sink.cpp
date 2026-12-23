@@ -30,6 +30,12 @@ Status FakeSpillSink::Read(uint64_t frame, std::span<uint8_t> bytes) {
   return Status::Ok();
 }
 
+Result<bool> FakeSpillSink::Has(uint64_t frame, int64_t size) {
+  if (fail_has_) return Err<bool>(StatusCode::Unsupported, kComponent, "this tier cannot say");
+  const auto it = held_.find(frame);
+  return Ok(it != held_.end() && static_cast<int64_t>(it->second.size()) == size);
+}
+
 Status FakeSpillSink::Drop(uint64_t frame) {
   // Refused before the erase, deliberately: a real handle that cannot free a slot still holds the
   // bytes, and the store's own answer to that is to keep the entry so the budget keeps accounting

@@ -54,10 +54,6 @@ void Encode(Writer& out, const BuildSpec& value);
 bool Decode(Reader& in, BuildSpec& value);
 void Encode(Writer& out, const BuildProgress& value);
 bool Decode(Reader& in, BuildProgress& value);
-void Encode(Writer& out, const GhostRegion& value);
-bool Decode(Reader& in, GhostRegion& value);
-void Encode(Writer& out, const GhostReport& value);
-bool Decode(Reader& in, GhostReport& value);
 void Encode(Writer& out, const EncodeSpec& value);
 bool Decode(Reader& in, EncodeSpec& value);
 void Encode(Writer& out, const PanoramaRef& value);
@@ -266,6 +262,7 @@ inline void Encode(Writer& out, const QualityScore& value) {
   out.PutF64(static_cast<double>(value.alignmentResidual));
   out.PutF64(static_cast<double>(value.moverPenalty));
   out.PutF64(static_cast<double>(value.aggregate));
+  out.PutF64(static_cast<double>(value.meanLuma));
 }
 
 inline bool Decode(Reader& in, QualityScore& value) {
@@ -275,6 +272,7 @@ inline bool Decode(Reader& in, QualityScore& value) {
   value.alignmentResidual = static_cast<decltype(value.alignmentResidual)>(in.GetF64());
   value.moverPenalty = static_cast<decltype(value.moverPenalty)>(in.GetF64());
   value.aggregate = static_cast<decltype(value.aggregate)>(in.GetF64());
+  value.meanLuma = static_cast<decltype(value.meanLuma)>(in.GetF64());
   return in.ok();
 }
 
@@ -322,6 +320,8 @@ inline void Encode(Writer& out, const CaptureGuidance& value) {
   out.PutI32(static_cast<int32_t>(value.action));
   out.PutBool(value.aimKnown);
   out.PutF64(static_cast<double>(value.heldFraction));
+  out.PutBool(value.cameraStillLocked);
+  out.PutI32(static_cast<int32_t>(value.saveState));
 }
 
 inline bool Decode(Reader& in, CaptureGuidance& value) {
@@ -332,6 +332,8 @@ inline bool Decode(Reader& in, CaptureGuidance& value) {
   value.action = static_cast<GuidanceAction>(in.GetI32());
   value.aimKnown = in.GetBool();
   value.heldFraction = static_cast<decltype(value.heldFraction)>(in.GetF64());
+  value.cameraStillLocked = in.GetBool();
+  value.saveState = static_cast<SaveState>(in.GetI32());
   return in.ok();
 }
 
@@ -384,6 +386,9 @@ inline void Encode(Writer& out, const BuildProgress& value) {
   out.PutF64(static_cast<double>(value.tilesReady));
   out.PutF64(static_cast<double>(value.tilesTotal));
   Encode(out, value.failure);
+  out.PutF64(static_cast<double>(value.framesTotal));
+  out.PutF64(static_cast<double>(value.framesPlacedBySensor));
+  out.PutF64(static_cast<double>(value.pieces));
 }
 
 inline bool Decode(Reader& in, BuildProgress& value) {
@@ -393,37 +398,9 @@ inline bool Decode(Reader& in, BuildProgress& value) {
   value.tilesReady = in.GetInteger<int32_t>();
   value.tilesTotal = in.GetInteger<int32_t>();
   if (!Decode(in, value.failure)) return false;
-  return in.ok();
-}
-
-inline void Encode(Writer& out, const GhostRegion& value) {
-  out.PutF64(static_cast<double>(value.node.value));
-  out.PutF64(static_cast<double>(value.centerAzimuthDeg));
-  out.PutF64(static_cast<double>(value.centerElevationDeg));
-  out.PutF64(static_cast<double>(value.radiusDeg));
-  out.PutF64(static_cast<double>(value.confidence));
-}
-
-inline bool Decode(Reader& in, GhostRegion& value) {
-  value.node.value = in.GetId();
-  value.centerAzimuthDeg = static_cast<decltype(value.centerAzimuthDeg)>(in.GetF64());
-  value.centerElevationDeg = static_cast<decltype(value.centerElevationDeg)>(in.GetF64());
-  value.radiusDeg = static_cast<decltype(value.radiusDeg)>(in.GetF64());
-  value.confidence = static_cast<decltype(value.confidence)>(in.GetF64());
-  return in.ok();
-}
-
-inline void Encode(Writer& out, const GhostReport& value) {
-  out.PutCount(value.regions.size());
-  for (const auto& item : value.regions) { Encode(out, item); }
-}
-
-inline bool Decode(Reader& in, GhostReport& value) {
-  { const size_t count = in.GetCount(40);
-    if (!in.ok()) return false;
-    value.regions.clear();
-    value.regions.resize(count);
-    for (auto& item : value.regions) { if (!Decode(in, item)) return false; } }
+  value.framesTotal = in.GetInteger<int32_t>();
+  value.framesPlacedBySensor = in.GetInteger<int32_t>();
+  value.pieces = in.GetInteger<int32_t>();
   return in.ok();
 }
 
@@ -496,10 +473,8 @@ inline bool Decode(Reader& in, CameraCapabilities& value) {
 inline void Encode(Writer& out, const ProjectSummary& value) {
   out.PutF64(static_cast<double>(value.id.value));
   out.PutString(value.title);
-  out.PutF64(static_cast<double>(value.createdAtMs));
   out.PutF64(static_cast<double>(value.nodesTotal));
   out.PutF64(static_cast<double>(value.nodesSatisfied));
-  out.PutBool(value.hasBuild);
   out.PutBool(value.hasSession);
   out.PutBool(value.sessionInAnotherTier);
   out.PutBool(value.sessionUnreadable);
@@ -508,10 +483,8 @@ inline void Encode(Writer& out, const ProjectSummary& value) {
 inline bool Decode(Reader& in, ProjectSummary& value) {
   value.id.value = in.GetId();
   value.title = in.GetString();
-  value.createdAtMs = in.GetInt64();
   value.nodesTotal = in.GetInteger<int32_t>();
   value.nodesSatisfied = in.GetInteger<int32_t>();
-  value.hasBuild = in.GetBool();
   value.hasSession = in.GetBool();
   value.sessionInAnotherTier = in.GetBool();
   value.sessionUnreadable = in.GetBool();

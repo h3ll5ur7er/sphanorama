@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { CaptureGuidance, CoverageState, NodeId } from '../../../../contracts/ts/contracts';
+import type { CaptureGuidance, NodeId } from '../../../../contracts/ts/contracts';
 import {
   RETICLE_LOCKED_RADIUS, RETICLE_MAX_RADIUS, describeGuidance, reticleRadius,
   unwrapDegrees,
@@ -13,15 +13,8 @@ const guidance = (over: Partial<CaptureGuidance> = {}): CaptureGuidance => ({
   action: 'Seek',
   aimKnown: true,
   heldFraction: 0,
-  ...over,
-});
-
-const coverage = (over: Partial<CoverageState> = {}): CoverageState => ({
-  nodesTotal: 32,
-  nodesSatisfied: 5,
-  coveredSolidAngleFraction: 5 / 32,
-  holes: [],
-  underOverlapped: [],
+  cameraStillLocked: false,
+  saveState: 'Saved',
   ...over,
 });
 
@@ -92,61 +85,39 @@ describe('reticleRadius', () => {
 });
 
 describe('describeGuidance', () => {
-  it('names the cell and how far off the aim is while seeking', () => {
-    expect(describeGuidance(guidance(), coverage())).toBe('cell 7 · 12° off · 5/32 done');
+  const says = (over: Partial<CaptureGuidance>, done = 5) =>
+    describeGuidance(guidance(over), { nodesTotal: 32, nodesSatisfied: done });
+
+  it.each([
+    ['Seek', 'cell 7 · 5/32 done'],
+    ['HoldStill', 'cell 7 · hold still · 5/32 done'],
+    ['Fire', 'cell 7 · capturing · 5/32 done'],
+    ['Firing', 'cell 7 · capturing · 5/32 done'],
+    ['CellDone', 'cell 7 · captured · 5/32 done'],
+    ['AlreadyCaptured', 'cell 7 · already captured · 5/32 done'],
+    // Neither of these is about one cell. The first is still shown when guidance has moved on.
+    ['TooFast', 'moved while capturing, nothing kept · 5/32 done'],
+    ['SensorSilent',
+      'the motion sensor stopped reporting, nothing kept · hold the phone in your hand · 5/32 done'],
+    ['SphereDone', 'sphere complete · 5/32 done'],
+  ] as const)('says %s in words', (action, line) => {
+    expect(says({ action }).line).toBe(line);
   });
 
-  it('says to hold still once the cell is in reach', () => {
-    const text = describeGuidance(guidance({ action: 'HoldStill', angularErrorDeg: 2 }), coverage());
-    expect(text).toContain('hold still');
-    expect(text).toContain('5/32');
+  it('gives the angle apart from the line, and only while there is somewhere to turn', () => {
+    expect(says({ action: 'Seek', angularErrorDeg: 12.4 }).aimOff).toBe('12° off');
+    expect(says({ action: 'HoldStill', angularErrorDeg: 2 }).aimOff).toBe('');
+    expect(says({ action: 'AlreadyCaptured', angularErrorDeg: 0 }).aimOff).toBe('');
   });
 
-  it('says a cell is already captured rather than falling through to a bare angle', () => {
-    // The default arm renders `cell 7 · 0° off`, which reads as "keep aiming" at a cell that needs
-    // nothing — and `AlreadyCaptured` is the resting state of any phone left pointing at a
-    // finished cell, so it is the line a user sees most often after a capture. Deleting the case
-    // left every test green.
-    const text = describeGuidance(
-      guidance({ action: 'AlreadyCaptured', angularErrorDeg: 0 }), coverage());
-    expect(text).toContain('already captured');
-    expect(text).not.toContain('off');
+  it('gives no angle when there was no aim to measure it from', () => {
+    // It is 0 then for whichever cell is straight ahead, which reads as perfectly aimed.
+    expect(says({ action: 'Seek', angularErrorDeg: 0, aimKnown: false }).aimOff).toBe('');
   });
 
-  it('leaves the angle out when there was no aim to measure it from', () => {
-    // Before a session's first reading arrives the pose is the identity it was born with, so
-    // `angularErrorDeg` comes back 0 for whichever cell happens to sit straight ahead. `cell 13 ·
-    // 0° off` reads as "perfectly aimed" at a cell the app cannot locate — and it sits next to a
-    // reticle deliberately parked wide open, so the line and the ring said opposite things. The
-    // window is short now that a device with no sensor is refused outright (ADR 0044); it is not
-    // empty, and a stream carrying rates with no attitude never leaves it.
-    const blind = describeGuidance(
-      guidance({ action: 'Seek', angularErrorDeg: 0, aimKnown: false }), coverage());
-    expect(blind).not.toContain('off');
-    expect(blind).toContain('cell 7');
-    expect(blind).toContain('5/32');
-
-    // And it is still there when there is an aim, because that is the number a user steers by.
-    expect(describeGuidance(guidance({ action: 'Seek', angularErrorDeg: 12 }), coverage()))
-      .toContain('12° off');
-  });
-
-  it('says the burst was lost to moving, and names no cell', () => {
-    // The core drops a burst whose camera leaves the cell before it is full (ADR 0075). The line is
-    // held on screen past the tick it is true on, by which time guidance may name another cell, so
-    // it says what happened and nothing about where to go.
-    const text = describeGuidance(guidance({ action: 'TooFast' }), coverage());
-    expect(text).toMatch(/moved while capturing/);
-    expect(text).toMatch(/nothing kept/);
-    expect(text).not.toContain('cell');
-    expect(text).toContain('5/32');
-  });
-
-  it('announces a finished sphere without a cell number', () => {
-    const text = describeGuidance(
-      guidance({ action: 'SphereDone' }), coverage({ nodesSatisfied: 32 }));
-    expect(text).toContain('sphere complete');
-    expect(text).not.toContain('cell');
+  it('notes that the camera kept its settings locked, whatever else there is to say', () => {
+    expect(says({ action: 'CellDone', cameraStillLocked: true }).line)
+      .toBe('cell 7 · captured · 5/32 done · camera settings still locked, trying again');
   });
 });
 

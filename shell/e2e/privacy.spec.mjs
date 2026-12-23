@@ -1,13 +1,13 @@
 // The photos stay on the device: the browser is told to refuse the page any other destination.
-import { test, expect } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 
-import { dist, serve } from './support.mjs';
+import { dist, openPage, test } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
 
-test('the page cannot send anything to another origin', async ({ page }) => {
+test('the page cannot send anything to another origin', async ({ page, server }) => {
   // A server that would welcome the request, so that only the page's own policy can refuse it.
   const reached = [];
   const elsewhere = createServer((request, response) => {
@@ -16,10 +16,8 @@ test('the page cannot send anything to another origin', async ({ page }) => {
     response.end('welcome');
   });
   await new Promise((resolve) => { elsewhere.listen(0, '127.0.0.1', resolve); });
-  const server = await serve();
   try {
-    await page.goto(server.appUrl);
-    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await openPage(page, server);
     const attempt = await page.evaluate(async (url) => {
       const refusals = [];
       document.addEventListener('securitypolicyviolation',
@@ -41,7 +39,6 @@ test('the page cannot send anything to another origin', async ({ page }) => {
     expect(attempt.refusals).toContain('img-src');
     expect(reached).toEqual([]);
   } finally {
-    await server.close();
     await new Promise((resolve) => { elsewhere.close(resolve); });
   }
 });

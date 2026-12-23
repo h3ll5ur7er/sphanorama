@@ -22,35 +22,35 @@ export const CORE_FROM_ANOTHER_UPDATE =
 
 const MESSAGES: Partial<Record<Status['code'], string>> = {
   SensorPermissionDenied:
-    'Camera or motion permission was declined. Allow access in your browser settings, then reload.',
-  // What a user without usable motion sees, and the only thing they see (ADR 0044). It has to
-  // carry three things — that this is a requirement rather than a fault, what the requirement is,
-  // and the one thing worth trying — because for an iPhone user who declined the motion prompt it
-  // is a choice they made and can unmake, and nothing else on the page will tell them so.
-  //
-  // Two causes reach it and the camera has been asked for in only one of them. A device with no
-  // sensors at all is turned away at the top of `enable`, before `getUserMedia`. An iPhone user
-  // who *declines* the prompt is not: the grant has to be requested inside the same gesture that
-  // opens the camera, so by the time the decline is known the camera has been asked for too.
-  // That is why the sentence names the permission first — for the reader who has just answered
-  // two prompts, the actionable one is theirs.
-  //
-  // A third reaches it from a page older than this one, booted against a newer core that cannot
-  // read its motion (ADR 0074). The sentence names the wrong cause there and cannot be fixed from
-  // here, since it is the old page's copy that is read; this page says `CORE_FROM_ANOTHER_UPDATE`.
+    'Camera permission was declined. Allow the camera in your browser settings, then try again.',
+  // All that someone without a usable motion sensor sees (ADR 0044). The permission first: whoever
+  // declined it can still change that, and nothing else on the page says so. The camera has not been
+  // asked for by then. A page older than its core shows this too, for a core that cannot read its
+  // motion (ADR 0074).
   SensorUnavailable:
     'Capture needs motion sensors, and this browser reports none. If you declined the motion '
-    + 'permission, allow it in your browser settings and reload. Otherwise this device cannot '
-    + 'tell which way it is pointing, and a sphere captured on it would have no way to know '
-    + 'where its photos belong.',
+    + 'permission, allow motion sensors in this site\'s settings (the icon beside the address) and '
+    + 'reload. On an iPhone, close the browser completely and open this page again. Otherwise this '
+    + 'device cannot tell which way it is pointing, and a sphere captured on it would have no way '
+    + 'to know where its photos belong.',
   CameraUnavailable:
     'No usable camera. Another tab of this app, or another app, may be holding it — '
-    + 'close them and reload. Otherwise this device has no camera facing that way.',
+    + 'close them and try again. Otherwise this device has no camera facing that way.',
   StorageQuotaExceeded:
     'This phone has no room left for this app. Free some space on it, then reload.',
   FrameStoreExhausted:
     'Ran out of memory for photos. Close other tabs and apps, then reload.',
 };
+
+/**
+ * A sensor that said nothing in the time a start waits. One that is slow to wake up looks the same as a
+ * laptop, which has the interfaces and no sensor.
+ */
+export const SENSOR_SILENT =
+  'Capture needs motion sensors, and no motion sensor has answered. On a phone, try again: it can '
+  + 'take a moment to wake up. If you declined the motion permission, allow motion sensors in this '
+  + 'site\'s settings (the icon beside the address) and reload. A computer has none, and cannot '
+  + 'capture a sphere.';
 
 /**
  * Unsupported means "this build does not do that yet" all over the core — the burst path, the
@@ -70,12 +70,24 @@ export function describeFailure(status: Status): string {
   return MESSAGES[status.code] ?? (status.detail || `${status.component} failed (${status.code}).`);
 }
 
-/**
- * A failed tick, for the line beside the circle. The code because it is short and the word the logs
- * use, and the detail because one code can cover opposite problems: a sphere too large for the
- * device, or a disk that would not take a frame (ADR 0023).
- */
+/** A failed tick, for the line beside the circle. The next one may do better, unless it is full. */
 export function describeGuidanceFailure(status: Status): string {
+  switch (status.code) {
+    case 'StorageQuotaExceeded':
+    case 'FrameStoreExhausted':
+      return describeFailure(status);
+    case 'CameraUnavailable':
+      return 'No picture came from the camera. Keep aiming to try again.';
+    default:
+      return 'Something went wrong. Keep aiming to try again.';
+  }
+}
+
+/**
+ * The same for someone reading Diagnostics. The detail too, because one code can cover opposite
+ * problems: a sphere too large for the device, or a disk that would not take a frame (ADR 0023).
+ */
+export function describeStatus(status: Status): string {
   return status.detail ? `${status.code} — ${status.detail}` : status.code;
 }
 

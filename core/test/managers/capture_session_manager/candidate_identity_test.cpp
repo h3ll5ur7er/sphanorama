@@ -16,8 +16,7 @@ TEST_F(CaptureSessionUnderPressure, ABeginStepsPastAPickOnTheLastCellOfThePlan) 
   ASSERT_TRUE(manager->End().ok());
   ASSERT_TRUE(projects->WriteDocument(kProject, SelectionDocumentKey(nodes.back().id), "1").ok());
 
-  CaptureSessionManager fresh(rings, aiming, quality, preview, *camera, *sensor, *store,
-                              *projects, clock);
+  CaptureSessionManager fresh = Manager();
   ASSERT_TRUE(fresh.Begin(kProject, Spec()).ok());
   const NodeId node = AimedNode(fresh);
   BurstSpec burst;
@@ -36,8 +35,7 @@ TEST_F(ResumedSession, NeverMintsACandidateIdentityTheDocumentAlreadyUsed) {
   // far as everything downstream can tell.
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
-  CaptureSessionManager first(planner, pose, quality, preview, first_camera, *sensor, *first_store,
-                              *projects, clock);
+  CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
   ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
   const NodeId node = first.GetPlan().value.nodes.front().id;
   ASSERT_TRUE(FireBurstOn(first, clock, node, BurstSpec{}).ok());
@@ -52,8 +50,7 @@ TEST_F(ResumedSession, NeverMintsACandidateIdentityTheDocumentAlreadyUsed) {
 
   auto second_store = NewStore();
   FakeCameraAccess second_camera(second_store);
-  CaptureSessionManager second(planner, pose, quality, preview, second_camera, *sensor,
-                               *second_store, *projects, clock);
+  CaptureSessionManager second = Manager({.camera = &second_camera, .frames = second_store.get()});
   ASSERT_TRUE(second.Resume(kProject).ok());
   ASSERT_TRUE(FireBurstOn(second, clock, node, BurstSpec{}).ok());
 
@@ -73,8 +70,7 @@ TEST_F(ResumedSession, NeverMintsACandidateIdentityTheDocumentAlreadyUsed) {
 TEST_F(ResumedSession, NeverMintsACandidateIdentityAPickAlreadyNames) {
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
-  CaptureSessionManager first(planner, pose, quality, preview, first_camera, *sensor, *first_store,
-                              *projects, clock);
+  CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
   ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
   const NodeId node = first.GetPlan().value.nodes.front().id;
   ASSERT_TRUE(FireBurstOn(first, clock, node, BurstSpec{}).ok());
@@ -89,8 +85,7 @@ TEST_F(ResumedSession, NeverMintsACandidateIdentityAPickAlreadyNames) {
 
   auto second_store = NewStore();
   FakeCameraAccess second_camera(second_store);
-  CaptureSessionManager second(planner, pose, quality, preview, second_camera, *sensor,
-                               *second_store, *projects, clock);
+  CaptureSessionManager second = Manager({.camera = &second_camera, .frames = second_store.get()});
   ASSERT_TRUE(second.Resume(kProject).ok());
   ASSERT_TRUE(FireBurstOn(second, clock, node, BurstSpec{}).ok());
   for (const Candidate& candidate : second.Candidates(node).value) {
@@ -103,8 +98,7 @@ TEST_F(ResumedSession, NeverMintsACandidateIdentityAPickAlreadyNames) {
 TEST_F(ResumedSession, ABeginNeverMintsACandidateIdentityAPickAlreadyNames) {
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
-  CaptureSessionManager first(planner, pose, quality, preview, first_camera, *sensor, *first_store,
-                              *projects, clock);
+  CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
   ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
   const NodeId node = first.GetPlan().value.nodes.front().id;
   ASSERT_TRUE(first.End().ok());
@@ -112,8 +106,7 @@ TEST_F(ResumedSession, ABeginNeverMintsACandidateIdentityAPickAlreadyNames) {
 
   auto second_store = NewStore();
   FakeCameraAccess second_camera(second_store);
-  CaptureSessionManager second(planner, pose, quality, preview, second_camera, *sensor,
-                               *second_store, *projects, clock);
+  CaptureSessionManager second = Manager({.camera = &second_camera, .frames = second_store.get()});
   ASSERT_TRUE(second.Begin(kProject, Spec()).ok());
   ASSERT_TRUE(FireBurstOn(second, clock, node, BurstSpec{}).ok());
   for (const Candidate& candidate : second.Candidates(node).value) {
@@ -126,8 +119,7 @@ TEST_F(ResumedSession, ABeginNeverMintsACandidateIdentityAPickAlreadyNames) {
 TEST_F(ResumedSession, APickThatCannotBeReadRefusesBothDoors) {
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
-  CaptureSessionManager first(planner, pose, quality, preview, first_camera, *sensor, *first_store,
-                              *projects, clock);
+  CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
   ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
   const NodeId node = first.GetPlan().value.nodes.front().id;
   ASSERT_TRUE(FireBurstOn(first, clock, node, BurstSpec{}).ok());
@@ -136,8 +128,7 @@ TEST_F(ResumedSession, APickThatCannotBeReadRefusesBothDoors) {
 
   auto second_store = NewStore();
   FakeCameraAccess second_camera(second_store);
-  CaptureSessionManager second(planner, pose, quality, preview, second_camera, *sensor,
-                               *second_store, *projects, clock);
+  CaptureSessionManager second = Manager({.camera = &second_camera, .frames = second_store.get()});
   EXPECT_EQ(second.Resume(kProject).status.code, StatusCode::StorageQuotaExceeded);
   EXPECT_EQ(second_camera.Opens(), 0);
   EXPECT_EQ(second.Begin(kProject, Spec()).status.code, StatusCode::StorageQuotaExceeded);
@@ -149,8 +140,7 @@ TEST_F(ResumedSession, APickThatCannotBeReadRefusesBothDoors) {
 TEST_F(ResumedSession, RefusesADocumentCarryingTheLargestIdentity) {
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
-  CaptureSessionManager first(planner, pose, quality, preview, first_camera, *sensor, *first_store,
-                              *projects, clock);
+  CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
   ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
   ASSERT_TRUE(FireBurstOn(first, clock, first.GetPlan().value.nodes.front().id, BurstSpec{}).ok());
   ASSERT_TRUE(first.End().ok());
@@ -187,8 +177,7 @@ TEST_F(ResumedSession, RefusesADocumentCarryingTheLargestIdentity) {
 TEST_F(ResumedSession, APickAtTheTopOfTheRangeLeavesTheCaptureAbleToTakeFrames) {
   auto store_with_sink = NewStore();
   FakeCameraAccess camera(store_with_sink);
-  CaptureSessionManager manager(planner, pose, quality, preview, camera, *sensor, *store_with_sink,
-                                *projects, clock);
+  CaptureSessionManager manager = Manager({.camera = &camera, .frames = store_with_sink.get()});
   ASSERT_TRUE(manager.Begin(kProject, Spec()).ok());
   const NodeId node = manager.GetPlan().value.nodes.front().id;
   ASSERT_TRUE(manager.End().ok());
@@ -219,8 +208,7 @@ TEST_F(ResumedSession, APickAtTheTopOfTheRangeLeavesTheCaptureAbleToTakeFrames) 
     // And what it wrote is a document a reload resumes.
     auto store = NewStore();
     FakeCameraAccess fresh_camera(store);
-    CaptureSessionManager fresh(planner, pose, quality, preview, fresh_camera, *sensor, *store,
-                                *projects, clock);
+    CaptureSessionManager fresh = Manager({.camera = &fresh_camera, .frames = store.get()});
     auto resumed = fresh.Resume(kProject);
     EXPECT_TRUE(resumed.ok()) << "pick " << pick << ": " << resumed.status.detail;
     if (resumed.ok()) { EXPECT_TRUE(fresh.End().ok()); }
@@ -236,8 +224,7 @@ TEST_F(ResumedSession, EveryCandidateACaptureIssuedCanBePickedAndNoUnissuedOneCa
   FakeExportAccess exporter;
   ProjectManager picker{*projects, *store_with_sink, codec, exporter};
   FakeCameraAccess camera(store_with_sink);
-  CaptureSessionManager manager(planner, pose, quality, preview, camera, *sensor, *store_with_sink,
-                                *projects, clock);
+  CaptureSessionManager manager = Manager({.camera = &camera, .frames = store_with_sink.get()});
   ASSERT_TRUE(manager.Begin(kProject, Spec()).ok());
   const NodeId node = manager.GetPlan().value.nodes.front().id;
   for (const uint64_t unissued : {(uint64_t{1} << 51) - 1, (uint64_t{1} << 52) - 1}) {
@@ -281,8 +268,7 @@ TEST_F(ResumedSession, EveryCandidateACaptureIssuedCanBePickedAndNoUnissuedOneCa
 TEST_F(ResumedSession, ASecondCaptureInOneTabIssuesNoIdentityTheFirstDid) {
   auto store_with_sink = NewStore();
   FakeCameraAccess camera(store_with_sink);
-  CaptureSessionManager manager(planner, pose, quality, preview, camera, *sensor, *store_with_sink,
-                                *projects, clock);
+  CaptureSessionManager manager = Manager({.camera = &camera, .frames = store_with_sink.get()});
   ASSERT_TRUE(manager.Begin(kProject, Spec()).ok());
   const NodeId node = manager.GetPlan().value.nodes.front().id;
   ASSERT_TRUE(FireBurstOn(manager, clock, node, BurstSpec{}).ok());
@@ -329,8 +315,7 @@ TEST_F(ResumedSession, AResumeStepsPastNoIdentityThatLeavesNoHeadroom) {
     // A capture of its own each time: the follow-up `Begin` below empties the tier.
     auto first_store = NewStore();
     FakeCameraAccess first_camera(first_store);
-    CaptureSessionManager first(planner, pose, quality, preview, first_camera, *sensor,
-                                *first_store, *projects, clock);
+    CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
     ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
     const NodeId node = first.GetPlan().value.nodes.front().id;
     ASSERT_TRUE(FireBurstOn(first, clock, node, BurstSpec{}).ok());
@@ -343,8 +328,7 @@ TEST_F(ResumedSession, AResumeStepsPastNoIdentityThatLeavesNoHeadroom) {
 
     auto store = NewStore();
     FakeCameraAccess camera(store);
-    CaptureSessionManager manager(planner, pose, quality, preview, camera, *sensor, *store,
-                                  *projects, clock);
+    CaptureSessionManager manager = Manager({.camera = &camera, .frames = store.get()});
     auto resumed = manager.Resume(kProject);
     if (!headroom) {
       EXPECT_EQ(resumed.status.code, StatusCode::Unsupported);
@@ -359,8 +343,7 @@ TEST_F(ResumedSession, AResumeStepsPastNoIdentityThatLeavesNoHeadroom) {
       ASSERT_TRUE(manager.End().ok());
       auto other_store = NewStore();
       FakeCameraAccess other_camera(other_store);
-      CaptureSessionManager other(planner, pose, quality, preview, other_camera, *sensor,
-                                  *other_store, *projects, clock);
+      CaptureSessionManager other = Manager({.camera = &other_camera, .frames = other_store.get()});
       auto reloaded = other.Resume(kOther);
       EXPECT_TRUE(reloaded.ok()) << reloaded.status.detail;
       if (reloaded.ok()) { EXPECT_TRUE(other.End().ok()); }
@@ -380,8 +363,7 @@ TEST_F(ResumedSession, AResumeStepsPastNoIdentityThatLeavesNoHeadroom) {
     if (!resumesAgain) continue;
     auto again_store = NewStore();
     FakeCameraAccess again_camera(again_store);
-    CaptureSessionManager again(planner, pose, quality, preview, again_camera, *sensor,
-                                *again_store, *projects, clock);
+    CaptureSessionManager again = Manager({.camera = &again_camera, .frames = again_store.get()});
     auto reloaded = again.Resume(kProject);
     EXPECT_TRUE(reloaded.ok()) << reloaded.status.detail;
     if (reloaded.ok()) { EXPECT_TRUE(again.End().ok()); }
@@ -395,8 +377,7 @@ TEST_F(ResumedSession, AResumeStepsPastNoIdentityThatLeavesNoHeadroom) {
 TEST_F(ResumedSession, AResumeWritesDownACounterAPickMoved) {
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
-  CaptureSessionManager first(planner, pose, quality, preview, first_camera, *sensor, *first_store,
-                              *projects, clock);
+  CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
   ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
   const NodeId node = first.GetPlan().value.nodes.front().id;
   ASSERT_TRUE(FireBurstOn(first, clock, node, BurstSpec{}).ok());
@@ -411,8 +392,7 @@ TEST_F(ResumedSession, AResumeWritesDownACounterAPickMoved) {
 
   auto second_store = NewStore();
   FakeCameraAccess second_camera(second_store);
-  CaptureSessionManager second(planner, pose, quality, preview, second_camera, *sensor,
-                               *second_store, *projects, clock);
+  CaptureSessionManager second = Manager({.camera = &second_camera, .frames = second_store.get()});
   ASSERT_TRUE(second.Resume(kProject).ok());
   auto rewritten = projects->ReadDocument(kProject, kSessionDocumentKey);
   ASSERT_TRUE(rewritten.ok());

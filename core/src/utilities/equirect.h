@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 #include "sphanorama/types.h"
 #include "utilities/camera_model.h"
@@ -20,5 +21,26 @@ namespace sphanorama {
 // outside [0, height]: past the top is off the sphere, not the pole. A column outside [0, width]
 // wraps, because longitude does.
 std::optional<Vec3> EquirectDirection(const Pixel& at, int32_t width, int32_t height);
+
+// `EquirectDirection` at the centre of every pixel, to the bit, for a caller that asks about all of
+// them: longitude belongs to the column and latitude to the row, so the sines and cosines are worked
+// out once for each rather than once a pixel.
+class EquirectGrid {
+ public:
+  // Both above zero.
+  EquirectGrid(int32_t width, int32_t height);
+
+  Vec3 At(int32_t x, int32_t y) const {
+    const Turn& longitude = columns_[static_cast<size_t>(x)];
+    const Turn& latitude = rows_[static_cast<size_t>(y)];
+    return Vec3{latitude.cos * longitude.sin, latitude.sin, -latitude.cos * longitude.cos};
+  }
+
+ private:
+  struct Turn {
+    double sin = 0, cos = 0;
+  };
+  std::vector<Turn> columns_, rows_;
+};
 
 }  // namespace sphanorama

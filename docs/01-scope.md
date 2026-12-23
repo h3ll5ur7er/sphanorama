@@ -27,11 +27,11 @@ What we set out to build. [The roadmap](06-roadmap.md) says how much of it works
 
 | Constraint | Consequence |
 | ---------- | ----------- |
-| iOS Safari requires a user gesture for `DeviceOrientationEvent.requestPermission()` | Sensor access is a permission-gated ResourceAccess with an explicit "unavailable" mode, asked for before the camera and during the gesture. A capture *requires* one: without it the session is refused and the page says what is missing, because a sphere whose cells are labelled with directions nobody measured is worse than a message (ADR [0044](adr/0044-a-capture-needs-a-motion-sensor.md)) |
+| iOS Safari and current Chrome require a user gesture for `DeviceOrientationEvent.requestPermission()` | Sensor access is a permission-gated ResourceAccess with an explicit "unavailable" mode, asked for before the camera and during the gesture. A capture *requires* one: without it the session is refused and the page says what is missing, because a sphere whose cells are labelled with directions nobody measured is worse than a message (ADR [0044](adr/0044-a-capture-needs-a-motion-sensor.md)) |
 | WebAssembly threads need `SharedArrayBuffer`, which needs response headers (COOP/COEP) that GitHub Pages cannot send | **There are no threads.** One single-threaded build ships (ADR [0088](adr/0088-one-build-ships.md)) |
 | Mobile WebAssembly heaps are bounded (often well under 1 GB), and running out kills the tab | Frames are never all in memory. A finished cell's frames go to a file on the device (OPFS), and the frame store that does this is a component of its own, not an optimisation |
 | A sphere of 38 cells, five frames each, is about 9 GB uncompressed at 12 megapixels | Frames are capped at 1280 pixels on the long edge. That makes it about 0.9 GB, and it is on disk |
-| Phones drift: gyro bias, rolling shutter, unknown lens intrinsics | Camera intrinsics are *estimated*, not configured. Sensor pose is a prior, never ground truth |
+| Phones drift: gyro bias, rolling shutter, unknown lens intrinsics | The focal length is *fitted* for each capture, not configured (ADR 0095). Sensor pose is a prior, never ground truth |
 
 ## 1.4 Glossary
 

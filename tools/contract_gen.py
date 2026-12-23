@@ -217,6 +217,7 @@ DOC_RE = re.compile(r"^\s*//\s?(.*)$")
 ID_RE = re.compile(r"^\s*using\s+(\w+)\s*=\s*Id<\w+>\s*;")
 ENUM_RE = re.compile(r"^\s*enum\s+class\s+(\w+)\s*(?::\s*\w+\s*)?\{")
 STRUCT_RE = re.compile(r"^\s*struct\s+(\w+)\s*\{")
+TYPE_RE = re.compile(r"^\s*(?:struct|enum|class|union)\b")
 CLASS_RE = re.compile(r"^\s*class\s+(\w+)\s*\{")
 METHOD_RE = re.compile(r"^\s*virtual\s+(.+?)\s+(\w+)\s*\((.*?)\)\s*(?:const\s*)?=\s*0\s*;")
 
@@ -319,6 +320,11 @@ def _parse(text: str, at: _Place) -> Module:
                     facade=FACADE_MARKER in markers))
             pending = []
             continue
+
+        if TYPE_RE.match(line) and not line.rstrip().endswith(";"):
+            raise ContractSyntaxError(
+                f"{line.strip()!r}: a type is written `struct Name {{`, `enum class Name : type {{` or "
+                f"`class Name {{` on one line, and an attribute goes on a forward declaration")
 
         # Templates, macros, free functions: not part of the mirror, and not an error either —
         # they are C++ implementation detail that never crosses the boundary.

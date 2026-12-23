@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
+#include <tuple>
+#include <utility>
 
 #include "utilities/pixel_format.h"
 
@@ -19,15 +22,17 @@ constexpr const char* kComponent = "SharpnessFrameQualityEngine";
 // structure, and it makes the cost independent of what the camera happened to hand over.
 constexpr int32_t kMeasureEdge = 256;
 
-/**
- * How a format carries its luma, and the one place that is decided.
- *
- * `LumaAt` and `HasReadableLuma` below used to list the same five formats independently, and the
- * drift that allows is not theoretical: a reviewer deleted NV12 and I420 from `LumaAt`'s planar arm,
- * leaving them to answer `0.0`, and all 711 tests stayed green. `FeatureRegistrationEngine` collapsed
- * the same duplication a commit earlier; leaving it standing here is how "the fix went into one
- * engine and not the other" happens, which is a sentence this file's own comments already carry.
- */
+// How dark a frame may be, as a share of the brightest beside it, and still have its sharpness taken
+// for its brightness. Below this the division would count noise as detail. A share rather than a
+// level, because in a dim room every frame is dark and the smeared one is still the bright one.
+constexpr double kDarkestShare = 0.5;
+
+// The turn that slides the picture by one of `Measure`'s pixels, a 256th of a phone's 66 degrees,
+// while a shutter is open for 1/60 s. The exposure time is a guess, because the camera port does not
+// report one. What ADR 0066 takes for hand shake, 3 to 10 degrees a second, is below this.
+constexpr double kSmearingTurnRadPerS = 0.27;
+
+/** How a format carries its luma. The one list of formats, so that no two readers can disagree. */
 enum class LumaKind { None, Planar, FourChannel };
 
 LumaKind LumaKindOf(PixelFormat format) {
@@ -45,15 +50,9 @@ LumaKind LumaKindOf(PixelFormat format) {
 }
 
 /**
- * Bytes one pixel occupies in the row this engine reads.
- *
- * Derived from `LumaKindOf` rather than from `BytesPerPixel`, so the width the bounds below are
- * computed from and the width the read actually steps come from **one** authority. They agreed
- * before — 4 for the two four-channel formats, and 1 for the three planar ones, where
- * `BytesPerPixel` answers 0 and a `std::max(..., 1)` floor rescued it — but nothing made them, and
- * a reviewer named the shape that breaks it: a packed 4:2:2 format handled here as a new kind
- * stepping two bytes, while `BytesPerPixel` goes on answering 0 and the floor makes it 1. Every
- * guard would then pass on a span half the size the read needs.
+ * Bytes one pixel occupies in the row this engine reads. From `LumaKindOf` rather than from
+ * `BytesPerPixel`, which answers 0 for a planar format, so that the bounds are worked out from the
+ * step the read takes.
  */
 int64_t LumaRowBytesPerPixel(PixelFormat format) {
   switch (LumaKindOf(format)) {
@@ -100,6 +99,67 @@ double LumaAt(std::span<const uint8_t> bytes, PixelFormat format, int64_t stride
 
 bool HasReadableLuma(PixelFormat format) { return LumaKindOf(format) != LumaKind::None; }
 
+/**
+ * 1 for a frame as bright as the `others` it was compared with, falling by its mean difference from
+ * them over the 0 to 255 range. 1 with nothing to compare it with.
+ */
+double ExposureAgreement(double totalDifference, size_t others) {
+  if (others == 0) return 1.0;
+  return std::max(0.0, 1.0 - totalDifference / static_cast<double>(others) / 255.0);
+}
+
+/**
+ * The readings, with each one nobody took filled in as the average of the rest: such a frame then ranks
+ * by what is known about it, neither ahead for the gap nor behind.
+ */
+std::vector<double> FilledIn(const std::vector<std::optional<double>>& readings) {
+  double total = 0.0;
+  size_t taken = 0;
+  for (const std::optional<double>& reading : readings) {
+    if (!reading) continue;
+    total += *reading;
+    ++taken;
+  }
+  const double usual = taken > 0 ? total / static_cast<double>(taken) : 1.0;
+  std::vector<double> filled;
+  filled.reserve(readings.size());
+  for (const std::optional<double>& reading : readings) filled.push_back(reading.value_or(usual));
+  return filled;
+}
+
+/**
+ * Between 0 and 1: 1 for a phone held still, a half at `kSmearingTurnRadPerS`. The pose engine says a
+ * rate of exactly zero where none was measured, which no gyroscope in a hand reads.
+ */
+std::optional<double> Stillness(const Candidate& candidate) {
+  const Vec3& rate = candidate.pose.angularVelocity;
+  const double turn = std::hypot(rate.x, rate.y, rate.z) / kSmearingTurnRadPerS;
+  if (turn == 0.0) return std::nullopt;
+  return 1.0 / (1.0 + turn * turn);
+}
+
+/**
+ * The mean luma. A candidate written down before brightness was measured holds a zero, and so does a
+ * black frame, whose darkness says nothing about how bright the others ought to be.
+ */
+std::optional<double> Brightness(const Candidate& candidate) {
+  if (candidate.quality.meanLuma <= 0.0) return std::nullopt;
+  return candidate.quality.meanLuma;
+}
+
+/** Nothing is in it: no light and no detail. */
+bool IsBlack(const Candidate& candidate) {
+  return candidate.quality.meanLuma <= 0.0 && candidate.quality.sharpness <= 0.0;
+}
+
+std::vector<double> Readings(std::span<const Candidate> candidates,
+                             std::optional<double> (*read)(const Candidate&)) {
+  std::vector<std::optional<double>> readings;
+  readings.reserve(candidates.size());
+  for (const Candidate& candidate : candidates) readings.push_back(read(candidate));
+  return FilledIn(readings);
+}
+
 }  // namespace
 
 Result<SharpnessFrameQualityEngine::Measured> SharpnessFrameQualityEngine::Measure(
@@ -124,94 +184,36 @@ Result<SharpnessFrameQualityEngine::Measured> SharpnessFrameQualityEngine::Measu
     ~Unpin() { (void)frames.Release(frame); }
   } unpin{frames_, frame};
 
-  // In int64 and narrowed once, because the obvious form is int32 * int32: a width near the top
-  // of the range times four bytes a pixel overflows, and signed overflow is undefined behaviour
-  // rather than a wrong number something downstream could sanity-check. The frame store had this
-  // exact bug in its own stride arithmetic and it is worth being consistent about.
-  //
-  // One byte per pixel for the planar formats, which is what `LumaAt` reads of them: the luma
-  // plane comes first and is all this engine touches. This used to say "`BytesPerPixel` answers 0
-  // for those, hence the floor" and there is no floor any more — `LumaRowBytesPerPixel` answers
-  // from the same `LumaKindOf` the read switches on, so the bound and the read cannot disagree
-  // rather than merely happening not to. The registration engine's twin paragraph was updated when
-  // that landed and this one was not, which is the shape this file's own comments warn about.
+  // In int64: a width near the top of an int32 times four bytes a pixel overflows one.
   const int64_t bytesPerPixel = LumaRowBytesPerPixel(frame.format);
   const int64_t rowBytes = static_cast<int64_t>(frame.width) * bytesPerPixel;
   const int64_t stride = frame.stride > 0 ? frame.stride : rowBytes;
 
-  // **What the handle claims, against what the store actually handed over.** A `FrameRef` is a
-  // plain value the caller passes in and `Find` keys on `id` alone, so nothing upstream makes its
-  // geometry describe the allocation — the width, height and stride read above are the *caller's*
-  // account of a frame, and `Pin` returns the entry's real span regardless.
-  //
-  // Without this, every read below indexed that span with that account. Reproduced under
-  // AddressSanitizer by a reviewer: allocate 640x480 RGBA8 honestly, then score the same id
-  // claiming `{4096, 4096, stride 16384}` — `heap-buffer-overflow READ 0 bytes after a
-  // 1228800-byte region`. `wire::GetInteger` bounds the *cast* of those numbers where they cross
-  // the boundary, which is a different question from whether they describe anything.
-  //
-  // A stride below the row's own width is refused separately, and not because it reads out of
-  // bounds — it does not. Rows that overlap are not a frame anybody allocated, and what this would
-  // score is a shear of the picture rather than the picture.
-  //
-  // A resumed session's handles are the ones its document names, which nothing upstream holds to
-  // what the store allocated.
+  // A `FrameRef` is the caller's account of a frame, and one from a resumed session is only what its
+  // document says, so it is held to the bytes the store has. Rows that overlap read inside those, and
+  // are refused because what they would score is a shear of the picture.
   if (stride < rowBytes) {
     return Err<Measured>(StatusCode::InvalidArgument, kComponent,
                          "this frame's stride is narrower than one row of it");
   }
-  // **Asked by division, because the multiply is the thing that overflows.** This guard widened
-  // `width * bytesPerPixel` into int64 and then multiplied again without asking the same question
-  // of the second product. With `stride <= 0` the fallback step is `rowBytes`, bounded by 2^33
-  // rather than by `int32_t`, so `INT32_MAX` rows of it reaches ~1.8e19 and wraps **negative** — and
-  // a negative `needed` is smaller than any size, so the guard passed the handle it exists to
-  // refuse, and `LumaAt` then indexed a 16 KB span with a stride of 8,589,934,588.
-  //
-  // Found by a reviewer of `FeatureRegistrationEngine`, which was written from this function and
-  // inherited the bug along with the guard. Widening one product and not its neighbour is the shape
-  // to watch for; dividing never overflows.
+  // `rows * stride + rowBytes <= held`, asked by division: the product wraps negative for the largest
+  // claims, and a negative is smaller than any size.
   const int64_t held = static_cast<int64_t>(pinned.value.size());
   const int64_t claimedRows = static_cast<int64_t>(frame.height) - 1;
   if (claimedRows > 0) {
-    // Exact, and the only check for a frame of more than one row: `stride <= (held - rowBytes) /
-    // rows` is `rows * stride + rowBytes <= held` for positive `rows`, without forming the product.
-    // A claim wider than the whole allocation makes the numerator negative, and every stride is
-    // greater than a negative, so the same line refuses it.
     if (stride > (held - rowBytes) / claimedRows) {
       return Err<Measured>(StatusCode::InvalidArgument, kComponent,
                            "this frame claims more pixels than the store is holding for it");
     }
   } else if (rowBytes > held) {
-    // One row, so there is no product to bound and the division above is skipped.
-    //
-    // **Unreachable here today, and kept anyway** — which is a position this codebase is otherwise
-    // sceptical of, so the reason matters. `cols < 3 || rows < 3` below refuses every one-row frame
-    // before any byte is read, so deleting this line changes nothing: over 347,875 adversarial
-    // handles a reviewer measured the accepted set bit-identical with and without it. What it is
-    // kept for is that the *same* line in `FeatureRegistrationEngine` is the sole bounds check for
-    // that case — deleting it there is a `heap-buffer-overflow READ of size 400000` — and keeping
-    // the two guards in step is the only thing that has stopped a fix landing in one and not the
-    // other, three rounds running. Its deadness depends on an unrelated rule about grid sizes, and
-    // the day that rule changes is the day this is load-bearing.
-    //
-    // "In step" rather than "identical", because they are not identical and cannot be: this one
-    // says `claimedRows` where the other says `rows`, which is already taken further down. An
-    // earlier draft claimed character-for-character sameness, which would make any `diff` between
-    // the two read as a difference that mattered — and a check firing on a renamed local is a check
-    // nobody keeps running.
+    // Unreachable while a frame of fewer than three rows is refused below. Kept so that no read
+    // depends on a rule about grid sizes.
     return Err<Measured>(StatusCode::InvalidArgument, kComponent,
                          "this frame claims more pixels than the store is holding for it");
   }
 
-  // **The planar check this engine did not have, and needed more than the one it was ported from.**
-  // For NV12 and I420 the buffer holds chroma after the luma plane, so the rows above bound the
-  // bytes and not the picture: a handle claiming half again as many rows is in bounds, ASan stays
-  // silent, and what comes back is a *wrong number* rather than a crash — on the value that decides
-  // which frame of a burst survives.
-  //
-  // `FrameByteSize` counts packed bytes while the rows above are strided, so the stride has to be
-  // pinned down too or a narrower claimed width buys budget for extra rows. Measured: this refuses
-  // a handle that would otherwise score 26,940.9 on a frame whose picture scores 0.0.
+  // A planar buffer holds chroma after the luma, so a claim of more rows is in bounds and scores
+  // chroma as picture. The rows have to be packed as well, or a narrower width buys room for more.
   if (BytesPerPixel(frame.format) <= 0) {
     if (stride != rowBytes) {
       return Err<Measured>(StatusCode::InvalidArgument, kComponent,
@@ -260,7 +262,7 @@ Result<SharpnessFrameQualityEngine::Measured> SharpnessFrameQualityEngine::Measu
   // The four-neighbour Laplacian, and its variance over the interior. Variance rather than mean
   // magnitude because a smooth gradient — a wall, a sky — has a large first derivative and almost
   // no second one, so the mean would rank a photograph of a gradient above a photograph of a
-  // texture. Edges are what change the response frame to frame; brightness is not.
+  // texture. It grows with the square of the exposure, which `Rank` takes out again.
   double sum = 0.0;
   double sumSquares = 0.0;
   int64_t count = 0;
@@ -292,86 +294,56 @@ Result<QualityScore> SharpnessFrameQualityEngine::Score(const FrameRef& frame, c
 
   QualityScore score;
   score.sharpness = measured.value.sharpness;
+  score.meanLuma = measured.value.meanLuma;
 
-  // Agreement with the rest of this burst. Where the camera can hold an exposure lock across the
-  // burst this should be near-perfect; it is measured anyway, because a lock is what a camera
-  // *offers* rather than what it guarantees, and a device with no manual mode captures with the
-  // exposure moving between frames. This is the number that says which happened.
-  //
-  // The siblings are re-measured rather than read off their stored scores, because QualityScore
-  // has nowhere to carry a mean luma. That is n(n-1)/2 reads over a burst — ten for the default
-  // five — and it is worth stating rather than hiding: if a burst ever grows past a handful of
-  // frames, this wants the mean carried on the candidate instead.
-  double agreement = 1.0;
-  int32_t compared = 0;
-  double drift = 0.0;
+  double difference = 0.0;
+  size_t compared = 0;
   for (const Candidate& sibling : context.siblings) {
-    if (sibling.frame.id.value == frame.id.value) continue;
-    auto other = Measure(sibling.frame);
-    if (!other.ok()) continue;   // a sibling that cannot be read is not this frame's failure
-    drift += std::abs(measured.value.meanLuma - other.value.meanLuma);
+    if (sibling.frame.id.value == frame.id.value || sibling.quality.meanLuma <= 0) continue;
+    difference += std::abs(score.meanLuma - sibling.quality.meanLuma);
     ++compared;
   }
-  if (compared > 0) {
-    // Over the full 0–255 range, so a frame that agrees exactly scores 1 and one at the opposite
-    // end of the range scores 0. Linear because the thing it feeds is a weighted sum, and a curve
-    // here would be a second tuning knob hidden inside a measurement.
-    agreement = std::max(0.0, 1.0 - (drift / compared) / 255.0);
-  }
-  score.exposureAgreement = agreement;
-
-  // A per-frame summary, and **not** the number Rank sorts on. Rank normalises sharpness across
-  // the candidate set before weighting it, and the set is the only place that range can be known —
-  // so a value computed here from one frame cannot be on the same scale as one computed there.
-  // The contract calls this "the single number selection sorts on", which was written before that
-  // tension was visible; Rank takes the policy and Score does not, so Rank has to be the
-  // authority and this is a readout beside it.
-  //
-  // The weights come from a default-constructed policy rather than being written out again, so
-  // there is one place a default lives and this cannot drift away from it.
-  const SelectionPolicy defaults;
-  score.aggregate = defaults.weightSharpness * score.sharpness +
-                    defaults.weightExposure * score.exposureAgreement;
+  score.exposureAgreement = ExposureAgreement(difference, compared);
   return Ok(score);
 }
 
 Result<std::vector<CandidateId>> SharpnessFrameQualityEngine::Rank(
     std::span<const Candidate> candidates, const SelectionPolicy& policy) {
-  std::vector<CandidateId> ranked;
-  ranked.reserve(candidates.size());
-  for (const Candidate& candidate : candidates) ranked.push_back(candidate.id);
-  if (candidates.empty()) return Ok(std::move(ranked));
+  // Every reading is brought to between 0 and 1 before it is weighed. Sharpness runs into the
+  // thousands on no scale of its own, so weighed as it comes it would let the units decide.
+  const std::vector<double> brightness = Readings(candidates, Brightness);
+  const std::vector<double> stillness = Readings(candidates, Stillness);
+  double brightest = 0.0;
+  for (const double meanLuma : brightness) brightest = std::max(brightest, meanLuma);
 
-  // Sharpness has no natural scale — it depends on contrast and on how much texture the scene
-  // happens to contain — so weighting it against a [0,1] agreement would let the units decide the
-  // answer instead of the policy. Normalising across the set is what makes the weights mean what
-  // they say, and the set is the only place the range can be known.
+  std::vector<double> sharpness;
+  sharpness.reserve(candidates.size());
   double sharpest = 0.0;
-  for (const Candidate& candidate : candidates) {
-    sharpest = std::max(sharpest, candidate.quality.sharpness);
+  for (size_t at = 0; at < candidates.size(); ++at) {
+    const double divisor = std::max(brightness[at], kDarkestShare * brightest);
+    sharpness.push_back(candidates[at].quality.sharpness / (divisor * divisor));
+    sharpest = std::max(sharpest, sharpness.back());
   }
 
-  const auto merit = [&](const Candidate& candidate) {
-    const double sharpness = sharpest > 0.0 ? candidate.quality.sharpness / sharpest : 0.0;
-    return policy.weightSharpness * sharpness +
-           policy.weightExposure * candidate.quality.exposureAgreement;
-  };
-
-  std::vector<std::pair<double, uint64_t>> order;
+  // A black frame comes last however it was held, so that is no share of its merit.
+  std::vector<std::tuple<bool, double, uint64_t>> order;
   order.reserve(candidates.size());
-  for (const Candidate& candidate : candidates) {
-    order.emplace_back(merit(candidate), candidate.id.value);
+  for (size_t at = 0; at < candidates.size(); ++at) {
+    double difference = 0.0;
+    for (const double other : brightness) difference += std::abs(brightness[at] - other);
+    const double merit =
+        policy.weightSharpness * (sharpest > 0.0 ? sharpness[at] / sharpest : 0.0) +
+        policy.weightExposure * ExposureAgreement(difference, candidates.size() - 1) +
+        policy.weightStillness * stillness[at];
+    order.emplace_back(IsBlack(candidates[at]), -merit, candidates[at].id.value);
   }
-  // Best first, and equal merit falls back to the identity. Stable order matters more than which
-  // of two equals wins: the build graph is keyed on the selection, so a ranking that reordered
-  // them between runs would invalidate cached stages for nothing.
-  std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) {
-    if (a.first != b.first) return a.first > b.first;
-    return a.second < b.second;
-  });
+  // Best first, and equal merit falls back to the identity, so that the same candidates always make
+  // the same choice.
+  std::sort(order.begin(), order.end());
 
-  ranked.clear();
-  for (const auto& [score, id] : order) ranked.push_back(CandidateId{id});
+  std::vector<CandidateId> ranked;
+  ranked.reserve(order.size());
+  for (const auto& [black, badness, id] : order) ranked.push_back(CandidateId{id});
   return Ok(std::move(ranked));
 }
 

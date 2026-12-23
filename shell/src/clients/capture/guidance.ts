@@ -57,50 +57,48 @@ export function unwrapDegrees(previous: number, target: number): number {
   return previous + delta;
 }
 
-export function describeGuidance(guidance: CaptureGuidance, coverage: CoverageState): string {
+/**
+ * What the core said, as a line to read and how far off the aim is, which is apart from the line
+ * because it changes on every tick and the line is read out by a screen reader when it does.
+ */
+export function describeGuidance(
+  guidance: CaptureGuidance, coverage: Pick<CoverageState, 'nodesSatisfied' | 'nodesTotal'>,
+): { line: string; aimOff: string } {
   const progress = `${coverage.nodesSatisfied}/${coverage.nodesTotal} done`;
-  const cell = `cell ${guidance.targetNode}`;
-  const off = `${guidance.angularErrorDeg.toFixed(0)}° off`;
+  const locked = guidance.cameraStillLocked ? ' · camera settings still locked, trying again' : '';
+  return {
+    line: `${describeAction(guidance)} · ${progress}${locked}`,
+    // Without an aim the angle is measured from a pose nobody estimated, and `0° off` reads as
+    // perfectly aimed at a cell the app cannot place.
+    aimOff: guidance.action === 'Seek' && guidance.aimKnown
+      ? `${guidance.angularErrorDeg.toFixed(0)}° off` : '',
+  };
+}
 
-  switch (guidance.action) {
+function describeAction({ action, targetNode }: CaptureGuidance): string {
+  const cell = `cell ${targetNode}`;
+  switch (action) {
     case 'SphereDone':
-      return `sphere complete · ${progress}`;
-    // The tick a burst was dropped because the camera left the cell (ADR 0075). Held past that
-    // tick like every event, so it names no cell: guidance may have moved on to another by then.
+      return 'sphere complete';
+    // Shown past the tick it is true on, when guidance may have moved to another cell, so it names
+    // none (ADR 0075).
     case 'TooFast':
-      return `moved while capturing, nothing kept · ${progress}`;
+      return 'moved while capturing, nothing kept';
+    // It can be a phone lying perfectly still, so the way out is to pick it up.
+    case 'SensorSilent':
+      return 'the motion sensor stopped reporting, nothing kept · hold the phone in your hand';
     case 'HoldStill':
-      return `${cell} · hold still · ${progress}`;
-    case 'Firing':
-      return `${cell} · capturing · ${progress}`;
-    case 'CellDone':
-      return `${cell} · captured · ${progress}`;
-    // Resting on a cell that is already shot. Worded so it does not read as an instruction: the
-    // dwell will not fire on a covered cell, so nothing here is asking for a second burst, and
-    // re-shooting one is the retake flow's business rather than something to hint at from a
-    // status line.
-    case 'AlreadyCaptured':
-      return `${cell} · already captured · ${progress}`;
-    // The tick a dwell completed (ADR 0043). An announcement rather than an instruction — the arm
-    // goes out on this tick, so by the time anyone reads it the burst is being asked for.
-    //
-    // Being *asked for*, not started, and the difference became reachable when the dwell learned
-    // to retry: an arm can be refused, and then this line has said "capturing" about a burst that
-    // never began.
-    //
-    // How long it says it is not one tick, which a first version of this comment claimed. `Fire`
-    // goes through `sayForAWhile` in the page, so the line is held for 1200 ms, and what actually
-    // replaces it is the arm's own refusal — up to the three seconds a lock write is allowed. So
-    // the honest description is a sentence that is briefly ahead of itself and is corrected by the
-    // failure rather than by the next frame. Kept anyway: the alternative is a word for "about
-    // to, probably", which is worse to read and no truer.
+      return `${cell} · hold still`;
+    // `Fire` is a moment early: the burst is only being asked for, and a refusal replaces the line.
     case 'Fire':
-      return `${cell} · capturing · ${progress}`;
+    case 'Firing':
+      return `${cell} · capturing`;
+    case 'CellDone':
+      return `${cell} · captured`;
+    // Not worded as something to do: a cell that is captured fires no second burst.
+    case 'AlreadyCaptured':
+      return `${cell} · already captured`;
     default:
-      // The angle only means something when the orientation it was measured from does. With no aim
-      // it is computed against an unmeasured identity — it comes back `0° off` for whichever cell
-      // sits straight ahead — and printing it beside a deliberately parked reticle told the user
-      // they were perfectly aimed at a cell the app cannot locate.
-      return guidance.aimKnown ? `${cell} · ${off} · ${progress}` : `${cell} · ${progress}`;
+      return cell;
   }
 }

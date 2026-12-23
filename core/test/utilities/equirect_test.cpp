@@ -81,6 +81,24 @@ TEST(Equirect, AnswersAreUnit) {
   }
 }
 
+// The grid is a cheaper way to the same answers, so it is held to them exactly: a preview painted
+// from it is the preview painted from the function.
+TEST(Equirect, AGridLooksWhereTheFunctionDoesToTheBit) {
+  constexpr int32_t kWidth = 62;
+  constexpr int32_t kHeight = 31;
+  const EquirectGrid grid{kWidth, kHeight};
+  for (int32_t y = 0; y < kHeight; ++y) {
+    for (int32_t x = 0; x < kWidth; ++x) {
+      const std::optional<Vec3> asked = EquirectDirection(Pixel{x + 0.5, y + 0.5}, kWidth, kHeight);
+      ASSERT_TRUE(asked.has_value());
+      const Vec3 tabled = grid.At(x, y);
+      ASSERT_EQ(tabled.x, asked->x) << x << " " << y;
+      ASSERT_EQ(tabled.y, asked->y) << x << " " << y;
+      ASSERT_EQ(tabled.z, asked->z) << x << " " << y;
+    }
+  }
+}
+
 // Nothing is answered for a panorama with no area or a coordinate that is not a number; a row
 // above the top or below the bottom is off the sphere, not a pole.
 TEST(Equirect, NoDirectionIsInventedWhereThereIsNone) {

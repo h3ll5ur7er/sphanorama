@@ -29,8 +29,7 @@ TEST_F(ResumedSession, RefusesADocumentFromACaptureTheTierNoLongerHolds) {
 
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
-  CaptureSessionManager first(planner, pose, quality, preview, first_camera, *sensor, *first_store,
-                              *projects, clock);
+  CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
   ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
   const NodeId node = first.GetPlan().value.nodes.front().id;
   ASSERT_TRUE(FireBurstOn(first, clock, node, BurstSpec{}).ok());
@@ -54,8 +53,7 @@ TEST_F(ResumedSession, RefusesADocumentFromACaptureTheTierNoLongerHolds) {
   // store is that it starts where a fresh process starts.
   second_camera.FillFrom(0x80);
 
-  CaptureSessionManager second(planner, pose, quality, preview, second_camera, *sensor,
-                               *second_store, *projects, clock);
+  CaptureSessionManager second = Manager({.camera = &second_camera, .frames = second_store.get()});
   ASSERT_TRUE(second.Begin(kOther, Spec()).ok());
   ASSERT_TRUE(FireBurstOn(second, clock, second.GetPlan().value.nodes.front().id,
                           BurstSpec{}).ok());
@@ -71,8 +69,7 @@ TEST_F(ResumedSession, RefusesADocumentFromACaptureTheTierNoLongerHolds) {
 
   auto third_store = NewStore();
   FakeCameraAccess third_camera(third_store);
-  CaptureSessionManager third(planner, pose, quality, preview, third_camera, *sensor, *third_store,
-                              *projects, clock);
+  CaptureSessionManager third = Manager({.camera = &third_camera, .frames = third_store.get()});
 
   auto resumed = third.Resume(kProject);
   EXPECT_FALSE(resumed.ok()) << "the first sphere came back holding the second capture's pixels";
@@ -92,8 +89,7 @@ TEST_F(ResumedSession, TheDocumentSaysWhichTierItsFramesAreIn) {
   // feature with it.
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
-  CaptureSessionManager first(planner, pose, quality, preview, first_camera, *sensor, *first_store,
-                              *projects, clock);
+  CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
   ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
   const NodeId node = first.GetPlan().value.nodes.front().id;
   ASSERT_TRUE(FireBurstOn(first, clock, node, BurstSpec{}).ok());
@@ -124,8 +120,7 @@ TEST_F(ResumedSession, TheDocumentSaysWhichTierItsFramesAreIn) {
 
   auto second_store = NewStore();
   FakeCameraAccess second_camera(second_store);
-  CaptureSessionManager second(planner, pose, quality, preview, second_camera, *sensor,
-                               *second_store, *projects, clock);
+  CaptureSessionManager second = Manager({.camera = &second_camera, .frames = second_store.get()});
   auto resumed = second.Resume(kProject);
   ASSERT_TRUE(resumed.ok()) << resumed.status.detail;
   EXPECT_EQ(second.Candidates(node).value.size(), captured);
@@ -141,8 +136,7 @@ TEST_F(ResumedSession, WritesNoDocumentAgainstATierThatCannotSayWhichCaptureItHo
   sink.FailGenerations(true);
   auto store = NewStore();
   FakeCameraAccess camera(store);
-  CaptureSessionManager manager_(planner, pose, quality, preview, camera, *sensor, *store,
-                                 *projects, clock);
+  CaptureSessionManager manager_ = Manager({.camera = &camera, .frames = store.get()});
   ASSERT_TRUE(manager_.Begin(kProject, Spec()).ok());
   const NodeId node = manager_.GetPlan().value.nodes.front().id;
   ASSERT_TRUE(FireBurstOn(manager_, clock, node, BurstSpec{}).ok());
@@ -159,16 +153,14 @@ TEST_F(ResumedSession, RefusesToResumeAgainstATierThatCannotSayWhichCaptureItHol
   // ones it names. Refusing is the only answer that is not a guess.
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
-  CaptureSessionManager first(planner, pose, quality, preview, first_camera, *sensor, *first_store,
-                              *projects, clock);
+  CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
   ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
   ASSERT_TRUE(FireBurstOn(first, clock, first.GetPlan().value.nodes.front().id, BurstSpec{}).ok());
   ASSERT_TRUE(first.End().ok());
 
   auto second_store = NewStore();
   FakeCameraAccess second_camera(second_store);
-  CaptureSessionManager second(planner, pose, quality, preview, second_camera, *sensor,
-                               *second_store, *projects, clock);
+  CaptureSessionManager second = Manager({.camera = &second_camera, .frames = second_store.get()});
   sink.FailGenerations(true);
   EXPECT_FALSE(second.Resume(kProject).ok());
   EXPECT_EQ(second_camera.Opens(), 0);
@@ -185,8 +177,8 @@ class TurnedCoveragePlannerEngine final : public ICoveragePlannerEngine {
  public:
   explicit TurnedCoveragePlannerEngine(ICoveragePlannerEngine& inner) : inner_(inner) {}
 
-  Result<CapturePlan> Plan(const CapturePlanSpec& spec, const Intrinsics& lens) override {
-    auto plan = inner_.Plan(spec, lens);
+  Result<CapturePlan> Plan(const CapturePlanSpec& spec) override {
+    auto plan = inner_.Plan(spec);
     if (!plan.ok()) return plan;
     const Quat turn = FromAxisAngle(Vec3{0.0, 1.0, 0.0}, 0.2);
     for (CoverageNode& node : plan.value.nodes) {
@@ -230,8 +222,8 @@ TEST_F(ResumedSession, KeepsThePlanItWasBegunWithWhenThePlannerHasSinceChanged) 
   RingsCoveragePlannerEngine rings;
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
-  CaptureSessionManager first(rings, pose, quality, preview, first_camera, *sensor, *first_store,
-                              *projects, clock);
+  CaptureSessionManager first = Manager({.planner = &rings, .camera = &first_camera,
+                                         .frames = first_store.get()});
   ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
   const CapturePlan planned = first.GetPlan().value;
   // Not the first cell, so its id says something about where it is in the plan.
@@ -266,8 +258,8 @@ TEST_F(ResumedSession, KeepsThePlanItWasBegunWithWhenThePlannerHasSinceChanged) 
   TurnedCoveragePlannerEngine turned(rings);
   auto second_store = NewStore();
   FakeCameraAccess second_camera(second_store);
-  CaptureSessionManager second(turned, pose, quality, preview, second_camera, *sensor,
-                               *second_store, *projects, clock);
+  CaptureSessionManager second = Manager({.planner = &turned, .camera = &second_camera,
+                                          .frames = second_store.get()});
   ASSERT_TRUE(second.Resume(kProject).ok());
   expectTheBegunPlan(second.GetPlan().value, "resumed");
   EXPECT_FALSE(second.Candidates(shot).value.empty());
@@ -278,8 +270,8 @@ TEST_F(ResumedSession, KeepsThePlanItWasBegunWithWhenThePlannerHasSinceChanged) 
   ASSERT_TRUE(second.End().ok());
   auto third_store = NewStore();
   FakeCameraAccess third_camera(third_store);
-  CaptureSessionManager third(turned, pose, quality, preview, third_camera, *sensor, *third_store,
-                              *projects, clock);
+  CaptureSessionManager third = Manager({.planner = &turned, .camera = &third_camera,
+                                         .frames = third_store.get()});
   ASSERT_TRUE(third.Resume(kProject).ok());
   expectTheBegunPlan(third.GetPlan().value, "resumed twice");
 }
@@ -291,8 +283,8 @@ TEST_F(ResumedSession, ADocumentFromBeforePlansWereStoredIsReplanned) {
   RingsCoveragePlannerEngine rings;
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
-  CaptureSessionManager first(rings, pose, quality, preview, first_camera, *sensor, *first_store,
-                              *projects, clock);
+  CaptureSessionManager first = Manager({.planner = &rings, .camera = &first_camera,
+                                         .frames = first_store.get()});
   ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
   const CapturePlan planned = first.GetPlan().value;
   ASSERT_TRUE(FireBurstOn(first, clock, CellAhead(planned), BurstSpec{}).ok());
@@ -319,8 +311,8 @@ TEST_F(ResumedSession, ADocumentFromBeforePlansWereStoredIsReplanned) {
   TurnedCoveragePlannerEngine turned(rings);
   auto second_store = NewStore();
   FakeCameraAccess second_camera(second_store);
-  CaptureSessionManager second(turned, pose, quality, preview, second_camera, *sensor,
-                               *second_store, *projects, clock);
+  CaptureSessionManager second = Manager({.planner = &turned, .camera = &second_camera,
+                                          .frames = second_store.get()});
   ASSERT_TRUE(second.Resume(kProject).ok());
   // Replanned by the planner in front of it, which is the turned one: the only plan it has.
   const CapturePlan replanned = second.GetPlan().value;
@@ -336,8 +328,7 @@ TEST_F(ResumedSession, RefusesADocumentFromAShapeThisBuildCannotRead) {
   // malformed anyway would be refused by the parse and prove nothing about the version line.
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
-  CaptureSessionManager first(planner, pose, quality, preview, first_camera, *sensor, *first_store,
-                              *projects, clock);
+  CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
   ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
   ASSERT_TRUE(FireBurstOn(first, clock, first.GetPlan().value.nodes.front().id, BurstSpec{}).ok());
   ASSERT_TRUE(first.End().ok());
@@ -352,8 +343,8 @@ TEST_F(ResumedSession, RefusesADocumentFromAShapeThisBuildCannotRead) {
 
   auto store_with_sink = NewStore();
   FakeCameraAccess fresh_camera(store_with_sink);
-  CaptureSessionManager manager_(planner, pose, quality, preview, fresh_camera, *sensor,
-                                 *store_with_sink, *projects, clock);
+  CaptureSessionManager manager_ = Manager({.camera = &fresh_camera,
+                                            .frames = store_with_sink.get()});
 
   EXPECT_EQ(manager_.Resume(kProject).status.code, StatusCode::Unsupported);
   EXPECT_FALSE(fresh_camera.IsOpen());
@@ -391,8 +382,7 @@ TEST(SessionDocument, APlansCellsAreMeasurementsWhateverItsSpecSays) {
 TEST_F(ResumedSession, RefusesADocumentCarryingMoreCellsThanAPlanHolds) {
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
-  CaptureSessionManager first(planner, pose, quality, preview, first_camera, *sensor, *first_store,
-                              *projects, clock);
+  CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
   ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
   ASSERT_TRUE(FireBurstOn(first, clock, first.GetPlan().value.nodes.front().id, BurstSpec{}).ok());
   ASSERT_TRUE(first.End().ok());
@@ -418,8 +408,7 @@ TEST_F(ResumedSession, RefusesADocumentWhoseCellsCannotBeAimedAt) {
   // counts it. Each of these is a cell no planner lays, and a document carrying one was edited.
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
-  CaptureSessionManager first(planner, pose, quality, preview, first_camera, *sensor, *first_store,
-                              *projects, clock);
+  CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
   ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
   ASSERT_TRUE(FireBurstOn(first, clock, first.GetPlan().value.nodes.front().id, BurstSpec{}).ok());
   ASSERT_TRUE(first.End().ok());
@@ -505,8 +494,7 @@ TEST_F(ResumedSession, RefusesAStoredSpecNoPlanCouldHaveBeenLaidFrom) {
   // the camera, and the document is kept.
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
-  CaptureSessionManager first(planner, pose, quality, preview, first_camera, *sensor, *first_store,
-                              *projects, clock);
+  CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
   ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
   ASSERT_TRUE(FireBurstOn(first, clock, first.GetPlan().value.nodes.front().id, BurstSpec{}).ok());
   ASSERT_TRUE(first.End().ok());
@@ -528,8 +516,7 @@ TEST_F(ResumedSession, RefusesAStoredSpecNoPlanCouldHaveBeenLaidFrom) {
     ASSERT_TRUE(projects->WriteDocument(kProject, kSessionDocumentKey, edited).ok());
     auto store_with_sink = NewStore();
     FakeCameraAccess camera(store_with_sink);
-    CaptureSessionManager resumed(planner, pose, quality, preview, camera, *sensor,
-                                  *store_with_sink, *projects, clock);
+    CaptureSessionManager resumed = Manager({.camera = &camera, .frames = store_with_sink.get()});
     // `Unsupported`, as for a cell no plan was laid with: pressing resume again would refuse again,
     // and the page offers "try again" on anything else.
     const Result<SessionId> refused = resumed.Resume(kProject);
@@ -554,8 +541,7 @@ TEST_F(ResumedSession, RefusesAStoredSpecNoPlanCouldHaveBeenLaidFrom) {
     ASSERT_TRUE(projects->WriteDocument(kProject, kSessionDocumentKey, text).ok());
     auto store_with_sink = NewStore();
     FakeCameraAccess camera(store_with_sink);
-    CaptureSessionManager resumed(planner, pose, quality, preview, camera, *sensor,
-                                  *store_with_sink, *projects, clock);
+    CaptureSessionManager resumed = Manager({.camera = &camera, .frames = store_with_sink.get()});
     auto back = resumed.Resume(kProject);
     EXPECT_TRUE(back.ok()) << back.status.detail;
     ASSERT_TRUE(resumed.End().ok());
@@ -565,7 +551,7 @@ TEST_F(ResumedSession, RefusesAStoredSpecNoPlanCouldHaveBeenLaidFrom) {
 // Plans nothing, and says it planned.
 class EmptyCoveragePlannerEngine final : public ICoveragePlannerEngine {
  public:
-  Result<CapturePlan> Plan(const CapturePlanSpec& spec, const Intrinsics&) override {
+  Result<CapturePlan> Plan(const CapturePlanSpec& spec) override {
     CapturePlan plan;
     plan.spec = spec;
     return Ok(std::move(plan));
@@ -599,8 +585,7 @@ TEST_F(ResumedSession, ABeginWhoseSpecNoResumeWouldTakeIsRefused) {
     lens.horizontalFovDeg = h;
     lens.verticalFovDeg = v;
     camera.SetCapabilities(lens);
-    CaptureSessionManager manager(planner, pose, quality, preview, camera, *sensor, stubborn,
-                                  *projects, clock);
+    CaptureSessionManager manager = Manager({.camera = &camera, .frames = &stubborn});
     CapturePlanSpec spec = Spec();
     spec.acceptanceConeDeg = cone;
     EXPECT_EQ(manager.Begin(kProject, spec).status.code, StatusCode::InvalidArgument)
@@ -618,8 +603,8 @@ TEST_F(ResumedSession, AVersionTwoDocumentReplannedIntoNoCellsIsRefused) {
   RingsCoveragePlannerEngine rings;
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
-  CaptureSessionManager first(rings, pose, quality, preview, first_camera, *sensor, *first_store,
-                              *projects, clock);
+  CaptureSessionManager first = Manager({.planner = &rings, .camera = &first_camera,
+                                         .frames = first_store.get()});
   ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
   ASSERT_TRUE(first.End().ok());
   auto written = projects->ReadDocument(kProject, kSessionDocumentKey);
@@ -637,8 +622,8 @@ TEST_F(ResumedSession, AVersionTwoDocumentReplannedIntoNoCellsIsRefused) {
   EmptyCoveragePlannerEngine empty;
   auto second_store = NewStore();
   FakeCameraAccess second_camera(second_store);
-  CaptureSessionManager second(empty, pose, quality, preview, second_camera, *sensor,
-                               *second_store, *projects, clock);
+  CaptureSessionManager second = Manager({.planner = &empty, .camera = &second_camera,
+                                          .frames = second_store.get()});
   // A resume does not checkpoint an empty plan; its `End` would. So if it went through anyway, it
   // is ended before the document is read, or the document could not show the harm.
   const Result<SessionId> refused = second.Resume(kProject);
@@ -664,8 +649,8 @@ TEST_F(ResumedSession, AVersionTwoDocumentThePlannerRefusesIsKeptForABuildThatCa
   RingsCoveragePlannerEngine rings;
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
-  CaptureSessionManager first(rings, pose, quality, preview, first_camera, *sensor, *first_store,
-                              *projects, clock);
+  CaptureSessionManager first = Manager({.planner = &rings, .camera = &first_camera,
+                                         .frames = first_store.get()});
   ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
   ASSERT_TRUE(first.End().ok());
   auto written = projects->ReadDocument(kProject, kSessionDocumentKey);
@@ -703,8 +688,8 @@ TEST_F(ResumedSession, AVersionTwoDocumentThePlannerRefusesIsKeptForABuildThatCa
     ASSERT_TRUE(projects->WriteDocument(kProject, kSessionDocumentKey, edited).ok());
     auto store_with_sink = NewStore();
     FakeCameraAccess camera(store_with_sink);
-    CaptureSessionManager resumed(*edit.planner, pose, quality, preview, camera, *sensor,
-                                  *store_with_sink, *projects, clock);
+    CaptureSessionManager resumed = Manager({.planner = edit.planner, .camera = &camera,
+                                             .frames = store_with_sink.get()});
     const Result<SessionId> refused = resumed.Resume(kProject);
     const std::string which = "field " + std::to_string(edit.field) + " = " + edit.value;
     EXPECT_EQ(refused.status.code, StatusCode::Unsupported) << which << ": " << refused.status.detail;
@@ -729,8 +714,8 @@ TEST_F(ResumedSession, ABeginsPlannerSpeaksBeforeTheResumesRule) {
   lens.horizontalFovDeg = 0.0;
   lens.verticalFovDeg = 0.0;
   camera.SetCapabilities(lens);
-  CaptureSessionManager manager(rings, pose, quality, preview, camera, *sensor, *store_with_sink,
-                                *projects, clock);
+  CaptureSessionManager manager = Manager({.planner = &rings, .camera = &camera,
+                                           .frames = store_with_sink.get()});
   const Result<SessionId> refused = manager.Begin(kProject, Spec());
   EXPECT_EQ(refused.status.code, StatusCode::InvalidArgument);
   EXPECT_NE(refused.status.detail.find("unknown"), std::string::npos) << refused.status.detail;
@@ -742,8 +727,8 @@ TEST_F(ResumedSession, ABeginsPlannerSpeaksBeforeTheResumesRule) {
 class SpecRewritingCoveragePlannerEngine final : public ICoveragePlannerEngine {
  public:
   explicit SpecRewritingCoveragePlannerEngine(ICoveragePlannerEngine& inner) : inner_(inner) {}
-  Result<CapturePlan> Plan(const CapturePlanSpec& spec, const Intrinsics& lens) override {
-    auto plan = inner_.Plan(spec, lens);
+  Result<CapturePlan> Plan(const CapturePlanSpec& spec) override {
+    auto plan = inner_.Plan(spec);
     if (plan.ok()) plan.value.spec.horizontalFovDeg = 40.0;
     return plan;
   }
@@ -779,8 +764,8 @@ TEST_F(ResumedSession, APlanCarriesTheSpecItWasAskedFor) {
   SpecRewritingCoveragePlannerEngine rewriting(rings);
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
-  CaptureSessionManager first(rewriting, pose, quality, preview, first_camera, *sensor,
-                              *first_store, *projects, clock);
+  CaptureSessionManager first = Manager({.planner = &rewriting, .camera = &first_camera,
+                                         .frames = first_store.get()});
   ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
   EXPECT_EQ(first.GetPlan().value.spec.horizontalFovDeg, 66.0) << "begun";
   {
@@ -798,8 +783,8 @@ TEST_F(ResumedSession, APlanCarriesTheSpecItWasAskedFor) {
   auto second_store = NewStore();
   FakeCameraAccess second_camera(second_store);
   second_camera.SetCapabilities(wider);
-  CaptureSessionManager second(rewriting, pose, quality, preview, second_camera, *sensor,
-                               *second_store, *projects, clock);
+  CaptureSessionManager second = Manager({.planner = &rewriting, .camera = &second_camera,
+                                          .frames = second_store.get()});
   ASSERT_TRUE(second.Resume(kProject).ok());
   EXPECT_EQ(second.GetPlan().value.spec.horizontalFovDeg, 66.0) << "resumed";
   EXPECT_EQ(second.GetPlan().value.spec.verticalFovDeg, 50.0) << "resumed";
@@ -820,8 +805,8 @@ TEST_F(ResumedSession, APlanCarriesTheSpecItWasAskedFor) {
   auto third_store = NewStore();
   FakeCameraAccess third_camera(third_store);
   third_camera.SetCapabilities(wider);
-  CaptureSessionManager third(rewriting, pose, quality, preview, third_camera, *sensor,
-                              *third_store, *projects, clock);
+  CaptureSessionManager third = Manager({.planner = &rewriting, .camera = &third_camera,
+                                         .frames = third_store.get()});
   ASSERT_TRUE(third.Resume(kProject).ok());
   EXPECT_EQ(third.GetPlan().value.spec.horizontalFovDeg, 66.0) << "replanned";
   EXPECT_EQ(third.GetPlan().value.spec.verticalFovDeg, 50.0) << "replanned";
@@ -834,8 +819,8 @@ class WideningCoveragePlannerEngine final : public ICoveragePlannerEngine {
  public:
   WideningCoveragePlannerEngine(ICoveragePlannerEngine& inner, bool saysSo)
       : inner_(inner), says_so_(saysSo) {}
-  Result<CapturePlan> Plan(const CapturePlanSpec& spec, const Intrinsics& lens) override {
-    auto plan = inner_.Plan(spec, lens);
+  Result<CapturePlan> Plan(const CapturePlanSpec& spec) override {
+    auto plan = inner_.Plan(spec);
     if (!plan.ok()) return plan;
     for (CoverageNode& node : plan.value.nodes) node.acceptanceConeDeg += 1.0;
     if (says_so_) plan.value.spec.acceptanceConeDeg += 1.0;
@@ -870,8 +855,8 @@ TEST_F(ResumedSession, ABeginWhosePlannerLaysCellsNoResumeCouldReadIsRefused) {
     auto inner = NewStore();
     StubbornStore stubborn(inner, 0);
     FakeCameraAccess camera(inner);
-    CaptureSessionManager manager(widening, pose, quality, preview, camera, *sensor, stubborn,
-                                  *projects, clock);
+    CaptureSessionManager manager = Manager({.planner = &widening, .camera = &camera,
+                                             .frames = &stubborn});
     const auto begun = manager.Begin(kProject, Spec());
     ASSERT_FALSE(begun.ok()) << "says so " << saysSo;
     EXPECT_EQ(begun.status.code, StatusCode::Internal) << begun.status.detail;
@@ -894,8 +879,8 @@ TEST_F(ResumedSession, ABeginsSpecIsJudgedBeforeItsCells) {
   lens.horizontalFovDeg = 15.0;
   lens.verticalFovDeg = 15.0;
   camera.SetCapabilities(lens);
-  CaptureSessionManager manager(widening, pose, quality, preview, camera, *sensor,
-                                *store_with_sink, *projects, clock);
+  CaptureSessionManager manager = Manager({.planner = &widening, .camera = &camera,
+                                           .frames = store_with_sink.get()});
   CapturePlanSpec spec = Spec();
   spec.acceptanceConeDeg = 10.0;
   const Result<SessionId> refused = manager.Begin(kProject, spec);
@@ -919,8 +904,8 @@ TEST_F(ResumedSession, ABeginsSpecIsJudgedBeforeItsCells) {
     CarelessCoveragePlannerEngine careless(5.0);
     auto other_store = NewStore();
     FakeCameraAccess other_camera(other_store);
-    CaptureSessionManager loose(careless, pose, quality, preview, other_camera, *sensor,
-                                *other_store, *projects, clock);
+    CaptureSessionManager loose = Manager({.planner = &careless, .camera = &other_camera,
+                                           .frames = other_store.get()});
     CapturePlanSpec asked = Spec();
     asked.horizontalFovDeg = 66.0;
     asked.verticalFovDeg = 50.0;
@@ -998,8 +983,8 @@ TEST_F(ResumedSession, ABeginWhosePlannerLaysCellsThatAreNotMeasurementsIsRefuse
     StubbornStore stubborn(inner, 0);
     FakeCameraAccess camera(inner);
     auto careless = Laying(cell);
-    CaptureSessionManager manager(*careless, pose, quality, preview, camera, *sensor, stubborn,
-                                  *projects, clock);
+    CaptureSessionManager manager = Manager({.planner = careless.get(), .camera = &camera,
+                                             .frames = &stubborn});
     const auto begun = manager.Begin(kProject, Spec());
     ASSERT_FALSE(begun.ok()) << "a capture began on a cell with " << Describe(cell);
     EXPECT_EQ(begun.status.code, StatusCode::Internal) << begun.status.detail;
@@ -1021,8 +1006,8 @@ TEST_F(ResumedSession, AVersionTwoDocumentReplannedIntoCellsNoResumeCouldReadIsK
   RingsCoveragePlannerEngine rings;
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
-  CaptureSessionManager first(rings, pose, quality, preview, first_camera, *sensor, *first_store,
-                              *projects, clock);
+  CaptureSessionManager first = Manager({.planner = &rings, .camera = &first_camera,
+                                         .frames = first_store.get()});
   ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
   ASSERT_TRUE(first.End().ok());
   auto written = projects->ReadDocument(kProject, kSessionDocumentKey);
@@ -1049,8 +1034,8 @@ TEST_F(ResumedSession, AVersionTwoDocumentReplannedIntoCellsNoResumeCouldReadIsK
     ASSERT_TRUE(projects->WriteDocument(kProject, kSessionDocumentKey, older).ok());
     auto second_store = NewStore();
     FakeCameraAccess second_camera(second_store);
-    CaptureSessionManager second(*laying, pose, quality, preview, second_camera, *sensor,
-                                 *second_store, *projects, clock);
+    CaptureSessionManager second = Manager({.planner = laying, .camera = &second_camera,
+                                            .frames = second_store.get()});
     const Result<SessionId> refused = second.Resume(kProject);
     const bool resumedAnyway = refused.ok();
     EXPECT_EQ(refused.status.code, StatusCode::Unsupported) << which << ": "
@@ -1074,8 +1059,8 @@ TEST_F(ResumedSession, ABeginWhosePlannerLaysNoCellsIsRefused) {
   StubbornStore stubborn(inner, 0);
   FakeCameraAccess camera(inner);
   EmptyCoveragePlannerEngine empty;
-  CaptureSessionManager manager(empty, pose, quality, preview, camera, *sensor, stubborn,
-                                *projects, clock);
+  CaptureSessionManager manager = Manager({.planner = &empty, .camera = &camera,
+                                           .frames = &stubborn});
   EXPECT_FALSE(manager.Begin(kProject, Spec()).ok());
   EXPECT_FALSE(camera.IsOpen());
   EXPECT_EQ(stubborn.Clears(), 0);
@@ -1089,8 +1074,7 @@ TEST_F(ResumedSession, RefusesADocumentCarryingAnIdentityOfZero) {
   // hold, so the first thing to go wrong would go wrong a long way from here.
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
-  CaptureSessionManager first(planner, pose, quality, preview, first_camera, *sensor, *first_store,
-                              *projects, clock);
+  CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
   ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
   ASSERT_TRUE(FireBurstOn(first, clock, first.GetPlan().value.nodes.front().id, BurstSpec{}).ok());
   ASSERT_TRUE(first.End().ok());
@@ -1110,8 +1094,7 @@ TEST_F(ResumedSession, RefusesADocumentCarryingAnIdentityOfZero) {
 
     auto store_with_sink = NewStore();
     FakeCameraAccess camera(store_with_sink);
-    CaptureSessionManager attempt(planner, pose, quality, preview, camera, *sensor,
-                                  *store_with_sink, *projects, clock);
+    CaptureSessionManager attempt = Manager({.camera = &camera, .frames = store_with_sink.get()});
     EXPECT_FALSE(attempt.Resume(kProject).ok()) << tag << " field " << field;
     EXPECT_FALSE(camera.IsOpen()) << tag << " field " << field;
   }
@@ -1123,8 +1106,7 @@ TEST_F(ResumedSession, RefusesADocumentThatNamesAnotherTier) {
   // this one is what would still be true if some future Begin stopped clearing the tier.
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
-  CaptureSessionManager first(planner, pose, quality, preview, first_camera, *sensor, *first_store,
-                              *projects, clock);
+  CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
   ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
   ASSERT_TRUE(FireBurstOn(first, clock, first.GetPlan().value.nodes.front().id, BurstSpec{}).ok());
   ASSERT_TRUE(first.End().ok());
@@ -1137,8 +1119,7 @@ TEST_F(ResumedSession, RefusesADocumentThatNamesAnotherTier) {
 
   auto second_store = NewStore();
   FakeCameraAccess second_camera(second_store);
-  CaptureSessionManager second(planner, pose, quality, preview, second_camera, *sensor,
-                               *second_store, *projects, clock);
+  CaptureSessionManager second = Manager({.camera = &second_camera, .frames = second_store.get()});
   auto resumed = second.Resume(kProject);
   EXPECT_EQ(resumed.status.code, StatusCode::FailedPrecondition);
   EXPECT_EQ(second_camera.Opens(), 0);
@@ -1156,8 +1137,7 @@ TEST_F(ResumedSession, RefusesADocumentWithNoTierLineAtAll) {
   // have passed without reaching the rule it is about.
   auto tierless = std::make_shared<MemoryFrameStoreAccess>(1 << 22);
   FakeCameraAccess first_camera(tierless);
-  CaptureSessionManager first(planner, pose, quality, preview, first_camera, *sensor, *tierless,
-                              *projects, clock);
+  CaptureSessionManager first = Manager({.camera = &first_camera, .frames = tierless.get()});
   ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
   ASSERT_TRUE(first.End().ok());
 
@@ -1180,8 +1160,8 @@ TEST_F(ResumedSession, RefusesADocumentWithNoTierLineAtAll) {
 
   auto second_tierless = std::make_shared<MemoryFrameStoreAccess>(1 << 22);
   FakeCameraAccess second_camera(second_tierless);
-  CaptureSessionManager second(planner, pose, quality, preview, second_camera, *sensor,
-                               *second_tierless, *projects, clock);
+  CaptureSessionManager second = Manager({.camera = &second_camera,
+                                          .frames = second_tierless.get()});
   EXPECT_EQ(second.Resume(kProject).status.code, StatusCode::Unsupported);
   EXPECT_EQ(second_camera.Opens(), 0);
 
@@ -1198,8 +1178,7 @@ TEST_F(ResumedSession, RefusesALineCarryingMoreThanItShould) {
   // is how a session comes back missing whatever the extra field was there to say.
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
-  CaptureSessionManager first(planner, pose, quality, preview, first_camera, *sensor, *first_store,
-                              *projects, clock);
+  CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
   ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
   ASSERT_TRUE(FireBurstOn(first, clock, first.GetPlan().value.nodes.front().id, BurstSpec{}).ok());
   ASSERT_TRUE(first.End().ok());
@@ -1221,8 +1200,7 @@ TEST_F(ResumedSession, RefusesALineCarryingMoreThanItShould) {
 
     auto store_with_sink = NewStore();
     FakeCameraAccess camera(store_with_sink);
-    CaptureSessionManager attempt(planner, pose, quality, preview, camera, *sensor,
-                                  *store_with_sink, *projects, clock);
+    CaptureSessionManager attempt = Manager({.camera = &camera, .frames = store_with_sink.get()});
     EXPECT_FALSE(attempt.Resume(kProject).ok()) << "a trailing field on the " << tag << " line";
   }
 }
@@ -1232,8 +1210,8 @@ TEST_F(ResumedSession, RefusesALineCarryingMoreThanItShould) {
 class RenumberingCoveragePlannerEngine final : public ICoveragePlannerEngine {
  public:
   explicit RenumberingCoveragePlannerEngine(ICoveragePlannerEngine& inner) : inner_(inner) {}
-  Result<CapturePlan> Plan(const CapturePlanSpec& spec, const Intrinsics& lens) override {
-    auto plan = inner_.Plan(spec, lens);
+  Result<CapturePlan> Plan(const CapturePlanSpec& spec) override {
+    auto plan = inner_.Plan(spec);
     if (!plan.ok()) return plan;
     for (CoverageNode& node : plan.value.nodes) node.id = NodeId{node.id.value + 1000};
     return plan;
@@ -1262,8 +1240,7 @@ class RenumberingCoveragePlannerEngine final : public ICoveragePlannerEngine {
 TEST_F(ResumedSession, RefusesAReplanThatDoesNotLayTheCellsTheCaptureWasTakenIn) {
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
-  CaptureSessionManager first(planner, pose, quality, preview, first_camera, *sensor, *first_store,
-                              *projects, clock);
+  CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
   ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
   ASSERT_TRUE(FireBurstOn(first, clock, first.GetPlan().value.nodes.front().id, BurstSpec{}).ok());
   ASSERT_TRUE(first.End().ok());
@@ -1284,10 +1261,9 @@ TEST_F(ResumedSession, RefusesAReplanThatDoesNotLayTheCellsTheCaptureWasTakenIn)
     RenumberingCoveragePlannerEngine later(planner);
     auto second_store = NewStore();
     FakeCameraAccess second_camera(second_store);
-    CaptureSessionManager second(renumbered ? static_cast<ICoveragePlannerEngine&>(later)
-                                            : static_cast<ICoveragePlannerEngine&>(planner),
-                                 pose, quality, preview, second_camera, *sensor, *second_store,
-                                 *projects, clock);
+    ManagerParts parts{.camera = &second_camera, .frames = second_store.get()};
+    if (renumbered) parts.planner = &later;
+    CaptureSessionManager second = Manager(parts);
     const Result<SessionId> resumed = second.Resume(kProject);
     if (!renumbered) {
       // The control: the same document, replanned into its own cells, resumes.
@@ -1312,8 +1288,7 @@ TEST_F(ResumedSession, RefusesADocumentNamingACellThePlanDoesNotHave) {
   // capture that can never finish, with no way to see why.
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
-  CaptureSessionManager first(planner, pose, quality, preview, first_camera, *sensor, *first_store,
-                              *projects, clock);
+  CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
   ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
   ASSERT_TRUE(FireBurstOn(first, clock, first.GetPlan().value.nodes.front().id, BurstSpec{}).ok());
   ASSERT_TRUE(first.End().ok());
@@ -1330,8 +1305,7 @@ TEST_F(ResumedSession, RefusesADocumentNamingACellThePlanDoesNotHave) {
 
   auto second_store = NewStore();
   FakeCameraAccess second_camera(second_store);
-  CaptureSessionManager second(planner, pose, quality, preview, second_camera, *sensor,
-                               *second_store, *projects, clock);
+  CaptureSessionManager second = Manager({.camera = &second_camera, .frames = second_store.get()});
   EXPECT_FALSE(second.Resume(kProject).ok());
   // Never asked for, rather than opened and closed again: the prompt and the indicator have
   // already happened by the time a failure path gets round to closing it.
@@ -1344,8 +1318,8 @@ TEST_F(ResumedSession, RefusesAProjectThatWasNeverCaptured) {
   // capture whose cells had all been lost.
   auto store_with_sink = NewStore();
   FakeCameraAccess fresh_camera(store_with_sink);
-  CaptureSessionManager manager_(planner, pose, quality, preview, fresh_camera, *sensor,
-                                 *store_with_sink, *projects, clock);
+  CaptureSessionManager manager_ = Manager({.camera = &fresh_camera,
+                                            .frames = store_with_sink.get()});
   auto resumed = manager_.Resume(kProject);
   EXPECT_EQ(resumed.status.code, StatusCode::NotFound);
   // And it must not have opened the camera to find that out.
@@ -1358,8 +1332,7 @@ TEST_F(ResumedSession, ACandidatePoseRefineWouldRefuseIsRestoredUnanchored) {
   // frame is kept and only the claim is dropped (ADR 0065).
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
-  CaptureSessionManager first(planner, pose, quality, preview, first_camera, *sensor, *first_store,
-                              *projects, clock);
+  CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
   ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
   const NodeId node = first.GetPlan().value.nodes.front().id;
   ASSERT_TRUE(FireBurstOn(first, clock, node, BurstSpec{}).ok());
@@ -1371,8 +1344,7 @@ TEST_F(ResumedSession, ACandidatePoseRefineWouldRefuseIsRestoredUnanchored) {
     EXPECT_TRUE(projects->WriteDocument(kProject, "session", document).ok());
     auto store_with_sink = NewStore();
     FakeCameraAccess camera(store_with_sink);
-    CaptureSessionManager attempt(planner, pose, quality, preview, camera, *sensor,
-                                  *store_with_sink, *projects, clock);
+    CaptureSessionManager attempt = Manager({.camera = &camera, .frames = store_with_sink.get()});
     EXPECT_TRUE(attempt.Resume(kProject).ok());
     auto cell = attempt.Candidates(node);
     EXPECT_TRUE(cell.ok());

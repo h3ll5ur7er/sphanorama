@@ -11,13 +11,8 @@
 
 namespace sphanorama {
 
-// Project lifecycle and export.
-//
-// Export is the one place bytes leave the device, so this is the only manager holding
-// IExportAccess, and the codec beside it that writes what leaves (ADR 0087).
-//
-// It holds the frame store for one question, which tier it holds, so a listing can say which
-// sessions that tier can give back (ADR 0083).
+// Project lifecycle and export. Export is the one place bytes leave the device, so this is the only
+// manager that holds `IExportAccess`, and the codec that writes what leaves (ADR 0087).
 class ProjectManager final : public IProjectManager {
  public:
   ProjectManager(IProjectStoreAccess& store, IFrameStoreAccess& frames, IImageCodecAccess& codec,
@@ -28,10 +23,11 @@ class ProjectManager final : public IProjectManager {
   Status Delete(ProjectId project) override;
   Status SetSelection(ProjectId project, NodeId node, CandidateId candidate) override;
   Result<CandidateId> GetSelection(ProjectId project, NodeId node) override;
-  Status Export(ProjectId project, const PanoramaRef& panorama, const ExportSpec& spec) override;
+  Status Export(const PanoramaRef& panorama, const ExportSpec& spec) override;
 
  private:
-  bool Exists(ProjectId project);
+  // Ok, or why not: `NotFound`, or the store's own status where it could not say.
+  Status Exists(ProjectId project);
 
   IProjectStoreAccess& store_;
   IFrameStoreAccess& frames_;

@@ -12,8 +12,7 @@ TEST_F(CaptureSession, BeginOnAProjectThatDoesNotExistIsRefused) {
   // demand — so a session begun against an arbitrary id leaves a project behind with no title,
   // which then shows up in the user's list as a blank row nobody made.
   FakeProjectStoreAccess empty;
-  CaptureSessionManager orphan(planner, pose, quality, preview, *camera, *sensor, *store, empty,
-                               clock);
+  CaptureSessionManager orphan = Manager({.projects = &empty});
   auto begun = orphan.Begin(ProjectId{404}, Spec());
   EXPECT_EQ(begun.status.code, StatusCode::NotFound);
   // Refused before the camera is touched: a permission prompt for a session that cannot start is
@@ -40,8 +39,7 @@ TEST_F(CaptureSession, ABeginWithNoMotionSensorIsRefusedWithoutTouchingTheCamera
   // `Opens()` rather than `IsOpen()`: a path that opened and then closed on its way out has
   // already done both.
   FakeMotionSensorAccess blind(MotionCapability::None);
-  CaptureSessionManager manager(planner, pose, quality, preview, *camera, blind, *store,
-                                *projects, clock);
+  CaptureSessionManager manager = Manager({.sensor = &blind});
 
   auto begun = manager.Begin(kProject, Spec());
   EXPECT_EQ(begun.status.code, StatusCode::SensorUnavailable);
@@ -73,8 +71,7 @@ TEST_F(CaptureSession, ASensorThatCannotSayWhatItHasIsNotGoodEnoughToBeginOn) {
   // the same code. Two different facts about the device — it says it has none, and it could not
   // say — reaching a log as one sentence is the failure this exists to stop.
   SpeechlessMotionSensorAccess speechless;
-  CaptureSessionManager manager(planner, pose, quality, preview, *camera, speechless, *store,
-                                *projects, clock);
+  CaptureSessionManager manager = Manager({.sensor = &speechless});
 
   auto begun = manager.Begin(kProject, Spec());
   EXPECT_EQ(begun.status.code, StatusCode::SensorUnavailable);
@@ -102,8 +99,34 @@ TEST_F(CaptureSession, ACameraThatRefusesToOpenIsWhatBeginReports) {
   EXPECT_EQ(camera->Opens(), 1) << "the camera was never asked, so this proves nothing about it";
 }
 
+TEST_F(CaptureSession, ASensorThatWillNotStartIsWhatBeginReports) {
+  // Without readings nothing can be aimed, and the page would go on asking for the phone to be moved.
+  sensor->RefuseStart(StatusCode::SensorPermissionDenied);
+  EXPECT_EQ(manager->Begin(kProject, Spec()).status.code, StatusCode::SensorPermissionDenied);
+  EXPECT_FALSE(camera->IsOpen());
+  EXPECT_FALSE(manager->GetPlan().ok());
+
+  sensor->RefuseStart(StatusCode::Ok);
+  EXPECT_TRUE(manager->Begin(kProject, Spec()).ok()) << "asked again once it is allowed";
+}
+
+TEST_F(CaptureSession, APreviewThatWillNotStartIsWhatBeginReports) {
+  // Every burst would be dropped on its first frame.
+  camera->FailPreview(true);
+  EXPECT_EQ(manager->Begin(kProject, Spec()).status.code, StatusCode::CameraUnavailable);
+  EXPECT_FALSE(camera->IsOpen());
+  EXPECT_FALSE(sensor->Running());
+}
+
+TEST_F(CaptureSession, AProjectThatCouldNotBeReadIsNotReportedAsMissing) {
+  projects->RefuseReadsOf("title", StatusCode::StorageQuotaExceeded);
+  EXPECT_EQ(manager->Begin(kProject, Spec()).status.code, StatusCode::StorageQuotaExceeded);
+  EXPECT_EQ(camera->Opens(), 0);
+}
+
 TEST_F(CaptureSession, OnMotionTakesWhatTheSensorHolds) {
   Begin();
+  sensor->Stream(false);
   sensor->EnqueueSpin(4, 10'000'000, 0.5);
 
   auto guidance = manager->OnMotion();
@@ -176,7 +199,7 @@ TEST_F(CaptureSession, OnMotionWithNoSamplesIsNotAnError) {
 // Refuses to plan, so the manager's cleanup after a planning failure can be tested.
 class RefusingCoveragePlannerEngine final : public ICoveragePlannerEngine {
  public:
-  Result<CapturePlan> Plan(const CapturePlanSpec&, const Intrinsics&) override {
+  Result<CapturePlan> Plan(const CapturePlanSpec&) override {
     return Err<CapturePlan>(StatusCode::Unsupported, "test", "cannot plan");
   }
   Result<CaptureGuidance> Locate(const PoseSample&, const CapturePlan&,
@@ -198,8 +221,7 @@ TEST_F(CaptureSession, AFailedPlanClosesTheCameraItOpened) {
   // that never started. Rejecting an unsupported strategy and a nonsense field of view, both
   // added recently, are exactly what make this reachable.
   RefusingCoveragePlannerEngine refusing;
-  CaptureSessionManager manager(refusing, pose, quality, preview, *camera, *sensor, *store,
-                                *projects, clock);
+  CaptureSessionManager manager = Manager({.planner = &refusing});
 
   EXPECT_EQ(manager.Begin(kProject, Spec()).status.code, StatusCode::Unsupported);
   EXPECT_FALSE(camera->IsOpen());
@@ -234,6 +256,14 @@ TEST_F(CaptureSession, EndClosesTheCameraSoTheIndicatorGoesOut) {
   Begin();
   ASSERT_TRUE(manager->End().ok());
   EXPECT_EQ(camera->PeekPreviewFrame().status.code, StatusCode::FailedPrecondition);
+}
+
+TEST_F(CaptureSession, EndStopsTheSensor) {
+  // Left running, it costs battery and hands the next session readings from this one.
+  Begin();
+  ASSERT_TRUE(sensor->Running());
+  ASSERT_TRUE(manager->End().ok());
+  EXPECT_FALSE(sensor->Running());
 }
 
 TEST_F(CaptureSession, WorkAfterEndIsRefused) {

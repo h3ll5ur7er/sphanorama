@@ -68,6 +68,8 @@ time a sample reaches it, and the plan is written in azimuth and elevation anywa
   that gates is the only platform with no sensor to try first, so it reaches the gated call
   synchronously. A sensor failing later falls back outside the gesture, on a platform that does
   not gate.
+  *December 2026:* Chrome asks as well now, and it has a sensor to try. Both questions go out during
+  the press, and the sensor starts on the answer.
 - The source can change mid-session, so the client names the live one next to the capability. On a
   phone that is the first thing worth knowing when the horizon looks wrong.
 - `MotionSensorAccess` is a shell-internal interface, not a contract: `IMotionSensorAccess` and

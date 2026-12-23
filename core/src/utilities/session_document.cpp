@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <concepts>
+#include <cstdlib>
 #include <iomanip>
 #include <set>
 #include <sstream>
@@ -17,13 +19,44 @@ constexpr int kSessionVersion = 3;
 // every capture in flight when the build that writes them arrives (ADR 0077).
 constexpr int kPlanlessVersion = 2;
 
-// Every double round-trips: 17 significant digits is what IEEE-754 needs to come back bit for
-// bit, and a pose that drifts in the last place on every reload would be a slow corruption of the
-// only thing anchoring a cell to a direction.
+// 17 significant digits is what a double needs to come back bit for bit, and a pose that drifted in
+// the last place on every reload would slowly lose the direction its cell was shot in.
 std::string Digits(double value) {
   std::ostringstream out;
   out << std::setprecision(17) << value;
   return out.str();
+}
+
+// A photo is ranked by its measurements, and a NaN among them leaves the ranking with no order. So
+// one that is not a number is written as zero, which is "not measured", and is damage where it is
+// read.
+std::string Measurement(double value) { return Digits(std::isfinite(value) ? value : 0.0); }
+
+// Whatever `Digits` writes, a NaN and an infinity too, which `>>` would refuse.
+bool ReadDouble(std::istringstream& in, double& out) {
+  std::string token;
+  if (!(in >> token)) return false;
+  char* end = nullptr;
+  out = std::strtod(token.c_str(), &end);
+  return end == token.c_str() + token.size();
+}
+
+template <std::same_as<double>... Doubles>
+bool ReadDoubles(std::istringstream& in, Doubles&... out) {
+  return (ReadDouble(in, out) && ...);
+}
+
+template <std::same_as<double>... Doubles>
+bool ReadMeasurements(std::istringstream& in, Doubles&... out) {
+  return ((ReadDouble(in, out) && std::isfinite(out)) && ...);
+}
+
+bool Skip(std::istringstream& in, int fields) {
+  std::string unread;
+  for (int i = 0; i < fields; ++i) {
+    if (!(in >> unread)) return false;
+  }
+  return true;
 }
 
 template <typename Enum>
@@ -44,7 +77,8 @@ std::string EncodeSessionDocument(const SessionDocument& stored) {
   // the frames are in, not about the session's counters, and the two are written from different
   // places.
   out << "tier " << stored.generation << '\n';
-  out << "lens " << stored.lens.width << ' ' << stored.lens.height << '\n';
+  // A line nothing reads. Kept, so that this build and the one before it can open each other's captures.
+  out << "lens 0 0\n";
   out << "spec " << static_cast<int>(stored.spec.strategy)
       << ' ' << Digits(stored.spec.horizontalFovDeg)
       << ' ' << Digits(stored.spec.verticalFovDeg)
@@ -60,6 +94,10 @@ std::string EncodeSessionDocument(const SessionDocument& stored) {
         << ' ' << Digits(node.acceptanceConeDeg) << '\n';
   }
 
+  // Four places hold a zero that nothing reads: a flag and three scores no reader wanted. Kept, so
+  // that this build and the one before it can open each other's captures. The brightness has the
+  // place after the sharpness, which every earlier build wrote as zero: the blur it was for was
+  // never measured.
   for (const Candidate& candidate : stored.candidates) {
     const FrameRef& frame = candidate.frame;
     const PoseSample& pose = candidate.pose;
@@ -72,12 +110,10 @@ std::string EncodeSessionDocument(const SessionDocument& stored) {
         << ' ' << pose.timestampNs
         << ' ' << Digits(pose.orientation.w) << ' ' << Digits(pose.orientation.x)
         << ' ' << Digits(pose.orientation.y) << ' ' << Digits(pose.orientation.z)
-        << ' ' << Digits(pose.angularVelocity.x) << ' ' << Digits(pose.angularVelocity.y)
-        << ' ' << Digits(pose.angularVelocity.z)
-        << ' ' << Digits(pose.confidence) << ' ' << (pose.visuallyCorrected ? 1 : 0)
-        << ' ' << Digits(quality.sharpness) << ' ' << Digits(quality.motionBlur)
-        << ' ' << Digits(quality.exposureAgreement) << ' ' << Digits(quality.alignmentResidual)
-        << ' ' << Digits(quality.moverPenalty) << ' ' << Digits(quality.aggregate) << '\n';
+        << ' ' << Measurement(pose.angularVelocity.x) << ' ' << Measurement(pose.angularVelocity.y)
+        << ' ' << Measurement(pose.angularVelocity.z) << ' ' << Digits(pose.confidence) << " 0"
+        << ' ' << Measurement(quality.sharpness) << ' ' << Measurement(quality.meanLuma)
+        << ' ' << Measurement(quality.exposureAgreement) << " 0 0 0\n";
   }
   return out.str();
 }
@@ -100,16 +136,15 @@ bool DecodeSessionDocument(const std::string& text, SessionDocument& out) {
     }
   }
 
-  // Nothing may be left over on a line once this build has read what it knows about. A trailing
-  // field is a document from a shape this one does not have, and the version gate is the only
-  // sanctioned way to read one of those — taking the prefix that fits is how a session comes back
-  // missing whatever the extra field was there to say.
+  // A field left over on a line is from a shape this build does not have, and only the version may
+  // say that one of those can be read.
   const auto exhausted = [](std::istringstream& in) {
     std::string extra;
     return !(in >> extra);
   };
 
   bool sawSession = false, sawLens = false, sawSpec = false, sawTier = false;
+  std::set<uint64_t> candidates, frames;
   while (std::getline(lines, line)) {
     if (line.empty()) continue;
     std::istringstream in(line);
@@ -117,22 +152,18 @@ bool DecodeSessionDocument(const std::string& text, SessionDocument& out) {
     in >> tag;
     if (tag == "session") {
       if (!(in >> out.session >> out.nextCandidate)) return false;
-      // Zero is not an identity: `Id::valid()` is `value != 0` and every counter in this codebase
-      // starts at 1. A document carrying one is one this build cannot honour, and restoring it
-      // would seat the session under a name nothing can legitimately hold.
-      // The session's own identity is bounded like a candidate's, by what crosses to the page as a
-      // double exactly. How near that `Resume` will step a counter is its own, tighter rule.
+      // Bounded by what crosses to the page as a double exactly. How near that `Resume` will step a
+      // counter is its own, tighter rule.
       if (!IssuableIdentity(out.session) || out.nextCandidate == 0) return false;
       if (!exhausted(in)) return false;
       sawSession = true;
     } else if (tag == "tier") {
-      // Zero is legal here, unlike the identities above: it is what a host with no spill tier
-      // reports, and a document written against one has to be able to say so.
+      // Zero is legal here: it is a store with no tier.
       if (!(in >> out.generation)) return false;
       if (!exhausted(in)) return false;
       sawTier = true;
     } else if (tag == "lens") {
-      if (!(in >> out.lens.width >> out.lens.height)) return false;
+      if (!Skip(in, 2)) return false;
       if (!exhausted(in)) return false;
       sawLens = true;
     } else if (tag == "spec") {
@@ -158,7 +189,6 @@ bool DecodeSessionDocument(const std::string& text, SessionDocument& out) {
       out.nodes.push_back(node);
     } else if (tag == "candidate") {
       Candidate candidate;
-      int corrected = 0;
       if (!(in >> candidate.id.value >> candidate.node.value
                >> candidate.frame.id.value >> candidate.frame.buffer.value)) {
         return false;
@@ -166,15 +196,17 @@ bool DecodeSessionDocument(const std::string& text, SessionDocument& out) {
       if (!ReadEnum(in, 7, candidate.frame.format)) return false;
       if (!(in >> candidate.frame.width >> candidate.frame.height >> candidate.frame.stride
                >> candidate.frame.timestampNs >> candidate.frame.contentHash
-               >> candidate.pose.timestampNs
-               >> candidate.pose.orientation.w >> candidate.pose.orientation.x
-               >> candidate.pose.orientation.y >> candidate.pose.orientation.z
-               >> candidate.pose.angularVelocity.x >> candidate.pose.angularVelocity.y
-               >> candidate.pose.angularVelocity.z
-               >> candidate.pose.confidence >> corrected
-               >> candidate.quality.sharpness >> candidate.quality.motionBlur
-               >> candidate.quality.exposureAgreement >> candidate.quality.alignmentResidual
-               >> candidate.quality.moverPenalty >> candidate.quality.aggregate)) {
+               >> candidate.pose.timestampNs)) {
+        return false;
+      }
+      Quat& orientation = candidate.pose.orientation;
+      Vec3& rate = candidate.pose.angularVelocity;
+      QualityScore& quality = candidate.quality;
+      if (!ReadDoubles(in, orientation.w, orientation.x, orientation.y, orientation.z)
+          || !ReadMeasurements(in, rate.x, rate.y, rate.z)
+          || !ReadDoubles(in, candidate.pose.confidence) || !Skip(in, 1)
+          || !ReadMeasurements(in, quality.sharpness, quality.meanLuma, quality.exposureAgreement)
+          || !Skip(in, 3)) {
         return false;
       }
       // Same rule as the session line above, and it matters more here: a candidate or frame under
@@ -186,36 +218,33 @@ bool DecodeSessionDocument(const std::string& text, SessionDocument& out) {
           || !candidate.frame.buffer.valid()) {
         return false;
       }
-      // A pose `Refine` would refuse keeps its frame and loses its claim: it comes
-      // back unanchored, which is what a pose nobody measured already is. Restored as it stands, it
-      // would be written back by every checkpoint and refuse every `Refine` built from the capture;
-      // refusing the document instead cost the whole sphere, since the page reads a refusal here
-      // as one a later build can open and the one button it leaves clears the tier (ADR 0065).
+      // Two candidates under one identity are one to a ranking, which drops the other and leaves
+      // its frame in the store for good. One frame under two is let go by either, from under the
+      // other.
+      if (!candidates.insert(candidate.id.value).second
+          || !frames.insert(candidate.frame.id.value).second) {
+        return false;
+      }
+      // A pose `Refine` would refuse keeps its frame and loses its claim, since one such pose would
+      // fail every build of the capture, and refusing the document would lose the sphere (ADR
+      // 0065).
       if (PoseSampleDefect(candidate.pose)) candidate.pose.confidence = 0.0;
       if (!exhausted(in)) return false;
-      candidate.pose.visuallyCorrected = corrected != 0;
       out.candidates.push_back(candidate);
     } else {
-      // An unknown tag is a document from a shape this build does not have, which the version
-      // line should already have caught. Refusing rather than skipping keeps that the only way a
-      // newer document can be read, instead of half-read.
+      // From a shape this build does not have. Skipped, it would be a document half read.
       return false;
     }
   }
-  // The tier line is required, not defaulted. A document that does not say which capture it
-  // belongs to is exactly the document this build must not act on, and a missing line reading as
-  // zero would make it look like one written on a host with no tier at all.
+  // Required, not defaulted: a missing tier line read as zero would look like a store with no tier.
   if (!(sawSession && sawLens && sawSpec && sawTier)) return false;
   // A version-3 document's cells are acted on with no planner to vouch for them, so they have to be
   // a plan a resume could take; one with none lost them.
   if (version == kSessionVersion && PlanDefect(out.nodes, out.spec)) return false;
 
-  // The candidates win where the two disagree, for the same reason the spill index's slots beat
-  // its high-water mark (ADR 0030): only the candidates are acted on. A counter that has fallen
-  // behind them — a write torn between the candidate lines and the session line — would have the
-  // next burst issue ids naming frames the cell is already holding, and a cell with two
-  // candidates under one id has two frames as far as everything downstream can tell. Raised
-  // rather than refused, because nothing is lost by raising it and a capture is lost by refusing.
+  // Only the candidates are acted on, so they win where a counter has fallen behind them: the next
+  // burst would issue identities the cells already hold. Raised and not refused, since that loses
+  // nothing.
   for (const Candidate& candidate : out.candidates) {
     out.nextCandidate = std::max(out.nextCandidate, candidate.id.value + 1);
   }
@@ -261,11 +290,8 @@ std::optional<std::string> PlanDefect(const std::vector<CoverageNode>& nodes,
       return "a cell whose target is not a unit rotation";
     }
     // No wider than the capture asked for: a wider cone arms a burst on a cell the camera is
-    // nowhere near. And under a right angle whatever the spec says, so that this is true of a cell
-    // by itself: nothing here holds the spec to a rule, and a cone as wide as a spec of 1e300
-    // accepts a camera aimed anywhere. The manager holds the spec to a tighter bound on every path
-    // into its plan; this is for a caller that asks nothing else. Written to refuse a NaN, though
-    // no standard library reads one.
+    // nowhere near. Under a right angle too, since a caller may not have held the spec to
+    // `SpecDefect`.
     if (!(node.acceptanceConeDeg > 0.0 && node.acceptanceConeDeg < 90.0
           && node.acceptanceConeDeg <= spec.acceptanceConeDeg)) {
       return "a cell whose cone is not inside the capture's";
@@ -284,13 +310,7 @@ std::optional<CandidateId> ParseSelectionDocument(const std::string& text) {
   const auto* const end = text.data() + text.size();
   const auto parsed = std::from_chars(text.data(), end, chosen);
 
-  // Three clauses answering three questions — did it parse, was all of it a number, is the number
-  // a legal identity — and no input makes the first of them the deciding one: `from_chars` leaves
-  // `chosen` untouched when it fails, and `chosen` starts at zero, so the third catches whatever
-  // the first would have. That overlap is deliberate rather than dead. The third is a rule about
-  // *content* and would still be needed if the parse could not fail; the first is what makes the
-  // zero initialiser not load-bearing, and dropping it would leave the refusal of an overflowing
-  // document resting on a standard guarantee about a variable nobody assigned.
+  // Did it parse, was all of it a number, and is the number an identity a counter could issue.
   if (parsed.ec != std::errc{} || parsed.ptr != end || !IdentityWithHeadroom(chosen)) {
     return std::nullopt;
   }

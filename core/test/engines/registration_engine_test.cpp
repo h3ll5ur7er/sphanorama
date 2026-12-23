@@ -107,13 +107,13 @@ class PaddingFrameStore : public IFrameStoreAccess {
   Result<std::span<uint8_t>> Pin(const FrameRef& frame) override { return inner_.Pin(Real(frame)); }
   Status Release(const FrameRef& frame) override { return inner_.Release(Real(frame)); }
   Status Forget(const FrameRef& frame) override { return inner_.Forget(Real(frame)); }
-  Result<FrameStoreBudget> Budget() override { return inner_.Budget(); }
+  Result<FrameStoreBudget> Budget() { return inner_.Budget(); }
   Result<Residency> ResidencyOf(const FrameRef& f) override { return inner_.ResidencyOf(Real(f)); }
+  Result<bool> Has(const FrameRef& f) override { return inner_.Has(Real(f)); }
   Status Demote(const FrameRef& f, Residency t) override { return inner_.Demote(Real(f), t); }
   Status Adopt(const FrameRef& f) override { return inner_.Adopt(Real(f)); }
   Status Clear() override { return inner_.Clear(); }
   Result<uint64_t> TierGeneration() override { return inner_.TierGeneration(); }
-  Result<uint64_t> ContentHash(const FrameRef& f) override { return inner_.ContentHash(Real(f)); }
 
  private:
   static constexpr int32_t kPad = 8;
@@ -245,13 +245,8 @@ class Extraction : public ::testing::TestWithParam<FeatureDetector> {
   }
 
   /**
-   * A frame ruled into eight-pixel squares — the fixture that makes a detector overrun its cap.
-   *
-   * `Textured` does not: asked for 500 features at 768 square it gets 500 from ORB, 500 from AKAZE
-   * and 501 from SIFT, so the engine's truncation dropped exactly one row in the whole suite. On
-   * this pattern ORB answers 1,145 and SIFT 740, both measured on the pinned OpenCV. AKAZE still
-   * answers exactly 500, which is why the test below names it as the detector that does not overrun
-   * rather than asserting an overrun it would fail.
+   * A frame ruled into eight-pixel squares, on which SIFT answers 740 features for a request of 500.
+   * AKAZE answers exactly 500 on it, which the test below names rather than skips.
    */
   FrameRef Ruled(int32_t edge) {
     FrameRef frame;
@@ -278,7 +273,13 @@ class Extraction : public ::testing::TestWithParam<FeatureDetector> {
    */
   static cv::Ptr<cv::Feature2D> OpenCvDetector(FeatureDetector detector) {
     switch (detector) {
-      case FeatureDetector::Orb:   return cv::ORB::create(kMaxFeaturesPerFrame);
+      case FeatureDetector::Orb: {
+        // Asked for more than any frame here holds, because which of them the engine keeps is
+        // `Spread`'s subject rather than this oracle's.
+        cv::Ptr<cv::ORB> orb = cv::ORB::create(100 * kMaxFeaturesPerFrame);
+        orb->setFastThreshold(7);
+        return orb;
+      }
       case FeatureDetector::Sift:  return cv::SIFT::create(kMaxFeaturesPerFrame);
       case FeatureDetector::Akaze: {
         // OpenCV's defaults taken *from OpenCV*, with the one value this project overrides set
@@ -734,22 +735,12 @@ TEST_P(Extraction, TheKeypointFrameHoldsACoordinatePairPerFeature) {
   ForgetOutputs(features.value);
 }
 
-TEST_P(Extraction, TheCapIsAskedForAndNotOnlyTruncatedTo) {
-  // `EXPECT_LE(count, cap)` cannot tell a detector that was *asked* for the cap from one that
-  // returned everything and got cut down afterwards, because the truncation satisfies it either
-  // way — and the row-for-row comparison runs at 128 square, where no detector reaches the cap at
-  // all. Dropping the cap from `Make()` for SIFT and AKAZE left all 690 tests green.
-  //
-  // At 768 the cap binds, and an uncapped detector is not a prefix of a capped one: `retainBest`
-  // selects across the whole set, so the lists differ from row 0. Measured with the cap dropped:
-  // 500 of 500 AKAZE rows and 424 of 500 SIFT rows disagree with the capped oracle. With it, none.
-  //
-  // **The ORB row cannot catch a dropped cap and is kept anyway.** `cv::ORB::create()`'s default
-  // `nfeatures` is 500, which is what `kMaxFeaturesPerFrame` happens to be, so removing the cap from
-  // ORB's line in `Make()` is a behavioural no-op. What the row does catch is a *wrong* cap — 1,000
-  // there does fail it — and it is the row that will start meaning something the day OpenCV changes
-  // that default or this project changes its number. Saying so is better than letting a reader
-  // count three live rows where there are two.
+// The detectors whose own choice of the strongest is the one kept. ORB's is spread over the frame.
+class StrongestKept : public Extraction {};
+
+TEST_P(StrongestKept, TheCapIsAskedForAndNotOnlyTruncatedTo) {
+  // An uncapped detector is not a prefix of a capped one: `retainBest` selects across the whole set,
+  // so a cap dropped from `Make` and left to the truncation gives other rows from the first one on.
   FeatureRegistrationEngine engine = Engine();
   const FrameRef source = Textured(768);
   const Result<FeatureSet> features = engine.ExtractFeatures(source);
@@ -791,23 +782,9 @@ TEST_P(Extraction, TheCapIsAskedForAndNotOnlyTruncatedTo) {
   ForgetOutputs(features.value);
 }
 
-TEST_P(Extraction, KeepsTheBestRowsWhenTheDetectorOverrunsTheCapOutright) {
-  // The line that makes the cap true when a detector ignores it had never been asked to do anything.
-  // Across the whole suite the truncation dropped exactly one row — SIFT's 501 for a request of 500
-  // on `Textured` at 768 — and the round before this one widened the code feeding it. `Ruled`
-  // overruns properly: ORB answers 1,145 there and SIFT 740.
-  //
-  // The count alone is not the assertion, because truncating to *any* 500 rows satisfies it. What is
-  // asserted is that the 500 kept are the 500 strongest of the list the detector actually returned,
-  // which is the difference between keeping the best and keeping the first. On ORB that difference
-  // is real rather than theoretical: `orb.cpp` caps each pyramid level separately and concatenates
-  // them, so the first 500 of its 1,145 are whole octaves rather than the strongest responses.
-  //
-  // **Only the ORB row catches it**, which is worth saying rather than implying. Truncating before
-  // sorting fails `/Orb` alone: AKAZE is exempt above because it answers exactly the cap here, and
-  // SIFT passes because its `retainBest` list is already response-ordered on this fixture, so
-  // cutting it first removes the same rows either way. Two of the three rows are covering the cap,
-  // not the order.
+TEST_P(StrongestKept, KeepsTheBestRowsWhenTheDetectorOverrunsTheCapOutright) {
+  // `Ruled` makes SIFT answer 740 for a request of 500. Truncating to any 500 satisfies a count, so
+  // what is asserted is that the 500 kept are the 500 strongest of the list the detector returned.
   FeatureRegistrationEngine engine = Engine();
   const FrameRef source = Ruled(768);
   const Result<FeatureSet> features = engine.ExtractFeatures(source);
@@ -854,6 +831,57 @@ TEST_P(Extraction, KeepsTheBestRowsWhenTheDetectorOverrunsTheCapOutright) {
       << disagreements << " of " << features.value.count
       << " rows are not the strongest the detector returned — the cap kept the first rows, not the "
          "best ones";
+  EXPECT_TRUE(store.Release(features.value.keypoints).ok());
+  ForgetOutputs(features.value);
+}
+
+class SpreadKept : public Extraction {};
+
+TEST_P(SpreadKept, AFaintHalfOfTheFrameKeepsItsCorners) {
+  // A square mark in every tile of the frame, 150 grey levels brighter than its wall on the left and
+  // 12 on the right. By strength alone all 500 are on the left, and a neighbour that overlaps only
+  // the right is lost.
+  constexpr int32_t kEdge = 768;
+  FeatureRegistrationEngine engine = Engine();
+  FrameRef source;
+  Paint(&source, [](int32_t x, int32_t y) {
+    const bool marked = x % 24 >= 8 && x % 24 < 17 && y % 24 >= 8 && y % 24 < 17;
+    return static_cast<uint8_t>(100 + (!marked ? 0 : x < kEdge / 2 ? 150 : 12));
+  }, kEdge);
+  const Result<FeatureSet> features = engine.ExtractFeatures(source);
+  ASSERT_TRUE(features.ok()) << features.status.detail;
+  ASSERT_EQ(features.value.count, kMaxFeaturesPerFrame) << "the cap has to bind to choose anything";
+
+  const Result<std::span<uint8_t>> sourceBytes = store.Pin(source);
+  ASSERT_TRUE(sourceBytes.ok()) << sourceBytes.status.detail;
+  const cv::Mat colour(kEdge, kEdge, CV_8UC4, sourceBytes.value.data(), source.stride);
+  cv::Mat grey;
+  cv::cvtColor(colour, grey, cv::COLOR_RGBA2GRAY);
+  std::vector<cv::KeyPoint> found;
+  OpenCvDetector(GetParam())->detect(grey, found);
+  EXPECT_TRUE(store.Release(source).ok());
+
+  const Result<std::span<uint8_t>> pinned = store.Pin(features.value.keypoints);
+  ASSERT_TRUE(pinned.ok()) << pinned.status.detail;
+  int32_t faint = 0;
+  float previous = std::numeric_limits<float>::infinity();
+  for (int32_t row = 0; row < features.value.count; ++row) {
+    float xy[2] = {0.0F, 0.0F};
+    std::memcpy(xy, pinned.value.data() + static_cast<size_t>(row) * 8, sizeof(xy));
+    if (xy[0] >= kEdge / 2) ++faint;
+    // Best first among the ones kept, which `FeatureSet` promises. Two levels of the pyramid can
+    // find a corner in the same place, so the row has to be one of those there.
+    float response = -std::numeric_limits<float>::infinity();
+    for (const cv::KeyPoint& at : found) {
+      if (at.pt.x == xy[0] && at.pt.y == xy[1] && at.response <= previous) {
+        response = std::max(response, at.response);
+      }
+    }
+    ASSERT_GT(response, -std::numeric_limits<float>::infinity())
+        << "row " << row << " is no corner of this frame, or is stronger than the row before it";
+    previous = response;
+  }
+  EXPECT_GT(faint, kMaxFeaturesPerFrame / 3) << "the strong half crowded the faint one out";
   EXPECT_TRUE(store.Release(features.value.keypoints).ok());
   ForgetOutputs(features.value);
 }
@@ -1035,29 +1063,21 @@ class CountingForgets final : public IFrameStoreAccess {
     return inner_.Pin(f);
   }
   Status Release(const FrameRef& f) override { return inner_.Release(f); }
-  Result<FrameStoreBudget> Budget() override { return inner_.Budget(); }
   Result<Residency> ResidencyOf(const FrameRef& f) override { return inner_.ResidencyOf(f); }
+  Result<bool> Has(const FrameRef& f) override { return inner_.Has(f); }
   Status Demote(const FrameRef& f, Residency t) override { return inner_.Demote(f, t); }
   Status Adopt(const FrameRef& f) override { return inner_.Adopt(f); }
   Status Clear() override { return inner_.Clear(); }
   Result<uint64_t> TierGeneration() override { return inner_.TierGeneration(); }
-  Result<uint64_t> ContentHash(const FrameRef& f) override { return inner_.ContentHash(f); }
 
  private:
   IFrameStoreAccess& inner_;
 };
 
 TEST_P(Extraction, ThePriorBoundsTheSearchAndTheAnswerStaysInsideIt) {
-  // **The "bounds" half of "seeds and bounds, never truth", which was missing.** Without it, a
-  // panorama with a half-turn symmetry makes ORB and AKAZE match features to their point-reflected
-  // twins; the aliased rotation fits the pixels with ordinary inlier counts and sub-two-pixel
-  // residuals, and was accepted. Measured on a twelve-frame ring before this bound existed: two of
-  // eleven ORB steps and two of eleven AKAZE steps came back 175 to 179 degrees out about the
-  // optical axis.
-  //
-  // Here the frames are identical, so the pixels say "identity" as loudly as pixels can. A prior a
-  // half turn away must not drag the answer there — and equally must not be *followed*, which is
-  // what the next test holds.
+  // Identical frames, so the pixels say "identity" as loudly as pixels can, and a sensor that says a
+  // half turn. Neither may decide alone: the answer has to be near the sensor and agreed on by the
+  // pixels, and nothing here is both.
   FeatureRegistrationEngine engine = Engine();
   const Result<FeatureSet> a = engine.ExtractFeatures(Textured());
   const Result<FeatureSet> b = engine.ExtractFeatures(Textured());
@@ -1066,31 +1086,10 @@ TEST_P(Extraction, ThePriorBoundsTheSearchAndTheAnswerStaysInsideIt) {
   const Quat halfTurn = FromAxisAngle(Vec3{0, 0, 1}, std::numbers::pi);
   const Result<PairwiseResult> pair = engine.EstimatePairwise(a.value, b.value, halfTurn, Lens());
 
-  // **Refusal, not an answer**, and asserting that is what makes this test able to fail. The first
-  // version guarded its assertion with `if (pair.ok() && pair.value.accepted)` — which is never
-  // true here, so the assertion never ran and no sabotage could reach it. Deleting the bound left
-  // it green, which is how it was caught.
-  //
-  // The behaviour it now pins: the sensor says a half turn, the pixels say the identity, and those
-  // cannot both be nearly right. The bound excludes the identity as a hypothesis, nothing else
-  // gathers inliers near the prior — a half turn sends every bearing behind the camera, where
-  // `Project` refuses — and the call refuses rather than picking a side. That is the honest
-  // outcome: an engine that silently resolved this would be deciding whether to trust the sensor,
-  // which is a policy and not an estimate.
-  // **And it refuses for *this* reason.** `EXPECT_FALSE(pair.ok() && ...)` alone is satisfied by any
-  // refusal at all — a lens the engine could not use, a frame it could not pin, a descriptor width
-  // it did not recognise — none of which have anything to do with the bound this test is named
-  // after. Naming the status and the sentence pins the refusal to the consensus search coming back
-  // empty, which is the only outcome that means the bound did its work.
   ASSERT_FALSE(pair.ok()) << "the sensor and the pixels disagree by a half turn and this answered "
                              "anyway, with "
                           << pair.value.inliers << " inliers";
-  // `RegistrationFailed` rather than `NotFound`: the code says "these two frames did not register",
-  // which is what the bound produces here, and is distinct from the `NotFound` a frame store returns
-  // for a handle naming nothing. The first version of this assertion had to substring-match
-  // `status.detail` to tell those apart — a string the contract says is for a human and is never
-  // parsed — which is a sign the code was carrying two meanings rather than that the test was
-  // clumsy.
+  // The refusal that means the search came back empty, and not one of the inputs'.
   EXPECT_EQ(pair.status.code, StatusCode::RegistrationFailed)
       << "refused, but not for the reason this test is about: " << pair.status.detail;
 
@@ -1113,17 +1112,20 @@ double PlainSumNorm(const Quat& q) {
   return std::sqrt(sum);
 }
 
+// The same norm with every step fused, which is the other way a sum of squares gets compiled.
+double FusedNorm(const Quat& q) {
+  return std::sqrt(std::fma(q.w, q.w, std::fma(q.x, q.x, std::fma(q.y, q.y, q.z * q.z))));
+}
+
 TEST_P(Extraction, APriorOnlyScaledFromAnotherGetsTheSameAnswer) {
   // **Scale is not evidence.** A prior the gate admits is a rotation at any scale, so it must seed
-  // the search exactly as its unit version does. `RotationMatrix` used to recompute the norm as a
-  // plain sum after the gate; once `Norm` fused by hand, the two disagreed on every build just below
-  // the ceiling, the plain sum overflowed, and the seed became exactly the identity — which, on two
-  // identical frames, is the answer the pixels want. A prior far outside the bound was then answered
-  // instead of refused.
+  // the search exactly as its unit version does. A norm worked out again after the gate, and rounded
+  // another way than `Norm`, overflows just below the ceiling where the gate's does not, and the seed
+  // becomes exactly the identity: on two identical frames, the answer the pixels want. A prior far
+  // outside the bound is then answered instead of refused.
   //
-  // The witness is searched for rather than hard-coded: a scale the gate admits and a plain sum
-  // reads as overflowing. It exists on every build, because the plain sum rounds once per step and
-  // the gate's norm does not.
+  // The witness is searched for rather than hard-coded: a scale the gate admits and one of the two
+  // ways of rounding the sum reads as overflowing. Which of them differs from `Norm` is the build's.
   std::mt19937_64 rng(0x5eed);
   std::normal_distribution<double> gauss(0.0, 1.0);
   Quat unit{};
@@ -1135,11 +1137,12 @@ TEST_P(Extraction, APriorOnlyScaledFromAnotherGetsTheSameAnswer) {
     for (int step = 0; step < 64; ++step) scale = std::nextafter(scale, 0.0);
     for (int step = 0; step < 128 && !found; ++step) {
       scaled = Quat{unit.w * scale, unit.x * scale, unit.y * scale, unit.z * scale};
-      found = IsUsableRotation(scaled) && !std::isfinite(PlainSumNorm(scaled));
+      found = IsUsableRotation(scaled) &&
+              !(std::isfinite(PlainSumNorm(scaled)) && std::isfinite(FusedNorm(scaled)));
       scale = std::nextafter(scale, std::numeric_limits<double>::infinity());
     }
   }
-  ASSERT_TRUE(found) << "no scale the gate admits made a plain sum of squares overflow";
+  ASSERT_TRUE(found) << "no scale the gate admits made another sum of squares overflow";
 
   FeatureRegistrationEngine engine = Engine();
   const Result<FeatureSet> a = engine.ExtractFeatures(Textured());
@@ -1165,14 +1168,14 @@ TEST_P(Extraction, APriorInsideTheBoundDoesNotOverrideThePixels) {
   // The other half, and the one the bound could have broken: "never as truth". A prior that is
   // wrong but *plausibly* wrong — well inside the bound — must lose to the pixels, or the bound
   // would have turned the sensor into the answer. Identical frames again, so the truth is the
-  // identity and the prior is thirty degrees from it.
+  // identity and the prior is twelve degrees from it.
   FeatureRegistrationEngine engine = Engine();
   const Result<FeatureSet> a = engine.ExtractFeatures(Textured());
   const Result<FeatureSet> b = engine.ExtractFeatures(Textured());
   ASSERT_TRUE(a.ok() && b.ok());
 
   const Quat wrongButPlausible =
-      FromAxisAngle(Vec3{0, 1, 0}, 30.0 * std::numbers::pi / 180.0);
+      FromAxisAngle(Vec3{0, 1, 0}, 12.0 * std::numbers::pi / 180.0);
   const Result<PairwiseResult> pair =
       engine.EstimatePairwise(a.value, b.value, wrongButPlausible, Lens());
   ASSERT_TRUE(pair.ok()) << pair.status.detail;
@@ -1180,7 +1183,7 @@ TEST_P(Extraction, APriorInsideTheBoundDoesNotOverrideThePixels) {
   const double fromIdentity =
       AngleBetween(pair.value.relativeRotation, Quat{1, 0, 0, 0}) * 180.0 / std::numbers::pi;
   EXPECT_LT(fromIdentity, 1.0)
-      << "a thirty-degree prior moved the answer " << fromIdentity
+      << "a twelve-degree prior moved the answer " << fromIdentity
       << " degrees off the identity the pixels show; the prior seeds and bounds, it is not truth";
 
   ForgetOutputs(a.value);
@@ -1393,26 +1396,10 @@ TEST_P(Extraction, APinRefusalKeepsTheStoresOwnComponent) {
 }
 
 /**
- * Every bounds guard on the way into `EstimatePairwise`, driven.
- *
- * **Seven, and none was tested.** The docblock said five for two rounds and the footer below now
- * enumerates seven; all seven existed when this test was written, so five was a miscount rather
- * than a change. A reviewer deleted the lot — both keypoint guards
- * and all three descriptor ones — and 106 tests stayed green, the accuracy measurement included;
- * the same input then gave ASan `heap-buffer-overflow READ of size 8, 0 bytes after a 3768-byte
- * region` inside `ReadBearings`. Correct code with nothing defending it is one careless edit away
- * from being incorrect code, and on this branch that edit has happened twice.
- *
- * A `FeatureSet` is a value its caller fills in, so every case here is reachable without a
- * conspiring store: a caller that mislays a stride, or doubles a count. **A third route used to be
- * listed here — handing on a set built for a different detector — and it is closed**, since
- * `EstimatePairwise` refuses a foreign `extractor` before a single `Pin`, which
- * `TwoSetsFromAForeignExtractorAreRefused` asserts. The conclusion stands and the justification
- * lost a third of itself; that matters here more than elsewhere, because this docblock is the
- * argument for keeping seven guards no test drives directly, and the same branch deleted an index
- * guard on exactly this reasoning. What is asserted is a refusal rather than a message — a guard's job is to not
- * read past the frame — and the detail is checked only where two guards would otherwise be
- * indistinguishable.
+ * Every bounds guard on the way into `EstimatePairwise`, driven. A `FeatureSet` is a value its caller
+ * fills in, so a caller that mislays a stride or doubles a count reaches each of them. Without its guard
+ * most of these are refused all the same, after reading past the frame, so each case asks for the
+ * sentence of the guard it is for.
  */
 TEST_P(Extraction, EveryBoundsGuardRefusesRatherThanReadingPastTheFrame) {
   FeatureRegistrationEngine engine = Engine();
@@ -1471,34 +1458,15 @@ TEST_P(Extraction, EveryBoundsGuardRefusesRatherThanReadingPastTheFrame) {
     narrow.keypoints.stride = 7;
     EXPECT_NE(refuses(narrow, "a keypoint stride under one row").find("stride"), std::string::npos);
   }
-  // **More keypoint rows than the frame holds.** This is the one whose absence ASan caught: without
-  // it the read walks `count * stride` bytes into a frame that has fewer, and the report was
-  // `heap-buffer-overflow READ of size 8, 0 bytes after a 3768-byte region`.
+  // More keypoint rows than the frame holds.
   {
     FeatureSet tooMany = a.value;
     tooMany.count = a.value.count * 4;
-    // **And it has to be the *keypoint* frame's guard that refuses.** Without this line the case was
-    // green with its own guard deleted: `ReadDescriptors` refuses a few lines later, about the
-    // descriptor frame, *after* `ReadBearings` has already walked `4 * count * 8` bytes of a frame
-    // holding `count * 8`. The refusal arrives, the read has already happened, and the only thing
-    // that can tell the two apart is which frame the message names. Two sibling cases in this test
-    // got this assertion when they were written and this one did not, which is the enumeration
-    // failure this repository keeps having: the copy in front of me was fixed and its neighbour
-    // was not.
     EXPECT_NE(refuses(tooMany, "four times as many keypoint rows as the frame holds")
                   .find("keypoint frame holds fewer bytes"),
               std::string::npos);
   }
-  // **One side at a time, which is what the three propagation checks need to be driven at all.**
-  // Every doctored input here used to go into `a` or into both sets at once, so `!bearingsB.ok()`,
-  // `!matA.ok()` and `!matB.ok()` could each be deleted with all 808 tests green: the `b` side was
-  // never doctored alone, and the two descriptor checks shadowed each other whenever both were.
-  //
-  // The comment that justified doctoring both sides said a one-sided pitch "never reaches these
-  // guards: the width comparison refuses the pair first". Measured, that is false — `ReadDescriptors`
-  // checks each set against *its own* frame before the two are compared to each other — and the
-  // wrong justification is what left the hole. Each case below asserts the sentence, because
-  // "refused" is satisfied by the width comparison too.
+  // One side at a time, because either set's refusal has to reach the caller without the other's.
   {
     FeatureSet narrowB = b.value;
     narrowB.keypoints.stride = 7;
@@ -1542,21 +1510,10 @@ TEST_P(Extraction, EveryBoundsGuardRefusesRatherThanReadingPastTheFrame) {
         engine.EstimatePairwise(wideA, wideB, Quat{1, 0, 0, 0}, Lens());
     ASSERT_FALSE(pair.ok()) << "a doubled descriptor pitch on both sides answered instead of "
                                "refusing, with " << pair.value.inliers << " inliers";
-    // **And the refusal has to be *this* one.** Removing the guard does not make the call answer:
-    // it makes it read past the frame and refuse anyway, because descriptors assembled from
-    // whatever follows the allocation match nothing. `EXPECT_FALSE(ok())` is therefore satisfied
-    // with the guard and without it, and proves nothing either way — the guard's own sentence is
-    // what separates a bounds check from a coincidence. Found by running the sabotage: with all
-    // four guards removed this case still "passed".
     EXPECT_NE(pair.status.detail.find("its own row count"), std::string::npos)
         << "refused, but not by the bounds check this case exists for: " << pair.status.detail;
   }
-  // **A descriptor pitch one byte over, on both sides.** An earlier comment here claimed SIFT would
-  // reach the divisibility guard — 513 bytes where an element is four — and it does not: the
-  // row-count division is checked *first*, and a 513-byte pitch over a frame of 512-byte rows fails
-  // it, on all three detectors. So this case drives one guard, not two. The assertion below still
-  // accepts either sentence, because naming the wrong one is exactly how the previous comment went
-  // stale.
+  // A descriptor pitch one byte over, on both sides.
   {
     FeatureSet raggedA = a.value;
     FeatureSet raggedB = b.value;
@@ -1567,57 +1524,44 @@ TEST_P(Extraction, EveryBoundsGuardRefusesRatherThanReadingPastTheFrame) {
     ASSERT_FALSE(pair.ok())
         << "a descriptor pitch one byte over answered instead of refusing, with "
         << pair.value.inliers << " inliers";
-    const bool byAGuard = pair.status.detail.find("whole number of elements") != std::string::npos ||
-                          pair.status.detail.find("its own row count") != std::string::npos;
-    EXPECT_TRUE(byAGuard) << "refused, but not by either bounds check this case can reach: "
-                          << pair.status.detail;
+    EXPECT_NE(pair.status.detail.find("its own row count"), std::string::npos) << pair.status.detail;
   }
 
-  // **A descriptor pitch that is not a whole number of elements *and still fits the frame*.** The
-  // case above cannot reach that guard: inflating the pitch trips the row-count division first, on
-  // every detector. Shrinking it does reach it — a SIFT set claiming 510-byte rows where the frame
-  // holds 512, with `count` halved so the smaller pitch still covers the bytes. 510 is not a whole
-  // number of four-byte floats, and the row-count division is satisfied, so the divisibility guard
-  // is the one that answers.
-  //
-  // Only SIFT can reach it: for the byte detectors every pitch divides by one. So the assertion is
-  // scoped to the detector it applies to rather than weakened to something all three satisfy.
+  // A descriptor pitch narrower than a descriptor, which fits the frame however short it is: rows that
+  // overlap, so each would be read as the end of one descriptor and the start of the next.
+  {
+    FeatureSet narrowA = a.value;
+    FeatureSet narrowB = b.value;
+    narrowA.descriptors.stride = a.value.descriptors.width / 2;
+    narrowB.descriptors.stride = b.value.descriptors.width / 2;
+    const Result<PairwiseResult> pair =
+        engine.EstimatePairwise(narrowA, narrowB, Quat{1, 0, 0, 0}, Lens());
+    ASSERT_FALSE(pair.ok()) << "half a descriptor a row answered, with " << pair.value.inliers
+                            << " inliers";
+    EXPECT_NE(pair.status.detail.find("descriptor frame's stride is narrower than one row"),
+              std::string::npos)
+        << pair.status.detail;
+  }
+
+  // A descriptor pitch that fits the frame and is not a whole number of elements. Only SIFT's elements
+  // are wider than a byte, and half the count leaves room for the two bytes more.
   if (GetParam() == FeatureDetector::Sift) {
     FeatureSet ragged = a.value;
     FeatureSet raggedB = b.value;
-    ragged.descriptors.stride = a.value.descriptors.stride - 2;
-    raggedB.descriptors.stride = b.value.descriptors.stride - 2;
+    ragged.descriptors.stride = a.value.descriptors.stride + 2;
+    raggedB.descriptors.stride = b.value.descriptors.stride + 2;
     ragged.count = a.value.count / 2;
     raggedB.count = b.value.count / 2;
     const Result<PairwiseResult> pair =
         engine.EstimatePairwise(ragged, raggedB, Quat{1, 0, 0, 0}, Lens());
-    ASSERT_FALSE(pair.ok()) << "a 510-byte pitch over four-byte elements answered instead of "
-                               "refusing";
+    ASSERT_FALSE(pair.ok()) << "a 514-byte pitch over four-byte elements answered";
     EXPECT_NE(pair.status.detail.find("whole number of elements"), std::string::npos)
-        << "refused, but not by the divisibility check this case exists for: " << pair.status.detail;
+        << pair.status.detail;
   }
 
-  // **Seven guards on this path, four driven above, three shadowed — and I counted them wrong
-  // twice before a reviewer counted them properly.** Written out, because "all the bounds guards"
-  // is the kind of claim that decays into an unexamined comfort:
-  //
-  // Driven: the keypoint stride floor, the keypoint row count, the descriptor row count, and
-  // element divisibility. Removing any one of those four on its own fails a case above.
-  //
-  // Not driven, each because something earlier refuses first — not because the guard is redundant:
-  //   - `count <= 0 || rows.empty()` in `ReadDescriptors`: `EstimatePairwise` refuses a set with no
-  //     rows before either reader runs.
-  //   - a descriptor pitch of zero: needs `count` to exceed the pinned bytes, and `ReadBearings`
-  //     runs first on the same `count`.
-  //   - a column count past `INT_MAX`: `FrameRef::stride` is an `int32_t`, so a declared pitch
-  //     cannot reach it; the only route is the unset-stride fallback on a descriptor frame over two
-  //     gibibytes, which a test has no business allocating.
-  //
-  // All three are kept — the three shadowed ones this list names; the four driven above are kept by
-  // the cases that drive them. The closing line said "all four" under a list of three for as long as
-  // this census has existed, in a paragraph whose whole subject is having counted wrong twice.
-  // The call order is not a promise, and a future reader of these frames may not
-  // have a keypoint guard in front of it.
+  // Three guards are not driven, because something refuses before them: no rows at all in
+  // `ReadDescriptors`, a descriptor pitch of zero, and more columns than an `int`, which would take a
+  // frame of two gibibytes. They stay, since the order of the calls is not a promise.
 
   ForgetOutputs(a.value);
   ForgetOutputs(b.value);
@@ -1763,7 +1707,7 @@ TEST_P(Extraction, RegisteringAFrameAgainstItselfIsTheIdentity) {
   // first version passed the identity — and `FitRotation` seeds its search with the prior, so the
   // correct answer was sitting in `best` before a pixel was read. A reviewer gutted the estimator to
   // `return the prior` and this test passed on all three detectors, `medianResidualPx` included.
-  // Ten degrees is comfortably inside the 45-degree bound, so the identity still has to be *found*
+  // Ten degrees is inside the bound, so the identity still has to be *found*
   // rather than handed over, and the pixels are unanimous about it.
   const Quat offset = FromAxisAngle(Vec3{0.577, 0.577, 0.577}, 10.0 * std::numbers::pi / 180.0);
   const Result<PairwiseResult> pair = engine.EstimatePairwise(a.value, b.value, offset, Lens());
@@ -1955,6 +1899,10 @@ TEST_P(Extraction, RefusesAStoreThatHandsBackFewerBytesThanItWasAskedFor) {
   // sabotage of this check looks like a clean run to anything reading gtest's summary.
 }
 
+INSTANTIATE_TEST_SUITE_P(AkazeAndSift, StrongestKept,
+                         ::testing::Values(FeatureDetector::Akaze, FeatureDetector::Sift));
+INSTANTIATE_TEST_SUITE_P(Orb, SpreadKept, ::testing::Values(FeatureDetector::Orb));
+
 INSTANTIATE_TEST_SUITE_P(EveryDetector, Extraction,
                          // From the engine's own list rather than restated here, and that list is
                          // held to the enum's size by a `static_assert`, so a detector added to
@@ -2009,85 +1957,36 @@ TEST_P(Extraction, TheTexturedFrameHasNoTwoTilesAlike) {
   EXPECT_TRUE(store.Release(frame).ok());
 }
 
-/**
- * The degeneracy test says the same thing about the same bearings however many there are.
- *
- * **The point is the invariance, so the test is written as one.** The covariance the Kabsch fit
- * builds is a sum over correspondences, so doubling the number of bearings roughly doubles every
- * singular value while the *shape* they describe is unchanged. An absolute threshold — which is
- * what this was — therefore answers a different question at a three-point minimal sample than at a
- * sixty-inlier refit, and both are shapes this engine fits on the same call.
- */
+// The covariance is a sum over the matches, so its singular values grow with their number and the shape
+// they describe does not. The search fits both a drawn pair and a refit of many.
 TEST(Degeneracy, ScalingEveryBearingSetTheSameWayDoesNotChangeTheAnswer) {
-  // A plausible minimal sample: three unit bearings a few degrees apart, so the second axis is
-  // resolved at a few percent of the first.
+  // A few bearings a few degrees apart, and then twenty times as many.
   const double largest = 2.9;
   const double second = 0.04;
   EXPECT_TRUE(BearingsSpanAPlane(largest, second));
-  // The same shape, sixty inliers instead of three. Under the old absolute bound this was the case
-  // that drifted: everything got twenty times larger and the fixed 1e-9 floor twenty times easier
-  // to clear.
   EXPECT_TRUE(BearingsSpanAPlane(largest * 20.0, second * 20.0));
 
-  // Bearings on one line: the second axis is a rounding error rather than a direction, and the
-  // rotation about that line is unconstrained.
+  // Bearings on one line, where the second axis is a rounding error and the turn about it is free.
   EXPECT_FALSE(BearingsSpanAPlane(3.0, 3.0 * 1e-12));
-  // **The same degenerate shape at twenty times the count, which the absolute bound accepted.**
-  // 60 * 1e-12 is 6e-11 — under 1e-9, so the old predicate refused this one too. Scale it the other
-  // way and the old one breaks: see the next assertion.
   EXPECT_FALSE(BearingsSpanAPlane(60.0, 60.0 * 1e-12));
-  // Sixty bearings on one line, with the second axis at 1e-10 of the first — which is 6e-9,
-  // *above* the old absolute floor, so the old predicate called this a plane and handed the fit a
-  // rotation with a free axis. This assertion is the whole of the finding.
   EXPECT_FALSE(BearingsSpanAPlane(60.0, 6e-9));
 
-  // Nothing to fit: no bearings, or every one of them the zero vector. There is no zero guard any
-  // more — a reviewer showed the one that was here could be deleted with every test still green,
-  // because `cv::SVD` orders the singular values so `second <= largest`, and `0 > 1e-9 * 0` is
-  // false on its own. This assertion stays as the statement that the comparison is total at the
-  // bottom of its range, which is a different claim from "a guard runs".
+  // Nothing to fit.
   EXPECT_FALSE(BearingsSpanAPlane(0.0, 0.0));
 }
 
-/**
- * The search budget, checked against the textbook it claims to come from.
- *
- * **This exists because the accuracy test cannot see the difference.** The budget was a written-down
- * 200 until a perturbed prior exposed what it cost, and raising it turned one ORB step from a
- * two-correspondence consensus into a thirteen-correspondence one — but ORB still registers eight
- * of eleven steps either way, so every assertion in the accuracy test reads the same before and
- * after. A wrong budget is invisible there, which is the argument for pinning the arithmetic where
- * it is visible.
- *
- * The expected values are worked from `ceil(log(1 - 0.99) / log(1 - w^3))` by hand rather than
- * printed from the function, since a test that asks the code what it says is a test of nothing.
- */
+// Worked by hand from `ceil(log(1 - 0.99) / log(1 - w^2))`, for two matches that both have to be right.
 TEST(SampleBudget, TheDrawsAreTheOnesNinetyNinePercentConfidenceNeeds) {
-  // w = 0.5: one triple in eight is all-inlier, and 35 draws miss them all with probability 0.01.
-  // This is the textbook figure the first version wrote down as a constant for every ratio.
-  EXPECT_EQ(RansacSampleBudget(0.5), 35);
-  // w = 0.2 — the acceptance gate. Sixteen times as many draws as w = 0.5, which is the size of the
-  // mistake the constant was making on this dataset.
-  EXPECT_EQ(RansacSampleBudget(0.2), 574);
-  // w = 0.3, between the two, so the interpolation is pinned and not just the ends.
-  EXPECT_EQ(RansacSampleBudget(0.3), 169);
-  // Nearly every correspondence agrees: four draws are enough, and the loop leaves almost at once.
-  EXPECT_EQ(RansacSampleBudget(0.9), 4);
+  EXPECT_EQ(RansacSampleBudget(0.2), 113);
+  EXPECT_EQ(RansacSampleBudget(0.3), 49);
+  EXPECT_EQ(RansacSampleBudget(0.5), 17);
+  EXPECT_EQ(RansacSampleBudget(0.9), 3);
 }
 
-/**
- * A ratio under the gate asks for the gate's budget, and a perfect one asks for nothing.
- *
- * Separate from the arithmetic above because these are the two ends the loop actually hands it:
- * `RansacSampleBudget(0.0)` opens the search, and the observed ratio it passes in on every
- * improvement can be anything from two-in-a-hundred-and-fifty to all of them.
- */
+// The two ends the search hands it: it opens with nothing found, and can end with everything agreeing.
 TEST(SampleBudget, BelowTheGateItAsksForTheGateAndAboveEverythingItAsksForNothing) {
-  // Searching past the draws that would find a 20% consensus buys nothing: a smaller one would be
-  // refused even if found. So these are not "more thorough", they are the same number.
   EXPECT_EQ(RansacSampleBudget(0.0), RansacSampleBudget(0.2));
   EXPECT_EQ(RansacSampleBudget(2.0 / 150.0), RansacSampleBudget(0.2));
-  // Total, not clamped-and-hoped: w = 1 puts `1 - w^3` at zero, where the logarithm is not finite.
   EXPECT_EQ(RansacSampleBudget(1.0), 0);
 }
 

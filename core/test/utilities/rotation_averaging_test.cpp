@@ -13,6 +13,7 @@
 #include "support/rotation_scoring.h"
 #include "support/same_rotation.h"
 #include "utilities/quaternion.h"
+#include "utilities/quaternion_average.h"
 
 namespace sphanorama {
 namespace {
@@ -143,15 +144,8 @@ TEST(AverageRotations, ConsistentEdgesAndTruthfulAnchorsReproduceTheTruth) {
  * 0.01 each frame's average is two exact edge predictions against one anchor that is three degrees
  * wrong, so about a two-hundredth of that error survives — measured, 0.0477 degrees of median
  * against the anchors' own 2.97, a factor of 62. Turning the anchors down to a millionth takes it to
- * 0.0000226, three and a half orders down, which is what says the 0.0477 is the anchors being
- * believed rather than the solver being approximate.
- *
- * **What 0.0000226 is *not* is the solver's precision**, and an earlier version of this paragraph
- * said it was. Run to the fixed point it is 4.83e-6: about four fifths of what this asserts is the
- * stopping rule, not the anchors. The conclusion above survives because 0.0477 is two thousand times
- * the stopping floor and cannot be explained by it — but the small number is where `kSettledDeg`
- * stops, and reading it as anything else gets the cause wrong. What settles it is making the
- * tolerance tunable and running the same fixture down a decade.
+ * 0.0000049, four orders down, which is what says the 0.0477 is the anchors being believed rather
+ * than the solver being approximate.
  *
  * An earlier version also asserted the median below 1e-6 at `anchorWeight` 0.01, which assumed the
  * anchors contribute nothing — the thing they are passed in order to do.
@@ -176,10 +170,9 @@ TEST(AverageRotations, ExactEdgesRecoverTheTruthFromAnchorsThatAreDegreesOut) {
   const AveragedRotations believed = AverageRotations(edges, anchors, 0.01);
   ASSERT_TRUE(believed.valid);
   EXPECT_TRUE(believed.converged);
-  // The `[12, 0.01]` cell of the sweep table beside `kMaxSweeps`, and the executable copy of it.
-  // Within one rather than exactly: the count is where a rounding-dependent iteration first fell
-  // under `kSettledDeg`, and `Multiply` rounds differently under fast contraction.
-  EXPECT_NEAR(believed.sweeps, 46, 1);
+  // Within one, because the count is where a rounding-dependent iteration first fell under
+  // `kSettledDeg`.
+  EXPECT_NEAR(believed.sweeps, 4, 1);
 
   const test::RotationScore after = test::ScoreRotations(believed.rotations, truth);
   ASSERT_TRUE(after.valid);
@@ -195,7 +188,7 @@ TEST(AverageRotations, ExactEdgesRecoverTheTruthFromAnchorsThatAreDegreesOut) {
   EXPECT_TRUE(barely.converged);
   const test::RotationScore trusted = test::ScoreRotations(barely.rotations, truth);
   ASSERT_TRUE(trusted.valid);
-  EXPECT_NEAR(trusted.medianDeg, 0.0000226, 1e-6);
+  EXPECT_NEAR(trusted.medianDeg, 0.0000049, 1e-7);
 }
 
 /**
@@ -239,20 +232,8 @@ TEST(AverageRotations, TheClosingEdgeIsWhatRemovesAChainsDrift) {
   std::fprintf(stderr, "[averaging] drift max=%.4f deg; closed max=%.7f deg in %d sweeps\n",
                drifted.maxDeg, recovered.maxDeg, closed.sweeps);
 
-  // **0.0000278 is where the solver stops, not what it converges to.** Run to the fixed point the
-  // worst frame is 2.4e-6 degrees — this figure is `kSettledDeg` showing through, and it moves if
-  // that constant does. It is asserted anyway, and published anyway, because the claim it supports
-  // is a comparison across five orders of magnitude: 1.100000 against 0.0000278 says the same thing
-  // about the closing edge that 1.100000 against 0.0000024 would. What it must not be read as is the
-  // precision of the solve.
-
-  // `kSettledDeg`'s comment in `rotation_averaging.cpp` derives its value from these two figures.
-  //
-  // Asserted rather than bounded, and the bound is why: this was `EXPECT_LT(recovered.maxDeg, 1e-4)`
-  // — 3.6 times looser than the number it was published beside, so the published digits reached a
-  // reader through an `fprintf` and nothing could fail on them. ADR 0060 settled that a figure this
-  // repository publishes gets asserted where it is produced.
-  EXPECT_NEAR(recovered.maxDeg, 0.0000278, 5e-7);
+  // Not zero, because the anchors carry the drift and weigh a millionth.
+  EXPECT_NEAR(recovered.maxDeg, 0.0000029, 1e-7);
 
   // The identical input with the twelfth edge taken out. Nothing else changes.
   const std::vector<RelativeRotation> open(edges.begin(), edges.end() - 1);
@@ -430,8 +411,8 @@ TEST(AverageRotations, EachPieceNoEdgeJoinsTakesItsGaugeFromItsOwnAnchors) {
  * Three frames on exact edges whose anchors turn them a third of a turn apart, less a tenth of a
  * degree, about one axis: nearly every gauge fits them equally badly, so the best one moves a long
  * way for a small change in the shape. The frames settle long before their gauge does, and a
- * stopping rule that watched only the frames stopped with it 0.0116 degrees short. The fixed point,
- * 0.134225 degrees from where the anchors alone agree, is where the full budget of sweeps ends.
+ * stopping rule that watched only the averages would stop with it 0.0116 degrees short. It comes to
+ * rest 0.134225 degrees from where the anchors alone agree.
  */
 TEST(AverageRotations, AGaugeTheAnchorsBarelyDetermineIsSettledBeforeTheSolveSaysSo) {
   const std::vector<Quat> truth{AboutY(0.0), AboutY(30.0), AboutY(60.0)};
@@ -541,51 +522,24 @@ TEST(AverageRotations, AnAnchorWeightOfZeroPlacesTheFramesAndIsNotConsultedAgain
   EXPECT_TRUE(solved.converged);
   EXPECT_EQ(solved.edgesUsed, kFrames);
 
-  // Not zero, and the reason is the solver rather than the anchors: the sweep stops when the largest
-  // per-frame move falls under `kSettledDeg`, which is 1e-5 degrees, so a residual a couple of times
-  // that is where an exactly-solvable problem lands. Written as `1e-6` first, which assumed a solver
-  // with no stopping rule — "exact edges" bounds the problem and not the iteration.
-  //
-  // **This measures `kSettledDeg` rather than the solver**, and so do several others. A threshold
-  // is sensitive in both directions and the count depends on which way it is pushed, so each is
-  // given, named by assertion rather than by line. Measured under gcc:
-  //
-  //   tightened to 1.786e-6  ->  four move:  `believed.sweeps` 46 -> 52,
-  //                              `trusted.medianDeg 0.0000226` -> 8.62e-6,
-  //                              `recovered.maxDeg 0.0000278` -> 5.92e-6,
-  //                              `score.medianDeg 0.0000229` (this one) -> 5.79e-6
-  //   loosened to 1.5e-5     ->  five:       those four (44, 3.49e-5, 4.42e-5, 3.70e-5), plus
-  //                              `after.maxDeg 0.050549` -> 0.050528
-  //   loosened to 5.6e-5     ->  nine:       plus `after.medianDeg 0.047665` -> 0.047609, both
-  //                              assertions of `ASolveThatRunsOutOfSweepsSaysSoAndStillAnswers`,
-  //                              which settles in 649, and the `0.134225` of
-  //                              `AGaugeTheAnchorsBarelyDetermineIsSettledBeforeTheSolveSaysSo`,
-  //                              which reads 0.134084
-  //
-  // So the run-out-of-sweeps pair is a joint pin on this constant and `kMaxSweeps`, not a pin on the
-  // budget alone.
   const test::RotationScore score = test::ScoreRotations(solved.rotations, truth);
   ASSERT_TRUE(score.valid);
-  // `kSameRotationDeg` rather than a tight band: the figure is where the solver *stopped*, so it
-  // is rounding-dependent to about `kSettledDeg` itself. It reads 2.290e-5 under gcc and 2.284e-5
-  // under clang with fast contraction.
-  EXPECT_NEAR(score.medianDeg, 0.0000229, kSameRotationDeg)
-      << "this is a kSettledDeg figure; if it moved, either that constant did or something else is "
-         "now moving the answer";
+  // Nothing pulls back toward the anchors and the edges are exact, so only rounding is left.
+  EXPECT_LT(score.maxDeg, 1e-9);
 
   // **The gauge is a compromise among all twelve anchors, not a copy of one of them**, and getting
   // that wrong is what this block is for. The assertion here was first written as "frame zero ends
   // where its own anchor put it", on the theory that the walk chains outward from a single seed. It
   // does not: it seeds *every* anchored frame at its own anchor, so the starting set is twelve
   // mutually inconsistent placements and the sweep relaxes them into one consistent reconstruction
-  // whose gauge none of them chose. Measured, frame zero lands 3.31 degrees from its own anchor —
+  // whose gauge none of them chose. Measured, frame zero lands 2.42 degrees from its own anchor —
   // the scale of the perturbation, which is what a compromise among twelve three-degree errors
   // should cost.
   //
   // So the answer is on the truth up to a gauge (asserted above) and is not on any particular
   // anchor, and both halves are needed: the first alone is satisfied by a solver that ignores the
   // anchors, the second alone by one that ignores the edges.
-  EXPECT_NEAR(SeparationDeg(solved.rotations[0], anchors[0]), 3.3088, 1e-3);
+  EXPECT_NEAR(SeparationDeg(solved.rotations[0], anchors[0]), 2.4199, 1e-3);
 
   // **And the same weight with no edges at all**, which is the case that makes `anchorWeight > 0.0`
   // load-bearing rather than tidy. With edges present a zero-weighted anchor is harmless — it enters
@@ -933,27 +887,153 @@ TEST(AverageRotations, TwoEdgesThatDisagreeAreWeighedAgainstEachOther) {
  * A solve that runs out of sweeps says so, and still answers.
  *
  * `converged` is reported rather than promised, and a flag nothing can set to false is not a report.
- * A long ring is what reaches it: once the gauge is chosen for each piece, what is left to settle is
- * the shape, and the slowest bend of a ring relaxes at a rate that falls as the square of its
- * length. Two hundred frames against lightly weighed anchors want more than the budget; ninety
- * settle in 842 (the table beside `kMaxSweeps`).
+ * It takes pairs that contradict each other by a whole turn: every edge of this ring says that its two
+ * frames face the same way, and the anchors go round once. Bending the ring out of the plane costs the
+ * edges next to nothing, and light anchors say little about how far, so it creeps.
  *
- * The second half is the half that matters to a caller: what comes back is still a good answer —
- * two orders of magnitude under the anchors it started from.
+ * What comes back is still the best there is, which leaves every edge out by its share of the turn.
  */
 TEST(AverageRotations, ASolveThatRunsOutOfSweepsSaysSoAndStillAnswers) {
-  const std::vector<Quat> truth = Ring(200);
-  const std::vector<RelativeRotation> edges = RingEdges(truth, 0.0);
-  const std::vector<Quat> anchors = AnchorsOut(truth, 3.0);
+  const std::vector<Quat> truth = Ring(6);
+  std::vector<RelativeRotation> edges = RingEdges(truth, 0.0);
+  for (RelativeRotation& edge : edges) edge.rotation = Quat{};
 
-  const AveragedRotations solved = AverageRotations(edges, anchors, 1e-4);
+  const AveragedRotations solved = AverageRotations(edges, AnchorsOut(truth, 3.0), 1e-3);
   ASSERT_TRUE(solved.valid);
   EXPECT_FALSE(solved.converged);
   EXPECT_EQ(solved.sweeps, 1000) << "the budget is not what stopped it";
+  EXPECT_NEAR(solved.medianEdgeErrorDeg, 60.0, 0.1);
+  EXPECT_LT(solved.maxEdgeErrorDeg, 61.0);
+}
 
+// The averages alone, each frame in turn and as often as asked: where a solve comes to rest, reached
+// without the solver's own step for all the frames at once.
+std::vector<Quat> AveragedOneByOne(const std::vector<RelativeRotation>& edges,
+                                   const std::vector<Quat>& anchors, double anchorWeight, int sweeps) {
+  std::vector<Quat> at = anchors;
+  for (int sweep = 0; sweep < sweeps; ++sweep) {
+    for (size_t i = 0; i < at.size(); ++i) {
+      std::vector<Quat> says{anchors[i]};
+      std::vector<double> weights{anchorWeight};
+      for (const RelativeRotation& edge : edges) {
+        const size_t from = static_cast<size_t>(edge.from);
+        const size_t to = static_cast<size_t>(edge.to);
+        if (i != from && i != to) continue;
+        says.push_back(Normalize(i == from ? Multiply(at[to], edge.rotation)
+                                           : Multiply(at[from], Conjugate(edge.rotation))));
+        weights.push_back(edge.weight);
+      }
+      at[i] = AverageQuaternions(says, weights).rotation;
+    }
+  }
+  return at;
+}
+
+// Two triangles whose edges agree, joined by two edges that weigh a thousandth and say headings four
+// degrees apart. The anchors have the second triangle five degrees round from either.
+struct LightlyJoined {
+  std::vector<RelativeRotation> edges;
+  std::vector<Quat> anchors;
+};
+LightlyJoined TwoTrianglesOnLightEdges() {
+  std::vector<Quat> truth;
+  for (const double heading : {0.0, 30.0, 60.0, 90.0, 120.0, 150.0}) truth.push_back(AboutY(heading));
+  LightlyJoined joined;
+  const auto add = [&](int32_t from, int32_t to, double weight, double biasDeg) {
+    const Quat edge = TrueEdge(truth[static_cast<size_t>(from)], truth[static_cast<size_t>(to)]);
+    joined.edges.push_back(
+        RelativeRotation{from, to, Normalize(Multiply(edge, AboutY(biasDeg))), weight});
+  };
+  for (const auto& [from, to] : {std::pair{0, 1}, {1, 2}, {2, 0}, {3, 4}, {4, 5}, {5, 3}}) {
+    add(from, to, 1.0, 0.0);
+  }
+  add(2, 3, 1e-3, 2.0);
+  add(0, 5, 1e-3, -2.0);
+  joined.anchors = truth;
+  for (size_t i = 3; i < 6; ++i) {
+    joined.anchors[i] = Normalize(Multiply(FromAxisAngle(Vec3{1, 2, 0}, 5.0 / kDegPerRad), truth[i]));
+  }
+  return joined;
+}
+
+/**
+ * Parts that only light edges join come to rest in a few sweeps, where the averages alone would.
+ *
+ * An average moves a frame by what its light edge weighs beside the others at it, and each of the two
+ * triangles holds its own. So the averages alone are still two thirds of a degree away after a
+ * thousand sweeps.
+ */
+TEST(AverageRotations, PartsThatLightEdgesJoinSettleInAFewSweepsWhereTheAveragesWould) {
+  const LightlyJoined joined = TwoTrianglesOnLightEdges();
+  const AveragedRotations solved = AverageRotations(joined.edges, joined.anchors, 1e-5);
+  ASSERT_TRUE(solved.valid);
+  EXPECT_TRUE(solved.converged);
+  EXPECT_LT(solved.sweeps, 12);
+
+  const std::vector<Quat> settled = AveragedOneByOne(joined.edges, joined.anchors, 1e-5, 20000);
+  EXPECT_GT(SeparationDeg(settled[4], joined.anchors[4]), 2.0) << "the light edges decide nothing here";
+  const test::RotationScore apart = test::ScoreRotations(solved.rotations, settled);
+  ASSERT_TRUE(apart.valid);
+  EXPECT_LT(apart.maxDeg, kSameRotationDeg);
+}
+
+/**
+ * A part that has yet to turn as a whole is not taken to have settled.
+ *
+ * Both parts start with every edge inside them met, and the one edge between them weighs so little that
+ * no frame's average moves by what the stopping rule notices. What does move is the whole second part,
+ * by forty degrees, which one turn does not land exactly.
+ */
+TEST(AverageRotations, APartThatHasYetToTurnAsAWholeHasNotSettled) {
+  const std::vector<Quat> truth{AboutY(0.0), AboutY(30.0), AboutY(60.0), AboutY(90.0)};
+  const std::vector<RelativeRotation> edges{{0, 1, TrueEdge(truth[0], truth[1]), 1.0},
+                                            {1, 2, TrueEdge(truth[1], truth[2]), 1e-7},
+                                            {2, 3, TrueEdge(truth[2], truth[3]), 1.0}};
+  std::vector<Quat> anchors = truth;
+  const Quat round = FromAxisAngle(Vec3{1, 0, 1}, 40.0 / kDegPerRad);
+  for (size_t i = 2; i < 4; ++i) anchors[i] = Normalize(Multiply(round, truth[i]));
+
+  const AveragedRotations solved = AverageRotations(edges, anchors, 0.0);
+  ASSERT_TRUE(solved.valid);
+  EXPECT_TRUE(solved.converged);
   const test::RotationScore score = test::ScoreRotations(solved.rotations, truth);
   ASSERT_TRUE(score.valid);
-  EXPECT_LT(score.medianDeg, 0.03) << "an unconverged answer is still the best the solver reached";
+  EXPECT_LT(score.maxDeg, kSameRotationDeg);
+}
+
+/**
+ * Frames that could not be placed leave the rest to settle as they would alone.
+ *
+ * The edge between two of them weighs like any other, and no one knows where either sits.
+ */
+TEST(AverageRotations, FramesThatCouldNotBePlacedDoNotSlowTheOthers) {
+  std::vector<Quat> truth = Ring(kFrames);
+  std::vector<RelativeRotation> edges = RingEdges(truth, 0.0);
+  std::vector<Quat> anchors = AnchorsOut(truth, 3.0);
+  edges.push_back(RelativeRotation{kFrames, kFrames + 1, AboutY(30.0), 1.0});
+  anchors.insert(anchors.end(), 2, Quat{0, 0, 0, 0});
+
+  const AveragedRotations solved = AverageRotations(edges, anchors, 1e-3);
+  ASSERT_TRUE(solved.valid);
+  EXPECT_EQ(solved.unplaced, (std::vector<int32_t>{kFrames, kFrames + 1}));
+  EXPECT_LT(solved.sweeps, 12);
+}
+
+/**
+ * Weights too far apart to be added up are still answered, by the averages alone.
+ *
+ * Beside an edge that weighs one, a double loses an edge that weighs 1e-20 altogether.
+ */
+TEST(AverageRotations, WeightsTooFarApartToAddUpAreStillAnswered) {
+  const std::vector<Quat> truth{AboutY(0.0), AboutY(30.0), AboutY(60.0)};
+  const std::vector<RelativeRotation> edges{{0, 1, TrueEdge(truth[0], truth[1]), 1.0},
+                                            {1, 2, TrueEdge(truth[1], truth[2]), 1e-20}};
+  const AveragedRotations solved = AverageRotations(edges, truth, 0.0);
+  ASSERT_TRUE(solved.valid);
+  EXPECT_TRUE(solved.converged);
+  for (size_t i = 0; i < truth.size(); ++i) {
+    EXPECT_NEAR(SeparationDeg(solved.rotations[i], truth[i]), 0.0, kSameRotationDeg) << "frame " << i;
+  }
 }
 
 /**

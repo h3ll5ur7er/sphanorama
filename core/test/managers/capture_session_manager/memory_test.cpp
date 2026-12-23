@@ -38,8 +38,7 @@ TEST_F(CaptureSession, ACellIsStillCapturedWhenTheStoreHasNoSpillTier) {
 
 TEST_F(CaptureSession, APreviewShowsTheFrameACandidateNames) {
   BoxFramePreviewEngine reducer{*store};
-  CaptureSessionManager viewer(planner, pose, quality, reducer, *camera, *sensor, *store,
-                               *projects, clock);
+  CaptureSessionManager viewer = Manager({.preview = &reducer});
   ASSERT_TRUE(viewer.Begin(kProject, Spec()).ok());
   const NodeId node = AimedNode(viewer);
   ASSERT_TRUE(FireBurstOn(viewer, clock, node, BurstSpec{}).ok());
@@ -63,8 +62,7 @@ TEST_F(CaptureSession, APreviewOfACandidateTheCellNoLongerHoldsIsNotFound) {
   // fetched a moment before that happened. `candidates.ts` already copes with a *selection* that
   // outlives what it names; this is the same staleness one call further down.
   BoxFramePreviewEngine reducer{*store};
-  CaptureSessionManager viewer(planner, pose, quality, reducer, *camera, *sensor, *store,
-                               *projects, clock);
+  CaptureSessionManager viewer = Manager({.preview = &reducer});
   ASSERT_TRUE(viewer.Begin(kProject, Spec()).ok());
   const NodeId node = AimedNode(viewer);
   ASSERT_TRUE(FireBurstOn(viewer, clock, node, BurstSpec{}).ok());
@@ -77,8 +75,7 @@ TEST_F(CaptureSession, APreviewOfACandidateTheCellNoLongerHoldsIsNotFound) {
 
 TEST_F(CaptureSession, APreviewOfACellThatIsNotInThePlanIsNotFound) {
   BoxFramePreviewEngine reducer{*store};
-  CaptureSessionManager viewer(planner, pose, quality, reducer, *camera, *sensor, *store,
-                               *projects, clock);
+  CaptureSessionManager viewer = Manager({.preview = &reducer});
   ASSERT_TRUE(viewer.Begin(kProject, Spec()).ok());
 
   auto preview = viewer.CandidatePreview(NodeId{9999}, CandidateId{1}, 128);
@@ -87,8 +84,7 @@ TEST_F(CaptureSession, APreviewOfACellThatIsNotInThePlanIsNotFound) {
 
 TEST_F(CaptureSession, APreviewWithoutASessionIsRefused) {
   BoxFramePreviewEngine reducer{*store};
-  CaptureSessionManager viewer(planner, pose, quality, reducer, *camera, *sensor, *store,
-                               *projects, clock);
+  CaptureSessionManager viewer = Manager({.preview = &reducer});
 
   auto preview = viewer.CandidatePreview(NodeId{1}, CandidateId{1}, 128);
   EXPECT_EQ(preview.status.code, StatusCode::FailedPrecondition);
@@ -164,8 +160,7 @@ TEST_F(CaptureSessionUnderPressure, ReadingAPreviewLeavesASpilledFrameSpilled) {
   // opens three cells has filled a phone's heap by browsing. The moment is knowable exactly — the
   // reduced copy exists — and the session is what knows it, which is the same split as `Cool`.
   BoxFramePreviewEngine reducer{*store};
-  CaptureSessionManager viewer(rings, aiming, quality, reducer, *camera, *sensor, *store, *projects,
-                               clock);
+  CaptureSessionManager viewer = Manager({.preview = &reducer});
   ASSERT_TRUE(viewer.Begin(kProject, Spec()).ok());
   BurstSpec burst;
   burst.frameCount = 3;
@@ -193,8 +188,7 @@ TEST_F(CaptureSessionUnderPressure, ReadingAPreviewPutsAFrameBackInTheTierItCame
   // mechanism exists to stop, in the one case nothing here can see.
   RecordingFrameStoreAccess recording{*store};
   BoxFramePreviewEngine reducer{recording};
-  CaptureSessionManager viewer(rings, aiming, quality, reducer, *camera, *sensor, recording,
-                               *projects, clock);
+  CaptureSessionManager viewer = Manager({.preview = &reducer, .frames = &recording});
   ASSERT_TRUE(viewer.Begin(kProject, Spec()).ok());
   BurstSpec burst;
   burst.frameCount = 2;
@@ -219,8 +213,7 @@ TEST_F(CaptureSessionUnderPressure, ReadingAPreviewLeavesAResidentFrameResident)
   // What a preview restores is the residency it found, not the one it prefers. A frame the sink
   // refused is resident, and looking at it is not a reason to try the sink again.
   BoxFramePreviewEngine reducer{*store};
-  CaptureSessionManager viewer(rings, aiming, quality, reducer, *camera, *sensor, *store, *projects,
-                               clock);
+  CaptureSessionManager viewer = Manager({.preview = &reducer});
   ASSERT_TRUE(viewer.Begin(kProject, Spec()).ok());
   const NodeId node = AimedNode(viewer);
   BurstSpec burst;
@@ -235,16 +228,8 @@ TEST_F(CaptureSessionUnderPressure, ReadingAPreviewLeavesAResidentFrameResident)
   EXPECT_EQ(store->ResidencyOf(resident.frame).value, Residency::HeapEncoded);
 }
 
-TEST_F(CaptureSessionUnderPressure, ARetakeThatIsAbandonedStillCoolsWhatItFaultedIn) {
-  // Cooling on the way out of a *successful* burst only is a leak with a plausible cover story.
-  // Scoring a retake reads its siblings, which faults the cell's spilled frames back into the
-  // heap and leaves them there; if that burst then ends any other way — a failure, or the retake
-  // this test uses — nothing sends them back down, and they hold the ceiling for the rest of the
-  // session. Which is the allocation failure the whole policy exists to prevent, arriving by the
-  // one path that skips the policy.
-  SharpnessFrameQualityEngine sharp{*store};
-  CaptureSessionManager real(rings, aiming, sharp, preview, *camera, *sensor, *store, *projects,
-                             clock);
+TEST_F(CaptureSessionUnderPressure, ARetakeThatIsAbandonedLeavesNothingInTheHeap) {
+  CaptureSessionManager real = Manager();
   ASSERT_TRUE(real.Begin(kProject, Spec()).ok());
   BurstSpec burst;
   burst.frameCount = 3;
@@ -252,17 +237,16 @@ TEST_F(CaptureSessionUnderPressure, ARetakeThatIsAbandonedStillCoolsWhatItFaulte
   ASSERT_TRUE(FireBurstOn(real, clock, node, burst).ok());
   ASSERT_EQ(store->Budget().value.heapUsedBytes, 0);
 
-  // A second burst on the same cell, taken far enough to score against the spilled siblings and
-  // then abandoned rather than completed.
   ASSERT_TRUE(real.RequestRetake(node, /*replace=*/false).ok());
   ASSERT_TRUE(real.ArmBurst(node, burst).ok());
   clock.AdvanceMs(burst.settleMs);   // past the settle, so the tick below takes a frame
   ASSERT_TRUE(real.OnMotion().ok());
   clock.AdvanceMs(burst.intervalMs);
   ASSERT_TRUE(real.OnMotion().ok());
-  ASSERT_GT(store->Budget().value.heapUsedBytes, 0) << "nothing was faulted in to leave behind";
+  ASSERT_EQ(store->Budget().value.heapUsedBytes, kPreviewFrameBytes * 2);
 
   ASSERT_TRUE(real.RequestRetake(node, /*replace=*/false).ok());
+  for (int tick = 0; tick < burst.frameCount; ++tick) ASSERT_TRUE(real.OnMotion().ok());
 
   for (const auto& candidate : real.Candidates(node).value) {
     EXPECT_EQ(store->ResidencyOf(candidate.frame).value, Residency::Spilled);
@@ -270,33 +254,30 @@ TEST_F(CaptureSessionUnderPressure, ARetakeThatIsAbandonedStillCoolsWhatItFaulte
   EXPECT_EQ(store->Budget().value.heapUsedBytes, 0);
 }
 
-TEST_F(CaptureSessionUnderPressure, ARetakeIsScoredAgainstEvidenceThatLeftTheHeap) {
-  // A retake adds to the evidence pool, and scoring a frame against its siblings reads their
-  // pixels — which are in the sink by then. This is the interaction that would make spilling
-  // quietly lossy: siblings that cannot be read are skipped rather than reported, so a broken
-  // fault-in would show up as exposure agreement silently computed against nothing.
-  SharpnessFrameQualityEngine sharp{*store};
-  CaptureSessionManager real(rings, aiming, sharp, preview, *camera, *sensor, *store, *projects,
-                             clock);
+TEST_F(CaptureSessionUnderPressure, ACellsFramesStayInTheSpillTierDuringARetake) {
+  // A burst has to fit in the heap, and not also everything the cell already had.
+  CaptureSessionManager real = Manager();
   ASSERT_TRUE(real.Begin(kProject, Spec()).ok());
   BurstSpec burst;
   burst.frameCount = 3;
   const NodeId node = AimedNode(real);
   ASSERT_TRUE(FireBurstOn(real, clock, node, burst).ok());
+  const std::vector<Candidate> siblings = real.Candidates(node).value;
+  ASSERT_EQ(siblings.size(), 3u);
 
   ASSERT_TRUE(real.RequestRetake(node, /*replace=*/false).ok());
-  const Status again = FireBurstOn(real, clock, node, burst);
-  ASSERT_TRUE(again.ok()) << again.detail;
-  const std::vector<Candidate> pool = real.Candidates(node).value;
-  ASSERT_EQ(pool.size(), 6u);
-
-  // And they go back down, all six. Scoring faulted the first burst's frames into the heap to
-  // read them, so a policy that cooled only the frames its own burst took would leave them there
-  // — and a cell retaken a few times would sit in the heap for the rest of the session, which is
-  // the failure this exists to prevent, arriving by the door marked "already handled".
-  for (const auto& candidate : pool) {
-    EXPECT_EQ(store->ResidencyOf(candidate.frame).value, Residency::Spilled);
+  ASSERT_TRUE(real.ArmBurst(node, burst).ok());
+  clock.AdvanceMs(burst.settleMs);
+  for (int32_t taken = 1; taken <= burst.frameCount; ++taken) {
+    ASSERT_TRUE(real.OnMotion().ok());
+    clock.AdvanceMs(burst.intervalMs);
+    EXPECT_EQ(store->Budget().value.heapUsedBytes, kPreviewFrameBytes * taken);
+    for (const Candidate& sibling : siblings) {
+      EXPECT_EQ(store->ResidencyOf(sibling.frame).value, Residency::Spilled);
+    }
   }
+  ASSERT_EQ(real.Candidates(node).value.size(), 6u);
+  for (int32_t tick = 0; tick < burst.frameCount; ++tick) ASSERT_TRUE(real.OnMotion().ok());
   EXPECT_EQ(store->Budget().value.heapUsedBytes, 0);
 }
 

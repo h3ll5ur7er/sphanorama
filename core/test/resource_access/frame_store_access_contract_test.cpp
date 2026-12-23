@@ -20,7 +20,7 @@ class FrameStoreAccessContract : public ::testing::Test {
   // Declared before the store, so it outlives it: the store holds a pointer, not ownership, and
   // member destruction runs in reverse.
   typename Factory::Sink sink;
-  std::unique_ptr<IFrameStoreAccess> store = Factory::Create(&sink);
+  decltype(Factory::Create(nullptr)) store = Factory::Create(&sink);
 
   FrameRef Allocate(int32_t w = 4, int32_t h = 4) {
     auto r = store->Allocate(w, h, PixelFormat::RGBA8);
@@ -80,6 +80,36 @@ TYPED_TEST(FrameStoreAccessContract, PinFaultsASpilledFrameBackIn) {
   this->Fill(frame, 0x5C);
   ASSERT_TRUE(this->store->Demote(frame, Residency::Spilled).ok());
   EXPECT_EQ(this->FirstByte(frame), 0x5C);
+}
+
+TYPED_TEST(FrameStoreAccessContract, HasIsWhetherTheBytesCanBeReadBack) {
+  const FrameRef frame = this->Allocate();
+  EXPECT_TRUE(this->store->Has(frame).value) << "in memory";
+  ASSERT_TRUE(this->store->Demote(frame, Residency::Spilled).ok());
+  EXPECT_TRUE(this->store->Has(frame).value) << "in the tier";
+
+  ASSERT_TRUE(this->sink.Drop(frame.id.value).ok());
+  const Result<bool> lost = this->store->Has(frame);
+  ASSERT_TRUE(lost.ok());
+  EXPECT_FALSE(lost.value) << "the tier has lost it";
+
+  const std::vector<uint8_t> half(4 * 4 * 4 / 2);
+  ASSERT_TRUE(this->sink.Write(frame.id.value, half).ok());
+  EXPECT_FALSE(this->store->Has(frame).value) << "half a frame is not one";
+
+  FrameRef stranger = frame;
+  stranger.id = FrameId{999};
+  EXPECT_FALSE(this->store->Has(stranger).value) << "never heard of";
+}
+
+TYPED_TEST(FrameStoreAccessContract, ATierThatCannotSayWhatItHoldsIsNotReadAsHavingLostIt) {
+  // "No" makes a resume give the cell up and capture it again, so a tier that cannot answer has to
+  // be told apart from one that has looked.
+  const FrameRef frame = this->Allocate();
+  this->sink.FailHas(true);
+  EXPECT_TRUE(this->store->Has(frame).value) << "in memory, so the tier is not asked";
+  ASSERT_TRUE(this->store->Demote(frame, Residency::Spilled).ok());
+  EXPECT_EQ(this->store->Has(frame).status.code, StatusCode::Unsupported);
 }
 
 TYPED_TEST(FrameStoreAccessContract, FaultingInIsRefusedWhenTheHeapHasNoRoomLeft) {
@@ -148,6 +178,24 @@ TYPED_TEST(FrameStoreAccessContract, ForgettingAPinnedFrameIsRefused) {
   EXPECT_TRUE(this->store->Forget(frame).ok());
 }
 
+TYPED_TEST(FrameStoreAccessContract, DemotingAPinnedFrameIsRefused) {
+  // Pin's promise again: a spill frees the buffer, and whoever holds the span would read freed memory.
+  const FrameRef frame = this->Allocate();
+  auto pinned = this->store->Pin(frame);
+  ASSERT_TRUE(pinned.ok());
+  std::fill(pinned.value.begin(), pinned.value.end(), uint8_t{0x42});
+
+  EXPECT_EQ(this->store->Demote(frame, Residency::Spilled).code, StatusCode::FailedPrecondition);
+  EXPECT_EQ(this->store->Demote(frame, Residency::HeapEncoded).code,
+            StatusCode::FailedPrecondition);
+  EXPECT_EQ(this->store->ResidencyOf(frame).value, Residency::HeapPinned);
+  EXPECT_EQ(this->sink.Writes(), 0);
+
+  ASSERT_TRUE(this->store->Release(frame).ok());
+  EXPECT_TRUE(this->store->Demote(frame, Residency::Spilled).ok());
+  EXPECT_EQ(this->FirstByte(frame), 0x42);
+}
+
 TYPED_TEST(FrameStoreAccessContract, AdoptsAFrameSpilledByAStoreThatIsGone) {
   // The reload. A capture's frames end up in the sink when their cell is committed (ADR 0023),
   // and the store that put them there dies with the tab — so the only thing left naming them is
@@ -194,6 +242,46 @@ TYPED_TEST(FrameStoreAccessContract, AdoptingAnIdentityThatIsNotOneIsRefused) {
 
   // And the refusals left nothing behind: the real frame still adopts.
   EXPECT_TRUE(revived->Adopt(frame).ok());
+}
+
+TYPED_TEST(FrameStoreAccessContract, AdoptingAFrameThatCouldNeverBePinnedIsRefused) {
+  // The geometry comes out of a document, which can be damaged. What `Allocate` would not make has no
+  // copy in the tier, and taking it would leave the failure to the first `Pin`.
+  FrameRef frame;
+  frame.id = FrameId{7};
+  frame.buffer = BufferId{7};
+  frame.format = PixelFormat::RGBA8;
+  const auto adopting = [&](int32_t width, int32_t height) {
+    frame.width = width;
+    frame.height = height;
+    return this->store->Adopt(frame).code;
+  };
+
+  EXPECT_EQ(adopting(2147483646, 1073741825), StatusCode::InvalidArgument)
+      << "eight bytes short of the largest int64";
+  EXPECT_EQ(adopting(600'000'000, 1), StatusCode::InvalidArgument) << "a row past int32";
+  const int64_t ceiling = this->store->Budget().value.heapCeilingBytes;
+  const auto rows = static_cast<int32_t>(ceiling / (256 * 4));
+  EXPECT_EQ(adopting(256, rows + 1), StatusCode::FrameStoreExhausted) << "more than the whole heap";
+  EXPECT_EQ(this->store->Budget().value.spilledBytes, 0) << "a refused frame was counted";
+
+  EXPECT_EQ(adopting(256, rows), StatusCode::Ok) << "exactly the heap can be pinned in an empty one";
+}
+
+TYPED_TEST(FrameStoreAccessContract, AdoptingAnIdentityTheCounterCannotStepPastIsRefused) {
+  // The counter steps past what is adopted. At the top it would wrap and issue the capture's own
+  // frames again, and past 2^53 the browser's tier cannot tell two identities apart.
+  FrameRef frame = this->Allocate();
+  const uint64_t issued = frame.id.value;
+  for (const uint64_t id : {uint64_t{1} << 52, (uint64_t{1} << 53) + 1, ~uint64_t{0}}) {
+    frame.id = FrameId{id};
+    EXPECT_EQ(this->store->Adopt(frame).code, StatusCode::InvalidArgument) << id;
+  }
+  EXPECT_EQ(this->Allocate().id.value, issued + 1) << "a refused identity moved the counter";
+
+  frame.id = FrameId{(uint64_t{1} << 52) - 1};
+  EXPECT_TRUE(this->store->Adopt(frame).ok()) << "the last one with headroom";
+  EXPECT_EQ(this->Allocate().id.value, uint64_t{1} << 52);
 }
 
 TYPED_TEST(FrameStoreAccessContract, AdoptingOverALiveFrameIsRefused) {
@@ -399,6 +487,15 @@ TYPED_TEST(FrameStoreAccessContract, ATierThatCannotSayIsNotGuessedAt) {
   EXPECT_TRUE(this->store->TierGeneration().ok());
 }
 
+TYPED_TEST(FrameStoreAccessContract, ATierThatAnswersZeroIsRefused) {
+  // Zero is this store's answer for having no tier at all, so passing a tier's zero up would say its
+  // frames cannot outlive the process while `Adopt` goes on taking them.
+  this->sink.AnswerGeneration(0);
+  EXPECT_EQ(this->store->TierGeneration().status.code, StatusCode::Internal);
+  this->sink.AnswerGeneration(9);
+  EXPECT_EQ(this->store->TierGeneration().value, 9u);
+}
+
 TYPED_TEST(FrameStoreAccessContract, ResidencyIsQueriedFromTheStoreNotTheHandle) {
   const FrameRef frame = this->Allocate();
   ASSERT_TRUE(this->store->Demote(frame, Residency::Spilled).ok());
@@ -519,30 +616,16 @@ TYPED_TEST(FrameStoreAccessContract, RefusesToDemoteToATierADemotionCannotProduc
   EXPECT_TRUE(this->store->Release(frame).ok());
 }
 
-// Not part of the typed suite because it needs a ceiling large enough for the size check to pass
-// so the *stride* check is the one that answers, and the suite's store is deliberately small so
-// its exhaustion cases stay reachable. Nothing is allocated: the refusal comes first.
-TEST(MemoryFrameStoreAllocation, RefusesAFrameWhoseRowCannotBeDescribed) {
-  // FrameByteSize guards its own arithmetic in int64, and the stride line next to it did not:
-  // `width * BytesPerPixel(format)` is int32 * int32, so a width past INT32_MAX/4 overflowed
-  // after passing every check above it. Signed overflow is undefined behaviour rather than a
-  // wrong number the caller could sanity-check.
-  // A ceiling of a terabyte, so the 2.4 GB this asks for clears the exhaustion check and the
-  // stride check is the only one left that can answer. That is what makes the code below a
-  // discriminator: without the range check the allocation reaches the vector, and with the
-  // ceiling small it would have been refused for the wrong reason and proved nothing.
-  //
-  // The other side of the boundary is deliberately not tested: any width whose row *just* fits an
-  // int32 stride is a two-gigabyte allocation, and a test is not the place to find out whether
-  // the machine has it.
-  MemoryFrameStoreAccess store(1LL << 40);
-  auto refused = store.Allocate(600'000'000, 1, PixelFormat::RGBA8);
-  EXPECT_EQ(refused.status.code, StatusCode::InvalidArgument) << refused.status.detail;
-
-  // Nothing was allocated on the way to refusing.
-  auto budget = store.Budget();
-  ASSERT_TRUE(budget.ok());
-  EXPECT_EQ(budget.value.heapUsedBytes, 0);
+TYPED_TEST(FrameStoreAccessContract, AFrameWhoseRowDoesNotFitAStrideIsRefused) {
+  // Neither of these is a frame that happens not to fit, and the caller is told so. The second is
+  // eight bytes short of the largest int64, so adding it to what is resident would overflow.
+  this->Allocate();
+  const int64_t before = this->store->Budget().value.heapUsedBytes;
+  EXPECT_EQ(this->store->Allocate(600'000'000, 1, PixelFormat::RGBA8).status.code,
+            StatusCode::InvalidArgument);
+  EXPECT_EQ(this->store->Allocate(2147483646, 1073741825, PixelFormat::RGBA8).status.code,
+            StatusCode::InvalidArgument);
+  EXPECT_EQ(this->store->Budget().value.heapUsedBytes, before);
 }
 
 }  // namespace

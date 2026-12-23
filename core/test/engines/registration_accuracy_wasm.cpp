@@ -85,16 +85,16 @@ bool Measure(MemoryFrameStoreAccess& store, const SyntheticDataset& dataset,
       for (const SyntheticFrame& frame : dataset.frames) truth.push_back(frame.trueRotation);
       const test::RotationScore score = test::ScoreRotations(solved.value.rotations, truth);
       std::printf("[wasm-solved] detector=%d edges=%d median=%.4f deg mean=%.4f max=%.4f "
-                  "fitted=%d fx=%.3f\n",
+                  "fx=%.3f\n",
                   index, solved.value.edgesUsed, score.medianDeg, score.meanDeg, score.maxDeg,
-                  solved.value.lensFitted ? 1 : 0, solved.value.intrinsics.fx);
+                  solved.value.intrinsics.fx);
       const struct {
         bool ok;
         const char* what;
       } checks[] = {
           {score.valid && score.alignmentIsUnique, "the scorer could not align the solve"},
           {solved.value.converged, "the solve did not converge"},
-          {solved.value.lensFitted, "the focal length was not fitted"},
+          {solved.value.focalScale != 1.0, "no focal scale was fitted"},
           {solved.value.edgesUsed == static_cast<int32_t>(dataset.frames.size()),
            "not every pair was accepted"},
           {score.medianDeg < test::kSolvedRingMedianBoundDeg, "the median is past its bound"},

@@ -34,7 +34,7 @@ test('a page restored from the back/forward cache takes the right to its spill t
       (await navigator.locks.query()).held.filter((lock) => lock.name === 'sphanorama-spill-resident').length);
 
     await page.goto(server.appUrl);
-    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
     expect(await holders()).toBe(1);
 
     // The service worker has to have claimed the page before it leaves: one that activates and

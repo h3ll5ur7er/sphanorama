@@ -2,7 +2,8 @@
 
 **Status:** accepted; amends [0070](0070-a-build-reads-the-capture-and-is-paced-by-poll.md), whose
 frames had to be one size, and [0067](0067-a-device-keeps-its-lens-and-a-fit-must-beat-it.md),
-whose kept lens is keyed by the frames' orientation
+whose kept lens is keyed by the frames' orientation. No lens is kept since
+[0095](0095-spread-features-a-tight-prior-and-a-solver-that-drops-a-wrong-pair.md)
 
 ## Context
 

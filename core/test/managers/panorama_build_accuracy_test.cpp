@@ -40,10 +40,13 @@ using test::World;
 
 constexpr int kFrames = 12;
 constexpr int32_t kPreviewWidth = 1024;
+// The preview averages what each of its pixels covers, so the photograph is sampled this many times
+// as finely each way and averaged to be compared with it, as `composition_accuracy_test.cpp` does.
+constexpr int32_t kFiner = 4;
 constexpr ProjectId kProject{1};
 // The bound `composition_accuracy_test.cpp` holds a registered ring to, and for the same reason:
-// the truth composes at 1.19 and a tenth of a degree of error at 2.84.
-constexpr double kMeanErrorBound = 2.0;
+// the truth composes at 0.31 and a tenth of a degree of error at 1.90.
+constexpr double kMeanErrorBound = 1.2;
 
 // Mean absolute colour error over the covered pixels, and the fraction of the equator covered.
 struct Comparison {
@@ -54,7 +57,8 @@ struct Comparison {
 class PanoramaBuildAccuracy : public ::testing::TestWithParam<FeatureDetector> {
  protected:
   static void SetUpTestSuite() {
-    rendered_ = std::make_unique<Rendered>(kFrames, 640, 480, World::Photograph, kPreviewWidth);
+    rendered_ = std::make_unique<Rendered>(kFrames, 640, 480, World::Photograph,
+                                           kPreviewWidth * kFiner);
   }
   static void TearDownTestSuite() { rendered_.reset(); }
 
@@ -70,7 +74,8 @@ class PanoramaBuildAccuracy : public ::testing::TestWithParam<FeatureDetector> {
       truth_.push_back(frame.trueRotation);
     }
     Result<FrameRef> reference =
-        LoadSyntheticReference(store_, rendered_->path(), kPreviewWidth, kPreviewWidth / 2);
+        LoadSyntheticReference(store_, rendered_->path(), kPreviewWidth * kFiner,
+                               kPreviewWidth / 2 * kFiner);
     ASSERT_TRUE(reference.ok()) << reference.status.detail;
     owned_.push_back(reference.value);
     reference_ = reference.value;
@@ -107,8 +112,6 @@ class PanoramaBuildAccuracy : public ::testing::TestWithParam<FeatureDetector> {
     document.generation = generation.value;
     document.spec.horizontalFovDeg = HorizontalFovDeg(lens_);
     document.spec.verticalFovDeg = VerticalFovDeg(lens_);
-    document.lens.width = lens_.width;
-    document.lens.height = lens_.height;
     for (size_t i = 0; i < frames_.size(); ++i) {
       Candidate candidate;
       candidate.id = CandidateId{i + 1};
@@ -139,9 +142,11 @@ class PanoramaBuildAccuracy : public ::testing::TestWithParam<FeatureDetector> {
 
   Comparison Compare(const FrameRef& drawn) {
     Comparison result;
-    EXPECT_EQ(drawn.width, reference_.width);
-    EXPECT_EQ(drawn.height, reference_.height);
-    if (drawn.width != reference_.width || drawn.height != reference_.height) return result;
+    EXPECT_EQ(drawn.width * kFiner, reference_.width);
+    EXPECT_EQ(drawn.height * kFiner, reference_.height);
+    if (drawn.width * kFiner != reference_.width || drawn.height * kFiner != reference_.height) {
+      return result;
+    }
     Result<std::span<uint8_t>> a = store_.Pin(drawn);
     Result<std::span<uint8_t>> b = store_.Pin(reference_);
     EXPECT_TRUE(a.ok() && b.ok());
@@ -152,10 +157,18 @@ class PanoramaBuildAccuracy : public ::testing::TestWithParam<FeatureDetector> {
       for (int32_t y = 0; y < drawn.height; ++y) {
         for (int32_t x = 0; x < drawn.width; ++x) {
           const uint8_t* p = a.value.data() + static_cast<size_t>(y) * drawn.stride + x * 4;
-          const uint8_t* r = b.value.data() + static_cast<size_t>(y) * reference_.stride + x * 4;
           if (p[3] != 255) continue;
           if (y == drawn.height / 2) ++equator;
-          for (int c = 0; c < 3; ++c) sum += std::abs(p[c] - r[c]);
+          for (int c = 0; c < 3; ++c) {
+            int fine = 0;
+            for (int32_t j = 0; j < kFiner; ++j) {
+              for (int32_t k = 0; k < kFiner; ++k) {
+                fine += b.value[static_cast<size_t>(y * kFiner + j) * reference_.stride +
+                                static_cast<size_t>(x * kFiner + k) * 4 + c];
+              }
+            }
+            sum += std::abs(p[c] - static_cast<double>(fine) / (kFiner * kFiner));
+          }
           components += 3;
         }
       }
@@ -200,7 +213,7 @@ TEST_P(PanoramaBuildAccuracy, ABuiltCaptureDrawsThePhotograph) {
     posed.frames.push_back(frames_[i].id);
     posed.rotations.push_back(poses[i]);
   }
-  Result<FrameRef> unregistered = composition_.RenderPreview(posed, frames_, {}, kPreviewWidth);
+  Result<FrameRef> unregistered = composition_.RenderPreview(posed, frames_, kPreviewWidth);
   ASSERT_TRUE(unregistered.ok()) << unregistered.status.detail;
   owned_.push_back(unregistered.value);
   const Comparison asPosed = Compare(unregistered.value);
@@ -300,16 +313,13 @@ TEST_P(PanoramaBuildAccuracy, ACaptureWithThePhoneTurnedPartwayThroughDrawsThePh
   std::printf("[built-turned] detector=%d mean=%.3f\n", static_cast<int>(GetParam()),
               built.meanError);
   EXPECT_EQ(built.equatorCovered, 1.0);
-  // Today's run: 2.130 (ORB), 1.781 (AKAZE) and 1.347 (SIFT), against the unturned ring's 1.559,
-  // 1.370 and 1.234; with the true poses as priors 2.075, 1.738 and 1.386, so what is left is the
-  // pairs. A turned frame is 50 degrees across where it was 66, so turned neighbours share 20
-  // degrees of the world rather than 36, and the two pairs where the phone turned are held a
-  // quarter turn apart, which the half-pixel convention costs ORB and AKAZE (ADR 0061, ADR 0082;
-  // entry 11 of the catalogue in `registration_accuracy_test.cpp`). Read through one unturned lens,
-  // as before, the build failed: its frames were not all one size. Still inside the 2.84 a tenth of
-  // a degree composes at. Per detector, since one bound for all three was ORB's and passed a build
-  // that read every frame the first frame's way round at 2.56 (ORB) where the others failed at 37.
-  constexpr double kTurnedMeanErrorBound[] = {2.4, 2.05, 1.6};
+  // Today's run: 1.322 (ORB), 0.989 (AKAZE) and 0.559 (SIFT), against the unturned ring's 0.768,
+  // 0.595 and 0.402. What is left is the pairs: a turned frame is 50 degrees across where it was 66,
+  // so turned neighbours share 20 degrees of the world rather than 36, and the two pairs where the
+  // phone turned are held a quarter turn apart, which the half-pixel convention costs ORB and AKAZE
+  // (ADR 0061, ADR 0082; entry 11 of the catalogue in `registration_accuracy_test.cpp`). Per
+  // detector, since one bound for all three is ORB's, and hides a build the others would fail.
+  constexpr double kTurnedMeanErrorBound[] = {1.6, 1.2, 0.8};
   static_assert(std::size(kTurnedMeanErrorBound) == static_cast<size_t>(FeatureDetector::Count));
   EXPECT_LE(built.meanError, kTurnedMeanErrorBound[static_cast<size_t>(GetParam())]);
   EXPECT_TRUE(manager.Cancel(build.value).ok());

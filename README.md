@@ -40,8 +40,8 @@ core yourself, as below. If the page says that it and the app behind it "are fro
 core you downloaded was built from other contracts than your checkout has. Reloading does not help here:
 run the two core commands again, or build the core yourself.
 
-**On a laptop** you get the page and the camera, but no capture: that needs a motion sensor. The browser
-tests fake one.
+**On a laptop** the page opens and says two seconds after the press that no motion sensor has answered. It
+does not ask for the camera, and there is no capture. The browser tests fake a sensor.
 
 **On a phone,** browsers allow the camera and the sensors only over HTTPS or on `localhost`. For an Android
 phone on a USB cable, open `chrome://inspect/#devices` on the computer, choose "Port forwarding", and

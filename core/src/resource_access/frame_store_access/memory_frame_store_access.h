@@ -12,6 +12,12 @@
 
 namespace sphanorama {
 
+struct FrameStoreBudget {
+  int64_t heapCeilingBytes = 0;
+  int64_t heapUsedBytes = 0;
+  int64_t spilledBytes = 0;
+};
+
 // V11: frames live in one heap allocation each, under a ceiling the caller states, and a spilled
 // frame's bytes go wherever the injected ISpillSink puts them.
 //
@@ -35,17 +41,20 @@ class MemoryFrameStoreAccess final : public IFrameStoreAccess {
   // spilled frame passes nothing, and its store refuses to spill rather than pretending to.
   explicit MemoryFrameStoreAccess(int64_t heapCeilingBytes, ISpillSink* spill = nullptr);
 
-  Result<FrameStoreBudget> Budget() override;
   Result<FrameRef> Allocate(int32_t width, int32_t height, PixelFormat format) override;
   Result<std::span<uint8_t>> Pin(const FrameRef& frame) override;
   Status Release(const FrameRef& frame) override;
   Result<Residency> ResidencyOf(const FrameRef& frame) override;
   Status Demote(const FrameRef& frame, Residency target) override;
   Status Adopt(const FrameRef& frame) override;
+  Result<bool> Has(const FrameRef& frame) override;
   Status Forget(const FrameRef& frame) override;
   Status Clear() override;
   Result<uint64_t> TierGeneration() override;
-  Result<uint64_t> ContentHash(const FrameRef& frame) override;
+
+  // What the ceiling is made of just now, and a fingerprint of a frame's bytes, for tests.
+  Result<FrameStoreBudget> Budget();
+  Result<uint64_t> ContentHash(const FrameRef& frame);
 
  private:
   struct Entry {
@@ -57,7 +66,8 @@ class MemoryFrameStoreAccess final : public IFrameStoreAccess {
     // The hash of the sink's copy, taken whenever the store learns what that copy is — a write, or
     // a whole read — and answered by ContentHash while the bytes are gone. While spilled it cannot
     // go stale, since nothing can pin the frame to write to it. While resident it can, on purpose:
-    // bytes that no longer hash to it are a frame changed since, and a put-back writes them.
+    // bytes that no longer hash to it are a frame changed since, and a put-back writes them. Zero for
+    // an adopted frame until it is read.
     uint64_t spilledHash = 0;
     // Whether the sink is holding a copy, which is not the same question as whether the frame is
     // spilled. A fault-in reads the bytes back and leaves the copy where it is — taking it away

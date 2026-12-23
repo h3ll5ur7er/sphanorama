@@ -158,8 +158,8 @@ estimate. Its loop is:
   `CaptureGuidance` (which reticle, angular error, stability, "hold still", "fire").
 - `ArmBurst(node, burst)` → locks the camera and starts a burst on the cell the camera is aimed at. The
   frames arrive over the ticks that follow, and `FrameQualityEngine` scores each on the tick that takes
-  it. When the last one is in, the manager has them ranked, keeps the best, and writes the session
-  document.
+  it. When the last one is in, the manager has them ranked and keeps the best. The ticks after that write one
+  photo each to the disk, and the session document after the last (ADR 0093).
 - `FillGaps(found)` → appends a cell at each gap a build found to the plan, moving none, and
   writes the plan down; the client hands `PanoramaBuildManager::Gaps`' answer across whole, with
   the capture it judged, and gaps of a capture that has taken a frame since are refused (ADR 0086).
@@ -175,7 +175,7 @@ It never stitches and never blends.
 Owns a build. It takes a project's capture — the session document and each cell's pick — and today it
 builds a **preview** (ADR 0070).
 
-`Start` reads the document through `utilities/session_document`, one frame per cell, and refuses what
+`Start` reads the document through `utilities/saved_capture`, one frame per cell, and refuses what
 it can before a pixel is read. Each `Poll` then does one step, so the core's one thread is never held
 for a whole build: the features of one frame, one pair of neighbouring frames, the solve for all
 rotations and the focal length (`RegistrationEngine`), the gaps (`CoveragePlannerEngine`, asked where
@@ -188,7 +188,9 @@ not built. [04 §4.8](04-runtime-topology.md) says what was left room for.
 
 ### ProjectManager (V3)
 Owns projects across sessions: list, create, delete, and export. Not resume — picking a capture back
-up means holding a live session, and that is `CaptureSessionManager`'s (ADR 0029). It does report
+up means holding a live session, and that is `CaptureSessionManager`'s (ADR 0029). A project is one
+that has a title (ADR 0094), and `nodesSatisfied` of `nodesTotal` says how many of its capture's cells
+hold a photo. It does report
 *that* there is one: `ProjectSummary.hasSession` says a session document exists, which is metadata
 about a project rather than a session anybody can be handed, and it is what lets a client offer a
 resume instead of discovering one by attempting it (ADR 0036). `sessionInAnotherTier` says that
@@ -339,11 +341,15 @@ sequenceDiagram
   end
   M->>Q: Rank(candidates, policy)
   Q-->>M: ranking
-  M->>F: Demote(every candidate this session captured, spilled)
   M->>C: SetLocks(released)
   M->>V: Evaluate(plan, candidates)
   V-->>M: CoverageState{satisfied, holes}
   M-->>U: Guidance{node, "cell done"} + updated coverage
+  loop one tick for each photo
+    M->>F: Demote(frame, spilled)
+    M-->>U: Guidance{saving}
+  end
+  M->>M: write the session document
 ```
 
 The burst rides on the tick the client was already making, because that is the only call made
@@ -355,14 +361,15 @@ frame taken immediately is one from mid-refocus (ADR 0032).
 
 Each frame is taken on the condition the burst was armed on, the camera inside the cell's cone,
 because a burst files whatever the camera sees under the cell it was armed at. A frame that falls
-due with the camera outside it drops the burst instead (ADR 0075).
+due with the camera outside it drops the burst instead (ADR 0075), and so does a sensor that has gone
+silent, since nothing then says where the camera points (ADR 0093).
 
 Note what the manager does *not* do: it does not decide what "best" means (V6), nor where a
 reticle sits (V4), nor how bytes are stored (V11). It decides *when* to ask each of them — and the
 demotion above is that rule rather than an exception to it. A ranked cell is finished, which is a
 fact about the session's sequence and knowable nowhere else; what "cheaper" costs, whether there
 is anywhere cheaper at all, and what happens when the frame is asked for again all stay inside
-`IFrameStoreAccess` (ADR 0023).
+`IFrameStoreAccess` (ADR 0023). A retake whose document cannot be written is refused and keeps its photos.
 
 ### UC-2 · Retake a cell
 
@@ -386,9 +393,11 @@ because the scores alone cannot answer whether the thing the user wanted is even
 (ADR 0038). Choosing one is `ProjectManager.SetSelection(project, node, candidate)`, and the next
 build uses it.
 
-### UC-4 · No motion sensors (permission denied on iOS)
+### UC-4 · No motion sensors (a laptop, or permission denied)
 
-`IMotionSensorAccess.Capabilities()` reports `none`, or fails to answer. `CaptureSessionManager`
+`IMotionSensorAccess.Capabilities()` reports `none`, or fails to answer. The page reports `none` when no
+reading comes within two seconds, because a laptop has the same sensor constructors as a phone. It offers another
+try, because a phone's sensor can be slower than that. `CaptureSessionManager`
 refuses: `Begin` and `Resume` return `SensorUnavailable`, before either opens a camera, and the
 page turns that into a sentence saying what is required and what is missing (ADR 0044).
 
@@ -409,18 +418,23 @@ At load the Capture Client calls `ProjectManager.List()` and looks for the newes
 session whose photos are in the spill file this tab holds (`sessionInAnotherTier` is not set, ADR 0083).
 One that this build can read comes before one that it cannot (`sessionUnreadable`), but where there is
 no other, the unreadable one is offered too: a newer version may still read it, so it must not be
-erased without a question. If there is one, "Resume last capture" is the button that stands out. "Start a new capture" is beside it and asks first, because a
-new capture erases the stored one. If the listing failed, the page says that it could not tell, and
-asks as well (ADR 0078).
+erased without a question. If there is one, "Resume last capture" is the button that stands out. "Start a new capture" is beside it
+and asks first, because a new capture erases the stored one. It does not ask where the listing says
+that no photo was taken. If the listing failed, the page says that it could not tell, and asks as well
+(ADR 0078).
 
 Resuming needs the same press as starting, because the browser asks for the camera and the sensor on
-a press. The page then checks for a motion sensor, opens the camera, tells the core what it got, and
-calls `CaptureSessionManager.Resume(project)`. The manager reads the document it wrote, takes the
-plan from it cell for cell (ADR 0077), and hands the frames it names back to the store, so the cells
-already captured keep counting (ADR 0029).
+a press. The page then asks for the sensor, waits for its first reading, opens the camera, tells the
+core what it got, and calls `CaptureSessionManager.Resume(project)`. The manager reads the document it
+wrote, takes the plan from it cell for cell (ADR 0077), and hands the frames it names back to the store,
+so the cells already captured keep counting (ADR 0029).
 
 The two calls answer different questions: the first whether to offer, the second is the only one
 that hands back a session. When `Resume` refuses, the page says why. Most reasons can change by the
 next press, such as another tab holding the camera or the photos. Two cannot change while the page is
 open: a document from a newer version of the app, and a missing sensor (ADR 0039). No refusal touches
 the stored capture.
+
+A session outlives its camera. When the camera is taken away, the page goes out of sight or the sphere
+is complete, the page stops the loop, the sensor and the camera. "Go on", coming back, or a fill that
+adds cells starts them again on the same session, without a call to `Resume`.

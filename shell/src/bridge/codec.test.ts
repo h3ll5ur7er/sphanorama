@@ -16,7 +16,7 @@ import type * as C from '../../../contracts/ts/contracts';
 
 const GOLDEN_CAPTURE_GUIDANCE =
   '0000000000001c4000000000000029400000000000000ac0000000000000e03f'
-  + '01000000000000000000000000';
+  + '010000000000000000000000000102000000';
 
 // The one field kind that carries a length prefix, and the only one that carries pixels
 // (ADR 0038). A prefix the two halves disagreed about decodes into a plausible image of the wrong
@@ -39,14 +39,12 @@ describe('cross-language wire format', () => {
     expect(guidance.angularErrorDeg).toBe(12.5);
     expect(guidance.rollErrorDeg).toBe(-3.25);
     expect(guidance.stability).toBe(0.5);
-    // The trailing byte the `aimKnown` field added (ADR 0042). Asserted rather than ignored,
-    // because a golden that stops at the last field it knew about is a golden that would still
-    // pass if the two halves disagreed about everything after it.
     expect(guidance.aimKnown).toBe(false);
-    // And the eight bytes `heldFraction` added after it (ADR 0043), for the same reason: a golden
-    // that stops at the last field it knew about would still pass if the two halves disagreed
-    // about everything past it.
     expect(guidance.heldFraction).toBe(0);
+    // Every field is read here, the last one included: one that is skipped is one the two halves may
+    // disagree about.
+    expect(guidance.cameraStillLocked).toBe(true);
+    expect(guidance.saveState).toBe('NotSaving');
     expect(guidance.action).toBe('HoldStill');
   });
 
@@ -60,6 +58,8 @@ describe('cross-language wire format', () => {
       action: 'HoldStill',
       aimKnown: false,
       heldFraction: 0,
+      cameraStillLocked: true,
+      saveState: 'NotSaving',
     });
     expect(toHex(writer.finish())).toBe(GOLDEN_CAPTURE_GUIDANCE);
   });
@@ -108,6 +108,8 @@ describe('round trips', () => {
       stability: 0.25,
       action: 'Seek',
       heldFraction: 0.75,
+      cameraStillLocked: false,
+      saveState: 'Saved',
     };
     encodeCaptureGuidance(writer, original);
     expect(decodeCaptureGuidance(new Reader(writer.finish()))).toEqual(original);
@@ -174,6 +176,8 @@ describe('round trips', () => {
       targetNode: 1 as C.NodeId, angularErrorDeg: 1, rollErrorDeg: 1, stability: 1, action: 'Seek',
       aimKnown: true,
       heldFraction: 0,
+      cameraStillLocked: false,
+      saveState: 'Saved',
     });
     const full = writer.finish();
     const reader = new Reader(full.subarray(0, full.length - 1));
@@ -187,6 +191,8 @@ describe('round trips', () => {
       targetNode: 1 as C.NodeId, angularErrorDeg: 1, rollErrorDeg: 1, stability: 1, action: 'Seek',
       aimKnown: true,
       heldFraction: 0,
+      cameraStillLocked: false,
+      saveState: 'Saved',
     });
     const full = writer.finish();
     const reader = new Reader(full.subarray(0, full.length - 4));

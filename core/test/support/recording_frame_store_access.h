@@ -35,7 +35,6 @@ class RecordingFrameStoreAccess final : public IFrameStoreAccess {
   // A store that cannot say where a frame is, which is not the same as saying it is gone.
   void RefuseResidency(bool refuse) { refuse_residency_ = refuse; }
 
-  Result<FrameStoreBudget> Budget() override { return real_.Budget(); }
   Result<FrameRef> Allocate(int32_t width, int32_t height, PixelFormat format) override {
     return real_.Allocate(width, height, format);
   }
@@ -66,7 +65,7 @@ class RecordingFrameStoreAccess final : public IFrameStoreAccess {
   Status Forget(const FrameRef& frame) override { return real_.Forget(frame); }
   Status Clear() override { return real_.Clear(); }
   Result<uint64_t> TierGeneration() override { return real_.TierGeneration(); }
-  Result<uint64_t> ContentHash(const FrameRef& frame) override { return real_.ContentHash(frame); }
+  Result<bool> Has(const FrameRef& frame) override { return real_.Has(frame); }
 
  private:
   IFrameStoreAccess& real_;

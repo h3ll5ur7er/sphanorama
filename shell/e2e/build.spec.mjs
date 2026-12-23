@@ -1,7 +1,10 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './phone.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 
-import { aimAtACell, dist, rotate, serve, viewfinderIsLive } from './support.mjs';
+import {
+  aimAtACell, dist, hold, openPage, rotate, serve, shoot, shootACell, startCapturing, untilSaved,
+  viewfinderIsLive,
+} from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
 
@@ -22,15 +25,17 @@ test('a capture builds into a preview the page draws', async ({ page }) => {
   const server = await serve();
   try {
     await page.goto(server.appUrl);
-    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
     await page.locator('#enable').click();
     await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
     const aimed = await aimAtACell(page, { offAxis: true });
     await viewfinderIsLive(page);
-    expect(await page.evaluate(() => window.sphanoramaCapture())).toBe(true);
+    expect(await shoot(page, aimed)).toBe(true);
     await expect(page.locator('#guidance')).toContainText(/captured|cell done/i, {
       timeout: 15000,
     });
+    // The build reads the capture from disk.
+    await untilSaved(page);
 
     await page.locator('#panel-toggle').click();
     // Nothing is shown before there is something to show. Asserted on the page rather than on the
@@ -45,6 +50,9 @@ test('a capture builds into a preview the page draws', async ({ page }) => {
     // solve placed the frame (ADR 0085) — the one place that judgement crosses the worker.
     const open = /About [\d.]+% of the sphere is open; \d+ more frames would complete the/;
     await expect(page.locator('#build-status')).toContainText(open, { timeout: 15000 });
+    // And one frame has no neighbour to be matched with, so the sensor is all that placed it.
+    await expect(page.locator('#build-status'))
+      .toContainText('1 of 1 frames could not be matched and was placed by the sensor.');
 
     // Where the cell's centre lands, and the point opposite it, by `utilities/equirect`'s
     // convention: the camera looks down -Z, longitude 0 is -Z and grows toward +X, +Y is up.
@@ -145,27 +153,27 @@ test('a sphere from before the last capture cannot come back as this one', async
   const server = await serve();
   try {
     await page.goto(server.appUrl);
-    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
     await page.locator('#enable').click();
     await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
 
     // A cell, so the session has frames in the tier and a document that names them. Cooling
     // spills a committed cell (ADR 0023), which is what puts them in the OPFS file at all.
-    await aimAtACell(page);
+    const aimed = await aimAtACell(page);
     await viewfinderIsLive(page);
-    expect(await page.evaluate(() => window.sphanoramaCapture())).toBe(true);
+    expect(await shoot(page, aimed)).toBe(true);
     await expect(page.locator('#guidance')).toContainText(/captured|cell done/i, { timeout: 15000 });
 
+    // Durability is eventual by design (ADR 0014): ask for it rather than racing the timer.
+    await untilSaved(page);
     const first = await page.evaluate(async () => {
       const listed = await window.sphanoramaCore.project.list();
-      // Durability is eventual by design (ADR 0014): ask for it rather than racing the timer.
-      await window.sphanoramaHost.flush();
       return listed.ok && listed.value.length === 1 ? listed.value[0].id : null;
     });
     expect(first).not.toBeNull();
 
     await page.reload();
-    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
 
     // Nothing on this fresh page has enabled anything, so the core has been told no camera and no
     // motion capability. Since ADR 0044 the sensor is what a resume establishes first, and this
@@ -189,7 +197,7 @@ test('a sphere from before the last capture cannot come back as this one', async
     // through the core: `enable` hides itself once it has run, and a `begin` driven straight
     // through the facade would have to open a camera the resume above is already holding.
     await page.reload();
-    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
     await page.locator('#enable').click();
     await page.locator('#ask-go').click();
     await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
@@ -204,6 +212,58 @@ test('a sphere from before the last capture cannot come back as this one', async
     expect(afterAnotherCapture.ok).toBe(false);
     expect(afterAnotherCapture.status.code).toBe('FailedPrecondition');
     expect(afterAnotherCapture.status.detail).toContain('spill tier');
+  } finally {
+    await server.close();
+  }
+});
+
+test('gaps added to the plan are cells the guide leads to', async ({ page }) => {
+  const server = await serve();
+  try {
+    await openPage(page, server);
+    // A real one needs every cell of a sphere. So the page is told of a plan of one cell, which it then
+    // finishes, and the core's own plan stands in for the one that a fill answers.
+    await page.evaluate(() => {
+      const capture = window.sphanoramaCore.captureSession;
+      const ask = capture.getPlan;
+      capture.getPlan = async () => {
+        const got = await ask.call(capture);
+        return { ...got, value: { ...got.value, nodes: got.value.nodes.slice(0, 1) } };
+      };
+      capture.fillGaps = () => ask.call(capture);
+    });
+    await startCapturing(page);
+    const { alpha, beta, gamma } = await shootACell(page);
+    await untilSaved(page);
+    await page.locator('#panel-toggle').click();
+    await page.locator('#build-button').click();
+    await expect(page.locator('#build-fill')).toBeVisible({ timeout: 60000 });
+    const rings = page.locator('#cell-layer .cell-ring:not([hidden])');
+    await hold(page, { alpha, beta, gamma });
+    await expect(rings).toHaveCount(1);
+
+    await page.locator('#build-fill').click();
+    await expect(page.locator('#build-status')).toContainText('follow the guide to them');
+    await hold(page, { alpha, beta, gamma });
+    await expect.poll(() => rings.count()).toBeGreaterThan(1);
+  } finally {
+    await server.close();
+  }
+});
+
+test('a build pressed while a burst fills has the cell of that burst in it', async ({ page }) => {
+  // It waits for the burst, and then for its photos: a build reads what is written down.
+  const server = await serve();
+  try {
+    await openPage(page, server);
+    await startCapturing(page);
+    await shootACell(page);
+    await untilSaved(page);
+    const aimed = await aimAtACell(page);
+    expect(await shoot(page, aimed)).toBe(true);
+    await page.evaluate(() => document.getElementById('build-button').click());
+    await expect(page.locator('#build-status')).toContainText(/built/i, { timeout: 60000 });
+    await expect(page.locator('#build-status')).toContainText('of 2 frames');
   } finally {
     await server.close();
   }

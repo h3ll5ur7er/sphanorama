@@ -20,6 +20,5 @@
 #include "sphanorama/types/pose.h"
 #include "sphanorama/types/selection.h"
 #include "sphanorama/types/registration.h"
-#include "sphanorama/types/compositing.h"
 #include "sphanorama/types/devices.h"
 #include "sphanorama/types/projects.h"

@@ -306,7 +306,6 @@ TEST(StbImageCodecLimits, APreviewAsLargeAsABuildMakesIsWritten) {
 // can be asked about without allocating one. The codec must refuse it before reading a byte.
 class VastFrameStore final : public IFrameStoreAccess {
  public:
-  Result<FrameStoreBudget> Budget() override { return Ok(FrameStoreBudget{}); }
   Result<FrameRef> Allocate(int32_t, int32_t, PixelFormat) override {
     return Err<FrameRef>(StatusCode::Unsupported, "Vast", "no");
   }
@@ -321,7 +320,7 @@ class VastFrameStore final : public IFrameStoreAccess {
   Status Forget(const FrameRef&) override { return Status::Ok(); }
   Status Clear() override { return Status::Ok(); }
   Result<uint64_t> TierGeneration() override { return Ok(uint64_t{1}); }
-  Result<uint64_t> ContentHash(const FrameRef&) override { return Ok(uint64_t{0}); }
+  Result<bool> Has(const FrameRef&) override { return Ok(true); }
 
  private:
   uint8_t byte_ = 0;

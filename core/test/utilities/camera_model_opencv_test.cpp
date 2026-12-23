@@ -1,27 +1,17 @@
 // Our camera model against OpenCV's, which is the point of depending on OpenCV at all.
 //
-// Three review rounds argued about whether the header's claim — "Brown-Conrady in OpenCV's
-// parameter convention, so `k1 k2 p1 p2 k3` from a calibration elsewhere can be dropped into
-// `Intrinsics` unchanged" — is true. One lens verified the terms by hand and another found nothing
-// pinned them. `Project.TheDistortionTermsAreOpenCVsInOpenCVsOrder` pins them against constants a
-// human worked out. This pins them against the implementation the claim actually names.
+// `camera_model.h` says that `k1 k2 p1 p2 k3` from a calibration elsewhere can be used unchanged.
+// `Project.TheDistortionTermsAreOpenCVsInOpenCVsOrder` pins that against constants worked out by hand,
+// and this against the implementation the claim names.
 //
-// The agreement tests below are deliberately different in kind:
+// The forward test is an *agreement* test. `cv::projectPoints` is closed-form, so any difference is a
+// difference in the model rather than in a solver, and the tolerance leaves a swapped coefficient
+// nowhere to hide. The inverse one is not, because OpenCV's `undistortPoints` runs five passes of a
+// fixed-point iteration, and on a wide lens it is the one that is wrong. So our `Unproject` is asked
+// to invert *their* forward map, which is a stronger statement than agreeing with their inverse.
 //
-//   - The forward one is an *agreement* test. `cv::projectPoints` is closed-form, so any difference
-//     is a difference in the model rather than in a solver, and the tolerance is tight enough that
-//     a swapped coefficient could not hide in it.
-//   - The inverse one is not an agreement test, because OpenCV's `undistortPoints` runs five passes
-//     of the very fixed-point iteration this file replaced in round three, and on a wide lens it is
-//     the one that is wrong. So instead our `Unproject` is asked to invert *their* forward map. That
-//     is a stronger statement than agreeing with their inverse, and it is the one that would have
-//     caught the round-three defect had it existed then.
-//
-// Two tests joined them later and are neither: `TheHalfPixelShiftCostsTheAngleADR0061Publishes` and
-// its second lens use OpenCV for an SVD and ask nothing of OpenCV's camera model. They are here
-// because that is where the SVD is, and each docblock says what it does and does not check.
-// `Unproject.TheHalfPixelOffsetMovesABearingFurtherThanItMovesAFit`, which needs no OpenCV at all,
-// lives in `camera_model_test.cpp` for the same reason.
+// The two tests of ADR 0061's half-pixel shift use OpenCV for an SVD and ask nothing of its camera
+// model. They are here because that is where the SVD is.
 #include <gtest/gtest.h>
 
 #include <opencv2/calib3d.hpp>
@@ -103,9 +93,8 @@ TEST(CameraModelAgainstOpenCV, ProjectAgreesWithProjectPoints) {
 }
 
 TEST(CameraModelAgainstOpenCV, UnprojectInvertsOpenCVsForwardMap) {
-  // Not "agrees with `cv::undistortPoints`" — that runs five passes of a fixed-point iteration and
-  // is the thing round three replaced. Inverting their forward map is the stronger claim, and the
-  // one that stays true on lenses where their inverse does not converge.
+  // Not "agrees with `cv::undistortPoints`", whose five passes of a fixed-point iteration do not
+  // converge on every lens.
   for (const Intrinsics& lens : {Phone(), Distorted()}) {
     std::vector<cv::Point3d> points;
     std::vector<Vec3> directions;
@@ -129,13 +118,8 @@ TEST(CameraModelAgainstOpenCV, UnprojectInvertsOpenCVsForwardMap) {
 }
 
 TEST(CameraModelAgainstOpenCV, TheWideLensOpenCVsOwnInverseCannotSolveIsSolvedHere) {
-  // The lens round three was rebuilt around: 115 degrees, k1 = -0.3, k2 = 0.1, folding nowhere. Its
-  // forward map is closed-form and OpenCV computes it happily; its inverse is where five passes of
-  // a fixed point are not enough, which is exactly what our own solver used to be.
-  //
-  // This is the cross-check earning its keep. It says our inverse is right about a lens whose
-  // forward map an independent implementation agrees on, and it would have failed loudly in round
-  // one and round two.
+  // 115 degrees, k1 = -0.3, k2 = 0.1, folding nowhere. OpenCV computes its forward map happily; its
+  // inverse is where five passes of a fixed point are not enough.
   Intrinsics lens = LensFromFieldOfView(115.0, 90.0, 960, 1280);
   lens.k1 = -0.3;
   lens.k2 = 0.1;
@@ -158,20 +142,10 @@ TEST(CameraModelAgainstOpenCV, TheWideLensOpenCVsOwnInverseCannotSolveIsSolvedHe
 // OpenCV's SVD rather than a hand-rolled one: a three-by-three eigen decomposition written here
 // would be a second answer to a question this repository already has a dependency for.
 //
-// **This is the same arithmetic as production's `KabschRotation`, and the `+0.50` row is what keeps
-// that from mattering.** A reviewer is right that a test fitting with a copy of the engine's own
-// fit cannot tell you the fit is correct — that is ADR 0050's argument, one layer up. What rescues
-// it here is that the correspondences at `+0.5` are *exact*: a wrong Kabsch does not recover the
-// turn to 1e-5 degrees from exact input, so the zero row is a check on the fit and the other four
-// rows are then a measurement of the shift. A shared error would move the zero row too.
-//
-// Two things production has that this does not, and both are deliberate. `BearingsSpanAPlane`,
-// which refuses a degenerate set: the set here is 160,000 correspondences spanning a frame, and a
-// test that silently tolerated a degenerate one would have nothing to measure anyway. And the
-// reflection guard — `flip(2, 2) = determinant < 0 ? -1 : 1` — which was here and is gone, because
-// it cannot fire on this input and a reviewer proved it: replacing it with a constant `1.0` leaves
-// every row green. An untested guard kept because it feels safer is the thing the engineering skill
-// names; the general-purpose version of this function is `KabschRotation` and it has the guard.
+// The same arithmetic as production's `KabschRotation`, so it cannot say that one is correct. The
+// `+0.50` row is what checks it here: the correspondences there are exact, and a wrong fit does not
+// recover the turn to 1e-5 degrees from exact input. It has no guard against a degenerate set or a
+// reflection, because a frame's worth of correspondences can be neither.
 cv::Matx33d BestRotation(const std::vector<cv::Vec3d>& from, const std::vector<cv::Vec3d>& to) {
   cv::Matx33d covariance = cv::Matx33d::zeros();
   for (size_t at = 0; at < from.size(); ++at) {
@@ -381,9 +355,6 @@ TEST(CameraModelAgainstOpenCV, TheHalfPixelShiftCostsTheAngleADR0061Publishes) {
 
 /**
  * ADR 0061's second lens, the committed `synthetic-ring-4`'s, pinned like the first.
- *
- * Two readers rebuilt the rig the first table describes and got two different tables, which is why
- * that one is asserted; this row is a second description of the same rig and earns the same.
  *
  * At 1e-6, the sixth place the ADR publishes to: the tightest row, `-0.5`, measures 0.108481652
  * and so clears it by 6.5e-7. The first table's 1e-5 is looser than its figures need rather than a

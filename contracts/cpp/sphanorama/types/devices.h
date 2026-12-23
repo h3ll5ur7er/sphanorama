@@ -62,10 +62,4 @@ struct CameraOpenSpec {
   bool preferRearCamera = true;
 };
 
-struct FrameStoreBudget {
-  int64_t heapCeilingBytes = 0;    // measured at startup, not assumed
-  int64_t heapUsedBytes = 0;
-  int64_t spilledBytes = 0;
-};
-
 }  // namespace sphanorama

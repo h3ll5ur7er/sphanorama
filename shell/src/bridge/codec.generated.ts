@@ -7,11 +7,12 @@
 import type * as C from '../../../contracts/ts/contracts';
 import { Reader, Writer } from './wire';
 
-export const StatusCodeValues: C.StatusCode[] = ['Ok', 'InvalidArgument', 'NotFound', 'FailedPrecondition', 'Cancelled', 'Unsupported', 'SensorPermissionDenied', 'SensorUnavailable', 'CameraUnavailable', 'FrameStoreExhausted', 'StorageQuotaExceeded', 'ComputeUnavailable', 'RegistrationFailed', 'InsufficientCoverage', 'CodecFailure', 'Internal'];
+export const StatusCodeValues: C.StatusCode[] = ['Ok', 'InvalidArgument', 'NotFound', 'FailedPrecondition', 'Cancelled', 'Unsupported', 'SensorPermissionDenied', 'SensorUnavailable', 'CameraUnavailable', 'FrameStoreExhausted', 'StorageQuotaExceeded', 'Busy', 'RegistrationFailed', 'InsufficientCoverage', 'CodecFailure', 'Internal', 'NotAimed'];
 export const MotionCapabilityValues: C.MotionCapability[] = ['None', 'OrientationOnly', 'GyroAccel', 'GyroAccelMag'];
 export const PixelFormatValues: C.PixelFormat[] = ['Unknown', 'RGBA8', 'BGRA8', 'NV12', 'I420', 'Gray8', 'EncodedJpeg'];
 export const TessellationStrategyValues: C.TessellationStrategy[] = ['Rings', 'Geodesic', 'Adaptive'];
-export const GuidanceActionValues: C.GuidanceAction[] = ['Seek', 'HoldStill', 'Firing', 'CellDone', 'SphereDone', 'TooFast', 'AlreadyCaptured', 'Fire'];
+export const GuidanceActionValues: C.GuidanceAction[] = ['Seek', 'HoldStill', 'Firing', 'CellDone', 'SphereDone', 'TooFast', 'AlreadyCaptured', 'Fire', 'SensorSilent'];
+export const SaveStateValues: C.SaveState[] = ['Saved', 'Saving', 'NotSaving'];
 export const ProjectionValues: C.Projection[] = ['Equirectangular', 'Cubemap'];
 export const QualityTierValues: C.QualityTier[] = ['Preview', 'Standard', 'Maximum'];
 export const BuildStageValues: C.BuildStage[] = ['Queued', 'Features', 'PairwiseMatching', 'GlobalSolve', 'CoverageCheck', 'ExposureCompensation', 'GhostDetection', 'SeamFinding', 'Blending', 'Projecting', 'Complete', 'Failed'];
@@ -218,6 +219,7 @@ export function encodeQualityScore(out: Writer, value: C.QualityScore): void {
   out.f64(value.alignmentResidual);
   out.f64(value.moverPenalty);
   out.f64(value.aggregate);
+  out.f64(value.meanLuma);
 }
 
 export function decodeQualityScore(input: Reader): C.QualityScore {
@@ -228,6 +230,7 @@ export function decodeQualityScore(input: Reader): C.QualityScore {
     alignmentResidual: input.f64(),
     moverPenalty: input.f64(),
     aggregate: input.f64(),
+    meanLuma: input.f64(),
   };
 }
 
@@ -277,6 +280,8 @@ export function encodeCaptureGuidance(out: Writer, value: C.CaptureGuidance): vo
   out.i32(GuidanceActionValues.indexOf(value.action));
   out.bool(value.aimKnown);
   out.f64(value.heldFraction);
+  out.bool(value.cameraStillLocked);
+  out.i32(SaveStateValues.indexOf(value.saveState));
 }
 
 export function decodeCaptureGuidance(input: Reader): C.CaptureGuidance {
@@ -288,6 +293,8 @@ export function decodeCaptureGuidance(input: Reader): C.CaptureGuidance {
     action: GuidanceActionValues[input.i32()],
     aimKnown: input.bool(),
     heldFraction: input.f64(),
+    cameraStillLocked: input.bool(),
+    saveState: SaveStateValues[input.i32()],
   };
 }
 
@@ -334,6 +341,9 @@ export function encodeBuildProgress(out: Writer, value: C.BuildProgress): void {
   out.f64(value.tilesReady);
   out.f64(value.tilesTotal);
   encodeStatus(out, value.failure);
+  out.f64(value.framesTotal);
+  out.f64(value.framesPlacedBySensor);
+  out.f64(value.pieces);
 }
 
 export function decodeBuildProgress(input: Reader): C.BuildProgress {
@@ -344,35 +354,9 @@ export function decodeBuildProgress(input: Reader): C.BuildProgress {
     tilesReady: input.f64(),
     tilesTotal: input.f64(),
     failure: decodeStatus(input),
-  };
-}
-
-export function encodeGhostRegion(out: Writer, value: C.GhostRegion): void {
-  out.f64(value.node);
-  out.f64(value.centerAzimuthDeg);
-  out.f64(value.centerElevationDeg);
-  out.f64(value.radiusDeg);
-  out.f64(value.confidence);
-}
-
-export function decodeGhostRegion(input: Reader): C.GhostRegion {
-  return {
-    node: input.f64() as C.NodeId,
-    centerAzimuthDeg: input.f64(),
-    centerElevationDeg: input.f64(),
-    radiusDeg: input.f64(),
-    confidence: input.f64(),
-  };
-}
-
-export function encodeGhostReport(out: Writer, value: C.GhostReport): void {
-  out.count(value.regions.length);
-  for (const item of value.regions) { encodeGhostRegion(out, item); }
-}
-
-export function decodeGhostReport(input: Reader): C.GhostReport {
-  return {
-    regions: Array.from({ length: input.count() }, () => decodeGhostRegion(input)),
+    framesTotal: input.f64(),
+    framesPlacedBySensor: input.f64(),
+    pieces: input.f64(),
   };
 }
 
@@ -444,10 +428,8 @@ export function decodeCameraCapabilities(input: Reader): C.CameraCapabilities {
 export function encodeProjectSummary(out: Writer, value: C.ProjectSummary): void {
   out.f64(value.id);
   out.string(value.title);
-  out.f64(value.createdAtMs);
   out.f64(value.nodesTotal);
   out.f64(value.nodesSatisfied);
-  out.bool(value.hasBuild);
   out.bool(value.hasSession);
   out.bool(value.sessionInAnotherTier);
   out.bool(value.sessionUnreadable);
@@ -457,10 +439,8 @@ export function decodeProjectSummary(input: Reader): C.ProjectSummary {
   return {
     id: input.f64() as C.ProjectId,
     title: input.string(),
-    createdAtMs: input.f64(),
     nodesTotal: input.f64(),
     nodesSatisfied: input.f64(),
-    hasBuild: input.bool(),
     hasSession: input.bool(),
     sessionInAnotherTier: input.bool(),
     sessionUnreadable: input.bool(),

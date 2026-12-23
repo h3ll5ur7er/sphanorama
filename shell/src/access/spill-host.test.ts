@@ -6,14 +6,13 @@ import { createSpillHost, handoffFor, openSpillTier, type SpillFile } from './sp
 function fakeFile(options: { shortWrites?: boolean } = {}):
     SpillFile & { bytes(): Uint8Array; failWrites(fail: boolean): void;
                   throwWrites(fail: boolean): void; throwTruncates(fail: boolean): void;
-                  throwTruncatesAfter(n: number): void; failWritesFor(n: number): void } {
+                  throwWritesAfter(n: number): void; failWritesFor(n: number): void } {
   let buffer = new Uint8Array(0);
   let short = options.shortWrites === true;
   let shortWritesLeft = 0;
   let throws = false;
   let throwsTruncate = false;
-  let truncates = 0;
-  let throwTruncateAfter = Infinity;
+  let writesBeforeThrowing = Infinity;
   const grow = (size: number) => {
     if (size <= buffer.length) return;
     const next = new Uint8Array(size);
@@ -24,7 +23,8 @@ function fakeFile(options: { shortWrites?: boolean } = {}):
     write(bytes, at) {
       // The other way a sync handle refuses: `write` is allowed to throw, and does when the
       // handle has gone away under it.
-      if (throws) throw new Error('the handle is gone');
+      if (throws || writesBeforeThrowing <= 0) throw new Error('the handle is gone');
+      writesBeforeThrowing -= 1;
       const falls = short || shortWritesLeft > 0;
       if (shortWritesLeft > 0) shortWritesLeft -= 1;
       if (falls) {
@@ -44,10 +44,8 @@ function fakeFile(options: { shortWrites?: boolean } = {}):
     },
     truncate(size) {
       // The other way a sync handle refuses. `truncate` throws when the handle has gone away, and
-      // a clear that cannot truncate has not emptied anything. The counted form is for the paths
-      // that write the index twice: it lets the first write land and the second fail.
-      truncates += 1;
-      if (throwsTruncate || truncates > throwTruncateAfter) throw new Error('the handle is gone');
+      // a clear that cannot truncate has not emptied anything.
+      if (throwsTruncate) throw new Error('the handle is gone');
       grow(size);
       buffer = buffer.subarray(0, size);
     },
@@ -61,7 +59,8 @@ function fakeFile(options: { shortWrites?: boolean } = {}):
     failWritesFor: (n: number) => { shortWritesLeft = n; },
     throwWrites: (fail: boolean) => { throws = fail; },
     throwTruncates: (fail: boolean) => { throwsTruncate = fail; },
-    throwTruncatesAfter: (n: number) => { truncates = 0; throwTruncateAfter = n; },
+    // For the paths that write the index twice: the first write lands and the second does not.
+    throwWritesAfter: (n: number) => { writesBeforeThrowing = n; },
   };
 }
 
@@ -155,11 +154,54 @@ describe('a spill tier that outlives the tab', () => {
     expect(first.every((b) => b === 0xa1)).toBe(true);
   });
 
+  /** So many that the index outgrows its first 16 kB, which a file only does with a `truncate`. */
+  const FRAMES = 1500;
+
+  it('names every frame it named before, whenever the tab is killed', () => {
+    // A reload ends the worker between any two calls, so what each call leaves on the disk has to be
+    // an index the next page can read. Enough frames for the file to grow and to get shorter again.
+    const file = fakeFile();
+    const index = fakeFile();
+    const host = createSpillHost(file, index);
+    host.write(1, frame(0xa1));
+
+    const left: Uint8Array[] = [];
+    const watch = <K extends 'write' | 'truncate'>(name: K) => {
+      const real = index[name].bind(index) as (...args: unknown[]) => unknown;
+      vi.spyOn(index, name).mockImplementation(((...args: unknown[]) => {
+        const said = real(...args);
+        left.push(index.bytes().slice());
+        return said;
+      }) as never);
+    };
+    watch('write');
+    watch('truncate');
+    for (let next = 2; next < FRAMES; ++next) host.write(next, frame(0xb2));
+    for (let next = 2; next < FRAMES; ++next) host.drop(next);
+    expect(left.length).toBeGreaterThan(2 * FRAMES - 100);
+
+    for (const bytes of left) {
+      const survived = fakeFile();
+      survived.write(bytes, 0);
+      expect(createSpillHost(file, survived).has(1, 16)).toBe(true);
+    }
+  });
+
+  it('keeps the index it had when the disk has no room for a longer one', () => {
+    const file = fakeFile();
+    const index = fakeFile();
+    const host = createSpillHost(file, index);
+    host.write(1, frame(0xa1));
+    index.throwTruncates(true);
+    for (let next = 2; next < FRAMES; ++next) host.write(next, frame(0xb2));
+
+    const after = createSpillHost(file, index);
+    expect(after.has(1, 16)).toBe(true);
+    expect(after.generation()).toBe(host.generation());
+  });
+
   it('leaves no index at all rather than half of one', () => {
-    // A write that lands short is a phone out of quota mid-spill. The truncate before it means
-    // what survives is a prefix, and no prefix of this document parses — so the next session
-    // already starts empty. Emptying it outright is the difference between that being true by
-    // construction and true by the shape of JSON.
+    // What is there after a short write is the start of one index over the rest of another.
     const file = fakeFile();
     const index = fakeFile({ shortWrites: true });
 
@@ -508,6 +550,32 @@ describe('the spill host', () => {
     expect(host.read(1, new Uint8Array(16))).toBe(false);
   });
 
+  it('gives back the room a refused photo took, so that the documents still fit', () => {
+    // A browser fills the disk to the last byte before it refuses, and the session document has to be
+    // written after that.
+    const file = fakeFile();
+    const index = fakeFile();
+    const host = createSpillHost(file, index);
+    host.write(1, frame(0xa1));
+    file.failWrites(true);
+    expect(host.write(2, frame(0xb2))).toBe(false);
+    expect(file.size()).toBe(16);
+
+    file.failWrites(false);
+    file.throwWrites(true);
+    expect(host.write(2, frame(0xb2)), 'refused by throwing').toBe(false);
+    file.throwWrites(false);
+    expect(host.write(3, frame(0xc3, 24)), 'a photo of another size starts where the refused one did')
+      .toBe(true);
+    expect(file.size()).toBe(16 + 24);
+    for (const read of [host, createSpillHost(file, index)]) {
+      const into = new Uint8Array(16);
+      expect(read.read(1, into)).toBe(true);
+      expect(into.every((b) => b === 0xa1)).toBe(true);
+      expect(read.has(3, 24)).toBe(true);
+    }
+  });
+
   it('refuses to read a frame it never wrote, and one it has dropped', () => {
     const host = createSpillHost(fakeFile());
     expect(host.read(9, new Uint8Array(16))).toBe(false);
@@ -523,6 +591,68 @@ describe('the spill host', () => {
     host.write(1, frame(0x88, 16));
     expect(host.read(1, new Uint8Array(8))).toBe(false);
     expect(host.read(1, new Uint8Array(32))).toBe(false);
+  });
+
+  it('has a frame only while a whole copy of it can be read back', () => {
+    const host = createSpillHost(fakeFile());
+    expect(host.has(1, 16)).toBe(false);
+    host.write(1, frame(0x99));
+    expect(host.has(1, 16)).toBe(true);
+    expect(host.has(1, 8), 'the store asks about another frame than this file has').toBe(false);
+    host.drop(1);
+    expect(host.has(1, 16)).toBe(false);
+  });
+
+  it('answers without reading a pixel', () => {
+    // A resume asks about every frame of a sphere, and reading them would be nearly a gigabyte.
+    const file = fakeFile();
+    const host = createSpillHost(file);
+    host.write(1, frame(0x99));
+    const read = vi.spyOn(file, 'read');
+    expect(host.has(1, 16)).toBe(true);
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('does not have a frame whose bytes end before it does', () => {
+    // The index and the frames are two files that nothing flushes together, so after a power cut the
+    // index can name a frame whose bytes never reached the disk.
+    const file = fakeFile();
+    const index = fakeFile();
+    const before = createSpillHost(file, index);
+    before.write(1, frame(0xa1));
+    before.write(2, frame(0xb2));
+    file.truncate(31);
+
+    const after = createSpillHost(file, index);
+    expect(after.has(1, 16)).toBe(true);
+    expect(after.has(2, 16)).toBe(false);
+  });
+
+  it('does not have a frame whose write was refused, now or after a reload', () => {
+    const file = fakeFile();
+    const index = fakeFile();
+    const before = createSpillHost(file, index);
+    before.write(1, frame(0xa1));
+    before.write(2, frame(0xb2));
+    file.failWrites(true);
+    expect(before.write(3, frame(0xc3)), 'a frame that was never here').toBe(false);
+    expect(before.write(1, frame(0xd4)), 'and one half written over').toBe(false);
+
+    for (const host of [before, createSpillHost(file, index)]) {
+      expect(host.has(3, 16)).toBe(false);
+      expect(host.has(1, 16)).toBe(false);
+      expect(host.has(2, 16)).toBe(true);
+    }
+  });
+
+  it('says it cannot tell, rather than no, when the file will not answer', () => {
+    // "No" makes a resume give the cell up and capture it again, over pixels the next load could read.
+    const file = fakeFile();
+    const host = createSpillHost(file);
+    host.write(1, frame(0x99));
+    vi.spyOn(file, 'size').mockImplementation(() => { throw new Error('the handle is gone'); });
+    expect(host.has(1, 16)).toBeNull();
+    expect(host.has(2, 16), 'one the index never named needs no file').toBe(false);
   });
 
   it('empties the whole file when a new capture starts over', () => {
@@ -619,7 +749,7 @@ describe('the spill host', () => {
     const host = createSpillHost(file, index);
     host.write(1, frame(0xa1));
     const before = file.bytes().slice();
-    index.throwTruncates(true);
+    index.throwWrites(true);
 
     expect(host.clear()).toBe(false);
 
@@ -687,7 +817,7 @@ describe('the spill host', () => {
     const host = createSpillHost(file, index);
     host.write(1, frame(0xa1));
     file.throwTruncates(true);
-    index.throwTruncatesAfter(1);   // the empty index goes down; the restore does not
+    index.throwWritesAfter(1);   // the empty index goes down; the restore does not
 
     expect(host.clear()).toBe(false);
 

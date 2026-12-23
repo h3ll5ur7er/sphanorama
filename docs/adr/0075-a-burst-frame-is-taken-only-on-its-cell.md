@@ -1,7 +1,9 @@
 # 0075 — A burst's frames are taken only on its cell, and a ring closes where it is widest
 
 **Status:** accepted; amended by [0076](0076-the-planner-checks-its-own-plan.md), which closes the
-caps beside the poles and zero overlap that the consequences below leave open
+caps beside the poles and zero overlap that the consequences below leave open; amended by
+[0093](0093-a-burst-needs-a-live-sensor-and-a-refused-spill-is-said.md), which also drops a
+burst when the sensor goes silent
 
 ## Context
 

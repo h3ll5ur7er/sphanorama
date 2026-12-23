@@ -118,6 +118,8 @@ class ScriptedRegistrationEngine final : public IRegistrationEngine {
       solution.frames.push_back(FrameId{999999});
       solution.rotations.push_back(Quat{});
     }
+    for (const uint64_t frame : unmatched) solution.priorOnlyFrames.push_back(FrameId{frame});
+    solution.pieces = pieces;
     if (dropARotation) solution.rotations.pop_back();
     if (addARotation) solution.rotations.push_back(Quat{});
     return Ok(solution);
@@ -133,6 +135,9 @@ class ScriptedRegistrationEngine final : public IRegistrationEngine {
   std::vector<Asked> asked;
   std::vector<PairwiseResult> refinedPairs;
   std::vector<FramePrior> refinedPriors;
+  // What the solve says it had only a prior for, and how many pieces it left.
+  std::set<uint64_t> unmatched;
+  int32_t pieces = 1;
   Intrinsics refinedLens;
   int refines = 0;
   std::map<uint64_t, Status> extractFailures;
@@ -164,7 +169,7 @@ class ScriptedCompositionEngine final : public ICompositionEngine {
   explicit ScriptedCompositionEngine(IFrameStoreAccess& store) : store_(store) {}
 
   Result<FrameRef> RenderPreview(const GlobalSolution& solution, std::span<const FrameRef> frames,
-                                 const GainMap&, int32_t maxWidth) override {
+                                 int32_t maxWidth) override {
     ++renders;
     renderedSolution = solution;
     renderedFrames.assign(frames.begin(), frames.end());
@@ -210,10 +215,9 @@ class ScriptedCompositionEngine final : public ICompositionEngine {
 // predates its stored cells is replanned with (ADR 0077); nothing else here plans.
 class ScriptedCoveragePlannerEngine final : public ICoveragePlannerEngine {
  public:
-  Result<CapturePlan> Plan(const CapturePlanSpec& spec, const Intrinsics& lens) override {
+  Result<CapturePlan> Plan(const CapturePlanSpec& spec) override {
     ++plans;
     plannedSpec = spec;
-    plannedLens = lens;
     if (!planFailure.ok()) return planFailure;
     return Ok(replanned);
   }
@@ -237,7 +241,6 @@ class ScriptedCoveragePlannerEngine final : public ICoveragePlannerEngine {
 
   int plans = 0;
   CapturePlanSpec plannedSpec;
-  Intrinsics plannedLens;
   Status planFailure;
   CapturePlan replanned;
   int judged = 0;
@@ -255,7 +258,6 @@ class ReluctantFrameStore final : public IFrameStoreAccess {
  public:
   explicit ReluctantFrameStore(IFrameStoreAccess& real) : real_(real) {}
 
-  Result<FrameStoreBudget> Budget() override { return real_.Budget(); }
   Result<FrameRef> Allocate(int32_t width, int32_t height, PixelFormat format) override {
     return real_.Allocate(width, height, format);
   }
@@ -273,6 +275,7 @@ class ReluctantFrameStore final : public IFrameStoreAccess {
     }
     return real_.Release(frame);
   }
+  Result<bool> Has(const FrameRef& frame) override { return real_.Has(frame); }
   Result<Residency> ResidencyOf(const FrameRef& frame) override {
     if (residencyAnswersFirst > 0) {
       --residencyAnswersFirst;
@@ -299,7 +302,6 @@ class ReluctantFrameStore final : public IFrameStoreAccess {
   }
   Status Clear() override { return real_.Clear(); }
   Result<uint64_t> TierGeneration() override { return real_.TierGeneration(); }
-  Result<uint64_t> ContentHash(const FrameRef& frame) override { return real_.ContentHash(frame); }
 
   int pinRefusals = 0;
   int releaseRefusals = 0;
@@ -373,9 +375,6 @@ class PanoramaBuildManagerTest : public ::testing::Test {
     document_.generation = generation.value;
     document_.spec.horizontalFovDeg = kHorizontalFovDeg;
     document_.spec.verticalFovDeg = kVerticalFovDeg;
-    // The camera's largest size, which is not the size the frames were grabbed at.
-    document_.lens.width = 4000;
-    document_.lens.height = 3000;
     LayCells(document_);
     ASSERT_TRUE(projects_.WriteDocument(kProject, kSessionDocumentKey,
                                         EncodeSessionDocument(document_)).ok());
@@ -482,12 +481,13 @@ TEST_F(PanoramaBuildManagerTest, StartRefusesAStoreWithNoSpillTier) {
   EXPECT_TRUE(tierless.Forget(frame.value).ok());
 }
 
-// Each would reach the solve, which refuses it, after every extraction and pair had been paid for.
+// It would reach the solve as two priors for one frame, and be refused there once every extraction
+// and pair had been paid for.
 TEST_F(PanoramaBuildManagerTest, StartRefusesOneFrameInTwoCells) {
   CaptureRing(3);
   document_.candidates[2].frame = document_.candidates[0].frame;
   WriteDocument();
-  EXPECT_EQ(manager_.Start(kProject, BuildSpec{}).status.code, StatusCode::FailedPrecondition);
+  EXPECT_EQ(manager_.Start(kProject, BuildSpec{}).status.code, StatusCode::Unsupported);
 }
 
 TEST_F(PanoramaBuildManagerTest, StartRefusesACaptureNoMeasuredPoseAnchors) {
@@ -533,6 +533,23 @@ TEST_F(PanoramaBuildManagerTest, StartRefusesACaptureFromAnotherTier) {
   ASSERT_TRUE(projects_.WriteDocument(kProject, kSessionDocumentKey,
                                       EncodeSessionDocument(document_)).ok());
   EXPECT_EQ(manager_.Start(kProject, BuildSpec{}).status.code, StatusCode::FailedPrecondition);
+}
+
+// Nor one it cannot place: the tier's own answer, whole, and no build behind it.
+TEST_F(PanoramaBuildManagerTest, StartRefusesWhereTheTierCannotSayWhoseFramesItHolds) {
+  CaptureRing(3);
+  // Two codes, so an answer of the manager's own choosing cannot pass for the tier's.
+  for (const StatusCode code : {StatusCode::Unsupported, StatusCode::Internal}) {
+    sink_.FailGenerations(true, code);
+    const auto tier = store_.TierGeneration();
+    const auto started = manager_.Start(kProject, BuildSpec{});
+    EXPECT_EQ(started.status.code, code);
+    EXPECT_EQ(started.status.component, tier.status.component);
+    EXPECT_EQ(started.status.detail, tier.status.detail);
+    EXPECT_EQ(manager_.Poll(BuildId{1}).status.code, StatusCode::NotFound);
+  }
+  sink_.FailGenerations(false);
+  EXPECT_TRUE(manager_.Start(kProject, BuildSpec{}).ok());
 }
 
 TEST_F(PanoramaBuildManagerTest, StartRefusesFramesOfMoreThanOneSizeEitherWayRound) {
@@ -653,12 +670,30 @@ TEST_F(PanoramaBuildManagerTest, StartRefusesACubemapAndAnOutputTooNarrowToDraw)
   EXPECT_TRUE(manager_.Start(kProject, narrow).ok());
 }
 
+// Built as a preview instead, it would be handed over as the full-size picture that was asked for.
+TEST_F(PanoramaBuildManagerTest, StartRefusesABuildBetterThanItCanMake) {
+  CaptureRing(3);
+  for (const QualityTier tier : {QualityTier::Standard, QualityTier::Maximum}) {
+    BuildSpec better;
+    better.tier = tier;
+    EXPECT_EQ(manager_.Start(kProject, better).status.code, StatusCode::Unsupported);
+  }
+  BuildSpec withoutGhosts;
+  withoutGhosts.ghostAware = true;
+  EXPECT_EQ(manager_.Start(kProject, withoutGhosts).status.code, StatusCode::Unsupported);
+  BuildSpec preview;
+  preview.tier = QualityTier::Preview;
+  preview.ghostAware = false;
+  EXPECT_TRUE(manager_.Start(kProject, preview).ok());
+}
+
 TEST_F(PanoramaBuildManagerTest, StartRefusesWhileABuildIsRunning) {
   CaptureRing(3);
   auto first = manager_.Start(kProject, BuildSpec{});
   ASSERT_TRUE(first.ok());
   ASSERT_TRUE(manager_.Poll(first.value).ok());
-  EXPECT_EQ(manager_.Start(kProject, BuildSpec{}).status.code, StatusCode::FailedPrecondition);
+  // Its own code, since it is the one refusal here that the same press gets past later.
+  EXPECT_EQ(manager_.Start(kProject, BuildSpec{}).status.code, StatusCode::Busy);
 }
 
 // ------------------------------------------------------------------ which frame a cell gives
@@ -754,7 +789,8 @@ TEST_F(PanoramaBuildManagerTest, ACaptureThatCannotBeReadIsNotAProjectWithNoCapt
 }
 
 // A pick the document never saw — one an earlier build's door recorded, or an edited one — names a
-// frame it does not know, and building from the ranking would use a frame the strip shows as unpicked.
+// frame it does not know, and building from the ranking would use a frame the strip shows as
+// unpicked.
 TEST_F(PanoramaBuildManagerTest, APickNewerThanTheDocumentRefusesTheBuild) {
   CaptureRing(2);
   ASSERT_TRUE(projects_.WriteDocument(kProject, SelectionDocumentKey(NodeId{1}),
@@ -829,6 +865,29 @@ TEST_F(PanoramaBuildManagerTest, EachPollDoesOneStep) {
   EXPECT_EQ(registration_.refines, 1);
   EXPECT_EQ(planner_.judged, 1);
   EXPECT_EQ(composition_.renders, 1);
+}
+
+// How much of the picture the photos themselves placed. Of every frame the build read, so one the
+// solve left out is among those it is out of, and it is known as soon as the solve has answered.
+TEST_F(PanoramaBuildManagerTest, ProgressSaysHowTheSolvePlacedTheFrames) {
+  CaptureRing(5);
+  registration_.dropped = {document_.candidates[0].frame.id.value};
+  registration_.unmatched = {document_.candidates[1].frame.id.value,
+                             document_.candidates[2].frame.id.value};
+  registration_.pieces = 3;
+  auto build = manager_.Start(kProject, BuildSpec{});
+  ASSERT_TRUE(build.ok()) << build.status.detail;
+
+  const std::vector<BuildProgress> seen = RunToEnd(build.value);
+  ASSERT_EQ(seen.back().stage, BuildStage::Complete);
+  for (const BuildProgress& progress : seen) {
+    const bool known = progress.stage == BuildStage::CoverageCheck
+                       || progress.stage == BuildStage::Projecting
+                       || progress.stage == BuildStage::Complete;
+    EXPECT_EQ(progress.framesTotal, known ? 5 : 0);
+    EXPECT_EQ(progress.framesPlacedBySensor, known ? 2 : 0);
+    EXPECT_EQ(progress.pieces, known ? 3 : 0);
+  }
 }
 
 TEST_F(PanoramaBuildManagerTest, AFinishedBuildAnswersTheSameProgressAndDoesNothing) {
@@ -1423,17 +1482,6 @@ TEST_F(PanoramaBuildManagerTest, StartingAgainReleasesTheFinishedBuild) {
   EXPECT_EQ(manager_.Panorama(first.value).status.code, StatusCode::NotFound);
 }
 
-TEST_F(PanoramaBuildManagerTest, GhostsAndInvalidateAreNotBuiltYet) {
-  CaptureRing(3);
-  auto build = manager_.Start(kProject, BuildSpec{});
-  ASSERT_TRUE(build.ok());
-  const NodeId dirty[] = {NodeId{1}};
-  EXPECT_EQ(manager_.Ghosts(build.value).status.code, StatusCode::Unsupported);
-  EXPECT_EQ(manager_.Invalidate(build.value, dirty).code, StatusCode::Unsupported);
-  EXPECT_EQ(manager_.Ghosts(BuildId{99}).status.code, StatusCode::NotFound);
-  EXPECT_EQ(manager_.Invalidate(BuildId{99}, dirty).code, StatusCode::NotFound);
-}
-
 // The capture manager empties the store when a new capture begins (ADR 0034), and a build holds no
 // pin between two `Poll`s to stop it. What the build held is gone then, not refused: a `Forget`
 // answering `NotFound` has nothing left to retry, and a build that kept retrying it could never be
@@ -1503,8 +1551,8 @@ TEST_F(PanoramaBuildManagerTest, ThePageIsHandedThePanoramasPixels) {
   {
     auto bytes = store_.Pin(frame);
     ASSERT_TRUE(bytes.ok());
-    // A row is 256 bytes, so the pattern changes with the row as well as along it: one that repeated
-    // every 256 bytes would be satisfied by every row copied from the first.
+    // A row is 256 bytes, so the pattern changes with the row as well as along it: one that
+    // repeated every 256 bytes would be satisfied by every row copied from the first.
     for (size_t i = 0; i < bytes.value.size(); ++i) bytes.value[i] = Patterned(i);
     ASSERT_TRUE(store_.Release(frame).ok());
   }
@@ -1748,6 +1796,29 @@ TEST_F(PanoramaBuildManagerTest, ACancelTheStoreRefusesIsTriedAgain) {
   EXPECT_TRUE(manager.Cancel(build.value).ok());
   EXPECT_EQ(HeapUsed(), before);
   EXPECT_EQ(manager.Poll(build.value).status.code, StatusCode::NotFound);
+}
+
+// Cancelled is what became of it afterwards; why it failed is what the page still has to show.
+TEST_F(PanoramaBuildManagerTest, AFailedBuildWhoseCancelIsRefusedStillSaysWhyItFailed) {
+  ReluctantFrameStore reluctant{store_};
+  PanoramaBuildManager manager{registration_, composition_, planner_, reluctant, projects_};
+  CaptureRing(3);
+  registration_.extractFailures[document_.candidates[1].frame.id.value] =
+      Fail(StatusCode::Unsupported, "test", "not a format it reads");
+  auto build = manager.Start(kProject, BuildSpec{});
+  ASSERT_TRUE(build.ok());
+  ASSERT_TRUE(manager.Poll(build.value).ok());
+  // Once for the build's own giving back as it fails, and once for the cancel's.
+  reluctant.forgetRefusals = 1;
+  ASSERT_EQ(manager.Poll(build.value).value.stage, BuildStage::Failed);
+  reluctant.forgetRefusals = 1;
+  ASSERT_EQ(manager.Cancel(build.value).code, StatusCode::Internal);
+
+  const BuildProgress after = manager.Poll(build.value).value;
+  EXPECT_EQ(after.stage, BuildStage::Failed);
+  EXPECT_EQ(after.failure.code, StatusCode::Unsupported);
+  EXPECT_EQ(after.failure.detail, "not a format it reads");
+  EXPECT_TRUE(manager.Cancel(build.value).ok());
 }
 
 TEST_F(PanoramaBuildManagerTest, ACompleteBuildWhoseCancelIsRefusedStaysComplete) {
@@ -2093,7 +2164,6 @@ TEST_F(PanoramaBuildManagerTest, ACaptureThatPredatesItsCellsIsReplannedToBeJudg
   EXPECT_EQ(plannedAt, judgedAt) << "the replan shared a poll with other work";
   EXPECT_NE(judgedAt, -1);
   EXPECT_EQ(planner_.plannedSpec.horizontalFovDeg, kHorizontalFovDeg);
-  EXPECT_EQ(planner_.plannedLens.width, document_.lens.width);
   ASSERT_EQ(planner_.judgedPlan.nodes.size(), 4u);
   EXPECT_EQ(planner_.judgedPlan.nodes[3].id, NodeId{40});
   EXPECT_EQ(planner_.judgedPlan.spec.verticalFovDeg, kVerticalFovDeg);
