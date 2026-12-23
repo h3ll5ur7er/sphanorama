@@ -5,6 +5,8 @@ import { createSpillHost, type SpillFile } from './spill-host';
 
 const PHOTOS = 'photos';
 const COPIES = ['index-a', 'index-b'];
+// Photos enough that their index takes more than the one block a copy starts with.
+const PAST_ONE_BLOCK = 550;
 
 const hostOn = (disk: FakeDisk) =>
   createSpillHost(disk.open(PHOTOS), [disk.open(COPIES[0]), disk.open(COPIES[1])]);
@@ -135,8 +137,9 @@ describe('the photos of a project, on the disk', () => {
   it('keeps more photos than one block of index holds', () => {
     const disk = fakeDisk();
     const host = hostOn(disk);
-    const frames = Array.from({ length: 900 }, (_, at) => 2 ** 51 + at);
+    const frames = Array.from({ length: PAST_ONE_BLOCK }, (_, at) => 2 ** 51 + at);
     for (const frame of frames) expect(put(host, frame, photo(frame % 251))).toBe(true);
+    expect(disk.bytes(COPIES[0]).length, 'the premise').toBeGreaterThan(16 * 1024);
     const after = reloaded(disk);
     expect(frames.every((frame) => get(after, frame) === frame % 251)).toBe(true);
   });
@@ -144,11 +147,12 @@ describe('the photos of a project, on the disk', () => {
   it('can write down as many photos as it once held, on a disk that filled up since', () => {
     const disk = fakeDisk();
     const host = hostOn(disk);
-    const frames = Array.from({ length: 900 }, (_, at) => 2 ** 51 + at);
+    const frames = Array.from({ length: PAST_ONE_BLOCK }, (_, at) => 2 ** 51 + at);
     for (const frame of frames) put(host, frame, photo(1));
+    expect(disk.bytes(COPIES[0]).length, 'the premise').toBeGreaterThan(16 * 1024);
     disk.setRoom(disk.names().reduce((sum, name) => sum + disk.bytes(name).length, 0));
     for (const frame of frames) host.drop(frame);
-    expect(frames.every((frame) => put(host, frame + 900, photo(1)))).toBe(true);
+    expect(frames.every((frame) => put(host, frame + PAST_ONE_BLOCK, photo(1)))).toBe(true);
   });
 });
 
