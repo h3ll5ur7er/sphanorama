@@ -20,7 +20,12 @@ function open(): Promise<IDBDatabase> {
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error ?? new Error('indexedDB open failed'));
-    request.onblocked = () => reject(new Error('indexedDB open blocked by another tab'));
+    request.onblocked = () => {
+      // The request stays queued and opens once the other tab goes, by when nobody is waiting: left
+      // open, that connection would block the next upgrade in turn.
+      request.onsuccess = () => request.result.close();
+      reject(new Error('indexedDB open blocked by another tab'));
+    };
   });
 }
 
@@ -57,6 +62,12 @@ export function createIndexedDbStore(): DocumentStore {
   // since would be a disk that says "saving" without the rest (ADR 0079).
   const connection = () => (database ??= open().then((db) => {
     db.onclose = () => lost('the database was closed under the page, as a clear of site data does');
+    // An upgrade waits until every open connection is gone, and this page may stay open for days.
+    // `onclose` is not fired for a close the page makes itself.
+    db.onversionchange = () => {
+      db.close();
+      lost('another tab opened a newer version of this app, or deleted the database');
+    };
     return db;
   }));
 

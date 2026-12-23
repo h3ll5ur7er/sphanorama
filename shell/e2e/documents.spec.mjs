@@ -74,3 +74,31 @@ test('a save that failed is tried again without another write', async ({ page })
     await server.close();
   }
 });
+
+test('an open page lets a newer version upgrade the database, and says it stopped saving',
+     async ({ page, context }) => {
+  // The builds already on phones when the version moves are the ones that have to let go, so the
+  // page that asks is a stand-in for one that does not exist yet.
+  const server = await serve();
+  try {
+    await page.goto(server.appUrl);
+    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await expect(page.locator('#core-caps')).toContainText('SIMD');
+    await expect(page.locator('#core-caps')).not.toContainText('not saving');
+
+    const newer = await context.newPage();
+    await newer.goto(new URL('/not-the-app', server.appUrl).href);
+    expect(await newer.evaluate(() => new Promise((resolve) => {
+      const request = indexedDB.open('sphanorama', 2);
+      request.onblocked = () => resolve('blocked');
+      request.onerror = () => resolve(String(request.error));
+      request.onsuccess = () => { request.result.close(); resolve('opened'); };
+    }))).toBe('opened');
+
+    await expect(page.locator('#core-caps')).toContainText('not saving', { timeout: 15000 });
+    await page.evaluate(() => window.sphanoramaCore.project.create('after'));
+    expect(await page.evaluate(() => window.sphanoramaHost.flush())).toContain('another tab');
+  } finally {
+    await server.close();
+  }
+});
