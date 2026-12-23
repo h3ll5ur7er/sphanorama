@@ -33,6 +33,8 @@ export interface BuildElements {
   canvas: HTMLCanvasElement;
   /** Offered only while the last build's gaps are there to fill. */
   fill: HTMLButtonElement;
+  /** The way to keep the picture, on screen exactly while the picture is. */
+  keep: HTMLElement;
 }
 
 /**
@@ -110,6 +112,25 @@ export function captureNeedsCore(capture: CaptureState): boolean {
 }
 
 /**
+ * Hands the picture on the canvas to the user as a JPEG file. A stand-in for the core's own export,
+ * which writes the full-size picture and tags it as a sphere (ADR 0087).
+ */
+export function savePreview(canvas: HTMLCanvasElement, status: HTMLElement): void {
+  canvas.toBlob((file) => {
+    if (file === null) {
+      status.textContent = 'The image could not be saved.';
+      return;
+    }
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(file);
+    link.download = 'sphanorama-preview.jpg';
+    link.click();
+    // The browser goes on reading the file after the click returns, and says nothing when done.
+    setTimeout(() => { URL.revokeObjectURL(link.href); }, 60_000);
+  }, 'image/jpeg', 0.92);
+}
+
+/**
  * Builds when asked, and says how it is going.
  *
  * `yieldToPage` runs before every call to the core. Each poll is one step of the build on the core's
@@ -132,7 +153,11 @@ export function createBuildClient(
   let running = false;
   // The last build's gaps, and only while its offer stands.
   let found: FoundGaps | null = null;
-  ui.canvas.hidden = true;
+  const showPicture = (shown: boolean) => {
+    ui.canvas.hidden = !shown;
+    ui.keep.hidden = !shown;
+  };
+  showPicture(false);
   ui.fill.hidden = true;
 
   const hold = (held: boolean) => {
@@ -179,7 +204,7 @@ export function createBuildClient(
       ui.status.textContent = 'The build finished, but its preview could not be drawn.';
       return;
     }
-    ui.canvas.hidden = false;
+    showPicture(true);
     const built = `Built: a ${preview.value.width} by ${preview.value.height} preview.`;
     ui.status.textContent = built;
     await yieldToPage();
@@ -230,7 +255,7 @@ export function createBuildClient(
       // time's progress, or this time's failure, would be read as this one's. The mark goes too, or
       // a painter that drew nothing this time would be read by last time's. And last time's gaps
       // with them, which this build may no longer find.
-      ui.canvas.hidden = true;
+      showPicture(false);
       delete ui.canvas.dataset.preview;
       found = null;
       ui.fill.hidden = true;

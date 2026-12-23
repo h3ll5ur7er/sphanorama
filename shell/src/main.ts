@@ -35,7 +35,9 @@ import { createCoverageRefresh } from './clients/capture/coverage-refresh';
 import {
   createReviewPanel, paintPreviewOnCanvas, type ReviewPanel,
 } from './clients/review/panel';
-import { captureNeedsCore, createBuildClient, yieldWhile } from './clients/panorama/build';
+import {
+  captureNeedsCore, createBuildClient, savePreview, yieldWhile,
+} from './clients/panorama/build';
 
 const el = <T extends Element>(id: string) => document.getElementById(id) as unknown as T;
 
@@ -100,7 +102,10 @@ const buildElements = {
   progress: el<HTMLProgressElement>('build-progress'),
   canvas: el<HTMLCanvasElement>('build-canvas'),
   fill: el<HTMLButtonElement>('build-fill'),
+  keep: el<HTMLElement>('build-keep'),
 };
+el<HTMLButtonElement>('build-save').onclick =
+  () => { savePreview(buildElements.canvas, buildElements.status); };
 /**
  * What a build is asked for. The widest preview the core will draw: 8 MB of RGBA, which a phone
  * holds several times over while it crosses — three in the core's heap, then the worker's copy, the
