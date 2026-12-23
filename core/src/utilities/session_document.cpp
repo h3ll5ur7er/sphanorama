@@ -77,7 +77,8 @@ std::string EncodeSessionDocument(const SessionDocument& stored) {
   // the frames are in, not about the session's counters, and the two are written from different
   // places.
   out << "tier " << stored.generation << '\n';
-  out << "lens " << stored.lens.width << ' ' << stored.lens.height << '\n';
+  // A line nothing reads. Kept, so that this build and the one before it can open each other's captures.
+  out << "lens 0 0\n";
   out << "spec " << static_cast<int>(stored.spec.strategy)
       << ' ' << Digits(stored.spec.horizontalFovDeg)
       << ' ' << Digits(stored.spec.verticalFovDeg)
@@ -162,7 +163,7 @@ bool DecodeSessionDocument(const std::string& text, SessionDocument& out) {
       if (!exhausted(in)) return false;
       sawTier = true;
     } else if (tag == "lens") {
-      if (!(in >> out.lens.width >> out.lens.height)) return false;
+      if (!Skip(in, 2)) return false;
       if (!exhausted(in)) return false;
       sawLens = true;
     } else if (tag == "spec") {

@@ -112,8 +112,6 @@ class PanoramaBuildAccuracy : public ::testing::TestWithParam<FeatureDetector> {
     document.generation = generation.value;
     document.spec.horizontalFovDeg = HorizontalFovDeg(lens_);
     document.spec.verticalFovDeg = VerticalFovDeg(lens_);
-    document.lens.width = lens_.width;
-    document.lens.height = lens_.height;
     for (size_t i = 0; i < frames_.size(); ++i) {
       Candidate candidate;
       candidate.id = CandidateId{i + 1};

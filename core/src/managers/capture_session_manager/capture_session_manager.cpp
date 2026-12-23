@@ -159,13 +159,9 @@ Result<SessionId> CaptureSessionManager::Begin(ProjectId project, const CaptureP
   // Before the camera, which only a session that can be had should turn on (ADR 0044).
   SPH_TRY(const MotionCapability motion, RequireMotion());
 
-  // Before the plan, which is sized from the lens.
+  // Before the plan, which is sized from the camera's field of view.
   auto opened = camera_.Open(CameraOpenSpec{});
   if (!opened.ok()) return opened.status;
-
-  Intrinsics lens;
-  lens.width = opened.value.maxWidth;
-  lens.height = opened.value.maxHeight;
 
   CapturePlanSpec resolved = spec;
   if (resolved.horizontalFovDeg <= 0.0) resolved.horizontalFovDeg = opened.value.horizontalFovDeg;
@@ -218,7 +214,6 @@ Result<SessionId> CaptureSessionManager::Begin(ProjectId project, const CaptureP
   session.project = project;
   session.id = SessionId{next_session_++};
   session.plan = std::move(plan.value);
-  session.lens = lens;
   session.pose = initialPose.value;
   session.lastSampleNs = clock_.MonotonicNs();
   session.camera = opened.value;
@@ -387,7 +382,6 @@ Result<SessionId> CaptureSessionManager::Resume(ProjectId project) {
   session.project = project;
   session.id = SessionId{stored.session};
   session.plan = std::move(plan.value);
-  session.lens = stored.lens;
   session.pose = initialPose.value;
   session.lastSampleNs = clock_.MonotonicNs();
   session.camera = opened.value;
@@ -417,7 +411,6 @@ Status CaptureSessionManager::WriteSessionDocument() const {
   stored.session = session_->id.value;
   stored.nextCandidate = next_candidate_;
   stored.spec = session_->plan.spec;
-  stored.lens = session_->lens;
   stored.nodes = session_->plan.nodes;
   stored.candidates = AllCandidates();
   return projects_.WriteDocument(session_->project, kSessionDocumentKey,
@@ -548,9 +541,12 @@ Result<CaptureGuidance> CaptureSessionManager::OnMotion() {
     // set.
     guidance.targetNode = session_->burst->node;
     SPH_TRY(const BurstTick advanced, AdvanceBurst(interrupted));
-    guidance.action = advanced == BurstTick::Filled    ? GuidanceAction::CellDone
-                      : advanced == BurstTick::Dropped ? GuidanceAction::TooFast
-                                                       : GuidanceAction::Firing;
+    switch (advanced) {
+      case BurstTick::Filling: guidance.action = GuidanceAction::Firing; break;
+      case BurstTick::Filled: guidance.action = GuidanceAction::CellDone; break;
+      case BurstTick::LeftTheCell: guidance.action = GuidanceAction::TooFast; break;
+      case BurstTick::SensorSilent: guidance.action = GuidanceAction::SensorSilent; break;
+    }
   }
 
   // The dwell, after the burst has had its say about the action (ADR 0043). It starts again when
@@ -791,9 +787,13 @@ Result<CaptureSessionManager::BurstTick> CaptureSessionManager::AdvanceBurst(boo
   // The arm's conditions, asked of every frame (ADR 0075, ADR 0093). Answered rather than failed: a
   // failed tick reads on the page as guidance having stopped working. Readings that stopped and came
   // back end it too: the camera may have been off meanwhile, its locks gone and its last picture old.
-  if (interrupted || SensorIsSilent() || !OnArmedCell()) {
+  if (interrupted || SensorIsSilent()) {
     (void)Disarm(true);
-    return Ok(BurstTick::Dropped);
+    return Ok(BurstTick::SensorSilent);
+  }
+  if (!OnArmedCell()) {
+    (void)Disarm(true);
+    return Ok(BurstTick::LeftTheCell);
   }
 
   auto frame = camera_.PeekPreviewFrame();

@@ -84,6 +84,9 @@ function describeAction({ action, targetNode }: CaptureGuidance): string {
     // none (ADR 0075).
     case 'TooFast':
       return 'moved while capturing, nothing kept';
+    // It can be a phone lying perfectly still, so the way out is to pick it up.
+    case 'SensorSilent':
+      return 'the motion sensor stopped reporting, nothing kept · hold the phone in your hand';
     case 'HoldStill':
       return `${cell} · hold still`;
     // `Fire` is a moment early: the burst is only being asked for, and a refusal replaces the line.

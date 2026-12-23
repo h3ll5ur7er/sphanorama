@@ -97,6 +97,8 @@ describe('describeGuidance', () => {
     ['AlreadyCaptured', 'cell 7 · already captured · 5/32 done'],
     // Neither of these is about one cell. The first is still shown when guidance has moved on.
     ['TooFast', 'moved while capturing, nothing kept · 5/32 done'],
+    ['SensorSilent',
+      'the motion sensor stopped reporting, nothing kept · hold the phone in your hand · 5/32 done'],
     ['SphereDone', 'sphere complete · 5/32 done'],
   ] as const)('says %s in words', (action, line) => {
     expect(says({ action }).line).toBe(line);

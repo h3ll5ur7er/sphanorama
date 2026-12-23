@@ -53,7 +53,7 @@ Everything that is not pixels is a small document in IndexedDB, reached through 
 A project has:
 
 - its **title**;
-- its **session**: the plan, cell for cell, the lens it was laid for, and each cell's candidates, best
+- its **session**: the plan, cell for cell, the field of view it was laid for, and each cell's candidates, best
   first, with pose, scores and the number of the frame. `core/src/utilities/session_document` holds the
   format. `CaptureSessionManager` writes it, and all three managers read it.
   `core/src/utilities/saved_capture` says whether a project exists and whose photos are stored (ADR 0094);

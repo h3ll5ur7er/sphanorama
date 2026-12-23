@@ -86,9 +86,7 @@ class CaptureSessionManager final : public ICaptureSessionManager {
     // When the last reading reached the pose, which keeps its confidence after the sensor stops.
     int64_t lastSampleNs = 0;
     std::map<uint64_t, std::vector<Candidate>> candidates;
-    // The camera's largest picture, which the document has a line for. `camera` is what the camera says now,
-    // asked again at every arm (ADR 0045).
-    Intrinsics lens;
+    // Asked again at every arm (ADR 0045).
     CameraCapabilities camera;
     Dwell dwell;
     std::optional<Burst> burst;
@@ -134,7 +132,7 @@ class CaptureSessionManager final : public ICaptureSessionManager {
   // A wait of its own rather than an interval, though the camera's rate is a floor for both
   // (ADR 0032).
   int64_t BurstSettleNs() const;
-  enum class BurstTick { Filling, Filled, Dropped };
+  enum class BurstTick { Filling, Filled, LeftTheCell, SensorSilent };
   // Takes at most one frame, and only with the sensor reporting the camera on the armed cell.
   // `interrupted` is readings that had stopped, and started again with this tick.
   Result<BurstTick> AdvanceBurst(bool interrupted);

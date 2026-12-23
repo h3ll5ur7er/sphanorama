@@ -458,7 +458,7 @@ TEST_F(CaptureSession, ABurstWhoseSensorGoesSilentIsDropped) {
     ASSERT_TRUE(guided.ok()) << guided.status.detail;
     action = guided.value.action;
   }
-  EXPECT_EQ(action, GuidanceAction::TooFast);
+  EXPECT_EQ(action, GuidanceAction::SensorSilent) << "a phone that lay still is not told that it moved";
   EXPECT_TRUE(manager->Candidates(node).value.empty());
   EXPECT_EQ(store->Budget().value.heapUsedBytes, 0) << "the frames it took are still held";
   EXPECT_EQ(camera->Held(), FakeCameraAccess::Locks{});
@@ -508,7 +508,7 @@ TEST_F(CaptureSession, ABurstDoesNotOutliveABreakInTheReadings) {
     clock.AdvanceMs(120'000);
     const auto back = readingFirst ? read() : real.OnMotion();
     ASSERT_TRUE(back.ok()) << back.status.detail;
-    EXPECT_EQ(back.value.action, GuidanceAction::TooFast);
+    EXPECT_EQ(back.value.action, GuidanceAction::SensorSilent);
     EXPECT_EQ(camera->Held(), FakeCameraAccess::Locks{});
     EXPECT_TRUE(real.Candidates(home.id).value.empty());
     EXPECT_EQ(store->Budget().value.heapUsedBytes, 0);

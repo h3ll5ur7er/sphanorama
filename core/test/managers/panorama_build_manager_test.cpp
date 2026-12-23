@@ -376,8 +376,6 @@ class PanoramaBuildManagerTest : public ::testing::Test {
     document_.spec.horizontalFovDeg = kHorizontalFovDeg;
     document_.spec.verticalFovDeg = kVerticalFovDeg;
     // The camera's largest size, which is not the size the frames were grabbed at.
-    document_.lens.width = 4000;
-    document_.lens.height = 3000;
     LayCells(document_);
     ASSERT_TRUE(projects_.WriteDocument(kProject, kSessionDocumentKey,
                                         EncodeSessionDocument(document_)).ok());

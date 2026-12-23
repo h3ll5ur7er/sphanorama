@@ -372,8 +372,8 @@ Status PanoramaBuildManager::JudgeGaps(Build& build, size_t) {
                       ? "this build's planner does not lay the cells this capture was taken in"
                       : "this capture's document names a cell its plan does not have");
   }
-  // Each frame through the solve's lens as it was held, and the fill frames through it too: where
-  // the loops fitted it, it is what the camera sees, and a gap from the guess it replaced shows.
+  // Each frame through the solve's lens as it was held, and the fill frames through it too: it is what
+  // the preview is drawn through, so a gap found under it is a gap in the picture.
   std::vector<PlacedFrame> placed;
   placed.reserve(frames.size());
   for (size_t i = 0; i < frames.size(); ++i) {
