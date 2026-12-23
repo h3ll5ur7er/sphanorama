@@ -959,7 +959,6 @@ export interface CameraOpenSpec {
 export interface ProjectSummary {
   id: ProjectId;
   title: string;
-  createdAtMs: number;
   /**
    * The cells of its capture's plan, and how many of them hold a photo. A total of zero is "not
    * known", never "empty": there is no capture, this build cannot read it, or it was saved before
@@ -972,7 +971,6 @@ export interface ProjectSummary {
    * the cells were.
    */
   nodesSatisfied: number;
-  hasBuild: boolean;
   /**
    * Whether a capture is written down here to come back to. The fact, not a promise: `Resume` may
    * still refuse it. A page reads this and does not try, since a resume that works opens the camera

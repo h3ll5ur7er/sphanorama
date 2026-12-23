@@ -425,10 +425,8 @@ export function decodeCameraCapabilities(input: Reader): C.CameraCapabilities {
 export function encodeProjectSummary(out: Writer, value: C.ProjectSummary): void {
   out.f64(value.id);
   out.string(value.title);
-  out.f64(value.createdAtMs);
   out.f64(value.nodesTotal);
   out.f64(value.nodesSatisfied);
-  out.bool(value.hasBuild);
   out.bool(value.hasSession);
   out.bool(value.sessionInAnotherTier);
   out.bool(value.sessionUnreadable);
@@ -438,10 +436,8 @@ export function decodeProjectSummary(input: Reader): C.ProjectSummary {
   return {
     id: input.f64() as C.ProjectId,
     title: input.string(),
-    createdAtMs: input.f64(),
     nodesTotal: input.f64(),
     nodesSatisfied: input.f64(),
-    hasBuild: input.bool(),
     hasSession: input.bool(),
     sessionInAnotherTier: input.bool(),
     sessionUnreadable: input.bool(),

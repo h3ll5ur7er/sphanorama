@@ -11,12 +11,10 @@ namespace sphanorama {
 struct ProjectSummary {
   ProjectId id;
   std::string title;
-  int64_t createdAtMs = 0;
   // The cells of its capture's plan, and how many of them hold a photo. A total of zero is "not
   // known", never "empty": there is no capture, this build cannot read it, or it was saved before
   // the cells were.
   int32_t nodesTotal = 0, nodesSatisfied = 0;
-  bool hasBuild = false;
   // Whether a capture is written down here to come back to. The fact, not a promise: `Resume` may
   // still refuse it. A page reads this and does not try, since a resume that works opens the camera
   // (ADR 0036).
