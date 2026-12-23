@@ -13,10 +13,8 @@ target_link_libraries(sphanorama_core PUBLIC sphanorama_contracts PRIVATE sphano
 # `-fexceptions` back, because `cv::Exception` is how OpenCV reports ordinary failure, and it
 # converts at its own edge (ADR 0052).
 #
-# -fno-rtti is PUBLIC rather than PRIVATE because it changes what the compiler emits for a class,
-# not just how this library is built. A consumer compiled with RTTI references type info the core
-# never emitted, and the link fails — or worse, succeeds by luck under one build type and not
-# another. Anything linking the core is built the same way.
+# -fno-rtti is PUBLIC because a consumer compiled with RTTI refers to type information that the core
+# does not have, and may fail to link.
 target_compile_options(sphanorama_core PUBLIC -fno-rtti)
 target_compile_options(sphanorama_core PRIVATE
   -fno-exceptions

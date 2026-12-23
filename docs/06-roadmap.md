@@ -46,8 +46,8 @@ ORB, the fastest.
 | SIFT | 11 of 11 | 0.023°, 0.040° | 0.011°, 0.030° | 0.011° to 0.016° |
 
 This is one ring in one large hall, with a perfect lens and no noise or blur. It says that the method
-works, not how well a phone does. When they change, `registration_accuracy_test.cpp`
-lists every other place that quotes them.
+works, not how well a phone does. When `registration_accuracy_test.cpp` prints other figures, correct this
+table: nothing fails when the two disagree.
 
 Whole spheres of 32 photos in drawn rooms are harder (`whole_capture_test.cpp`, ORB):
 

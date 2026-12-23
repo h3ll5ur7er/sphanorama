@@ -1,18 +1,8 @@
-# OpenCV, fetched and built from source as a trimmed static subset.
+# OpenCV, fetched and built from source, cut down to the modules that the core uses (ADR 0005, ADR 0069).
 #
-# ADR 0005 decided to depend on OpenCV's algorithms piecemeal rather than on its `stitching` module,
-# and named the parts: core, imgproc, features2d, calib3d, photo, flann. `SPHANORAMA_OPENCV_MODULES`
-# below is that list, written once — `BUILD_LIST` prunes the configure step itself, so the modules we
-# do not name are never configured, never compiled, and never linked, and the include directories and
-# link libraries are derived from the same list rather than restated beside it.
-#
-# **From source, pinned, rather than from the system.** The same reasoning as cmake/googletest.cmake:
-# a floating dependency turns an unrelated upstream change into a red build on a day nobody touched
-# this repo. It also has to be the *same* OpenCV that the WASM build cross-compiles (ADR 0069), and a
-# distribution package cannot be that.
-#
-# The cost is honest and worth stating: a cold configure downloads the tree and the first build is
-# long. It is cached in the build directory afterwards.
+# From source and pinned: a floating dependency would turn somebody else's change into a red build here, and
+# no distribution's package is the one that the WebAssembly build compiles. The first build is long, and
+# stays in the build directory.
 
 include(FetchContent)
 
