@@ -42,13 +42,26 @@ ORB, the fastest.
 
 | Detector | Pairs matched | One pair after another: median, worst | Solved as a ring: median, worst | Solved, focal length 5 to 10% wrong: median |
 | --- | --- | --- | --- | --- |
-| ORB | 11 of 11 | 0.101°, 0.155° | 0.046°, 0.141° | 0.047° to 0.052° |
-| AKAZE | 11 of 11 | 0.061°, 0.133° | 0.029°, 0.066° | 0.029° to 0.034° |
-| SIFT | 11 of 11 | 0.024°, 0.044° | 0.014°, 0.033° | 0.010° to 0.019° |
+| ORB | 11 of 11 | 0.098°, 0.147° | 0.042°, 0.169° | 0.045° to 0.069° |
+| AKAZE | 11 of 11 | 0.033°, 0.090° | 0.034°, 0.068° | 0.028° to 0.035° |
+| SIFT | 11 of 11 | 0.023°, 0.040° | 0.011°, 0.030° | 0.011° to 0.017° |
 
 This is one ring in one large hall, with a perfect lens and no noise or blur. It says that the method
 works, not how well a phone does. When they change, `registration_accuracy_test.cpp`
 lists every other place that quotes them.
+
+Whole spheres of 32 photos in drawn rooms are harder (`whole_capture_test.cpp`, ORB):
+
+| Room | Photos placed by their pixels | Median, worst |
+| --- | --- | --- |
+| Furnished | 32 | 0.07°, 0.14° |
+| Where the same picture hangs twice | 30 | 0.22°, 3.0° |
+| An almost empty office | 29 | 0.22°, 3.1° |
+| Furnished, with the phone held 20 cm out | 32 | 1.8°, 2.4° |
+
+A photo that matches no neighbour keeps the sensor's direction, which is three degrees out here. And a phone
+at the end of an arm in a small room still misses the target. The photos are then taken from different
+places, and no rotation puts that right.
 
 ## What is open
 
