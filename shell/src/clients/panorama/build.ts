@@ -118,6 +118,7 @@ export function yieldWhile(busy: () => boolean, retryMs = 50): () => Promise<voi
 /** Where the capture is, as far as whether a build may take the core's thread. */
 export interface CaptureState {
   readonly stopped: boolean;
+  readonly saving: boolean;
   readonly arming: boolean;
   readonly armed: boolean;
   readonly firing: boolean;
@@ -127,9 +128,13 @@ export interface CaptureState {
  * Whether a burst is under way that the build's next call would split. Not once the capture has
  * stopped: it has no next tick to finish a burst with, so whatever its last tick left set would
  * hold a build for the life of the tab — and a camera taken away mid-burst leaves `firing` set.
+ *
+ * Nor before the last burst's photos are written, stopped or not: a build reads what is written down,
+ * and would leave their cell out (ADR 0093).
  */
 export function captureNeedsCore(capture: CaptureState): boolean {
-  return !capture.stopped && (capture.arming || capture.armed || capture.firing);
+  return capture.saving
+    || (!capture.stopped && (capture.arming || capture.armed || capture.firing));
 }
 
 /**

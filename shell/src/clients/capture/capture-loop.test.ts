@@ -238,7 +238,8 @@ describe('stopping and going on', () => {
     expect(loop.running()).toBe(false);
     await sample();
     await sample();
-    expect(world.asked).toBe(1);
+    // Once more after the stop, to hear that no photo is waiting.
+    expect(world.asked).toBe(2);
     expect(clock.waiting()).toBe(0);
     expect(seen.ended).toEqual([]);
   });
@@ -255,6 +256,94 @@ describe('stopping and going on', () => {
     await sample();
     expect(seen.progress).toEqual({ nodesSatisfied: 1, nodesTotal: 2 });
     expect(seen.markers).not.toBeNull();
+    expect(clock.waiting()).toBe(1);
+  });
+});
+
+describe('the photos that are still to be written when a capture stops', () => {
+  /** Answers these one after another, and then that everything is saved. */
+  const answering = (world: ReturnType<typeof rig>['world'],
+                     ...states: CaptureGuidance['saveState'][]) => {
+    world.onMotion = async () => ok(guidance({ saveState: states.shift() ?? 'Saved' }));
+  };
+
+  it('go out without a paint, which a page out of sight does not get', async () => {
+    const { loop, world, sample } = rig();
+    loop.start(PLAN);
+    answering(world, 'Saving', 'Saving', 'Saving', 'Saving');
+    await sample();
+    expect(loop.saving()).toBe(true);
+    loop.stop();
+    expect(loop.saving()).toBe(true);
+    await settle();
+    expect(world.asked).toBe(5);
+    expect(loop.saving()).toBe(false);
+  });
+
+  it('go out where the cell finished on a tick that the stop did not wait for', async () => {
+    const { loop, world, sample } = rig();
+    loop.start(PLAN);
+    const answer = held<Result<CaptureGuidance>>();
+    world.onMotion = () => answer.answer;
+    await sample();
+    answering(world, 'Saving', 'Saving');
+    loop.stop();
+    answer.give(ok(guidance({ action: 'CellDone', saveState: 'Saving' })));
+    await settle();
+    expect(world.asked).toBe(4);
+  });
+
+  it('are offered to a full disk until it takes them, also after the last cell', async () => {
+    const { loop, world, seen, clock, sample } = rig();
+    world.coverage = async () => ok(covering(PLAN, 1, 2));
+    world.onMotion = async () => ok(guidance({ action: 'SphereDone', saveState: 'NotSaving' }));
+    loop.start(PLAN);
+    await sample();
+    expect(seen.ended).toEqual(['done']);
+    expect(loop.saving(), 'a build must not wait for room on the disk').toBe(false);
+    for (let i = 0; i < 20; i++) await clock.paint(1000);
+    expect(world.asked).toBeGreaterThan(10);
+    expect(seen.kept).toBe(false);
+    answering(world);
+    await clock.paint(1000);
+    expect(seen.kept).toBe(true);
+    const asked = world.asked;
+    for (let i = 0; i < 5; i++) await clock.paint(1000);
+    expect(world.asked).toBe(asked);
+  });
+
+  it('are asked about again after a tick that failed, and not for ever', async () => {
+    const { loop, world, clock, sample } = rig();
+    loop.start(PLAN);
+    await sample();
+    world.onMotion = async () => {
+      answering(world, 'Saving');
+      return refused('CameraUnavailable');
+    };
+    loop.stop();
+    await settle();
+    await clock.paint(1000);
+    expect(world.asked).toBe(4);
+
+    world.onMotion = throws;
+    loop.goOn();
+    loop.stop();
+    for (let i = 0; i < 20; i++) await clock.paint(1000);
+    expect(world.asked).toBe(7);
+    expect(loop.saving()).toBe(false);
+  });
+
+  it('are left to the loop when the capture goes on', async () => {
+    const { loop, world, seen, clock, sample } = rig();
+    loop.start(PLAN);
+    await sample();
+    world.onMotion = async () => ok(guidance({ saveState: 'NotSaving' }));
+    loop.stop();
+    await settle();
+    loop.goOn();
+    seen.did.length = 0;
+    await sample(1000);
+    expect(seen.did).toEqual(['motion', 'ask']);
     expect(clock.waiting()).toBe(1);
   });
 });
@@ -404,7 +493,8 @@ describe('a loop that ends', () => {
     seen.did.length = 0;
     world.lost = true;
     await sample();
-    expect(seen.did).toEqual([]);
+    // No picture, only the question whether the photos are saved.
+    expect(seen.did).toEqual(['ask']);
     expect(seen.line).toMatch(/taken away/);
     expect(seen.ended).toEqual(['camera']);
     expect(seen.markers).toBeNull();

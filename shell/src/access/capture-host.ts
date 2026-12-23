@@ -114,8 +114,8 @@ export interface CaptureHost {
 
 /**
  * A rear phone camera, roughly: the browser does not report field of view, and the plan needs one. A
- * wrong guess shows as cells that overlap more or less than intended. `Refine` fits the real focal
- * length after the capture (ADR 0066), and that is not yet fed back into a plan.
+ * wrong guess shows as cells that overlap more or less than intended. A build corrects it for its own
+ * capture only: what it fits takes up the arm's length too, so it is not this camera's (ADR 0095).
  */
 const ASSUMED_LONG_EDGE_FOV_DEG = 66;
 const FALLBACK_ASPECT = 4 / 3;

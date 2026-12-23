@@ -156,6 +156,7 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore) {
       if (kept === photosKept) return;
       photosKept = kept;
       openPanel(panel.dataset.open === 'true');
+      session.photosKeptChanged();
     },
     failed: callFailed,
     ended: (why) => session.ended(why),
@@ -167,7 +168,7 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore) {
   });
 
   const buildFor = wireBuild(core, () => loop.canFill(), (plan) => session.grew(plan),
-    () => captureNeedsCore({ stopped: !loop.running(), ...armer.state() }));
+    () => captureNeedsCore({ stopped: !loop.running(), saving: loop.saving(), ...armer.state() }));
 
   const session = createSession({
     core: {
@@ -189,6 +190,7 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore) {
     camera,
     loop,
     saving: () => saving,
+    photosKept: () => photosKept,
     began(project) {
       review = createReviewPanel(
         {
@@ -242,7 +244,7 @@ function wireBuild(core: SphanoramaCore, canFill: () => boolean,
     if (!first) return;
     const client = createBuildClient(ui, {
       // The widest preview the core draws: 8 MB of RGBA, held several times over while it crosses
-      // (ADR 0071). The core does not read the other fields yet.
+      // (ADR 0071). The other fields have one value each that the core builds, and it refuses the rest.
       start: () => core.panoramaBuild.start(project as ProjectId, {
         tier: 'Preview', projection: 'Equirectangular', outputWidth: 2048, ghostAware: false,
       }),

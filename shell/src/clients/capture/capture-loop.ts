@@ -55,8 +55,11 @@ export interface CaptureLoop {
   start(plan: CapturePlan): void;
   /** Ticks again over the plan it had, with what is known of its coverage. */
   goOn(): void;
+  /** Captures no more. The photos taken so far still go to the disk. */
   stop(): void;
   running(): boolean;
+  /** Whether photos are still on their way to the disk. Not where it refuses them: that has no end. */
+  saving(): boolean;
   /** Whether the core stopped answering, which it does not come back from. */
   coreGone(): boolean;
   /** Takes the plan a fill grew. It appends cells and moves none (ADR 0086). */
@@ -73,6 +76,8 @@ const QUIET_MS = 250;
 const COVERAGE_RETRY_MS = 1000;
 /** One allocation can fail on a full phone and the next succeed. A core that is gone stays gone. */
 const UNREACHED_LIMIT = 3;
+/** How often a stopped capture asks whether a disk that refused its photos has room by now. */
+const UNSAVED_RETRY_MS = 1000;
 
 interface Run {
   plan: CapturePlan;
@@ -122,13 +127,40 @@ export function createCaptureLoop<Sample extends { orientation: Quat }>(
     clock.frame(() => { void step(run, mine); });
   };
 
+  /**
+   * Goes on asking the core until the last photos are on the disk: it writes them on these calls and on
+   * no others (ADR 0093). They need no camera, no sensor, and no paint, which a page out of sight
+   * does not get.
+   */
+  const saveTheRest = async (run: Run, mine: number): Promise<void> => {
+    // The answer that says so can be one the stop did not wait for.
+    run.saving = true;
+    let missed = 0;
+    while (missed < UNREACHED_LIMIT) {
+      const asked = await core.onMotion().catch(() => null);
+      if (mine !== ticket) return;
+      const state = asked !== null && asked.ok ? asked.value.saveState : null;
+      run.saving = state === 'Saving';
+      missed = state === null ? missed + 1 : 0;
+      if (state !== null) ports.showPhotosKept(state !== 'NotSaving');
+      if (state === 'Saved') return;
+      if (state !== 'Saving') {
+        await new Promise<void>((again) => { clock.later(again, UNSAVED_RETRY_MS); });
+        if (mine !== ticket) return;
+      }
+    }
+  };
+
   const stop = () => {
+    if (!running) return;
     running = false;
     ticket += 1;
-    if (current !== null) current.aimed = false;
     // No tick is coming that would finish a burst.
     armer.over();
     view.clear();
+    if (current === null) return;
+    current.aimed = false;
+    if (!coreGone) void saveTheRest(current, ticket);
   };
 
   const end = (why: Ending) => {
@@ -276,6 +308,7 @@ export function createCaptureLoop<Sample extends { orientation: Quat }>(
 
     stop,
     running: () => running,
+    saving: () => !coreGone && current !== null && current.saving,
     coreGone: () => coreGone,
 
     replan(plan) {

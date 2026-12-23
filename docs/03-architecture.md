@@ -158,8 +158,8 @@ estimate. Its loop is:
   `CaptureGuidance` (which reticle, angular error, stability, "hold still", "fire").
 - `ArmBurst(node, burst)` → locks the camera and starts a burst on the cell the camera is aimed at. The
   frames arrive over the ticks that follow, and `FrameQualityEngine` scores each on the tick that takes
-  it. When the last one is in, the manager has them ranked, keeps the best, and writes the session
-  document.
+  it. When the last one is in, the manager has them ranked and keeps the best. The ticks after that write one
+  photo each to the disk, and the session document after the last (ADR 0093).
 - `FillGaps(found)` → appends a cell at each gap a build found to the plan, moving none, and
   writes the plan down; the client hands `PanoramaBuildManager::Gaps`' answer across whole, with
   the capture it judged, and gaps of a capture that has taken a frame since are refused (ADR 0086).
@@ -396,7 +396,8 @@ build uses it.
 ### UC-4 · No motion sensors (a laptop, or permission denied)
 
 `IMotionSensorAccess.Capabilities()` reports `none`, or fails to answer. The page reports `none` when no
-reading comes within two seconds, because a laptop has the same sensor constructors as a phone. `CaptureSessionManager`
+reading comes within two seconds, because a laptop has the same sensor constructors as a phone. It offers another
+try, because a phone's sensor can be slower than that. `CaptureSessionManager`
 refuses: `Begin` and `Resume` return `SensorUnavailable`, before either opens a camera, and the
 page turns that into a sentence saying what is required and what is missing (ADR 0044).
 

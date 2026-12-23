@@ -1,7 +1,10 @@
 import { test, expect } from './phone.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 
-import { aimAtACell, dist, rotate, serve, shoot, untilSaved, viewfinderIsLive } from './support.mjs';
+import {
+  aimAtACell, dist, openPage, rotate, serve, shoot, shootACell, startCapturing, untilSaved,
+  viewfinderIsLive,
+} from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
 
@@ -209,6 +212,24 @@ test('a sphere from before the last capture cannot come back as this one', async
     expect(afterAnotherCapture.ok).toBe(false);
     expect(afterAnotherCapture.status.code).toBe('FailedPrecondition');
     expect(afterAnotherCapture.status.detail).toContain('spill tier');
+  } finally {
+    await server.close();
+  }
+});
+
+test('a build pressed while a burst fills has the cell of that burst in it', async ({ page }) => {
+  // It waits for the burst, and then for its photos: a build reads what is written down.
+  const server = await serve();
+  try {
+    await openPage(page, server);
+    await startCapturing(page);
+    await shootACell(page);
+    await untilSaved(page);
+    const aimed = await aimAtACell(page);
+    expect(await shoot(page, aimed)).toBe(true);
+    await page.evaluate(() => document.getElementById('build-button').click());
+    await expect(page.locator('#build-status')).toContainText(/built/i, { timeout: 60000 });
+    await expect(page.locator('#build-status')).toContainText('of 2 frames');
   } finally {
     await server.close();
   }

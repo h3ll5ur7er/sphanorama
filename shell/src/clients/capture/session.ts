@@ -11,7 +11,7 @@ import type {
 import type { CameraHold } from './camera-hold';
 import type { CaptureLoop, Ending } from './capture-loop';
 import { askWhileNotSaving, describeResumeRefusal, type StartQuestion } from './resume';
-import { describeFailure } from './status';
+import { describeFailure, SENSOR_SILENT } from './status';
 
 export interface SessionElements {
   stage: Element;
@@ -47,6 +47,8 @@ export interface SessionPorts {
   loop: Pick<CaptureLoop, 'start' | 'goOn' | 'stop' | 'replan'>;
   /** Whether this page's documents are being kept, which can stop at any time. */
   saving(): boolean;
+  /** Whether the photos taken so far are reaching the disk, which can fill up and be freed again. */
+  photosKept(): boolean;
   /** A session is under way on this project, and its loop is about to start. */
   began(project: ProjectId): void;
   /** The panel is folded while the picture is the interface, and open when there is something to press. */
@@ -66,6 +68,8 @@ export interface Session {
   offer(waiting: Waiting): void;
   /** The loop ended by itself. */
   ended(why: Ending): void;
+  /** The photos began to reach the disk, or stopped. */
+  photosKeptChanged(): void;
   /** The page went out of sight, or came back. */
   seen(visible: boolean): void;
   /** The plan has new cells, so there is something to capture again. */
@@ -85,6 +89,10 @@ const ASK_WAIT_MS = 600;
 
 const TRY_AGAIN = 'Try again';
 const GO_ON = 'Go on';
+const KEPT = 'What you captured is kept.';
+/** The page has to stay, because the photos that found no room are in its memory and nowhere else. */
+const NOT_KEPT = 'Not all of your photos are saved: make room on the phone, and leave this page open '
+  + 'until they are.';
 
 /** Why there is not both a sensor and a camera. */
 interface Missing {
@@ -108,7 +116,17 @@ export function createSession(ports: SessionPorts): Session {
   /** The page went out of sight during a start, which stops the sensor that start is waiting for. */
   let leftWhileStarting = false;
 
-  const stage = (line: string) => { ui.stage.textContent = line; };
+  /** Says again what is said of a capture at rest, which changes with its photos. */
+  let atRest = () => {};
+  const stage = (line: string) => {
+    atRest = () => {};
+    ui.stage.textContent = line;
+  };
+  /** Says why nothing is being captured, and then `kept`, or that some of the photos are not. */
+  const stageAtRest = (line: string, kept: string) => {
+    atRest = () => { ui.stage.textContent = `${line} ${ports.photosKept() ? kept : NOT_KEPT}`; };
+    atRest();
+  };
 
   /** Puts these buttons up, in these words, and takes the others down. */
   const put = (offered: Partial<Record<Button, string>>) => {
@@ -151,11 +169,13 @@ export function createSession(ports: SessionPorts): Session {
     switchOff();
   };
 
-  const noSensor = (detail: string): Missing => {
+  /** `slow` is a sensor that has not answered, which a laptop's and one that is waking up look like. */
+  const noSensor = (detail: string, slow = false): Missing => {
     ui.motion.textContent = `unavailable · ${detail}`;
     return {
-      line: describeFailure({ code: 'SensorUnavailable', component: 'MotionSensorAccess', detail }),
-      again: false,
+      line: slow ? SENSOR_SILENT
+        : describeFailure({ code: 'SensorUnavailable', component: 'MotionSensorAccess', detail }),
+      again: slow,
     };
   };
 
@@ -172,9 +192,9 @@ export function createSession(ports: SessionPorts): Session {
     if (capability === 'None') return noSensor('no motion sensors on this device');
     const started = await startingMotion;
     if (!started.ok) {
-      return started.status.code === 'Cancelled'
-        ? { line: null, again: true }
-        : noSensor(started.status.detail || started.status.code);
+      const { code, detail } = started.status;
+      return code === 'Cancelled' ? { line: null, again: true }
+        : noSensor(detail || code, code === 'SensorUnavailable');
     }
     ports.tellMotion(capability);
     ports.showSensor(capability);
@@ -267,7 +287,7 @@ export function createSession(ports: SessionPorts): Session {
       // Goes on when the page is back, whatever stopped it before.
       resting = 'hidden';
     } else {
-      stage(`${missing.line} What you captured is kept.`);
+      stageAtRest(missing.line, KEPT);
       put({ resume: GO_ON });
       ports.openPanel(true);
     }
@@ -292,7 +312,9 @@ export function createSession(ports: SessionPorts): Session {
         starting = false;
         if (!leftWhileStarting) return;
         leftWhileStarting = false;
-        if (plan !== null && resting === null) rest('hidden');
+        // A start that was refused has left the camera on for another try, and its sensor is off.
+        if (plan === null) switchOff();
+        else if (resting === null) rest('hidden');
         if (!hidden) comeBack();
       });
   };
@@ -339,15 +361,17 @@ export function createSession(ports: SessionPorts): Session {
     ended(why) {
       rest(why);
       if (why === 'done') {
-        stage('The sphere is complete. You can build a preview of it now.');
+        stageAtRest('The sphere is complete.', 'You can build a preview of it now.');
       } else if (why === 'camera') {
-        stage('The camera was taken away. What you captured is kept.');
+        stageAtRest('The camera was taken away.', KEPT);
         put({ resume: GO_ON });
       } else {
         stage('The app stopped working. Reload the page to go on.');
       }
       ports.openPanel(true);
     },
+
+    photosKeptChanged: () => atRest(),
 
     seen(visible) {
       hidden = !visible;

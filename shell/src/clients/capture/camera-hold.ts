@@ -63,6 +63,10 @@ export interface CameraHold {
 }
 
 const NO_LOCKS: LockReport = { exposure: false, whiteBalance: false, focus: false };
+const CAMERA_WENT: HeldLocks = {
+  ok: false,
+  status: { code: 'CameraUnavailable', component: 'CameraHold', detail: 'the camera is closed' },
+};
 
 export function createCameraHold(
   device: CameraDevice, core: CameraNews, screen: CameraScreen,
@@ -72,9 +76,14 @@ export function createCameraHold(
   let lockable = NO_LOCKS;
   // Empty where no burst has run on this camera.
   let recorded = '';
-  // One queue for the page, because the release after one session's last burst can still be on its
-  // way to the track when the next session asks for its first locks.
-  const write = createLockWriteChain((wanted: LockReport) => device.setLocks(wanted));
+  /**
+   * One queue for each opened camera, because a write that a lost camera never answers would hold up
+   * the next one's for good. What still waits in an old queue says that its camera went, instead of
+   * reaching the new one and unlocking a burst there.
+   */
+  const queueFor = (camera: MediaStream | null) => createLockWriteChain((wanted: LockReport) => (
+    stream === camera ? device.setLocks(wanted) : Promise.resolve(CAMERA_WENT)));
+  let write = queueFor(null);
 
   const stop = (which: MediaStream | null) => which?.getTracks().forEach((track) => track.stop());
   const record = (line: string) => {
@@ -102,6 +111,7 @@ export function createCameraHold(
       };
       const mine = device.stream();
       stream = mine;
+      write = queueFor(mine);
       taken = false;
       // Permission revoked, another app taking the lens, a phone call: the track ends and nobody
       // asked. The old stream's `ended` arrives after a new one is in hand, hence the first line.

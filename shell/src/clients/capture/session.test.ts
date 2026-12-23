@@ -37,6 +37,7 @@ function rig() {
     { show: () => {}, state: () => {}, locks: () => {} });
   const world = {
     saving: true,
+    photosKept: true,
     sensor: 'GyroAccel',
     startMotion: async (): Promise<Result<void>> => ok(undefined),
     stopMotion: () => {},
@@ -84,6 +85,7 @@ function rig() {
       replan: (plan) => { seen.plans.push(plan); },
     },
     saving: () => world.saving,
+    photosKept: () => world.photosKept,
     began: (project) => { seen.began.push(project); },
     openPanel: (open) => { seen.panel = open; },
     ui,
@@ -178,9 +180,28 @@ describe('a start that comes to nothing', () => {
     r.session.offer({ resume: null, question: null });
     await r.press(r.ui.start);
     expect(r.ui.motion.textContent).toBe('unavailable · the motion sensor sent no reading');
-    expect(r.stage()).toMatch(/needs motion sensors/i);
-    expect(r.offered()).toEqual([]);
+    expect(r.stage()).toMatch(/motion sensor has answered/i);
     expect(r.did).toEqual(['motion']);
+    expect(r.on()).toEqual(ALL_OFF);
+  });
+
+  it('can be tried again on a phone whose sensor was slow to wake up', async () => {
+    r.world.startMotion = async () => refused('SensorUnavailable', 'the motion sensor sent no reading');
+    r.session.offer({ resume: STORED, question: null });
+    await r.press(r.ui.resume);
+    expect(r.offered()).toEqual(['Try again', 'Start']);
+    r.world.startMotion = async () => ok(undefined);
+    await r.press(r.ui.resume);
+    expect(r.stage()).toMatch(/^resumed/);
+  });
+
+  it('leaves nothing to press where the motion permission was declined', async () => {
+    // Safari does not ask twice, so a second press would be refused without a word.
+    r.world.startMotion = async () => refused('SensorPermissionDenied', 'permission denied');
+    r.session.offer({ resume: null, question: null });
+    await r.press(r.ui.start);
+    expect(r.stage()).toMatch(/declined the motion permission/);
+    expect(r.offered()).toEqual([]);
   });
 
   it('switches everything off when the core says that this device cannot capture', async () => {
@@ -394,6 +415,27 @@ describe('a capture that stops', () => {
     expect(r.offered()).toEqual([]);
   });
 
+  it('does not call photos kept that found no room, and says so once they are', async () => {
+    r.world.photosKept = false;
+    for (const [why, saved] of [['camera', /taken away.*is kept/], ['done', /complete.*preview/]] as const) {
+      r.session.ended(why);
+      expect(r.stage()).toMatch(/not all of your photos are saved.*leave this page open/i);
+      expect(r.stage()).not.toMatch(saved);
+      r.world.photosKept = true;
+      r.session.photosKeptChanged();
+      expect(r.stage()).toMatch(saved);
+      r.world.photosKept = false;
+      r.session.photosKeptChanged();
+      expect(r.stage()).not.toMatch(saved);
+    }
+    // Only the line about a capture at rest is about its photos.
+    r.world.photosKept = true;
+    r.session.grew(PLAN);
+    await settle();
+    r.session.photosKeptChanged();
+    expect(r.stage()).toMatch(/^capturing/);
+  });
+
   it('keeps the way on while the camera is still away', async () => {
     const open = r.device.open;
     r.session.ended('camera');
@@ -489,6 +531,25 @@ describe('leaving the page', () => {
     expect(r.hold.held()).toBe(true);
     r.session.seen(false);
     expect(r.on()).toEqual(ALL_OFF);
+  });
+
+  it('switches off for a start that is refused while nobody is looking, and starts it whole again',
+     async () => {
+    for (const backFirst of [false, true]) {
+      const answer = held<Result<SessionId>>();
+      r.world.resume = () => answer.answer;
+      r.session.offer({ resume: STORED, question: null });
+      await r.press(r.ui.resume);
+      r.session.seen(false);
+      if (backFirst) r.session.seen(true);
+      answer.give(refused('Internal', 'the store would not take it back'));
+      await settle();
+      expect(r.on()).toEqual(ALL_OFF);
+      if (!backFirst) r.session.seen(true);
+    }
+    r.world.resume = async () => ok(1 as SessionId);
+    await r.press(r.ui.resume);
+    expect(r.on()).toEqual(ALL_ON);
   });
 
   it('offers a start again that it interrupted, and calls it no failure', async () => {

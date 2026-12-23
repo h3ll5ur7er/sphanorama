@@ -43,6 +43,16 @@ const MESSAGES: Partial<Record<Status['code'], string>> = {
 };
 
 /**
+ * A sensor that said nothing in the time a start waits. One that is slow to wake up looks the same as a
+ * laptop, which has the interfaces and no sensor.
+ */
+export const SENSOR_SILENT =
+  'Capture needs motion sensors, and no motion sensor has answered. On a phone, try again: it can '
+  + 'take a moment to wake up. If you declined the motion permission, allow motion sensors in this '
+  + 'site\'s settings (the icon beside the address) and reload. A computer has none, and cannot '
+  + 'capture a sphere.';
+
+/**
  * Unsupported means "this build does not do that yet" all over the core — the burst path, the
  * build pipeline, resume — and each of those failures arrives carrying the reason the component
  * gave. Only the camera adapter's version of it is about a secure origin, so only that one is

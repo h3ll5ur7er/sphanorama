@@ -533,7 +533,7 @@ describe('waiting between polls', () => {
 });
 
 describe('whether the capture needs the core', () => {
-  const idle = { stopped: false, arming: false, armed: false, firing: false };
+  const idle = { stopped: false, saving: false, arming: false, armed: false, firing: false };
 
   it('does while a burst is arming, armed or firing', () => {
     expect(captureNeedsCore({ ...idle, arming: true })).toBe(true);
@@ -548,7 +548,14 @@ describe('whether the capture needs the core', () => {
   it('does not once the capture has stopped, whatever its last tick left', () => {
     // A stopped capture has no next tick to finish a burst with, so a flag it left set would hold
     // a build for the life of the tab — a camera taken away mid-burst leaves `firing` true.
-    expect(captureNeedsCore({ stopped: true, arming: true, armed: true, firing: true })).toBe(false);
+    expect(captureNeedsCore({ ...idle, stopped: true, arming: true, armed: true, firing: true }))
+      .toBe(false);
+  });
+
+  it('does until the photos of the last burst are written, stopped or not', () => {
+    // A build reads what is written down, and would leave that cell out (ADR 0093).
+    expect(captureNeedsCore({ ...idle, saving: true })).toBe(true);
+    expect(captureNeedsCore({ ...idle, saving: true, stopped: true })).toBe(true);
   });
 });
 

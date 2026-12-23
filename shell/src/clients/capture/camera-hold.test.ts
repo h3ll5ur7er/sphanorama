@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CameraOpening, LockReport } from '../../bridge/protocol';
 import { createCameraHold } from './camera-hold';
-import { fakeDevice, fakeStream, FakeTrack, LENS, ok, refused, settle } from './fakes';
+import { fakeDevice, fakeStream, FakeTrack, held, LENS, ok, refused, settle } from './fakes';
 import { LOCK_WRITE_TIMEOUT_MS } from './lock-writes';
 
 const ALL: LockReport = { exposure: true, whiteBalance: true, focus: true };
@@ -133,6 +133,40 @@ describe('the locks a burst gets', () => {
     hold.confirm(ALL, refused('CameraUnavailable', 'no live camera track'));
     expect(core.locks).toEqual(NONE);
     expect(screen.locks).toBe('unknown — no live camera track');
+  });
+});
+
+describe('the locks of the next camera', () => {
+  it('do not wait for a write that the last camera never answered', async () => {
+    const { hold, device, writes } = rig();
+    await hold.open();
+    const setLocks = device.setLocks;
+    device.setLocks = () => new Promise(() => {});
+    void hold.lock(ALL);
+    await settle();
+    device.setLocks = setLocks;
+    hold.close();
+    await hold.open();
+    expect(await hold.lock(ALL)).toEqual({ answered: true, done: ok(ALL) });
+    expect(writes).toEqual([ALL]);
+  });
+
+  it('are not touched by what was still waiting for the last one', async () => {
+    const { hold, device, writes } = rig();
+    await hold.open();
+    const stuck = held<ReturnType<typeof ok<LockReport>>>();
+    const setLocks = device.setLocks;
+    device.setLocks = () => stuck.answer;
+    void hold.lock(ALL);
+    const release = hold.release();
+    await settle();
+    device.setLocks = setLocks;
+    hold.close();
+    await hold.open();
+    await hold.lock(ALL);
+    stuck.give(ok(ALL));
+    await release;
+    expect(writes, 'the late release would unlock a burst on the new camera').toEqual([ALL]);
   });
 });
 
