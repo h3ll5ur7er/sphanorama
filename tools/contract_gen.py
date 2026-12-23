@@ -531,18 +531,6 @@ def _split_params(params: str) -> list[str]:
 # order or widths — the failure that would otherwise decode into plausible nonsense rather than
 # failing. Little-endian throughout: every platform this runs on is.
 
-WIRE_KINDS = {
-    "bool": "bool",
-    "int8_t": "i32", "int16_t": "i32", "int32_t": "i32",
-    "uint8_t": "i32", "uint16_t": "i32", "uint32_t": "i32",
-    "int64_t": "f64",     # counts and timestamps; stays a JS number, as the mirror documents
-    "uint64_t": "u64",    # a content hash, or an equality-compared counter kept exact
-    "double": "f64", "float": "f64",
-    "std::string": "string", "std::string_view": "string",
-    "void": "void",
-}
-
-
 @dataclass(frozen=True)
 class BoundaryMethod:
     id: int
@@ -554,32 +542,6 @@ class BoundaryMethod:
     returns: str
 
 
-def wire_kind(cpp: str, context: str) -> str:
-    """Map a C++ type onto a wire kind, or raise. Named types resolve to struct/enum at emit."""
-    t = re.sub(r"\bconst\b", "", cpp).strip().rstrip("&").strip()
-
-    if "*" in t:
-        raise ContractSyntaxError(f"{context}: pointers have no wire representation: {cpp!r}")
-
-    m = re.fullmatch(r"(?:std::)?(?:vector|span)<(.+)>", t)
-    if m:
-        inner = re.sub(r"\bconst\b", "", m.group(1)).strip()
-        return "bytes" if inner == "uint8_t" else f"list:{inner}"
-
-    m = re.fullmatch(r"Result<(.+)>", t)
-    if m:
-        return wire_kind(m.group(1), context)
-
-    if t == "Status":
-        return "void"
-    if t in WIRE_KINDS:
-        return WIRE_KINDS[t]
-    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", t):
-        return f"named:{t}"
-
-    raise ContractSyntaxError(f"{context}: no wire representation for {cpp!r}")
-
-
 def _index(module: Module) -> tuple[dict[str, Struct], dict[str, Enum], set[str]]:
     structs = {d.name: d for d in module.declarations if isinstance(d, Struct)}
     enums = {d.name: d for d in module.declarations if isinstance(d, Enum)}
@@ -589,7 +551,7 @@ def _index(module: Module) -> tuple[dict[str, Struct], dict[str, Enum], set[str]
 
 # Smallest number of bytes a value of each wire kind can occupy. Strings, byte runs and lists
 # carry a 4-byte length prefix, so their minimum is that prefix with nothing after it.
-_MIN_WIRE_BYTES = {"bool": 1, "i32": 4, "f64": 8, "u64": 8, "string": 4, "bytes": 4}
+_MIN_WIRE_BYTES = {"bool": 1, "f64": 8, "u64": 8, "string": 4, "bytes": 4}
 
 
 def min_wire_size(kind: str, structs: dict[str, Struct], enums: set[str], ids: set[str],
@@ -615,9 +577,6 @@ def min_wire_size(kind: str, structs: dict[str, Struct], enums: set[str], ids: s
         # so rather than recursing until the stack runs out.
         if name in seen:
             raise ContractSyntaxError(f"{name} contains itself; that cannot be encoded")
-        # Field types are already mapped into the mirror's vocabulary by the parser, so this is
-        # wire_kind_from_ts and not wire_kind — the C++ mapper reads "number" as an unknown name
-        # and quietly returns the one-byte fallback, which is the bound this exists to replace.
         return sum(min_wire_size(wire_kind_from_ts(field.type), structs, enums, ids, seen + (name,))
                    for field in structs[name].fields)
     # A type the mirror does not know: assume nothing, and bound it by the smallest field there is.
@@ -853,11 +812,7 @@ def _field_wire_kind(struct: Struct, field: Field) -> str:
 
 
 def wire_kind_from_ts(ts: str) -> str:
-    """Wire kind for an already-mapped TypeScript type.
-
-    Fields and method signatures are mapped to TypeScript during parsing, so this is the mapper
-    the emitters use; wire_kind() maps raw C++ and is what the strictness tests exercise.
-    """
+    """What a type crosses as, from the TypeScript type the parser mapped it to."""
     ts = ts.strip()
     m = re.fullmatch(r"Result<(.+)>", ts)
     if m:
@@ -883,8 +838,6 @@ def wire_kind_from_ts(ts: str) -> str:
 def _cpp_put(kind: str, expr: str, enums: set[str], ids: set[str], qualifier: str = "") -> str:
     if kind == "bool":
         return f"out.PutBool({expr});"
-    if kind == "i32":
-        return f"out.PutI32(static_cast<int32_t>({expr}));"
     if kind == "f64":
         return f"out.PutF64(static_cast<double>({expr}));"
     if kind == "u64":
@@ -910,8 +863,6 @@ def _cpp_get(kind: str, target: str, enums: set[str], ids: set[str], qualifier: 
              on_fail: str = "return false;", structs: dict[str, Struct] | None = None) -> str:
     if kind == "bool":
         return f"{target} = in.GetBool();"
-    if kind == "i32":
-        return f"{target} = static_cast<decltype({target})>(in.GetI32());"
     if kind == "f64":
         return f"{target} = static_cast<decltype({target})>(in.GetF64());"
     if kind == "u64":
@@ -1012,8 +963,6 @@ def _ts_put(kind: str, expr: str, enums: dict[str, Enum], ids: set[str],
             writer: str = "out", qualifier: str = "") -> str:
     if kind == "bool":
         return f"{writer}.bool({expr});"
-    if kind in ("i32",):
-        return f"{writer}.i32({expr});"
     if kind == "f64":
         return f"{writer}.f64({expr});"
     if kind == "u64":
@@ -1039,8 +988,6 @@ def _ts_get(kind: str, enums: dict[str, Enum], ids: set[str],
             reader: str = "input", qualifier: str = "") -> str:
     if kind == "bool":
         return f"{reader}.bool()"
-    if kind == "i32":
-        return f"{reader}.i32()"
     if kind == "f64":
         return f"{reader}.f64()"
     if kind == "u64":

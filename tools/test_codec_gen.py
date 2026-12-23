@@ -21,27 +21,39 @@ def parse(body: str):
 
 
 class WireTypeTest(unittest.TestCase):
-    def test_scalars_map_onto_fixed_wire_kinds(self):
-        self.assertEqual(contract_gen.wire_kind('bool', 'x'), 'bool')
-        self.assertEqual(contract_gen.wire_kind('int32_t', 'x'), 'i32')
-        self.assertEqual(contract_gen.wire_kind('double', 'x'), 'f64')
-        self.assertEqual(contract_gen.wire_kind('std::string', 'x'), 'string')
+    """What each C++ type crosses as, read off the calls both codecs make."""
 
-    def test_a_64_bit_hash_gets_its_own_kind(self):
-        # Widening a content hash into a double loses the low bits, which are exactly the ones
-        # that decide whether a build stage is reused.
-        self.assertEqual(contract_gen.wire_kind('uint64_t', 'x'), 'u64')
+    def codecs(self, field):
+        module = parse(f"struct Item {{ double at = 0; }};\nstruct S {{ {field} }};\n")
+        cpp, ts = contract_gen.emit_cpp_codec(module), contract_gen.emit_ts_codec(module)
+        return (cpp[cpp.index("inline void Encode(Writer& out, const S&"):],
+                ts[ts.index("function encodeS("):])
 
-    def test_byte_sequences_are_a_kind_of_their_own(self):
-        self.assertEqual(contract_gen.wire_kind('std::vector<uint8_t>', 'x'), 'bytes')
+    def test_every_scalar_crosses_as_the_kind_both_sides_name(self):
+        # An int32_t is a double on the wire, as every number JavaScript has is. A uint64_t is not:
+        # a double drops the low bits of a content hash, which decide whether a build stage is reused.
+        for cpp_type, put, get, written, read in (
+                ("bool", "PutBool", "GetBool()", "bool", "bool"),
+                ("double", "PutF64", "GetF64()", "f64", "f64"),
+                ("int32_t", "PutF64", "GetInteger<int32_t>()", "f64", "f64"),
+                ("int64_t", "PutF64", "GetInt64()", "f64", "f64"),
+                ("uint64_t", "PutU64", "GetU64()", "u64", "u64"),
+                ("std::string", "PutString", "GetString()", "string", "string"),
+                ("std::vector<uint8_t>", "PutBytes", "GetBytes()", "bytes", "bytes")):
+            with self.subTest(cpp_type=cpp_type):
+                cpp, ts = self.codecs(f"{cpp_type} x;")
+                self.assertIn(f"out.{put}(", cpp)
+                self.assertIn(f"in.{get}", cpp)
+                self.assertIn(f"out.{written}(value.x);", ts)
+                self.assertIn(f"x: input.{read}(),", ts)
 
     def test_vectors_and_spans_agree(self):
-        self.assertEqual(contract_gen.wire_kind('std::vector<Candidate>', 'x'),
-                         contract_gen.wire_kind('std::span<const Candidate>', 'x'))
+        self.assertEqual(self.codecs("std::vector<Item> x;"),
+                         self.codecs("std::span<const Item> x;"))
 
     def test_an_unencodable_type_is_refused(self):
         with self.assertRaises(contract_gen.ContractSyntaxError):
-            contract_gen.wire_kind('std::map<int,int>', 'x')
+            parse("struct S { std::map<int,int> x; };\n")
 
 
 class CodecTest(unittest.TestCase):
@@ -107,7 +119,6 @@ class MinimumWireSizeTest(unittest.TestCase):
 
     def test_scalars_are_their_encoded_width(self):
         self.assertEqual(self.size("bool"), 1)
-        self.assertEqual(self.size("i32"), 4)
         self.assertEqual(self.size("f64"), 8)
 
     def test_variable_length_kinds_are_their_length_prefix(self):
