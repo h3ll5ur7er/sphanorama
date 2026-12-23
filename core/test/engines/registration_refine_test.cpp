@@ -367,6 +367,37 @@ TEST_F(Refine, AWrongPairTheOthersContradictIsLeftOut) {
   }
 }
 
+/** Two pairs that are wrong by the same turn are both left out: being as bad excuses neither. */
+TEST_F(Refine, TwoPairsAsWrongAsEachOtherAreBothLeftOut) {
+  const std::vector<Quat> truth = Ring();
+  const std::vector<PairwiseResult> right = CrossedRingPairs(truth);
+  // Three pairs span the step from one frame to the next, so two of them that are wrong by the same turn
+  // outvote the third.
+  const auto spans = [](size_t pair, size_t step) {
+    const size_t from = pair % kFrames;
+    return step == from || (pair >= kFrames && step == (from + 1) % kFrames);
+  };
+  const auto spanOneStep = [&](size_t one, size_t other) {
+    for (size_t step = 0; step < kFrames; ++step) {
+      if (spans(one, step) && spans(other, step)) return true;
+    }
+    return false;
+  };
+  for (size_t one = 0; one < right.size(); ++one) {
+    for (size_t other = one + 1; other < right.size(); ++other) {
+      if (spanOneStep(one, other)) continue;
+      std::vector<PairwiseResult> pairs = right;
+      pairs[one] = Turned(pairs[one], 12);
+      pairs[other] = Turned(pairs[other], 12);
+      const Result<GlobalSolution> solved = engine_.Refine(pairs, PriorsOut(truth), Lens());
+      ASSERT_TRUE(solved.ok()) << solved.status.detail;
+      EXPECT_EQ(solved.value.pairsLeftOut, 2) << one << " and " << other;
+      EXPECT_LT(test::ScoreRotations(solved.value.rotations, truth).maxDeg, 0.01)
+          << one << " and " << other;
+    }
+  }
+}
+
 /** With nothing to contradict it a pair stays, however far from the sensor: without it is a seam. */
 TEST_F(Refine, AWrongPairNothingChecksIsKept) {
   const std::vector<Quat> truth = Ring();
@@ -443,6 +474,19 @@ TEST_F(Refine, ALoopNothingCrossesKeepsAllItsPairs) {
   ASSERT_TRUE(solved.ok()) << solved.status.detail;
   EXPECT_EQ(solved.value.pairsLeftOut, 0);
   EXPECT_NEAR(solved.value.maxEdgeErrorDeg, 4.0, 0.1);
+
+  // And it hides nothing. A pair elsewhere that is half as wrong is left out, and this loop still is not
+  // touched.
+  for (size_t wrong = 0; wrong < 2 * kFrames; ++wrong) {
+    std::vector<PairwiseResult> another = pairs;
+    another[wrong] = Turned(another[wrong], 6);
+    const Result<GlobalSolution> found = engine_.Refine(another, PriorsOut(truth), Lens());
+    ASSERT_TRUE(found.ok()) << found.status.detail;
+    EXPECT_EQ(found.value.pairsLeftOut, 1) << wrong;
+    EXPECT_EQ(found.value.pieces, 1) << wrong;
+    EXPECT_NEAR(found.value.maxEdgeErrorDeg, 4.0, 0.1) << wrong;
+    EXPECT_NEAR(found.value.medianEdgeErrorDeg, 0.0, 0.01) << wrong;
+  }
 }
 
 /** Pairs that are all as far out as each other are how this capture is, and none is left out. */
@@ -469,12 +513,11 @@ TEST_F(Refine, NoMoreThanOnePairInTenIsLeftOut) {
     right.push_back(Pair(i, (i + 3) % kFrames, truth));
     right.push_back(Pair(i, (i + 4) % kFrames, truth));
   }
-  // Each further out than the last, so there is always one that is plainly the worst.
   const auto leftOutOf = [&](int wrong) {
     std::vector<PairwiseResult> pairs = right;
     for (int i = 0; i < wrong; ++i) {
       const size_t at = static_cast<size_t>(i) * 7;
-      pairs[at] = Turned(pairs[at], 12 + 6 * i);
+      pairs[at] = Turned(pairs[at], 12);
     }
     const Result<GlobalSolution> solved = engine_.Refine(pairs, PriorsOut(truth), Lens());
     EXPECT_TRUE(solved.ok()) << solved.status.detail;

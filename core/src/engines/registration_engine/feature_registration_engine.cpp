@@ -1207,8 +1207,9 @@ constexpr double kWrongPairTimes = 3.0;
 constexpr size_t kPairsToOneWrong = 10;
 // Below this share of a pair's own weight, what the others say of its two frames is no check on it.
 constexpr double kChecked = 0.01;
-// The pairs of a loop no other pair crosses are all equally far from what the others say, so one of
-// them is wrong and nothing says which. A runner-up this close to the worst is one of those.
+// The share of what one wrong pair does to all the others that another pair could be the cause of as
+// well. In a loop no other pair crosses it is all of it, between any two, and nothing says which is
+// wrong. Past this share the two are taken to be such a pair.
 constexpr double kAsLikelyAnother = 0.9;
 
 double DegreesFromSolved(const RelativeRotation& edge, const AveragedRotations& averaged) {
@@ -1217,8 +1218,15 @@ double DegreesFromSolved(const RelativeRotation& edge, const AveragedRotations& 
   return AngleBetween(Normalize(solved), edge.rotation) * 180.0 / std::numbers::pi;
 }
 
+// A pair the others contradict, as an index among the edges, and whether another could as well be the one
+// that is wrong.
+struct Contradicted {
+  size_t edge = 0;
+  bool orAnother = false;
+};
+
 /**
- * The pair the others show to be wrong, as an index into `edges`, or none.
+ * The pair the others contradict most, or none.
  *
  * Not the pair the solve leaves worst: a solve shares a wrong pair's error out, and a heavy one hands
  * most of it to its lighter neighbours. A pair is judged by how far it would be from a solve made
@@ -1226,43 +1234,49 @@ double DegreesFromSolved(const RelativeRotation& edge, const AveragedRotations& 
  * They have none where it is all that joins two pieces. The one to leave out is the one whose loss
  * takes most out of the error of the whole solve.
  */
-std::optional<size_t> WrongPair(const std::vector<RelativeRotation>& edges,
-                                const AveragedRotations& averaged) {
+std::optional<Contradicted> MostContradicted(const std::vector<RelativeRotation>& edges,
+                                             const AveragedRotations& averaged) {
   const cv::Mat_<double> give = Give(edges, averaged.rotations.size());
   if (give.empty()) return std::nullopt;
   std::vector<bool> unplaced(averaged.rotations.size(), false);
   for (const int32_t i : averaged.unplaced) unplaced[static_cast<size_t>(i)] = true;
 
   std::vector<double> disagreements;
+  std::vector<double> othersShare(edges.size(), 0.0);  // zero where they are no check
   std::optional<size_t> worst;
   double worstDeg = 0.0;
   double relief = 0.0;
-  double runnerUp = 0.0;
   for (size_t e = 0; e < edges.size(); ++e) {
     const RelativeRotation& edge = edges[e];
     // One end answers for both, since the pair joins them.
     if (unplaced[static_cast<size_t>(edge.from)]) continue;
-    const double othersShare = 1.0 - edge.weight * Parted(give, edge, edge);
-    if (othersShare < kChecked) continue;
+    const double share = 1.0 - edge.weight * Parted(give, edge, edge);
+    if (share < kChecked) continue;
+    othersShare[e] = share;
     const double leftDeg = DegreesFromSolved(edge, averaged);
-    const double apartDeg = leftDeg / othersShare;
+    const double apartDeg = leftDeg / share;
     disagreements.push_back(apartDeg);
     const double relieved = edge.weight * leftDeg * apartDeg;
     if (relieved > relief) {
-      runnerUp = relief;
       relief = relieved;
       worst = e;
       worstDeg = apartDeg;
-    } else {
-      runnerUp = std::max(runnerUp, relieved);
     }
   }
   if (!worst) return std::nullopt;
   const auto middle = disagreements.begin() + static_cast<std::ptrdiff_t>(disagreements.size() / 2);
   std::nth_element(disagreements.begin(), middle, disagreements.end());
-  const bool outOfLine = worstDeg > std::max(kWrongPairDeg, kWrongPairTimes * *middle);
-  if (!outOfLine || runnerUp > kAsLikelyAnother * relief) return std::nullopt;
-  return worst;
+  if (worstDeg <= std::max(kWrongPairDeg, kWrongPairTimes * *middle)) return std::nullopt;
+
+  Contradicted found{*worst, false};
+  for (size_t e = 0; e < edges.size(); ++e) {
+    if (e == *worst || othersShare[e] == 0.0) continue;
+    const double parted = Parted(give, edges[e], edges[*worst]);
+    const double alike = edges[e].weight * edges[*worst].weight * parted * parted /
+                         (othersShare[e] * othersShare[*worst]);
+    if (alike > kAsLikelyAnother) found.orAnother = true;
+  }
+  return found;
 }
 
 // The focal scale the pairs close best under, and the solve under it.
@@ -1476,17 +1490,31 @@ Result<BelievedPairs> ReadPairs(std::span<const PairwiseResult> pairs, const Pri
 
 // Leaves out the pairs the others contradict, and solves again without them. One at a time, because the
 // worst wrong pair bends what the others are judged against. Whether there were any.
+//
+// Where nothing says which of several is wrong, all of them stay. But one of those is set aside until the
+// rest are judged, since what the wrong one bends would hide the next.
 bool LeaveOutWrongPairs(const std::vector<Quat>& anchors, BelievedPairs* pairs,
                         AveragedRotations* averaged) {
   const size_t before = pairs->leftOut;
   const size_t most = (pairs->edges.size() + pairs->leftOut) / kPairsToOneWrong;
-  while (averaged->valid && pairs->leftOut < most) {
-    const std::optional<size_t> wrong = WrongPair(pairs->edges, *averaged);
-    if (!wrong) break;
-    pairs->edges.erase(pairs->edges.begin() + static_cast<std::ptrdiff_t>(*wrong));
-    pairs->sources.erase(pairs->sources.begin() + static_cast<std::ptrdiff_t>(*wrong));
+  BelievedPairs setAside;
+  while (averaged->valid && pairs->leftOut + setAside.edges.size() < most) {
+    const std::optional<Contradicted> worst = MostContradicted(pairs->edges, *averaged);
+    if (!worst) break;
+    if (worst->orAnother) {
+      setAside.edges.push_back(pairs->edges[worst->edge]);
+      setAside.sources.push_back(pairs->sources[worst->edge]);
+    } else {
+      ++pairs->leftOut;
+    }
+    pairs->edges.erase(pairs->edges.begin() + static_cast<std::ptrdiff_t>(worst->edge));
+    pairs->sources.erase(pairs->sources.begin() + static_cast<std::ptrdiff_t>(worst->edge));
     *averaged = AverageRotations(pairs->edges, anchors, kPriorWeight);
-    ++pairs->leftOut;
+  }
+  if (!setAside.edges.empty()) {
+    pairs->edges.insert(pairs->edges.end(), setAside.edges.begin(), setAside.edges.end());
+    pairs->sources.insert(pairs->sources.end(), setAside.sources.begin(), setAside.sources.end());
+    *averaged = AverageRotations(pairs->edges, anchors, kPriorWeight);
   }
   return pairs->leftOut > before;
 }
