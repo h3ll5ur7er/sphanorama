@@ -236,6 +236,17 @@ export async function commitNewerDatabase(page, server) {
   }));
 }
 
+/** Starts a capture on a freshly loaded page, shoots one cell and writes it to disk. */
+export async function captureOneCell(page) {
+  await page.locator('#enable').click();
+  await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
+  await aimAtACell(page);
+  await viewfinderIsLive(page);
+  expect(await page.evaluate(() => window.sphanoramaCapture())).toBe(true);
+  await expect(page.locator('#guidance')).toContainText(/captured/, { timeout: 15000 });
+  await page.evaluate(() => window.sphanoramaHost.flush());
+}
+
 /**
  * Fails unless a person could read the element: it has a size, it is wholly on the screen, and
  * nothing is painted over it. Playwright's `toBeVisible` checks only the first of the three.

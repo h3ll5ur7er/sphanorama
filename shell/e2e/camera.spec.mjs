@@ -71,6 +71,9 @@ test('a declined camera explains itself instead of failing silently', async ({ b
     await page.locator('#enable').click();
     await expect(page.locator('#stage')).toContainText(/permission/i, { timeout: 15000 });
     await expect(page.locator('#camera-state')).toHaveText('unavailable');
+    // A prompt dismissed by mistake can be answered again.
+    await expect(page.locator('#enable')).toBeVisible();
+    await expect(page.locator('#enable')).toBeEnabled();
   } finally {
     await server.close();
     await context.close();

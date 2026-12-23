@@ -65,10 +65,16 @@
       <p id="intro">Make one picture of everything around you: stand in one place, hold the phone upright, and keep the circle on each ring until it fills.</p>
       <div id="offers">
         <!-- Only when the listing says there is a capture to come back to (ADR 0036). -->
-        <button id="resume" type="button" hidden>Resume the last capture</button>
-        <button id="enable" type="button" disabled>Enable camera &amp; motion</button>
+        <button id="resume" type="button" hidden>Resume last capture</button>
+        <button id="enable" type="button" disabled>Start a new capture</button>
         <!-- The way on from a resume that was refused, with the camera already open. -->
         <button id="new-capture" type="button" hidden>Start a new capture</button>
+      </div>
+      <!-- In place of the buttons above, when a new capture would cost something. -->
+      <div id="ask" role="group" aria-labelledby="ask-text" hidden>
+        <p id="ask-text"></p>
+        <button id="ask-stay" type="button"></button>
+        <button id="ask-go" type="button"></button>
       </div>
 
       <section id="review" data-active="false" aria-labelledby="review-heading">

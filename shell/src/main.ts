@@ -26,7 +26,9 @@ import {
   describeGuidance, reticleRadius, unwrapDegrees, RETICLE_LOCKED_RADIUS,
   RETICLE_MAX_RADIUS,
 } from './clients/capture/guidance';
-import { describeResumeRefusal, onFallbackTier, startOffer } from './clients/capture/resume';
+import {
+  describeResumeRefusal, onFallbackTier, startOffer, type StartQuestion,
+} from './clients/capture/resume';
 import { describeAttitude } from './clients/capture/attitude';
 import { planOverlay } from './clients/capture/overlay';
 import { createOverlayPainter } from './clients/capture/painter';
@@ -99,6 +101,17 @@ const enableButton = el<HTMLButtonElement>('enable');
 // there is a session to resume, and the way out when that resume is refused (ADR 0036).
 const resumeButton = el<HTMLButtonElement>('resume');
 const newCaptureButton = el<HTMLButtonElement>('new-capture');
+const offers = el<HTMLElement>('offers');
+const ask = el<HTMLElement>('ask');
+const askText = el<HTMLElement>('ask-text');
+const askGo = el<HTMLButtonElement>('ask-go');
+const askStay = el<HTMLButtonElement>('ask-stay');
+/**
+ * The capture the page can offer to resume, and what a new one has to be asked first. Known once the
+ * core has listed its projects, and nothing once a new capture has taken the stored one's place.
+ */
+let waiting: { resume: ProjectId | null; question: StartQuestion | null } =
+  { resume: null, question: null };
 const reviewElements = {
   panel: el<HTMLElement>('review'),
   map: el<HTMLElement>('coverage-map'),
@@ -172,22 +185,16 @@ function cameraHeld(): boolean {
 }
 
 /**
- * Puts the camera offer back up, for the states that end with no camera and no loop.
- *
- * Those states used to end with nothing pressable. `enable` hides `#enable` and `#resume` before
- * it knows whether the camera survived the two awaits below that line, and a `pump` with no plan
- * hides `#new-capture` — so "the camera was taken away before the capture could start" arrived
- * with all three controls hidden, and reload was the only way on. A reviewer found it after round
- * 15's `#new-capture` fork made the same window reachable from a third button.
- *
- * `#enable` is the honest offer here rather than a generic retry: what it does is open a camera,
- * which is the thing that is missing. It is *not* offered when the page still holds one — then the
- * refusal was about something else and this button would fix nothing.
+ * Puts back what the page offered at load, for a start that ended with nothing running. The resume
+ * comes back with the new capture, because on its own the new one could only erase what the user was
+ * trying to resume.
  */
-function offerTheCameraAgain(): void {
-  if (cameraHeld()) return;
+function offerAgain(): void {
+  newCaptureButton.hidden = true;
   enableButton.hidden = false;
   enableButton.disabled = false;
+  resumeButton.hidden = waiting.resume === null;
+  resumeButton.disabled = false;
 }
 
 /**
@@ -564,17 +571,13 @@ async function enable(core: SphanoramaCore, resume: ProjectId | null) {
   // runs `forgetCamera` and nulls the stream. The page then began a session against a camera
   // nobody was holding: "capturing — 32 cells planned", the panel folded, the shutter enabled,
   // and `#camera-state` saying the camera had been taken away, all on screen at once.
-  const stillHeld = opened.ok && cameraHeld();
-  if (opened.ok && !stillHeld) {
-    stage.textContent = 'the camera was taken away before the capture could start';
-    // With a way forward, which this had none of: both offers were hidden four lines up and the
-    // `pump` below hides the third.
-    offerTheCameraAgain();
+  if (opened.ok && cameraHeld()) {
+    await beginSession(core, started.ok, resume);
+    return;
   }
-  if (stillHeld) await beginSession(core, started.ok, resume);
-  // Still pumped, so the sensor readout stays live and the reason stays on screen — the same
-  // thing a camera that never opened gets, because from here it is the same situation.
-  else if (started.ok) pump(core, null, true, null);
+  if (opened.ok) stage.textContent = 'the camera was taken away before the capture could start';
+  // No loop behind the offer: the press that takes it up starts one, and there may only be one.
+  offerAgain();
 }
 
 /**
@@ -637,6 +640,7 @@ async function pickUp(core: SphanoramaCore, project: ProjectId): Promise<Project
   // offer pressable; one only a new build can change takes it away, so the user is not invited to
   // press a thing that will fail identically every time (ADR 0039).
   resumeButton.hidden = !refusal.offerAgain;
+  if (!refusal.offerAgain) waiting.resume = null;
   // And the way out, on the same judgement rather than unconditionally — which it was, so a
   // device that cannot capture at all withdrew the resume offer and then put up a fresh-start
   // button that failed in exactly the same way. One dead button instead of two is not the rule
@@ -670,14 +674,13 @@ async function startFresh(core: SphanoramaCore,
   });
   if (!begun.ok) {
     stage.textContent = describeFailure(begun.status);
-    // The camera can go between `cameraHeld()` at the press and this line — `project.create` is a
-    // worker round trip — and then `begin` refuses `CameraUnavailable` and the `pump` below takes
-    // the last button away. That is the state `#new-capture`'s fork exists to prevent, arriving
-    // one await later than the fork can see, so the recovery is offered here instead.
-    offerTheCameraAgain();
-    pump(core, null, motionRunning, null);
+    // The camera can go while `project.create` crosses to the worker, and then a press can fix it.
+    // Where the page still holds one the refusal was about something else, and no press would.
+    if (cameraHeld()) pump(core, null, motionRunning, null);
+    else offerAgain();
     return null;
   }
+  waiting = { resume: null, question: null };
   return created.value as ProjectId;
 }
 
@@ -1738,10 +1741,11 @@ async function main() {
     // project has a session to return to is a fact about the project, and finding it out by
     // *trying* would start the very capture the user has not chosen yet (ADR 0036).
     const storageError = remote.storageError();
-    const { resume, message } = startOffer(await reportFacade(core, storageError), storageError,
-                                           onFallbackTier(remote));
-    resumeButton.hidden = resume === null;
-    stage.textContent = message;
+    const offer = startOffer(await reportFacade(core, storageError), storageError,
+                             onFallbackTier(remote));
+    waiting = { resume: offer.resume, question: offer.question };
+    resumeButton.hidden = offer.resume === null;
+    stage.textContent = offer.message;
     // Known from the boot, so neither offer is made to a core that cannot read this page's motion.
     // Its own refusal would come at `Begin`, after `enable` has asked for and opened a camera
     // (ADR 0074). Withdrawn rather than disabled, as for a device with no sensors: no press changes
@@ -1799,18 +1803,41 @@ async function main() {
         .catch((cause) => {
           stage.textContent =
             `could not start: ${cause instanceof Error ? cause.message : String(cause)}`;
-          // Whatever was offered before the press is offered again, since nothing started.
-          enableButton.hidden = false;
-          enableButton.disabled = false;
+          offerAgain();
         })
         .finally(() => { sessionStarting = false; });
     };
-    enableButton.addEventListener('click', () => { startOnce(() => enable(core, null)); });
+    // Asks what a new capture would cost before starting one. `start` runs inside the press that
+    // answers, because iOS grants motion only to a press.
+    const askThenStart = (pressed: HTMLButtonElement, start: () => void) => {
+      if (sessionStarting) return;
+      const { question } = waiting;
+      if (question === null) {
+        start();
+        return;
+      }
+      const answered = () => { ask.hidden = true; offers.hidden = false; };
+      askText.textContent = question.text;
+      askGo.textContent = question.go;
+      askStay.textContent = question.stay;
+      askGo.onclick = () => { answered(); start(); };
+      askStay.onclick = () => { answered(); pressed.focus(); };
+      offers.hidden = true;
+      ask.hidden = false;
+      askStay.focus();
+      // The buttons change places under the finger, and the second tap of a double one must not erase.
+      askGo.disabled = true;
+      setTimeout(() => { askGo.disabled = false; }, 600);
+    };
+    enableButton.addEventListener('click', () => {
+      askThenStart(enableButton, () => { startOnce(() => enable(core, null)); });
+    });
     // Disabled in the markup until now, because it is visible from first paint and does nothing
     // until this handler exists — which on a reload includes the wait for the previous worker to
     // let the spill tier go (ADR 0063), during which pressing it would do nothing at all.
     enableButton.disabled = false;
     resumeButton.addEventListener('click', () => {
+      const { resume } = waiting;
       if (resume === null) return;
       startOnce(() => {
         // Disabled while the attempt runs rather than hidden by it, the same way the fresh-start
@@ -1840,7 +1867,7 @@ async function main() {
     // the one path that does — and hiding on the way in would take away the only thing left to
     // press. What hides it is `pump`, once something is actually running.
     newCaptureButton.addEventListener('click', () => {
-      startOnce(() => {
+      askThenStart(newCaptureButton, () => startOnce(() => {
         newCaptureButton.disabled = true;
         // The same `cameraHeld()` fork `#resume` has, for the same reason and the same window.
         // ADR 0039 puts *both* offers back after a refusal that might succeed next time, and the
@@ -1859,7 +1886,7 @@ async function main() {
           ? beginSession(core, motionIsRunning, null)
           : enable(core, null);
         return attempt.finally(() => { newCaptureButton.disabled = false; });
-      });
+      }));
     });
   } catch (cause) {
     // Three things can fail now rather than one — the worker starts, the module loads inside it,

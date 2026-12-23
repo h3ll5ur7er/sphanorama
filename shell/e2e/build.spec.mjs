@@ -191,6 +191,7 @@ test('a sphere from before the last capture cannot come back as this one', async
     await page.reload();
     await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
     await page.locator('#enable').click();
+    await page.locator('#ask-go').click();
     await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
 
     const afterAnotherCapture = await page.evaluate(async (id) => {

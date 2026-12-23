@@ -1,8 +1,8 @@
-// The first screen.
+// The first screen, and what pressing its buttons costs.
 import { test, expect } from '@playwright/test';
 import { existsSync } from 'node:fs';
 
-import { dist, expectReadable, serve } from './support.mjs';
+import { captureOneCell, dist, expectReadable, serve } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
 
@@ -10,6 +10,12 @@ async function open(page, server) {
   await page.goto(server.appUrl);
   await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
 }
+
+/** How many cells the running session holds, asked of the core. */
+const cellsDone = (page) => page.evaluate(async () => {
+  const state = await window.sphanoramaCore.captureSession.coverage();
+  return state.ok ? state.value.nodesSatisfied : -1;
+});
 
 for (const [name, viewport] of [
   ['a phone held sideways', { width: 915, height: 412 }],
@@ -34,3 +40,172 @@ for (const [name, viewport] of [
     }
   });
 }
+
+test('starting over a stored capture asks first, and keeping it keeps it', async ({ page }) => {
+  // A new capture empties the store that holds the last one's photos (ADR 0034), and there is no
+  // other copy of them.
+  await page.setViewportSize({ width: 915, height: 412 });
+  const server = await serve();
+  try {
+    await open(page, server);
+    // With nothing stored there is nothing to ask, which `captureOneCell` going straight to a
+    // capture shows.
+    await captureOneCell(page);
+
+    await page.reload();
+    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await expectReadable(page.locator('#resume'));
+    await expectReadable(page.locator('#enable'));
+    const gap = await page.evaluate(() => {
+      const [a, b] = ['resume', 'enable'].map((id) => document.getElementById(id).getBoundingClientRect());
+      return Math.max(b.left - a.right, b.top - a.bottom);
+    });
+    expect(gap).toBeGreaterThanOrEqual(16);
+
+    // The second tap of a double one, which lands where the button that erases has just appeared.
+    await page.evaluate(() => {
+      document.getElementById('enable').click();
+      document.getElementById('ask-go').click();
+    });
+    await expectReadable(page.locator('#ask-text'));
+    await expect(page.locator('#ask-text')).toContainText(/erases/);
+    await expect(page.locator('#ask-stay')).toBeFocused();
+    // Nothing else can be pressed under the question, and nothing has been asked of the camera.
+    await expect(page.locator('#resume')).toBeHidden();
+    await expect(page.locator('#enable')).toBeHidden();
+    expect(await page.evaluate(() => document.querySelector('video').srcObject)).toBeNull();
+
+    await page.locator('#ask-stay').click();
+    await expect(page.locator('#ask')).toBeHidden();
+    await page.locator('#resume').click();
+    await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+    expect(await cellsDone(page)).toBe(1);
+
+    // And the other answer does what it says.
+    await page.reload();
+    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await page.locator('#enable').click();
+    await page.locator('#ask-go').click();
+    await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
+    await expect(page.locator('#ask')).toHaveJSProperty('hidden', true);
+    expect(await cellsDone(page)).toBe(0);
+  } finally {
+    await server.close();
+  }
+});
+
+test('starting asks first when the page could not tell whether a capture is stored', async ({ page }) => {
+  await page.addInitScript(() => {
+    let held;
+    Object.defineProperty(window, 'sphanoramaCore', {
+      configurable: true,
+      get: () => held,
+      set: (core) => {
+        core.project.list = async () => ({
+          ok: false, status: { code: 'Internal', component: 'ProjectManager', detail: 'refused' },
+        });
+        held = core;
+      },
+    });
+  });
+  const server = await serve();
+  try {
+    await open(page, server);
+    await page.locator('#enable').click();
+    await expect(page.locator('#ask-text')).toContainText(/may be/);
+    await page.locator('#ask-go').click();
+    await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
+  } finally {
+    await server.close();
+  }
+});
+
+test('a second tab is told its capture will not be kept, before it starts one',
+  async ({ page, context }) => {
+  // Its photos go to a file of its own that no later page will read (ADR 0063).
+  const server = await serve();
+  try {
+    await open(page, server);
+    const second = await context.newPage();
+    await open(second, server);
+
+    await second.locator('#enable').click();
+    await expectReadable(second.locator('#ask-text'));
+    await expect(second.locator('#ask-text')).toContainText(/lost/);
+    await expect(second.locator('#ask-text')).toContainText(/other tab/);
+    expect(await second.evaluate(() => document.querySelector('video').srcObject)).toBeNull();
+    await second.locator('#ask-go').click();
+    await expect(second.locator('#stage')).toContainText('capturing', { timeout: 15000 });
+  } finally {
+    await server.close();
+  }
+});
+
+for (const [how, lost] of [
+  // A call came in between the camera opening and the capture starting.
+  ['dies', /taken away/i],
+  // The permission prompt was dismissed.
+  ['refused', /permission/i],
+]) test(`a resume that loses its camera (${how}) offers the resume again, and it works`, async ({ page }) => {
+  const server = await serve();
+  try {
+    await open(page, server);
+    await captureOneCell(page);
+
+    // Only the first camera of the next load is lost.
+    await page.addInitScript((failure) => {
+      const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      let done = false;
+      navigator.mediaDevices.getUserMedia = async (...args) => {
+        if (!done && failure === 'refused') {
+          done = true;
+          throw Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' });
+        }
+        const stream = await real(...args);
+        if (!done) for (const track of stream.getTracks()) track.stop();
+        done = true;
+        return stream;
+      };
+    }, how);
+    await page.reload();
+    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await page.locator('#resume').click();
+    await expect(page.locator('#stage')).toContainText(lost, { timeout: 15000 });
+
+    await expect(page.locator('#resume')).toBeVisible();
+    await expect(page.locator('#resume')).toBeEnabled();
+    // The other button still costs the capture, so it still asks.
+    await page.locator('#enable').click();
+    await expect(page.locator('#ask-text')).toContainText(/erases/);
+    await page.locator('#ask-stay').click();
+
+    await page.locator('#resume').click();
+    await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+    expect(await cellsDone(page)).toBe(1);
+  } finally {
+    await server.close();
+  }
+});
+
+test('a resume the core did not answer offers the resume again', async ({ page }) => {
+  const server = await serve();
+  try {
+    await open(page, server);
+    await captureOneCell(page);
+    await page.reload();
+    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await page.evaluate(() => {
+      const session = window.sphanoramaCore.captureSession;
+      const real = session.resume;
+      session.resume = async () => { session.resume = real; throw new Error('no memory'); };
+    });
+    await page.locator('#resume').click();
+    await expect(page.locator('#stage')).toContainText('could not start', { timeout: 15000 });
+    await expect(page.locator('#resume')).toBeVisible();
+    await page.locator('#resume').click();
+    await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+    expect(await cellsDone(page)).toBe(1);
+  } finally {
+    await server.close();
+  }
+});

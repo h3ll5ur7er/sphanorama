@@ -137,6 +137,40 @@ export function onFallbackTier(
   return tier.canSpill() && !tier.holdsResidentTier();
 }
 
+/** What starting a new capture would cost, and the two answers, asked in the page beforehand. */
+export interface StartQuestion {
+  text: string;
+  go: string;
+  stay: string;
+}
+
+/**
+ * The question a new capture has to be asked, or null where it costs nothing.
+ *
+ * A new capture empties the tier it writes to (ADR 0034). On a tier of the page's own that erases
+ * nothing stored, and what is lost instead is the new capture, since no later page reads that tier
+ * (ADR 0063).
+ */
+function questionBeforeNew(stored: 'none' | 'one' | 'unknown',
+                           fallbackTier: boolean): StartQuestion | null {
+  if (fallbackTier) {
+    return {
+      text: 'Close any other tab of this app and reload first, or this capture will be lost when '
+        + 'the page closes.',
+      go: 'Start anyway',
+      stay: 'Not now',
+    };
+  }
+  if (stored === 'none') return null;
+  return {
+    text: stored === 'one'
+      ? 'Starting a new capture erases the last one and its photos. There is no other copy.'
+      : 'There may be a capture stored on this phone. Starting a new one erases it.',
+    go: 'Erase and start new',
+    stay: 'Keep it',
+  };
+}
+
 /**
  * What the page offers once the core is up: the capture to resume, if any, and the line saying
  * which presses are on offer.
@@ -161,6 +195,7 @@ export function startOffer(listed: Result<ProjectSummary[]>, storageError: strin
                            fallbackTier: boolean): {
   resume: ProjectId | null;
   message: string;
+  question: StartQuestion | null;
 } {
   // A store that would not load lists nothing and fails nothing: the worker's host starts empty and
   // keeps the app running, so an empty listing is all the core can report. Said as a failed
@@ -168,6 +203,7 @@ export function startOffer(listed: Result<ProjectSummary[]>, storageError: strin
   if (storageError !== null) {
     return {
       resume: null,
+      question: questionBeforeNew('unknown', fallbackTier),
       message:
         'core ready, but it could not tell whether a capture is waiting: the saved projects did ' +
         `not load (${storageError}) — reload to try again; a new capture would clear one ` +
@@ -177,6 +213,7 @@ export function startOffer(listed: Result<ProjectSummary[]>, storageError: strin
   if (!listed.ok) {
     return {
       resume: null,
+      question: questionBeforeNew('unknown', fallbackTier),
       message:
         'core ready, but it could not tell whether a capture is waiting: ' +
         `${describeFailure(listed.status)} — reload to try again; a new capture would clear one ` +
@@ -184,6 +221,7 @@ export function startOffer(listed: Result<ProjectSummary[]>, storageError: strin
     };
   }
   const resume = resumableProject(listed.value);
+  const question = questionBeforeNew(resume === null ? 'none' : 'one', fallbackTier);
   const readableOffered = listed.value.some(
     (project) => project.id === resume && !project.sessionUnreadable);
   if (!readableOffered && fallbackTier
@@ -192,18 +230,19 @@ export function startOffer(listed: Result<ProjectSummary[]>, storageError: strin
     // hint, so the hint does not read as what the resume button reaches.
     return {
       resume,
+      question,
       message: resume === null
         ? 'core ready — a capture may be waiting in storage this page could not take: reload, ' +
-          'closing any other tab of this app, to find out; or enable the camera to start a new one'
-        : 'core ready — resume the last capture, or enable the camera to start a new one; a ' +
-          'capture this page could not take may also be waiting: reload, closing any other tab ' +
-          'of this app, to find out',
+          'closing any other tab of this app, to find out; or start a new one'
+        : 'core ready — resume the last capture, or start a new one; a capture this page could ' +
+          'not take may also be waiting: reload, closing any other tab of this app, to find out',
     };
   }
   return {
     resume,
+    question,
     message: resume === null
-      ? 'core ready — enable the camera to continue'
-      : 'core ready — resume the last capture, or enable the camera to start a new one',
+      ? 'core ready — start a new capture'
+      : 'core ready — resume the last capture, or start a new one',
   };
 }

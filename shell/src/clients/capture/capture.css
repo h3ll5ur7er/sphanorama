@@ -148,9 +148,11 @@ html, body { height: 100%; margin: 0; background: var(--bg); color: var(--ink);
 #panel[data-open='false'] #panel-details { display: none; }
 h1 { margin: 0; font-size: 1rem; letter-spacing: .02em; }
 #stage { margin: 0; color: var(--accent); font-weight: 500; }
-#intro { margin: 0; }
+#intro, #ask-text { margin: 0; }
 /* Far enough apart that reaching for one does not press the other: one of them can erase. */
-#offers { display: flex; flex-wrap: wrap; gap: 20px 32px; }
+#offers, #ask { display: flex; flex-wrap: wrap; gap: 20px 32px; }
+#ask-text { flex-basis: 100%; }
+#offers[hidden], #ask[hidden] { display: none; }
 dl { margin: 8px 0 0; display: grid; grid-template-columns: max-content 1fr; gap: 2px 14px;
   font-family: ui-monospace, monospace; font-size: .78rem; }
 dt { color: var(--muted); }
@@ -160,6 +162,6 @@ footer a { color: inherit; }
 button { padding: 10px 16px; border-radius: 3px; border: 1px solid var(--accent);
   background: transparent; color: var(--accent); font: inherit; font-weight: 500; cursor: pointer; }
 /* The press most likely meant: going on with a capture where there is one, starting where not. */
-#resume, #resume[hidden] ~ #enable { background: var(--accent); color: var(--bg); }
+#resume, #resume[hidden] ~ #enable, #ask-stay { background: var(--accent); color: var(--bg); }
 button:disabled { opacity: .45; cursor: default; }
 :is(button, summary, a):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
