@@ -369,6 +369,31 @@ class ContractHeaderTest(LayerFixture):
         self.assertEqual(layer_check.check(self.repo.root), [])
 
 
+class NoBrowserInTheCoreTest(LayerFixture):
+    """The core compiles without a browser; bridge/ is the one C++ tree that knows of one."""
+
+    def test_every_way_of_knowing_about_the_browser_is_refused(self):
+        for line in ("#include <emscripten/bind.h>", "#ifdef __EMSCRIPTEN__",
+                     "EM_ASM({ console.log(1); });", "MAIN_THREAD_EM_ASM({});",
+                     "EM_JS(int, f, (), { return 1; });", "#if defined(__wasm_simd128__)",
+                     "// on emscripten this differs"):
+            with self.subTest(line=line):
+                self.repo.write("core/src/engines/pose_engine.cpp", f"#include <cmath>\n{line}\n")
+                self.assertViolation(substring="pose_engine.cpp:2:")
+
+    def test_the_contracts_and_the_core_tests_are_held_to_it(self):
+        for path in ("contracts/cpp/sphanorama/engines/pose_engine.h", "core/test/pose_test.cpp",
+                     "core/src/engines/pose_engine/detail.inl"):
+            with self.subTest(path=path):
+                file = self.repo.write(path, "#ifdef __EMSCRIPTEN__\n#endif\n")
+                self.assertViolation(substring=path)
+                file.write_text("")
+
+    def test_the_bridge_may_know(self):
+        self.repo.write("bridge/module.cpp", "#include <emscripten/bind.h>\nEM_ASM({});\n")
+        self.assertClean()
+
+
 class PageTest(unittest.TestCase):
     """shell/src: clients reach the core through the bridge, and never a resource access."""
 

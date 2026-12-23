@@ -7,6 +7,9 @@ works at contract granularity, which is why contracts are one interface per head
 aggregate-header granularity a manager calling another manager is indistinguishable from a manager
 implementing its own interface.
 
+It also refuses the browser in the core (§3.5), which is what lets managers be tested natively and
+keeps the native and WebAssembly builds from drifting apart.
+
 Usage:  uv run tools/layer_check.py [repo_root]
 """
 from __future__ import annotations
@@ -74,6 +77,11 @@ INCLUDE_RE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*(?:"([^"]+)"|<([^>]+)>)', r
 IMPORT_RE = re.compile(
     r"""(?:(?:^|;)[ \t]*(?:import|export)\b[^'"`;]*?\bfrom|(?:^|;)[ \t]*import"""
     r"""|\bimport\s*\(|\bnew\s+URL\s*\()\s*(?:/\*.*?\*/\s*)?['"`]([^'"`]+)['"`]""", re.MULTILINE)
+
+# Everything but bridge/. A comment counts: "on Emscripten we do X" is the core reasoning about a
+# platform it is not supposed to know.
+NATIVE_ROOTS = ("core/src", "core/test", "contracts/cpp")
+BROWSER_RE = re.compile(r"(?i:emscripten)|EM_ASM|EM_JS|__wasm\w*__")
 
 
 @dataclass(frozen=True)
@@ -172,22 +180,32 @@ def edges(path: Path, root: Path) -> Iterator[tuple[int, str, Path | None]]:
                                ("", ".ts", ".d.ts", "/index.ts"), root))
 
 
+def sources(root: Path, trees: tuple[str, ...], suffixes: tuple[str, ...]) -> Iterator[Path]:
+    for tree in trees:
+        for path in sorted((root / tree).rglob("*")):
+            if path.suffix in suffixes and path.is_file():
+                yield path
+
+
 def check(root: Path) -> list[Violation]:
     root = Path(root)
     violations: list[Violation] = []
 
-    for source_root in SOURCE_ROOTS:
-        for path in sorted((root / source_root).rglob("*")):
-            if path.suffix not in CPP_SUFFIXES + PAGE_SUFFIXES or not path.is_file():
-                continue
-            rel = path.relative_to(root)
-            unit = classify(rel)
-            if unit is None:
-                continue
-            for line, name, target in edges(path, root):
-                reason = judge(rel, unit, target)
-                if reason:
-                    violations.append(Violation(rel.as_posix(), line, reason, name))
+    for path in sources(root, SOURCE_ROOTS, CPP_SUFFIXES + PAGE_SUFFIXES):
+        rel = path.relative_to(root)
+        unit = classify(rel)
+        if unit is None:
+            continue
+        for line, name, target in edges(path, root):
+            reason = judge(rel, unit, target)
+            if reason:
+                violations.append(Violation(rel.as_posix(), line, reason, name))
+
+    for path in sources(root, NATIVE_ROOTS, CPP_SUFFIXES):
+        for line, text in enumerate(path.read_text(errors="replace").splitlines(), start=1):
+            if BROWSER_RE.search(text):
+                violations.append(Violation(path.relative_to(root).as_posix(), line,
+                                            "only bridge/ may know about the browser", text.strip()))
     return violations
 
 
