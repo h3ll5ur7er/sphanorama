@@ -93,6 +93,12 @@ The browser tests run against `dist/`, so run `npm run build` first.
 Before you push, run `tools/gate.sh`. It runs what CI runs and ends with `GREEN` or `RED`. To
 run one part, name it: `tools/gate.sh rules`, `native`, `asan` or `web`.
 
+## Release it
+
+Every merge to `main` is deployed. A release is a name for one of them: raise `version` in `package.json` in
+the pull request, and once it is merged, tag that commit `v` and the version. The page shows both the version
+and the commit under Diagnostics.
+
 ## Read next
 
 | Document | Answers |

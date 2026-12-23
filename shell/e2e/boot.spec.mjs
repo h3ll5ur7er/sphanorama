@@ -20,7 +20,7 @@ test('loads the core and reports its capabilities', async ({ page, server }) => 
 test('the page says which build it is', async ({ page, server }) => {
   // A screenshot from a phone is often the only evidence there is, and it has to name its commit.
   await openPage(page, server);
-  await expect(page.locator('#build')).toHaveText(/^[0-9a-f]{7,40}(-dirty)?$/);
+  await expect(page.locator('#build')).toHaveText(/^\d+\.\d+\.\d+ \([0-9a-f]{7,40}(-dirty)?\)$/);
 });
 
 withAnyPage('a page has the hooks of these tests only where a test asks for them', async ({ page }) => {

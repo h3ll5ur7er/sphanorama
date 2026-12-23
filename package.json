@@ -1,5 +1,6 @@
 {
   "name": "sphanorama",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "description": "On-device photo sphere capture PWA: a C++20/WebAssembly core behind a generated boundary, with a thin TypeScript shell.",
