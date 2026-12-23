@@ -191,6 +191,17 @@ describe('deleting a project', () => {
     expect(put(files, 3, 0xc3)).toBe(false);
   });
 
+  it('needs no room, though one photo is all there is', async () => {
+    const disk = fakeDisk();
+    const files = await at(disk);
+    await begin(files, KITCHEN);
+    put(files, 1, 0xa1);
+    await begin(files, GARDEN);
+    disk.setRoom(disk.names().reduce((sum, name) => sum + disk.bytes(name).length, 0));
+    expect(await remove(files, KITCHEN)).toBe('ok');
+    expect(disk.names()).not.toEqual(expect.arrayContaining([filesOf(KITCHEN)[0]]));
+  });
+
   it('is done where there is nothing, and makes no files for it', async () => {
     const disk = fakeDisk();
     const files = await at(disk);
@@ -457,6 +468,17 @@ describe('a capture from the version before', () => {
     expect(disk.names()).toEqual(expect.arrayContaining(PAIR));
     expect(await remove(files, KITCHEN)).toBe('ok');
     expect(disk.names()).toEqual(['sphanorama-probe']);
+  });
+
+  it('is deleted on a disk with no room at all, opened before or not', async () => {
+    for (const opened of [false, true]) {
+      const disk = withPair();
+      const files = await after(disk);
+      if (opened) await resume(files, KITCHEN);
+      disk.setRoom(disk.names().reduce((sum, name) => sum + disk.bytes(name).length, 0));
+      expect(await remove(files, KITCHEN), `opened: ${opened}`).toBe('ok');
+      expect(disk.names()).toEqual(['sphanorama-probe']);
+    }
   });
 
   it('is refused while a tab on that version has it open, and stays', async () => {

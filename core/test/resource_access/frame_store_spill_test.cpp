@@ -426,9 +426,26 @@ TEST_F(FrameStoreSpill, AFrameWhoseRewriteWasRefusedIsStillDroppedWhenForgotten)
   sink.FailWrites(true);
   ASSERT_FALSE(store.Demote(frame, Residency::Spilled).ok());
   ASSERT_TRUE(sink.Holds(frame.id.value)) << "the premise: this sink kept the old copy";
-  sink.FailWrites(false);  // a sink may need room to write down that a frame is gone
   ASSERT_TRUE(store.Forget(frame).ok());
   EXPECT_FALSE(sink.Holds(frame.id.value));
+}
+
+// Deleting is how somebody makes room again, so it must not need any, not even where the sink has written
+// nothing down but the one photo.
+TEST_F(FrameStoreSpill, AFullDiskCanStillBeEmptied) {
+  ASSERT_TRUE(store.Open(ProjectId{7}).ok());
+  const FrameRef first = Allocate();
+  ASSERT_TRUE(store.Demote(first, Residency::Spilled).ok());
+  sink.FailWrites(true);
+  EXPECT_TRUE(store.Forget(first).ok());
+  EXPECT_FALSE(sink.Holds(first.id.value));
+
+  sink.FailWrites(false);
+  ASSERT_TRUE(store.Open(ProjectId{8}).ok());
+  ASSERT_TRUE(store.Demote(Allocate(), Residency::Spilled).ok());
+  sink.FailWrites(true);
+  EXPECT_TRUE(store.Remove(ProjectId{8}).ok());
+  EXPECT_FALSE(store.HasPhotosOf(ProjectId{8}).value);
 }
 
 // A rewrite the sink refused may have taken the old copy with it, so the

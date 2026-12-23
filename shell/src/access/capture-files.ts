@@ -235,10 +235,11 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
 
   /**
    * Makes the old pair `project`'s own files. The photos move last and in one step, so until then a
-   * tab that is killed leaves the pair as it was.
+   * tab that is killed leaves the pair as it was. Without an index they are only good for deleting,
+   * which a disk with no room for one must not stop.
    */
-  const adoptOld = async (token: number, project: number): Promise<void> => {
-    const [photosName, indexName] = filesOf(project);
+  const adoptOld = async (token: number, project: number, withIndex: boolean): Promise<void> => {
+    const [photosName, ...indexNames] = filesOf(project);
     const held = await lockAll([OLD_PHOTOS, OLD_INDEX], false);
     try {
       const bytes = new Uint8Array(held[1].getSize());
@@ -246,17 +247,19 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
       const index = parseOldIndex(new TextDecoder().decode(bytes));
       // A tab on the earlier version has begun another capture in it since.
       if (index?.g !== token) return;
-      const [copy] = await lockAll([indexName], true);
-      try {
-        const slots = index.slots.map(([frame, offset, length]) =>
-          [frame, offset, length, 0] as [number, number, number, number]);
-        const free = index.free.flatMap(([length, offsets]) =>
-          offsets.map((offset) => [offset, length] as [number, number]));
-        if (!writeFirstIndex(fileOver(copy), index.end, slots, free)) {
-          throw new Error('no room for the index of an earlier capture');
+      if (withIndex) {
+        const copies = await lockAll(indexNames, true);
+        try {
+          const slots = index.slots.map(([frame, offset, length]) =>
+            [frame, offset, length, 0] as [number, number, number, number]);
+          const free = index.free.flatMap(([length, offsets]) =>
+            offsets.map((offset) => [offset, length] as [number, number]));
+          if (!copies.every((copy) => writeFirstIndex(fileOver(copy), index.end, slots, free))) {
+            throw new Error('no room for the index of an earlier capture');
+          }
+        } finally {
+          copies.forEach(letGo);
         }
-      } finally {
-        letGo(copy);
       }
     } finally {
       held.forEach(letGo);
@@ -272,7 +275,7 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
     let handles: SyncAccessHandle[] = [];
     try {
       if (old?.project === project) {
-        await adoptOld(old.token, project);
+        await adoptOld(old.token, project, create);
         old = null;
       }
       handles = await lockAll(filesOf(project), create);

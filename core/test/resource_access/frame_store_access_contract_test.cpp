@@ -502,6 +502,18 @@ TYPED_TEST(FrameStoreAccessContract, ItSaysWhichProjectsItHasPhotosOf) {
   }
 }
 
+TYPED_TEST(FrameStoreAccessContract, AProjectWhosePhotosWereAllForgottenHasNone) {
+  ASSERT_TRUE(this->store->Open(kKitchen).ok());
+  for (int photo = 0; photo < 2; ++photo) {
+    const FrameRef frame = this->Allocate();
+    ASSERT_TRUE(this->store->Demote(frame, Residency::Spilled).ok());
+    ASSERT_TRUE(this->store->Forget(frame).ok());
+  }
+  EXPECT_FALSE(this->store->HasPhotosOf(kKitchen).value);
+  const auto next = this->NextPage(kGarden);
+  EXPECT_FALSE(next->HasPhotosOf(kKitchen).value);
+}
+
 TYPED_TEST(FrameStoreAccessContract, NoProjectIsNotOneToOpen) {
   EXPECT_EQ(this->store->Open(ProjectId{}).code, StatusCode::InvalidArgument);
 }
