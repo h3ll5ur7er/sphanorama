@@ -692,6 +692,27 @@ TEST(PoseEngine, AStreamThatMeasuredNothingUsableIsNotPerfectlyStill) {
   }
 }
 
+TEST(PoseEngine, ARateNobodyMeasuredIsNotPublished) {
+  // A pose is written into the session document, which cannot hold a number that is not finite.
+  OrientationPoseEngine engine;
+  ImuSample turning = Oriented(1'000'000, 42.0, -10.0);
+  turning.hasAngularVelocity = true;
+  turning.angularVelocity = Vec3{0.0, 0.5, 0.0};
+  PoseState state = engine.Integrate(Started(engine), std::vector<ImuSample>{turning}).value;
+  EXPECT_DOUBLE_EQ(state.pose.angularVelocity.y, 0.5);
+
+  ImuSample unmeasured = Oriented(17'000'000, 42.0, -10.0);
+  unmeasured.angularVelocity = Vec3{std::numeric_limits<double>::quiet_NaN(), 0.5, 0.0};
+  ImuSample broken = unmeasured;
+  broken.hasAngularVelocity = true;
+  for (const ImuSample& sample : {unmeasured, broken}) {
+    const PoseState after = engine.Integrate(state, std::vector<ImuSample>{sample}).value;
+    EXPECT_EQ(after.pose.angularVelocity.x, 0.0);
+    EXPECT_EQ(after.pose.angularVelocity.y, 0.0);
+    EXPECT_DOUBLE_EQ(after.pose.confidence, 1.0);
+  }
+}
+
 TEST(PoseEngine, AStillDeviceIsPerfectlyStable) {
   OrientationPoseEngine engine;
   const std::vector<ImuSample> samples{Spinning(0, 0.0), Spinning(100'000'000, 0.0)};

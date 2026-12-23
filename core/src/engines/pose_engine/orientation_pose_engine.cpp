@@ -313,7 +313,12 @@ Result<PoseState> OrientationPoseEngine::Integrate(const PoseState& prior,
     }
   }
 
-  if (!samples.empty()) state.pose.angularVelocity = samples.back().angularVelocity;
+  // Zero where none was measured, since a port may leave anything in the field, and one number that is
+  // not finite makes the session document unreadable.
+  if (!samples.empty()) {
+    state.pose.angularVelocity =
+        Measured(samples.back()) ? samples.back().angularVelocity : Vec3{};
+  }
   // Zero until an absolute reading has been folded in: a caller reading confidence 0 knows it is
   // holding a direction nobody measured, whether that is the identity the state was born with or
   // an integration away from it.
