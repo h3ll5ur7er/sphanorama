@@ -697,7 +697,8 @@ TEST_F(PanoramaBuildManagerTest, StartRefusesWhileABuildIsRunning) {
   auto first = manager_.Start(kProject, BuildSpec{});
   ASSERT_TRUE(first.ok());
   ASSERT_TRUE(manager_.Poll(first.value).ok());
-  EXPECT_EQ(manager_.Start(kProject, BuildSpec{}).status.code, StatusCode::FailedPrecondition);
+  // Its own code, since it is the one refusal here that the same press gets past later.
+  EXPECT_EQ(manager_.Start(kProject, BuildSpec{}).status.code, StatusCode::Busy);
 }
 
 // ------------------------------------------------------------------ which frame a cell gives

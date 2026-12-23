@@ -48,8 +48,7 @@ Result<BuildId> PanoramaBuildManager::Start(ProjectId project, const BuildSpec& 
                         "a panorama narrower than two pixels has no pixel to draw");
   }
   if (build_ && !Ended(build_->progress.stage)) {
-    return Err<BuildId>(StatusCode::FailedPrecondition, kComponent,
-                        "a build is already running; cancel it first");
+    return Err<BuildId>(StatusCode::Busy, kComponent, "a build is already running; cancel it first");
   }
 
   if (Status exists =
