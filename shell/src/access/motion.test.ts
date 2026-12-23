@@ -1,7 +1,7 @@
 // The motion adapter's job is to turn a hostile, inconsistent browser API into the contract the
 // core declares. What is worth testing is exactly that translation — never that DeviceOrientation
 // works, which would be testing the browser.
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createMotionSensorAccess } from './motion';
 import { quaternionFromDeviceOrientation, quaternionFromSensorReading } from './orientation';
@@ -15,24 +15,44 @@ interface FakeWindow {
   removeEventListener: ReturnType<typeof vi.fn>;
 }
 
-function fakeWindow(overrides: Partial<FakeWindow> = {}): FakeWindow {
+/**
+ * A phone's window: it answers an orientation listener with a reading at once. `silent` is a laptop's,
+ * which has the same constructors and never sends anything.
+ */
+function fakeWindow(overrides: Partial<FakeWindow> = {}, { silent = false } = {}): FakeWindow {
   return {
     DeviceOrientationEvent: class {},
     DeviceMotionEvent: class {},
-    addEventListener: vi.fn(),
+    addEventListener: vi.fn((type: string, listener: (event: unknown) => void) => {
+      if (type !== 'deviceorientation' || silent) return;
+      queueMicrotask(() => listener({ alpha: 0, beta: 0, gamma: 0, timeStamp: 0 }));
+    }),
     removeEventListener: vi.fn(),
     ...overrides,
   } as FakeWindow;
 }
 
+/** Starts, and leaves the buffer as empty as a test expects to find it. */
+async function begin(access: ReturnType<typeof createMotionSensorAccess>) {
+  const started = await access.start(60);
+  await access.drain(512);
+  return started;
+}
+
+function listenerFor(host: FakeWindow, type: string) {
+  const call = host.addEventListener.mock.calls.find((args) => args[0] === type);
+  return call?.[1] as ((event: unknown) => void) | undefined;
+}
+
 /**
- * A stand-in for AbsoluteOrientationSensor with its readings under the test's control.
+ * A stand-in for AbsoluteOrientationSensor with its readings under the test's control, apart from
+ * the first one: that comes as soon as it is started, unless it is `silent`.
  *
  * The Generic Sensor API delivers by mutating the sensor and firing an event, which is unusual
  * enough that a fake shaped like the real thing is the only way to be sure the adapter reads it
  * at the right moment.
  */
-function fakeSensor() {
+function fakeSensor({ silent = false } = {}) {
   const listeners = new Map<string, () => void>();
   const sensor = {
     quaternion: null as number[] | null,
@@ -40,7 +60,10 @@ function fakeSensor() {
     started: false,
     stopped: false,
     addEventListener(type: string, callback: () => void) { listeners.set(type, callback); },
-    start() { this.started = true; },
+    start() {
+      this.started = true;
+      if (!silent) queueMicrotask(() => this.emitReading([0, 0, 0, 1], 0));
+    },
     stop() { this.stopped = true; },
     emitReading(quaternion: number[], timestamp: number) {
       this.quaternion = quaternion;
@@ -129,6 +152,234 @@ describe('permission', () => {
   });
 });
 
+describe('waiting for the first reading', () => {
+  // A laptop has every constructor a phone has, so only a reading tells the two apart.
+  const pastTheDeadline = 2_500;
+  const reading = { alpha: 10, beta: 20, gamma: 30, timeStamp: 5 };
+
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  /** What a start has answered so far, or null while it is still waiting. */
+  function answerOf(starting: ReturnType<ReturnType<typeof createMotionSensorAccess>['start']>) {
+    const seen: { code: string | null } = { code: null };
+    void starting.then((started) => { seen.code = started.ok ? 'Ok' : started.status.code; });
+    return seen;
+  }
+
+  it('answers once the orientation event has carried an attitude, and keeps that sample', async () => {
+    const host = fakeWindow({}, { silent: true });
+    const access = createMotionSensorAccess(host as never);
+    const answer = answerOf(access.start(60));
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(answer.code, 'a start was reported before anything had been measured').toBeNull();
+    listenerFor(host, 'deviceorientation')!(reading);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(answer.code).toBe('Ok');
+
+    // And the deadline goes with the wait: a session that is running is not stopped by it.
+    await vi.advanceTimersByTimeAsync(pastTheDeadline);
+    expect(access.source()).toBe('DeviceOrientation');
+    const drained = await access.drain(8);
+    expect(drained.ok && drained.value.map((sample) => sample.timestampNs)).toEqual([5_000_000]);
+  });
+
+  it('answers once the quaternion sensor has carried one', async () => {
+    const { sensor, ctor } = fakeSensor({ silent: true });
+    const access = createMotionSensorAccess(fakeWindow({ AbsoluteOrientationSensor: ctor }) as never);
+    const answer = answerOf(access.start(60));
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(answer.code).toBeNull();
+    sensor.emitReading(landscapeReading, 4);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(answer.code).toBe('Ok');
+    expect(access.source()).toBe('AbsoluteOrientationSensor');
+  });
+
+  it('says there is no sensor when only empty events come, and lets go of everything', async () => {
+    const host = fakeWindow({}, { silent: true });
+    const access = createMotionSensorAccess(host as never);
+    const answer = answerOf(access.start(60));
+    await vi.advanceTimersByTimeAsync(0);
+    const listener = listenerFor(host, 'deviceorientation')!;
+    listener({ alpha: null, beta: null, gamma: null, timeStamp: 1 });
+
+    await vi.advanceTimersByTimeAsync(pastTheDeadline);
+    expect(answer.code).toBe('SensorUnavailable');
+    expect(access.source()).toBe('none');
+    expect(host.removeEventListener).toHaveBeenCalledWith('deviceorientation', listener);
+    expect(host.removeEventListener).toHaveBeenCalledWith(
+      'devicemotion', listenerFor(host, 'devicemotion'));
+  });
+
+  it('gives a sensor that starts and stays silent no longer than that', async () => {
+    const { sensor, ctor } = fakeSensor({ silent: true });
+    const access = createMotionSensorAccess(fakeWindow({ AbsoluteOrientationSensor: ctor }) as never);
+    const answer = answerOf(access.start(60));
+
+    await vi.advanceTimersByTimeAsync(pastTheDeadline);
+    expect(answer.code).toBe('SensorUnavailable');
+    expect(sensor.stopped).toBe(true);
+  });
+
+  it('holds the fallback to the same deadline', async () => {
+    const { sensor, ctor } = fakeSensor({ silent: true });
+    const host = fakeWindow({ AbsoluteOrientationSensor: ctor }, { silent: true });
+    const access = createMotionSensorAccess(host as never);
+    const answer = answerOf(access.start(60));
+    await vi.advanceTimersByTimeAsync(1_900);
+    sensor.emitError();
+    expect(access.source()).toBe('DeviceOrientation');
+    expect(answer.code).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(600);
+    expect(answer.code).toBe('SensorUnavailable');
+    expect(access.source()).toBe('none');
+  });
+
+  it('does not wait out the deadline when nothing is left to listen to', async () => {
+    const { sensor, ctor } = fakeSensor({ silent: true });
+    const host = fakeWindow({ AbsoluteOrientationSensor: ctor, DeviceOrientationEvent: undefined });
+    const access = createMotionSensorAccess(host as never);
+    const starting = access.start(60);
+    await vi.advanceTimersByTimeAsync(0);
+    sensor.emitError();
+
+    const started = await starting;
+    expect(started.ok).toBe(false);
+    if (!started.ok) {
+      expect(started.status.code).toBe('SensorUnavailable');
+      expect(started.status.detail).toMatch(/orientation events/i);
+    }
+  });
+
+  it('does not count the time a person takes over the question', async () => {
+    let grant: (answer: string) => void = () => {};
+    const requestPermission = () => new Promise<string>((resolve) => { grant = resolve; });
+    const host = fakeWindow({ DeviceOrientationEvent: { requestPermission } });
+    const access = createMotionSensorAccess(host as never);
+    const answer = answerOf(access.start(60));
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(answer.code).toBeNull();
+    grant('granted');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(answer.code).toBe('Ok');
+  });
+
+  it('answers a start that is stopped while it waits, and leaves nothing running', async () => {
+    const host = fakeWindow({}, { silent: true });
+    const access = createMotionSensorAccess(host as never);
+    const answer = answerOf(access.start(60));
+    await vi.advanceTimersByTimeAsync(0);
+    const listener = listenerFor(host, 'deviceorientation')!;
+
+    await access.stop();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(answer.code).toBe('Cancelled');
+    expect(access.source()).toBe('none');
+    expect(host.removeEventListener).toHaveBeenCalledWith('deviceorientation', listener);
+  });
+
+  it('does not begin listening for a start that was stopped during the question', async () => {
+    let grant: (answer: string) => void = () => {};
+    const answered = new Promise<string>((resolve) => { grant = resolve; });
+    const requestPermission = () => answered;
+    const host = fakeWindow({
+      DeviceOrientationEvent: { requestPermission }, DeviceMotionEvent: { requestPermission },
+    });
+    const access = createMotionSensorAccess(host as never);
+    const answer = answerOf(access.start(60));
+    await access.stop();
+    grant('granted');
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(answer.code).toBe('Cancelled');
+    expect(host.addEventListener).not.toHaveBeenCalled();
+  });
+
+  it('does not begin listening for rates once it was stopped', async () => {
+    let grant: (answer: string) => void = () => {};
+    const requestPermission = () => new Promise<string>((resolve) => { grant = resolve; });
+    const host = fakeWindow({ DeviceMotionEvent: { requestPermission } });
+    const access = createMotionSensorAccess(host as never);
+    expect((await access.start(60)).ok, 'the question about rates held up the start').toBe(true);
+    await access.stop();
+    grant('granted');
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(listenerFor(host, 'devicemotion')).toBeUndefined();
+  });
+
+  it('gives the sensor to the last start, and lets the one it replaced go', async () => {
+    const host = fakeWindow({}, { silent: true });
+    const access = createMotionSensorAccess(host as never);
+    const replaced = answerOf(access.start(60));
+    await vi.advanceTimersByTimeAsync(1_500);
+    const last = answerOf(access.start(60));
+    // Past the first start's deadline and before the second's.
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(replaced.code).toBe('Cancelled');
+    expect(access.source()).toBe('DeviceOrientation');
+
+    host.addEventListener.mock.calls.filter(([type]) => type === 'deviceorientation')
+      .at(-1)![1](reading);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(last.code).toBe('Ok');
+  });
+});
+
+describe('a browser with both the quaternion sensor and a permission to ask for', () => {
+  // Chrome, since it began asking. A sensor started without the permission fails and stays failed,
+  // and the question is only taken during the press.
+  function gated(answer: Promise<string>) {
+    const asked: string[] = [];
+    const { sensor, ctor, constructed } = fakeSensor();
+    const host = fakeWindow({
+      AbsoluteOrientationSensor: ctor,
+      DeviceOrientationEvent: {
+        requestPermission: () => { asked.push('orientation'); return answer; },
+      },
+      DeviceMotionEvent: { requestPermission: () => { asked.push('motion'); return answer; } },
+    });
+    return { access: createMotionSensorAccess(host as never), asked, constructed, sensor, host };
+  }
+
+  it('asks both questions during the press, and starts the sensor on the answer', async () => {
+    let grant: (answer: string) => void = () => {};
+    const { access, asked, constructed } = gated(new Promise((resolve) => { grant = resolve; }));
+    const starting = access.start(60);
+    expect([...asked].sort()).toEqual(['motion', 'orientation']);
+
+    await Promise.resolve();
+    expect(constructed, 'the sensor was started before it was allowed').toHaveLength(0);
+    grant('granted');
+    expect((await starting).ok).toBe(true);
+    expect(access.source()).toBe('AbsoluteOrientationSensor');
+  });
+
+  it('says so when the answer is no, and starts nothing', async () => {
+    const { access, constructed, host } = gated(Promise.resolve('denied'));
+    const started = await access.start(60);
+    expect(started.ok).toBe(false);
+    if (!started.ok) expect(started.status.code).toBe('SensorPermissionDenied');
+    expect(constructed).toHaveLength(0);
+    expect(host.addEventListener).not.toHaveBeenCalled();
+  });
+
+  it('does not ask again when the sensor dies and the event takes over', async () => {
+    const { access, asked, sensor } = gated(Promise.resolve('granted'));
+    await begin(access);
+    asked.length = 0;
+    sensor.emitError();
+
+    expect(access.source()).toBe('DeviceOrientation');
+    expect(asked).toEqual([]);
+  });
+});
+
 describe('sample delivery', () => {
   let win: FakeWindow;
   let listener: (event: unknown) => void;
@@ -137,10 +388,8 @@ describe('sample delivery', () => {
   beforeEach(async () => {
     win = fakeWindow();
     access = createMotionSensorAccess(win as never);
-    await access.start(60);
-    const registration = win.addEventListener.mock.calls
-      .find(([name]) => name === 'deviceorientation');
-    listener = registration?.[1] as typeof listener;
+    await begin(access);
+    listener = listenerFor(win, 'deviceorientation')!;
   });
 
   it('buffers samples until drained', async () => {
@@ -152,22 +401,13 @@ describe('sample delivery', () => {
   });
 
   it('a restarted session does not drain the previous one\'s samples', async () => {
-    // `buffered` is cleared in `teardown`, which both `stop` and a re-`start` reach — and only the
-    // second of those makes it interesting. A session that begins by draining the last one's
-    // orientation integrates a pose from where the phone *was*, and `OrientationPoseEngine` would
-    // anchor on it before the first real sample arrived.
-    //
-    // The clear used to sit in `stop` alone, and a reviewer read moving it as widening a meaning.
-    // It is, and the widening is the point; this is the half that had nothing asserting it.
+    // It would anchor its pose where the phone was, not where it is.
     listener({ alpha: 10, beta: 0, gamma: 0, timeStamp: 1 });
     listener({ alpha: 20, beta: 0, gamma: 0, timeStamp: 2 });
 
     await access.start(60);
     const drained = await access.drain(8);
-    expect(drained.ok).toBe(true);
-    if (drained.ok) {
-      expect(drained.value.length, 'a new session drained the last one\'s orientation').toBe(0);
-    }
+    expect(drained.ok && drained.value.map((sample) => sample.timestampNs)).toEqual([0]);
   });
 
   it('drain consumes rather than repeats', async () => {
@@ -209,10 +449,6 @@ describe('sample delivery', () => {
 });
 
 describe('events the platform could not fill in', () => {
-  function listenerOf(host: ReturnType<typeof fakeWindow>) {
-    return host.addEventListener.mock.calls[0][1] as (event: Event) => void;
-  }
-
   it('drops an event whose angles the platform could not supply', async () => {
     // DeviceOrientationEvent's angles are nullable, and a browser that cannot produce an attitude
     // sends nulls rather than not firing. Coercing those to zero and marking the sample
@@ -220,8 +456,8 @@ describe('events the platform could not fill in', () => {
     // confidence of a real measurement.
     const host = fakeWindow();
     const access = createMotionSensorAccess(host as never);
-    await access.start(60);
-    listenerOf(host)({ timeStamp: 1, alpha: null, beta: null, gamma: null } as unknown as Event);
+    await begin(access);
+    listenerFor(host, 'deviceorientation')!({ timeStamp: 1, alpha: null, beta: null, gamma: null } as unknown as Event);
 
     const drained = await access.drain(8);
     expect(drained.ok && drained.value).toEqual([]);
@@ -230,8 +466,8 @@ describe('events the platform could not fill in', () => {
   it('drops an event that is missing only one angle', async () => {
     const host = fakeWindow();
     const access = createMotionSensorAccess(host as never);
-    await access.start(60);
-    listenerOf(host)({ timeStamp: 1, alpha: 10, beta: null, gamma: 30 } as unknown as Event);
+    await begin(access);
+    listenerFor(host, 'deviceorientation')!({ timeStamp: 1, alpha: 10, beta: null, gamma: 30 } as unknown as Event);
     const drained = await access.drain(8);
     expect(drained.ok && drained.value).toEqual([]);
   });
@@ -240,8 +476,8 @@ describe('events the platform could not fill in', () => {
     // Zero is a real angle. Only null means "not available".
     const host = fakeWindow();
     const access = createMotionSensorAccess(host as never);
-    await access.start(60);
-    listenerOf(host)({ timeStamp: 1, alpha: 0, beta: 0, gamma: 0 } as unknown as Event);
+    await begin(access);
+    listenerFor(host, 'deviceorientation')!({ timeStamp: 1, alpha: 0, beta: 0, gamma: 0 } as unknown as Event);
     const drained = await access.drain(8);
     expect(drained.ok && drained.value).toHaveLength(1);
   });
@@ -285,8 +521,8 @@ describe('starting twice', () => {
     });
     const motion = createMotionSensorAccess(host as unknown as Window);
 
-    await motion.start(60);
-    await motion.start(60);
+    await begin(motion);
+    await begin(motion);
     expect(motion.source()).toBe('AbsoluteOrientationSensor');
 
     first.sensor.emitError();
@@ -314,8 +550,8 @@ describe('starting twice', () => {
     });
     const motion = createMotionSensorAccess(host as unknown as Window);
 
-    await motion.start(60);
-    await motion.start(60);
+    await begin(motion);
+    await begin(motion);
 
     first.sensor.emitReading(landscapeReading, 4);
     second.sensor.emitReading(landscapeReading, 9);
@@ -333,8 +569,8 @@ describe('starting twice', () => {
     const host = fakeWindow();
     const motion = createMotionSensorAccess(host as unknown as Window);
 
-    await motion.start(60);
-    await motion.start(60);
+    await begin(motion);
+    await begin(motion);
 
     // The listener that was installed, not merely some listener. `expect.anything()` here passed
     // against a teardown that removed the wrong function, which a reviewer showed by making it do
@@ -369,7 +605,7 @@ describe('choosing a source', () => {
   it('turns a sensor reading into a sample in the core frame', async () => {
     const { sensor, ctor } = fakeSensor();
     const access = createMotionSensorAccess(fakeWindow({ AbsoluteOrientationSensor: ctor }) as never);
-    await access.start(60);
+    await begin(access);
     sensor.emitReading(landscapeReading, 4);
 
     const drained = await access.drain(8);
@@ -386,13 +622,14 @@ describe('choosing a source', () => {
   it('falls back to the orientation event when the sensor fails to start', async () => {
     // The sensor needs permissions the page may not have and hardware the device may not carry,
     // and it reports both the same way: asynchronously, after start() has already returned.
-    const { sensor, ctor } = fakeSensor();
+    const { sensor, ctor } = fakeSensor({ silent: true });
     const host = fakeWindow({ AbsoluteOrientationSensor: ctor });
     const access = createMotionSensorAccess(host as never);
-    await access.start(60);
+    const starting = access.start(60);
+    await vi.waitFor(() => expect(sensor.started).toBe(true));
     sensor.emitError();
-    await Promise.resolve();
 
+    expect((await starting).ok).toBe(true);
     expect(sensor.stopped).toBe(true);
     expect(access.source()).toBe('DeviceOrientation');
     expect(host.addEventListener).toHaveBeenCalledWith('deviceorientation', expect.any(Function));
@@ -419,8 +656,7 @@ describe('choosing a source', () => {
     sensor.start = function () { this.started = true; this.emitError(); };
     const host = fakeWindow({ AbsoluteOrientationSensor: ctor });
     const access = createMotionSensorAccess(host as never);
-    await access.start(60);
-    await Promise.resolve();
+    await begin(access);
 
     expect(access.source()).toBe('DeviceOrientation');
     expect(host.addEventListener).toHaveBeenCalledWith('deviceorientation', expect.any(Function));
@@ -435,11 +671,10 @@ describe('choosing a source', () => {
     const { sensor, ctor } = fakeSensor();
     const host = fakeWindow({ AbsoluteOrientationSensor: ctor, DeviceOrientationEvent: undefined });
     const access = createMotionSensorAccess(host as never);
-    await access.start(60);
+    await begin(access);
     expect(access.source()).toBe('AbsoluteOrientationSensor');
 
     sensor.emitError();
-    await Promise.resolve();
 
     expect(access.source()).toBe('none');
     // And it says which of the two failed. The fallback happens with no caller left to return to
@@ -454,29 +689,6 @@ describe('choosing a source', () => {
     }
   });
 
-  it('says the grant was declined when that is what stopped the fallback', async () => {
-    // The other way startEvents fails, and the one the user can do something about. Two causes
-    // reaching the screen as one message is how a device report turns into a guess.
-    const { sensor, ctor } = fakeSensor();
-    const requestPermission = vi.fn().mockResolvedValue('denied');
-    const host = fakeWindow({
-      AbsoluteOrientationSensor: ctor,
-      DeviceOrientationEvent: { requestPermission },
-    });
-    const access = createMotionSensorAccess(host as never);
-    await access.start(60);
-
-    sensor.emitError();
-    // Waited for rather than ticked: the fallback goes through the permission request, so the
-    // reason lands some unknowable number of microtasks later. The capture loop meets it the
-    // same way — it drains every frame and picks the answer up on whichever one it is ready.
-    await vi.waitFor(async () => {
-      const drained = await access.drain(8);
-      expect(drained.ok).toBe(false);
-      if (!drained.ok) expect(drained.status.code).toBe('SensorPermissionDenied');
-    });
-  });
-
   it('stops blaming a dead sensor once the caller has stopped the session itself', async () => {
     // A stop() is not a failure. Keeping the last one would have the readout of a session the
     // user ended still accusing the hardware, which is the sort of thing a device report is
@@ -484,9 +696,8 @@ describe('choosing a source', () => {
     const { sensor, ctor } = fakeSensor();
     const host = fakeWindow({ AbsoluteOrientationSensor: ctor, DeviceOrientationEvent: undefined });
     const access = createMotionSensorAccess(host as never);
-    await access.start(60);
+    await begin(access);
     sensor.emitError();
-    await Promise.resolve();
 
     await access.stop();
 
@@ -498,7 +709,7 @@ describe('choosing a source', () => {
   it('uses the orientation event where there is no sensor at all', async () => {
     // iOS: no Generic Sensor API, and the event behind a permission gate.
     const access = createMotionSensorAccess(fakeWindow() as never);
-    await access.start(60);
+    await begin(access);
     expect(access.source()).toBe('DeviceOrientation');
   });
 
@@ -506,7 +717,7 @@ describe('choosing a source', () => {
     const { ctor } = fakeSensor();
     const access = createMotionSensorAccess(fakeWindow({ AbsoluteOrientationSensor: ctor }) as never);
     expect(access.source()).toBe('none');
-    await access.start(60);
+    await begin(access);
     await access.stop();
     expect(access.source()).toBe('none');
   });
@@ -514,7 +725,7 @@ describe('choosing a source', () => {
   it('stops the sensor rather than leaving it draining the battery', async () => {
     const { sensor, ctor } = fakeSensor();
     const access = createMotionSensorAccess(fakeWindow({ AbsoluteOrientationSensor: ctor }) as never);
-    await access.start(60);
+    await begin(access);
     await access.stop();
     expect(sensor.stopped).toBe(true);
   });
@@ -531,9 +742,8 @@ describe('which way up the page is', () => {
     const screen = screenAt(0);
     const host = fakeWindow({ screen });
     const access = createMotionSensorAccess(host as never);
-    await access.start(60);
-    const listener = host.addEventListener.mock.calls
-      .find((call) => call[0] === 'deviceorientation')![1] as (e: unknown) => void;
+    await begin(access);
+    const listener = listenerFor(host, 'deviceorientation')!;
 
     listener({ alpha: 90, beta: 0, gamma: -90, timeStamp: 1 });
     screen.orientation.angle = 90;
@@ -554,9 +764,8 @@ describe('which way up the page is', () => {
     // Desktop Safari in a window, and every non-browser host the adapter is faked out in.
     const host = fakeWindow({ screen: undefined });
     const access = createMotionSensorAccess(host as never);
-    await access.start(60);
-    const listener = host.addEventListener.mock.calls
-      .find((call) => call[0] === 'deviceorientation')![1] as (e: unknown) => void;
+    await begin(access);
+    const listener = listenerFor(host, 'deviceorientation')!;
     listener({ alpha: 90, beta: 0, gamma: -90, timeStamp: 1 });
 
     const drained = await access.drain(8);
@@ -570,11 +779,6 @@ describe('which way up the page is', () => {
 });
 
 describe('rates, where the platform measures them', () => {
-  function listenerFor(host: ReturnType<typeof fakeWindow>, type: string) {
-    const call = host.addEventListener.mock.calls.find((args) => args[0] === type);
-    return call?.[1] as ((event: Event) => void) | undefined;
-  }
-
   const spinning = { alpha: 90, beta: 0, gamma: 0 };
 
   it('attaches a measured rate to the samples that follow it', async () => {
@@ -583,7 +787,7 @@ describe('rates, where the platform measures them', () => {
     // and a reading describing the same instant.
     const host = fakeWindow();
     const access = createMotionSensorAccess(host as never);
-    await access.start(60);
+    await begin(access);
 
     listenerFor(host, 'devicemotion')?.(
       { timeStamp: 1, rotationRate: spinning } as unknown as Event);
@@ -603,7 +807,7 @@ describe('rates, where the platform measures them', () => {
     // though it were measured is what makes a phone mid-swing read as perfectly still.
     const host = fakeWindow();
     const access = createMotionSensorAccess(host as never);
-    await access.start(60);
+    await begin(access);
 
     listenerFor(host, 'devicemotion')?.(
       { timeStamp: 1, rotationRate: null } as unknown as Event);
@@ -620,7 +824,7 @@ describe('rates, where the platform measures them', () => {
     // partial reading is not completed with zeros.
     const host = fakeWindow();
     const access = createMotionSensorAccess(host as never);
-    await access.start(60);
+    await begin(access);
 
     listenerFor(host, 'devicemotion')?.(
       { timeStamp: 1, rotationRate: { alpha: 90, beta: null, gamma: 0 } } as unknown as Event);
@@ -638,7 +842,7 @@ describe('rates, where the platform measures them', () => {
     // staleness is invisible: both halves of the sample look equally like measurements.
     const host = fakeWindow();
     const access = createMotionSensorAccess(host as never);
-    await access.start(60);
+    await begin(access);
 
     listenerFor(host, 'devicemotion')?.(
       { timeStamp: 0, rotationRate: spinning } as unknown as Event);
@@ -658,7 +862,7 @@ describe('rates, where the platform measures them', () => {
     // feeds cannot tell either way.
     const host = fakeWindow();
     const access = createMotionSensorAccess(host as never);
-    await access.start(60);
+    await begin(access);
 
     listenerFor(host, 'devicemotion')?.(
       { timeStamp: 5_000, rotationRate: spinning } as unknown as Event);
@@ -676,7 +880,7 @@ describe('rates, where the platform measures them', () => {
     // mis-association.
     const host = fakeWindow();
     const access = createMotionSensorAccess(host as never);
-    await access.start(60);
+    await begin(access);
 
     listenerFor(host, 'devicemotion')?.(
       { timeStamp: 8, rotationRate: spinning } as unknown as Event);
@@ -697,7 +901,7 @@ describe('rates, where the platform measures them', () => {
     let angle = 0;
     const host = fakeWindow({ screen: { orientation: { get angle() { return angle; } } } });
     const access = createMotionSensorAccess(host as never);
-    await access.start(60);
+    await begin(access);
 
     listenerFor(host, 'devicemotion')?.(
       { timeStamp: 1, rotationRate: { alpha: 0, beta: 90, gamma: 0 } } as unknown as Event);
@@ -726,7 +930,7 @@ describe('rates, where the platform measures them', () => {
       screen: { orientation: { get angle() { return angle; } } },
     });
     const access = createMotionSensorAccess(host as never);
-    await access.start(60);
+    await begin(access);
     const motion = listenerFor(host, 'devicemotion');
     expect(motion).toBeDefined();
 
@@ -751,7 +955,7 @@ describe('rates, where the platform measures them', () => {
     // the platform explicitly withdrew, marked as measured.
     const host = fakeWindow();
     const access = createMotionSensorAccess(host as never);
-    await access.start(60);
+    await begin(access);
 
     listenerFor(host, 'devicemotion')?.(
       { timeStamp: 1, rotationRate: spinning } as unknown as Event);
@@ -799,7 +1003,7 @@ describe('rates, where the platform measures them', () => {
   it('stops listening for rates when the sensor stops', async () => {
     const host = fakeWindow();
     const access = createMotionSensorAccess(host as never);
-    await access.start(60);
+    await begin(access);
     await access.stop();
     expect(host.removeEventListener.mock.calls.map((args) => args[0]))
       .toContain('devicemotion');

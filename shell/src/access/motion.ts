@@ -1,10 +1,9 @@
 /**
  * Browser implementation of IMotionSensorAccess.
  *
- * All the platform's awkwardness lives here by design: iOS gates motion behind a grant that must
- * follow a user gesture and rejects rather than resolving when it does not, Android exposes the
- * events with no gate at all, and desktops often have neither. Above this file, motion is a
- * capability and a stream of samples in the core's frame.
+ * The platforms' differences end here. iOS and Chrome ask the user, and take the question only during a
+ * press; older versions of Chrome do not ask. A desktop has every constructor and no sensor behind
+ * them. Above this file, motion is a capability and a stream of samples in the core's frame.
  *
  * Two sources, one sample. `AbsoluteOrientationSensor` reports a quaternion and is preferred;
  * `deviceorientation` reports an Euler triple whose parameterisation is degenerate in this app's
@@ -34,6 +33,11 @@ const MAX_BUFFERED_SAMPLES = 512;
 // the future is mis-associated for exactly the same reason one five seconds old is.
 const MAX_RATE_SKEW_MS = 200;
 
+// How long a start waits for its first reading. A sensor that works sends one within a few of its
+// periods, or in about a second where a compass has to wake up; this is an estimate, not a figure
+// taken from a phone. Much longer and the page looks as if the press had been missed.
+const FIRST_READING_DEADLINE_MS = 2000;
+
 export type MotionCapability = 'None' | 'OrientationOnly' | 'GyroAccel' | 'GyroAccelMag';
 
 /** Which of the two platform APIs is live. Reported so a phone can be diagnosed from its screen. */
@@ -62,6 +66,11 @@ export interface OrientationSample {
 export interface MotionSensorAccess {
   capabilities(): Promise<Result<MotionCapability>>;
   source(): MotionSource;
+  /**
+   * Answers once a reading has arrived, because a laptop has the same constructors as a phone and only
+   * a reading tells them apart. `SensorUnavailable` when none comes, `Cancelled` when `stop` or another
+   * `start` comes first. Call it inside the press: the questions are asked before it first waits.
+   */
   start(requestedHz: number): Promise<Result<void>>;
   drain(max: number): Promise<Result<OrientationSample[]>>;
   stop(): Promise<Result<void>>;
@@ -128,6 +137,10 @@ export function createMotionSensorAccess(host: MotionWindow): MotionSensorAccess
   // engine would correct along an axis the device is not turning about. It is converted when it
   // is attached, against the same angle the attitude used.
   let latestRate: { alpha: number; beta: number; gamma: number; atMs: number } | null = null;
+  // Answers the start that is waiting for its first reading. Calling it again does nothing.
+  let answerStart: (outcome: Result<void>) => void = () => {};
+  // Moves on with every teardown, so a start that was waiting for a person knows it has been replaced.
+  let turn = 0;
 
   /**
    * How far the page has been rotated under the device, read per sample rather than cached.
@@ -164,6 +177,7 @@ export function createMotionSensorAccess(host: MotionWindow): MotionSensorAccess
     if (buffered.length > MAX_BUFFERED_SAMPLES) {
       buffered = buffered.slice(-MAX_BUFFERED_SAMPLES);
     }
+    answerStart(ok(undefined));
   }
 
   function detect(): MotionCapability {
@@ -183,18 +197,8 @@ export function createMotionSensorAccess(host: MotionWindow): MotionSensorAccess
   }
 
   /**
-   * Asks for the motion grant, and reports whether there is one.
-   *
-   * Split from installing the listener because of *when* it has to be asked rather than what it
-   * does: iOS requires each `requestPermission` to happen during a transient user activation, and
-   * awaiting the first one spends that activation — so a second request made after it is rejected
-   * unread. Both are therefore started before either is awaited, which is only possible if asking
-   * and listening are separate steps.
-   *
-   * Deliberately not part of `start`'s success: iOS gates DeviceMotionEvent separately from
-   * DeviceOrientationEvent, and a user who granted one and denied the other has a session that
-   * works exactly as it did before rates existed. Failing the start over it would turn a lost
-   * optimisation into a lost capture.
+   * Asks for the motion grant, and reports whether there is one. A no is not a failed start: iOS has a
+   * gate for each event, and a session without rates still runs on its attitudes.
    */
   async function askForRates(): Promise<boolean> {
     if (!host.DeviceMotionEvent) return false;
@@ -231,7 +235,7 @@ export function createMotionSensorAccess(host: MotionWindow): MotionSensorAccess
     host.addEventListener('devicemotion', motionListener);
   }
 
-  async function requestPermissionIfGated(): Promise<Result<void>> {
+  async function askForAttitude(): Promise<Result<void>> {
     const gate = permissionGate(host.DeviceOrientationEvent);
     if (!gate) return ok(undefined);
     try {
@@ -262,6 +266,8 @@ export function createMotionSensorAccess(host: MotionWindow): MotionSensorAccess
     motionListener = null;
     latestRate = null;
     live = 'none';
+    turn += 1;
+    answerStart(err('Cancelled', COMPONENT, 'stopped before the first reading'));
     // Here rather than in `stop`, and the reason is the second caller: `start` tears down an
     // orphaned listener set before it builds a new one, and samples the previous session buffered
     // are not this one's to drain. Both callers want it, which is what makes this the right home
@@ -281,9 +287,9 @@ export function createMotionSensorAccess(host: MotionWindow): MotionSensorAccess
    *
    * A sensor can fail two ways and only one of them is synchronous: the constructor throws a
    * SecurityError where the permissions policy forbids it, and `start()` reports a missing
-   * gyroscope or a refused grant later, through an error event. Both land on the fallback.
+   * gyroscope later, through an error event. Both land on the fallback.
    */
-  function startSensor(requestedHz: number, onFailure: () => void): boolean {
+  function startSensor(requestedHz: number): boolean {
     const ctor = host.AbsoluteOrientationSensor as OrientationSensorCtor | undefined;
     if (!ctor) return false;
 
@@ -322,7 +328,7 @@ export function createMotionSensorAccess(host: MotionWindow): MotionSensorAccess
         // a platform being well behaved about a sensor it was told to stop.
         if (sensor !== started) return;
         stopSensor();
-        onFailure();
+        listenForAttitude();
       });
       // Claimed alongside being installed rather than by the caller afterwards, so there is one
       // place that knows what is live — start() is where a sensor that cannot run says so, and
@@ -338,21 +344,19 @@ export function createMotionSensorAccess(host: MotionWindow): MotionSensorAccess
   }
 
   /**
-   * Hands over to the orientation event after the quaternion sensor has died, and remembers it if
-   * that fails too. The `error` listener has nowhere to return a Result to, so this is the seam
-   * where one stops being a return value and becomes state drain() reports.
+   * Listens to the orientation event, which is what there is without a quaternion sensor. Where there is
+   * no such event either, `drain` says so from then on: a sensor that dies in the middle of a session
+   * has no caller left to tell.
    */
-  async function fallBackToEvents(): Promise<void> {
-    const fallback = await startEvents();
-    lost = fallback.ok ? null : fallback.status;
-  }
-
-  async function startEvents(): Promise<Result<void>> {
+  function listenForAttitude(): void {
     if (!host.DeviceOrientationEvent) {
-      return err('SensorUnavailable', COMPONENT, 'no orientation events on this device');
+      lost = {
+        code: 'SensorUnavailable', component: COMPONENT,
+        detail: 'no orientation events on this device',
+      };
+      answerStart(err(lost.code, lost.component, lost.detail));
+      return;
     }
-    const permitted = await requestPermissionIfGated();
-    if (!permitted.ok) return permitted;
 
     listener = (rawEvent: Event) => {
       const event = rawEvent as DeviceOrientationEvent;
@@ -378,7 +382,6 @@ export function createMotionSensorAccess(host: MotionWindow): MotionSensorAccess
 
     host.addEventListener('deviceorientation', listener);
     live = 'DeviceOrientation';
-    return ok(undefined);
   }
 
   return {
@@ -413,21 +416,27 @@ export function createMotionSensorAccess(host: MotionWindow): MotionSensorAccess
       // asked.
       teardown();
 
-      // The permission gate is only reached on the fallback path, and only iOS has one — where
-      // there is no Generic Sensor API, so the gated call still happens inside the user gesture
-      // that started this. A sensor that fails later falls back outside the gesture, on a
-      // platform that does not gate.
-      // Asked first and awaited last. Both grants have to be requested inside the user gesture
-      // that reached this call, and awaiting either one ends it — so this starts the motion
-      // request and lets the orientation request go out underneath it, then reads both answers.
-      const rates = askForRates();
+      const mine = turn;
+      const superseded = () => mine !== turn;
 
-      // The attitude source is what a failed start reports on, and its listener stays the first
-      // thing registered on the host.
-      const started = startSensor(requestedHz, () => { void fallBackToEvents(); })
-                          ? ok(undefined)
-                          : await startEvents();
-      if (started.ok && await rates) listenForRates();
+      // Both questions before the first wait. A browser that asks takes them only during the press, and
+      // waiting for an answer ends it.
+      const attitude = askForAttitude();
+      const rates = askForRates();
+      const permitted = await attitude;
+      if (superseded()) return err('Cancelled', COMPONENT, 'stopped before permission was given');
+      if (!permitted.ok) return permitted;
+
+      const first = new Promise<Result<void>>((resolve) => { answerStart = resolve; });
+      if (!startSensor(requestedHz)) listenForAttitude();
+      void rates.then((granted) => { if (granted && !superseded()) listenForRates(); });
+
+      const deadline = setTimeout(() => answerStart(
+        err('SensorUnavailable', COMPONENT, 'the motion sensor sent no reading')),
+        FIRST_READING_DEADLINE_MS);
+      const started = await first;
+      clearTimeout(deadline);
+      if (!started.ok && !superseded()) teardown();
       return started;
     },
 
