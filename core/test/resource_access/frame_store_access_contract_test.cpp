@@ -477,6 +477,15 @@ TYPED_TEST(FrameStoreAccessContract, ATierThatCannotSayIsNotGuessedAt) {
   EXPECT_TRUE(this->store->TierGeneration().ok());
 }
 
+TYPED_TEST(FrameStoreAccessContract, ATierThatAnswersZeroIsRefused) {
+  // Zero is this store's answer for having no tier at all, so passing a tier's zero up would say its
+  // frames cannot outlive the process while `Adopt` goes on taking them.
+  this->sink.AnswerGeneration(0);
+  EXPECT_EQ(this->store->TierGeneration().status.code, StatusCode::Internal);
+  this->sink.AnswerGeneration(9);
+  EXPECT_EQ(this->store->TierGeneration().value, 9u);
+}
+
 TYPED_TEST(FrameStoreAccessContract, ResidencyIsQueriedFromTheStoreNotTheHandle) {
   const FrameRef frame = this->Allocate();
   ASSERT_TRUE(this->store->Demote(frame, Residency::Spilled).ok());

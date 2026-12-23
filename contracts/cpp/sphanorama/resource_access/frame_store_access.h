@@ -91,7 +91,8 @@ class IFrameStoreAccess {
   // document written against it records zero and matches zero later. **Zero does not vouch for an
   // identity**, though: this store's identities restart with every process, so a reader that looks
   // an old document's frames up by id finds whatever the current process allocated under them.
-  // `PanoramaBuildManager` refuses zero for that reason (ADR 0070).
+  // `PanoramaBuildManager` refuses zero for that reason (ADR 0070). A tier that answers zero itself is
+  // refused.
   //
   // Fallible because a sink can be there and unable to answer — a page whose worker script is
   // older than its module. A store that cannot say which capture its tier holds must not have a

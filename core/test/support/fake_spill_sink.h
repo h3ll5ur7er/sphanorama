@@ -41,6 +41,7 @@ class FakeSpillSink final : public ISpillSink {
   void FailReads(bool fail) { fail_reads_ = fail; }
   void FailDrops(bool fail) { fail_drops_ = fail; }
   void FailClears(bool fail) { fail_clears_ = fail; }
+  void AnswerGeneration(uint64_t generation) { generation_ = generation; }
   // A tier that cannot say which capture it holds, which is a page whose worker script is older
   // than the module calling it — the same half-updated page the browser sink's `clear` guards
   // against. Without it the store's and the manager's answers to that are unreachable.

@@ -69,6 +69,8 @@ class ISpillSink {
   // Fallible because a sink can be present and unable to say — the browser's host is a page-side
   // object and a page can be half-updated. The store passes that refusal up rather than inventing
   // a token, since a wrong answer here is a document that matches a tier it does not belong to.
+  //
+  // Never zero, which is the store's answer for having no sink; the store refuses one that says it.
   virtual Result<uint64_t> Generation() = 0;
 };
 
