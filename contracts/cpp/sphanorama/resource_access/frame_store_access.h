@@ -18,8 +18,9 @@ class IFrameStoreAccess {
   // Brings a frame into memory if it is spilled, and keeps it at that address until `Release`.
   // Engines read pixels only in between.
   //
-  // `FrameStoreExhausted` where the frame would no longer fit, and `Internal` for a stored photo
-  // whose bytes are damaged, which is given up.
+  // `FrameStoreExhausted` where the frame would no longer fit, and `Internal` where the stored
+  // photo could not be read. One whose bytes are damaged is given up, and `Has` says no from then
+  // on; any other is still there, and the next `Pin` may succeed.
   virtual Result<std::span<uint8_t>> Pin(const FrameRef&) = 0;
   virtual Status Release(const FrameRef&) = 0;
 
@@ -63,6 +64,7 @@ class IFrameStoreAccess {
   //   FailedPrecondition    a frame is still pinned
   //   Busy                  another tab has this project open
   //   StorageQuotaExceeded  not even an empty file fits
+  //   Internal              the storage did not open the file, or this browser gives the app none
   //
   // No identity is issued twice, by this store or by another page's, so a `FrameRef` or a document
   // that outlives its frame finds nothing, and never a photo of another capture.

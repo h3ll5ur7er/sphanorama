@@ -84,10 +84,6 @@ export interface ImuSample {
   timestampNs: number;
   /** rad/s */
   angularVelocity: Vec3;
-  /** m/s^2 */
-  acceleration: Vec3;
-  hasMagnetometer: boolean;
-  magneticField: Vec3;
   /** What a platform that fuses its sensors itself reports, which is what a browser does. */
   hasOrientation: boolean;
   orientation: Quat;
@@ -116,7 +112,6 @@ export interface PoseSample {
    * it (ADR 0041, ADR 0044).
    */
   confidence: number;
-  visuallyCorrected: boolean;
 }
 
 export type MotionCapability = 'None' | 'OrientationOnly' | 'GyroAccel' | 'GyroAccelMag';
@@ -380,16 +375,12 @@ export interface PanoramaRef {
   preview: FrameRef;
 }
 
-export type PoseMode = 'Fused' | 'GyroOnly' | 'VisionOnly';
-
 /**
  * Everything a pose estimate carries from one batch of samples to the next, so that IPoseEngine can
  * be a pure function of it, and an estimate can be built by hand and replayed against a recorded
  * log (ADR 0016). CaptureSessionManager owns one a session.
  */
 export interface PoseState {
-  mode: PoseMode;
-  capability: MotionCapability;
   pose: PoseSample;
   /**
    * Whether a sample that measured anything, an attitude or a rate, has arrived. The time between
@@ -820,7 +811,7 @@ export interface PanoramaBuildManager {
   poll(build: BuildId): Promise<Result<BuildProgress>>;
   /**
    * A complete build's panorama: its preview, an equirectangular `RGBA8` frame no wider than the
-   * spec's `outputWidth` or 2048, and no tiles. **The core holds it** until the build is cancelled
+   * spec's `outputWidth` or 2048. **The core holds it** until the build is cancelled
    * or another is started, so a caller does not `Forget` it.
    * `FailedPrecondition` for a build that has not completed, and for a preview the store no longer
    * holds, since opening another capture lets it go.

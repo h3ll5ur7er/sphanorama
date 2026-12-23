@@ -1,9 +1,9 @@
 # The Python tooling's environment: `uv run` takes the interpreter and the packages from here and
 # from uv.lock, so every machine runs the same ones.
 #
-# The checkers under tools/ use the standard library only, because every build runs them. The one
-# tool that needs more, the dataset renderer, names the `datasets` group where it is called (ADR
-# 0050). `tools/gate.sh` runs the checkers before anything installs that group.
+# The checkers under tools/ use the standard library only, because every build runs them. What needs
+# more names its group where it is called: the dataset renderer `datasets` (ADR 0050), and
+# `tools/format.sh` `format` (ADR 0107).
 #
 # Dependencies are added with `uv add`, never with pip, and the lock file is committed.
 

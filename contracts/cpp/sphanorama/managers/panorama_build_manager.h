@@ -41,7 +41,7 @@ class IPanoramaBuildManager {
   virtual Result<BuildProgress> Poll(BuildId build) = 0;
 
   // A complete build's panorama: its preview, an equirectangular `RGBA8` frame no wider than the
-  // spec's `outputWidth` or 2048, and no tiles. **The core holds it** until the build is cancelled
+  // spec's `outputWidth` or 2048. **The core holds it** until the build is cancelled
   // or another is started, so a caller does not `Forget` it.
   //
   // `FailedPrecondition` for a build that has not completed, and for a preview the store no longer

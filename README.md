@@ -96,9 +96,9 @@ With Node alone, `npm run format` lays out the page's code, and CI checks the re
 
 ## Release it
 
-Every merge to `main` is deployed. A release is a name for one of them: raise `version` in `package.json` in
-the pull request, and once it is merged, tag that commit `v` and the version. The page shows both the version
-and the commit under Diagnostics.
+Every merge to `main` that passes its checks is deployed. A release is a name for one of them: raise `version`
+in `package.json` in the pull request, and once its merge is deployed, tag that commit `v` and the version. The
+page shows both the version and the commit under Diagnostics.
 
 ## Read next
 

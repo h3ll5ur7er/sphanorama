@@ -279,7 +279,7 @@ TEST(AverageRotations, TheGaugeIsWhereTheAnchorsAgreeHoweverLightlyTheyAreWeighe
 // anchors are three degrees out, so a leak between them shows at full size.
 //
 // The frame without an anchor has to turn with its piece. Left behind it would come back on the
-// next sweep here, so what checks that is `Refine.APairCountsForItsInliers`.
+// next sweep here, so what checks that is `Refine.APairCountsForWhatItsMatchesFix`.
 TEST(AverageRotations, EachPieceNoEdgeJoinsTakesItsGaugeFromItsOwnAnchors) {
   const std::vector<Quat> first = Ring(6);
   const std::vector<Quat> second = UnevenRing();
