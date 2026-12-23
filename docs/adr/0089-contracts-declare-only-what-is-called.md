@@ -18,7 +18,8 @@ ADR 0068 each changed a signature when somebody first tried to implement it.
 or the page.** A test is not a caller. A method arrives in the commit that first calls it, with the
 signature that caller needs, and goes when its last caller does.
 
-The same holds behind the contracts: an implementation that only tests use lives in `core/test`.
+The same holds behind the contracts. An implementation that only tests use lives in `core/test`, and
+a parameter that every caller fills with nothing is not a parameter.
 
 The rule already cost these their place:
 
@@ -27,7 +28,7 @@ The rule already cost these their place:
 - exposure compensation, ghost detection, seams and tile blending on `ICompositionEngine`;
 - `IPoseEngine::Correct`, `ICoveragePlannerEngine::SuggestRetakes`, `IImageCodecAccess::Decode` and
   `IClock::WallMs`;
-- `ICaptureSessionManager::OfferFrame`;
+- `ICaptureSessionManager::OfferFrame`, and the samples `OnMotion` took;
 - the null composition, pose and quality engines.
 
 A manager's method the page will call soon may stay: retakes, export and deleting a project have
@@ -37,6 +38,7 @@ their work planned.
 
 - A cell holds only frames the session captured, so nothing asks who owns one. Importing a photo,
   when it is built, copies it into the store first.
+- The capture tests feed the motion port, which is the path a phone takes.
 - Blending, a logger or a decoder starts with a contract change, made by somebody who knows what the
   call needs.
 - Two things only tests use are still declared: `Budget` and `ContentHash` on the frame store, and

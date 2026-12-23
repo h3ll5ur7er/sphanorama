@@ -32,7 +32,7 @@ class CaptureSessionManager final : public ICaptureSessionManager {
   Result<SessionId> Begin(ProjectId project, const CapturePlanSpec& spec) override;
   Result<SessionId> Resume(ProjectId project) override;
   Result<CapturePlan> GetPlan() const override;
-  Result<CaptureGuidance> OnMotion(std::span<const ImuSample> samples) override;
+  Result<CaptureGuidance> OnMotion() override;
   Status ArmBurst(NodeId node, const BurstSpec& burst) override;
   Result<CameraCapabilities> CameraInUse() const override;
   Result<CoverageState> Coverage() const override;

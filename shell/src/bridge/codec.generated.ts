@@ -61,32 +61,6 @@ export function decodeQuat(input: Reader): C.Quat {
   };
 }
 
-export function encodeImuSample(out: Writer, value: C.ImuSample): void {
-  out.f64(value.timestampNs);
-  encodeVec3(out, value.angularVelocity);
-  encodeVec3(out, value.acceleration);
-  out.bool(value.hasMagnetometer);
-  encodeVec3(out, value.magneticField);
-  out.bool(value.hasOrientation);
-  encodeQuat(out, value.orientation);
-  out.bool(value.hasAngularVelocity);
-  out.f64(value.screenAngleDeg);
-}
-
-export function decodeImuSample(input: Reader): C.ImuSample {
-  return {
-    timestampNs: input.f64(),
-    angularVelocity: decodeVec3(input),
-    acceleration: decodeVec3(input),
-    hasMagnetometer: input.bool(),
-    magneticField: decodeVec3(input),
-    hasOrientation: input.bool(),
-    orientation: decodeQuat(input),
-    hasAngularVelocity: input.bool(),
-    screenAngleDeg: input.f64(),
-  };
-}
-
 export function encodePoseSample(out: Writer, value: C.PoseSample): void {
   out.f64(value.timestampNs);
   encodeQuat(out, value.orientation);

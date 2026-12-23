@@ -49,10 +49,8 @@ export function createCaptureSessionManagerProxy(call: FacadeCall) {
         'malformed response: CaptureSessionManager.getPlan returned a value that did not decode') } as const;
       return { ok: true, value } as const;
     },
-    async onMotion(samples: C.ImuSample[]) {
+    async onMotion() {
       const args = new Writer();
-      args.count(samples.length);
-  for (const item of samples) { codec.encodeImuSample(args, item); }
       const raw = await call('CaptureSessionManager.onMotion', args.finish());
       const input = new Reader(raw);
       const status = decodeStatus(input);

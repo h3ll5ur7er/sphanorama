@@ -20,18 +20,18 @@ TEST_F(CaptureSession, TakesNoMoreThanOneFramePerInterval) {
 
   // Counted at the camera rather than in the cell: an in-flight burst is deliberately invisible
   // through Candidates until it ranks, and what this test is about is how often the port is read.
-  ASSERT_TRUE(manager->OnMotion({}).ok());
+  ASSERT_TRUE(manager->OnMotion().ok());
   ASSERT_EQ(camera->FramesTaken(), 1);
   // Four more ticks inside the same interval. The capture loop runs at animation rate, so this
   // is what actually happens between one burst frame and the next.
   for (int i = 0; i < 4; ++i) {
     clock.AdvanceMs(10);
-    ASSERT_TRUE(manager->OnMotion({}).ok());
+    ASSERT_TRUE(manager->OnMotion().ok());
   }
   EXPECT_EQ(camera->FramesTaken(), 1) << "the interval was not honoured";
 
   clock.AdvanceMs(burst.intervalMs);
-  ASSERT_TRUE(manager->OnMotion({}).ok());
+  ASSERT_TRUE(manager->OnMotion().ok());
   EXPECT_EQ(camera->FramesTaken(), 2);
 }
 
@@ -54,13 +54,13 @@ TEST_F(CaptureSession, TakesNoFrameUntilTheCameraHasHadTimeToSettle) {
   // Nine ticks at animation rate — 144 ms, still inside the settle. This is exactly what the
   // capture loop does while the camera converges, and it is what used to take the bad frame.
   for (int tick = 0; tick < 9; ++tick) {
-    ASSERT_TRUE(manager->OnMotion({}).ok());
+    ASSERT_TRUE(manager->OnMotion().ok());
     clock.AdvanceMs(16);
   }
   EXPECT_EQ(camera->FramesTaken(), 0) << "a frame was taken before the camera had settled";
 
   clock.AdvanceMs(16);   // 160 ms since arming
-  ASSERT_TRUE(manager->OnMotion({}).ok());
+  ASSERT_TRUE(manager->OnMotion().ok());
   EXPECT_EQ(camera->FramesTaken(), 1) << "and none was taken once it had";
 }
 
@@ -77,12 +77,12 @@ TEST_F(CaptureSession, TheSettleDelaysTheFirstFrameAndNotTheOnesAfterIt) {
   ASSERT_TRUE(manager->ArmBurst(FirstNode(), burst).ok());
 
   clock.AdvanceMs(burst.settleMs);
-  ASSERT_TRUE(manager->OnMotion({}).ok());
+  ASSERT_TRUE(manager->OnMotion().ok());
   ASSERT_EQ(camera->FramesTaken(), 1);
 
   // One interval later, not one settle later.
   clock.AdvanceMs(burst.intervalMs);
-  ASSERT_TRUE(manager->OnMotion({}).ok());
+  ASSERT_TRUE(manager->OnMotion().ok());
   EXPECT_EQ(camera->FramesTaken(), 2) << "the rest of the burst was paced by the settle";
 }
 
@@ -99,13 +99,13 @@ TEST_F(CaptureSession, ASettleOfZeroStillWaitsOutOneOfTheCamerasOwnFrames) {
   ASSERT_TRUE(manager->ArmBurst(FirstNode(), burst).ok());
 
   // The fake reports 30 fps, so two ticks of a 60 Hz loop are still inside one of its frames.
-  ASSERT_TRUE(manager->OnMotion({}).ok());
+  ASSERT_TRUE(manager->OnMotion().ok());
   clock.AdvanceMs(16);
-  ASSERT_TRUE(manager->OnMotion({}).ok());
+  ASSERT_TRUE(manager->OnMotion().ok());
   EXPECT_EQ(camera->FramesTaken(), 0) << "a frame the locks could not have reached yet";
 
   clock.AdvanceMs(20);   // 36 ms, past the camera's 33.3 ms frame period
-  ASSERT_TRUE(manager->OnMotion({}).ok());
+  ASSERT_TRUE(manager->OnMotion().ok());
   EXPECT_EQ(camera->FramesTaken(), 1);
 }
 
@@ -148,17 +148,17 @@ TEST_F(CaptureSession, ABurstTakesNoFramesFasterThanTheCameraCanMakeThem) {
   // Past the settle, which the camera's rate floors for a different reason (ADR 0032) — from
   // here on every wait is the interval's.
   clock.AdvanceMs(34);
-  ASSERT_TRUE(manager->OnMotion({}).ok());
+  ASSERT_TRUE(manager->OnMotion().ok());
   ASSERT_EQ(camera->FramesTaken(), 1);
   // Four ticks inside the camera's 33.3 ms period, at about the rate the capture loop runs.
   for (int i = 0; i < 4; ++i) {
     clock.AdvanceMs(8);
-    ASSERT_TRUE(manager->OnMotion({}).ok());
+    ASSERT_TRUE(manager->OnMotion().ok());
   }
   EXPECT_EQ(camera->FramesTaken(), 1) << "the camera's own rate was ignored";
 
   clock.AdvanceMs(8);
-  ASSERT_TRUE(manager->OnMotion({}).ok());
+  ASSERT_TRUE(manager->OnMotion().ok());
   EXPECT_EQ(camera->FramesTaken(), 2);
 }
 
@@ -206,7 +206,7 @@ TEST_F(CaptureSession, ACameraClaimingAnAbsurdlySlowRateDoesNotProduceAnUnrepres
     // not a crash or a wrong number in a log: it is a burst that fires immediately off a camera
     // that just said it cannot.
     clock.AdvanceMs(60'000);
-    ASSERT_TRUE(manager->OnMotion({}).ok());
+    ASSERT_TRUE(manager->OnMotion().ok());
     if (std::isnan(fps)) {
       // "Will not say", not "one frame an hour". A rate that is not a number is not a slow camera.
       EXPECT_GT(camera->FramesTaken(), before)
@@ -220,7 +220,7 @@ TEST_F(CaptureSession, ACameraClaimingAnAbsurdlySlowRateDoesNotProduceAnUnrepres
 
     // Past the cap, so the burst does eventually run rather than hanging forever.
     clock.AdvanceMs(3'600'000);
-    ASSERT_TRUE(manager->OnMotion({}).ok());
+    ASSERT_TRUE(manager->OnMotion().ok());
     EXPECT_GT(camera->FramesTaken(), before)
         << "a camera claiming " << fps << " fps stalled the burst past the cap as well";
     ASSERT_TRUE(manager->End().ok());
@@ -254,14 +254,14 @@ TEST_F(CaptureSession, ArmingReReadsTheCamerasRateRatherThanTrustingWhatOpenSaid
   // A tick 100 ms in. At the rate the camera reports *now* there is no frame yet; at the rate it
   // reported when the session opened there would be three.
   clock.AdvanceMs(100);
-  ASSERT_TRUE(manager->OnMotion({}).ok());
+  ASSERT_TRUE(manager->OnMotion().ok());
   EXPECT_EQ(camera->FramesTaken(), before)
       << "the burst was paced by the rate the camera reported at Begin, not the one it reports now";
 
   // And past the rate it actually reports, a frame arrives — so this is a floor being honoured
   // rather than a burst that stopped working.
   clock.AdvanceMs(500);
-  ASSERT_TRUE(manager->OnMotion({}).ok());
+  ASSERT_TRUE(manager->OnMotion().ok());
   EXPECT_GT(camera->FramesTaken(), before);
 }
 
@@ -289,7 +289,7 @@ TEST_F(CaptureSession, ARefreshThatSaysNothingDoesNotTakeAwayARateTheSessionHad)
   // The fixture's camera reported 30 fps at `Begin`, so the floor is 33 ms. A tick 10 ms in must
   // not produce a frame — and would, if the refresh had thrown the rate away.
   clock.AdvanceMs(10);
-  ASSERT_TRUE(manager->OnMotion({}).ok());
+  ASSERT_TRUE(manager->OnMotion().ok());
   EXPECT_EQ(camera->FramesTaken(), before)
       << "a refresh that said \"I cannot say\" took away the floor the session already had";
 }
@@ -341,7 +341,7 @@ TEST_F(CaptureSession, TheRateIsReadAfterTheLocksLandRatherThanBefore) {
   // is inside it, and 100 ms is comfortably past the stale 33.33 ms, which is what makes the
   // assertion below a discriminator rather than a coincidence.
   clock.AdvanceMs(100);
-  ASSERT_TRUE(manager->OnMotion({}).ok());
+  ASSERT_TRUE(manager->OnMotion().ok());
   EXPECT_EQ(camera->FramesTaken(), before)
       << "the burst was paced by the rate the camera had before its exposure was pinned";
 }
@@ -541,8 +541,8 @@ TEST_F(CaptureSession, ACameraThatWillNotSayItsRateLeavesTheSpecInCharge) {
 
   // Two ticks with the clock standing still. The tick rate is the only floor left — for the
   // settle before the first frame as much as for the interval after it.
-  ASSERT_TRUE(manager->OnMotion({}).ok());
-  ASSERT_TRUE(manager->OnMotion({}).ok());
+  ASSERT_TRUE(manager->OnMotion().ok());
+  ASSERT_TRUE(manager->OnMotion().ok());
   EXPECT_EQ(camera->FramesTaken(), 2);
 }
 

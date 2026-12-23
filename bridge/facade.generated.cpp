@@ -125,17 +125,7 @@ SPH_EXPORT int32_t sph_facade_call(int32_t methodId, const uint8_t* args,
       break;
     }
     case 3: {  // CaptureSessionManager.onMotion
-      std::vector<ImuSample> samples;
-      { const size_t count = in.GetCount(123);
-    samples.clear();
-    samples.resize(count);
-    for (auto& item : samples) { (void)codec::Decode(in, item); } }
-      if (!in.ok()) {
-        PutStatus(out, Fail(StatusCode::InvalidArgument, "facade",
-                            "malformed arguments"));
-        break;
-      }
-      auto result = runtime.captureSession().OnMotion(std::span<const ImuSample>(samples));
+      auto result = runtime.captureSession().OnMotion();
       PutStatus(out, result.status);
       if (result.ok()) {
         codec::Encode(out, result.value);

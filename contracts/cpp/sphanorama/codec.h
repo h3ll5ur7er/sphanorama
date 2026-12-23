@@ -22,8 +22,6 @@ void Encode(Writer& out, const Vec3& value);
 bool Decode(Reader& in, Vec3& value);
 void Encode(Writer& out, const Quat& value);
 bool Decode(Reader& in, Quat& value);
-void Encode(Writer& out, const ImuSample& value);
-bool Decode(Reader& in, ImuSample& value);
 void Encode(Writer& out, const PoseSample& value);
 bool Decode(Reader& in, PoseSample& value);
 void Encode(Writer& out, const FrameRef& value);
@@ -109,31 +107,6 @@ inline bool Decode(Reader& in, Quat& value) {
   value.x = static_cast<decltype(value.x)>(in.GetF64());
   value.y = static_cast<decltype(value.y)>(in.GetF64());
   value.z = static_cast<decltype(value.z)>(in.GetF64());
-  return in.ok();
-}
-
-inline void Encode(Writer& out, const ImuSample& value) {
-  out.PutF64(static_cast<double>(value.timestampNs));
-  Encode(out, value.angularVelocity);
-  Encode(out, value.acceleration);
-  out.PutBool(value.hasMagnetometer);
-  Encode(out, value.magneticField);
-  out.PutBool(value.hasOrientation);
-  Encode(out, value.orientation);
-  out.PutBool(value.hasAngularVelocity);
-  out.PutF64(static_cast<double>(value.screenAngleDeg));
-}
-
-inline bool Decode(Reader& in, ImuSample& value) {
-  value.timestampNs = in.GetInt64();
-  if (!Decode(in, value.angularVelocity)) return false;
-  if (!Decode(in, value.acceleration)) return false;
-  value.hasMagnetometer = in.GetBool();
-  if (!Decode(in, value.magneticField)) return false;
-  value.hasOrientation = in.GetBool();
-  if (!Decode(in, value.orientation)) return false;
-  value.hasAngularVelocity = in.GetBool();
-  value.screenAngleDeg = static_cast<decltype(value.screenAngleDeg)>(in.GetF64());
   return in.ok();
 }
 

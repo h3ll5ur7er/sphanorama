@@ -609,41 +609,24 @@ Result<CapturePlan> CaptureSessionManager::GetPlan() const {
   return Ok(plan_);
 }
 
-Result<CaptureGuidance> CaptureSessionManager::OnMotion(std::span<const ImuSample> samples) {
+Result<CaptureGuidance> CaptureSessionManager::OnMotion() {
   if (auto status = RequireSession(); !status.ok()) return status;
 
-  // A client that already holds samples passes them; one that does not lets the manager pull.
-  // Both exist for real: the browser drains its own event buffer in JavaScript, while the bench
-  // replays a recorded log through the port. Accepting only pushed samples would leave
-  // IMotionSensorAccess::Drain unimplementable on the browser and unused everywhere else, which
-  // is a contract with a limb nothing can reach.
-  //
-  // Never both in one call — draining underneath a client that pushed would integrate every
-  // sample twice and advance the pose at double rate.
   std::array<ImuSample, kDrainBatch> pulled{};
-  std::span<const ImuSample> batch = samples;
-  if (samples.empty()) {
-    if (auto drained = sensor_.Drain(std::span<ImuSample>(pulled)); drained.ok()) {
-      // Clamped to what was actually offered. `Drain` answers a count and the contract says it is
-      // at most the span's size, but this is a *port* — the manager distrusts `IClock`,
-      // `ICoveragePlannerEngine` and `Rank` by name a few lines either side of here, and a count
-      // it took on faith would build a span over this stack array and read past it. A reviewer
-      // noticed the inconsistency before it was anything else.
-      const int64_t count = std::clamp<int64_t>(drained.value, 0, kDrainBatch);
-      batch = std::span<const ImuSample>(pulled.data(), static_cast<size_t>(count));
-    }
-    // A port that cannot be pulled is not a failure. It means the client is the push kind, and
-    // this call is the empty-batch case below.
+  std::span<const ImuSample> batch;
+  // A port that cannot be read has nothing new to say, which is the empty batch below.
+  if (auto drained = sensor_.Drain(std::span<ImuSample>(pulled)); drained.ok()) {
+    // Clamped to what was offered, since a count taken on faith would read past this array.
+    const int64_t count = std::clamp<int64_t>(drained.value, 0, kDrainBatch);
+    batch = std::span<const ImuSample>(pulled.data(), static_cast<size_t>(count));
   }
 
-  // An empty batch is the common case, not an error: the capture loop calls this every frame
-  // whether or not the sensor produced anything since the last one.
+  // An empty batch is the common case, not an error: the loop calls this every frame whether or
+  // not the sensor produced anything.
   //
-  // Note what every failure below goes through. A burst is advanced at the end of this call, so a
-  // pose or planner failure returns before it — and SPH_TRY here would leave the burst armed with
-  // the exposure locked. A client may stop ticking once calls fail — the page does after three
-  // that never reach the manager — and then nothing would ever reach the cleanup: the lock would
-  // outlive the session.
+  // Every failure below goes through `Abandon`. A burst is advanced at the end of this call and a
+  // client may stop ticking once calls fail, so a plain return would leave it armed with the
+  // exposure locked and nothing to release it.
   if (!batch.empty()) {
     auto advanced = pose_.Integrate(pose_state_, batch);
     if (!advanced.ok()) return Abandon(advanced.status);
@@ -725,21 +708,9 @@ Result<CaptureGuidance> CaptureSessionManager::OnMotion(std::span<const ImuSampl
     // Only a tick that carried a sample adds time. The mark moves on every tick either way, so a
     // stalled stretch is skipped rather than banked and charged to the next sample.
     //
-    // `batch`, not `samples`: a client that pushes passes them and a client that pulls does not,
-    // and the browser is the second kind — it drains its own event buffer into the resident port
-    // and calls this with nothing. Asking `samples` made the dwell dead in the only client there
-    // is, while every native test passed because they all push. The e2e is what found it.
-    //
-    // Clamped below as well as above, and this is the only place a bad delta can enter. Both ends
-    // of it come from `clock_.MonotonicNs()`, so a negative one means a clock that broke the
-    // promise in its own name — but `IClock` is a contract, and a manager does not get to assume
-    // every implementation of one keeps its word. The harm is worse than an out-of-range number:
-    // an un-banked stretch takes back dwell the user really did hold, so the ring runs backwards
-    // and the burst never fires, with nothing on screen to say why.
-    //
-    // It is also the whole reason `heldFraction` needs no lower bound of its own: `dwell_ns_` is
-    // non-negative by construction from here, so a second clamp downstream would be a guard no
-    // input could reach. One guard, where the value arrives.
+    // Clamped below as well, because a clock that stepped back would otherwise take away dwell the
+    // user really did hold. This is the only place a bad delta can enter, so it is also why
+    // `heldFraction` needs no lower bound.
     dwell_ns_ += std::clamp(now - dwell_marked_ns_, int64_t{0}, kMaxDwellCreditNs);
   }
   dwell_marked_ns_ = now;

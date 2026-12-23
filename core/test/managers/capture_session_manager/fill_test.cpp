@@ -60,21 +60,18 @@ class ScatteredCoveragePlannerEngine final : public ICoveragePlannerEngine {
 };
 
 // Aims at a cell and shoots it.
-void ShootCell(ICaptureSessionManager& manager, AimablePoseEngine& pose, ManualClock& clock,
-               const CoverageNode& cell) {
-  pose.LookAt(cell.targetOrientation);
-  ImuSample sample;
-  sample.hasOrientation = true;
-  sample.timestampNs = clock.MonotonicNs();
-  ASSERT_TRUE(manager.OnMotion(std::span<const ImuSample>(&sample, 1)).ok());
+void ShootCell(ICaptureSessionManager& manager, FakeMotionSensorAccess& sensor,
+               AimablePoseEngine& pose, ManualClock& clock, const CoverageNode& cell) {
+  TurnTo(manager, sensor, pose, cell.targetOrientation);
   const Status fired = FireBurstOn(manager, clock, cell.id, BurstSpec{});
   ASSERT_TRUE(fired.ok()) << "cell " << cell.id.value << ": " << fired.detail;
 }
 
 // Every cell of the plan, which a fill waits for.
-void ShootEveryCell(ICaptureSessionManager& manager, AimablePoseEngine& pose, ManualClock& clock) {
+void ShootEveryCell(ICaptureSessionManager& manager, FakeMotionSensorAccess& sensor,
+                    AimablePoseEngine& pose, ManualClock& clock) {
   for (const CoverageNode& cell : manager.GetPlan().value.nodes) {
-    ShootCell(manager, pose, clock, cell);
+    ShootCell(manager, sensor, pose, clock, cell);
   }
 }
 
@@ -87,7 +84,7 @@ TEST_F(CaptureSession, FillingGapsAppendsACellAtEachTarget) {
   CaptureSessionManager filling(scattered, pose, quality, preview, filling_camera, *sensor,
                                 *frames, *projects, clock);
   ASSERT_TRUE(filling.Begin(kProject, Spec()).ok());
-  ShootEveryCell(filling, pose, clock);
+  ShootEveryCell(filling, *sensor, pose, clock);
   const CapturePlan before = filling.GetPlan().value;
   ASSERT_EQ(before.nodes.size(), 3u);
   // A rotation, though not a unit one: the cell is aimed where it points and stored as a unit
@@ -138,10 +135,10 @@ TEST_F(CaptureSession, GapsFromADocumentBehindTheCaptureAreRefusedAndTheDocument
                                 *frames, *projects, clock);
   ASSERT_TRUE(filling.Begin(kProject, Spec()).ok());
   const std::vector<CoverageNode> cells = filling.GetPlan().value.nodes;
-  ShootCell(filling, pose, clock, cells[0]);
-  ShootCell(filling, pose, clock, cells[1]);
+  ShootCell(filling, *sensor, pose, clock, cells[0]);
+  ShootCell(filling, *sensor, pose, clock, cells[1]);
   projects->RefuseWritesOf(kSessionDocumentKey);
-  ShootCell(filling, pose, clock, cells[2]);
+  ShootCell(filling, *sensor, pose, clock, cells[2]);
   projects->RefuseWritesOf("");
   // What a build of that document finds: the last cell open, at its own direction.
   const FoundGaps stale = Found({GapAt(240.0, 0.0)});
@@ -176,10 +173,10 @@ TEST_F(CaptureSession, GapsFromABuildStartedBeforeTheLastFrameAreRefused) {
                                 *frames, *projects, clock);
   ASSERT_TRUE(filling.Begin(kProject, Spec()).ok());
   const std::vector<CoverageNode> cells = filling.GetPlan().value.nodes;
-  ShootCell(filling, pose, clock, cells[0]);
-  ShootCell(filling, pose, clock, cells[1]);
+  ShootCell(filling, *sensor, pose, clock, cells[0]);
+  ShootCell(filling, *sensor, pose, clock, cells[1]);
   const FoundGaps started = Found({GapAt(240.0, 0.0)});
-  ShootCell(filling, pose, clock, cells[2]);
+  ShootCell(filling, *sensor, pose, clock, cells[2]);
   auto refused = filling.FillGaps(started);
   EXPECT_EQ(refused.status.code, StatusCode::FailedPrecondition);
   EXPECT_EQ(refused.status.detail,
@@ -280,11 +277,7 @@ TEST_F(CaptureSession, FillingStepsTheCandidateCounterPastAPickOnAFillCell) {
   ASSERT_TRUE(filled.ok()) << filled.status.detail;
   const CoverageNode cell = filled.value.nodes.back();
   ASSERT_EQ(cell.id.value, highest + 1) << "the premise: the pick is under the fill cell";
-  pose.LookAt(cell.targetOrientation);
-  ImuSample sample;
-  sample.hasOrientation = true;
-  sample.timestampNs = clock.MonotonicNs();
-  ASSERT_TRUE(manager->OnMotion(std::span<const ImuSample>(&sample, 1)).ok());
+  TurnTo(*manager, *sensor, pose, cell.targetOrientation);
   const Status fired = FireBurst(cell.id, BurstSpec{});
   ASSERT_TRUE(fired.ok()) << fired.detail;
   auto shot = manager->Candidates(cell.id);
@@ -393,7 +386,7 @@ TEST_F(CaptureSession, AnArmedBurstFillsTheCellOverTheTicksThatFollow) {
   // way is asserted too: Firing until the burst is full, CellDone exactly on the tick that
   // fills it, and never CellDone twice.
   for (int32_t taken = 1; taken <= burst.frameCount; ++taken) {
-    auto guidance = manager->OnMotion({});
+    auto guidance = manager->OnMotion();
     ASSERT_TRUE(guidance.ok()) << guidance.status.detail;
     EXPECT_EQ(guidance.value.action,
               taken == burst.frameCount ? GuidanceAction::CellDone : GuidanceAction::Firing)

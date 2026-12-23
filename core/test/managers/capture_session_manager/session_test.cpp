@@ -102,38 +102,17 @@ TEST_F(CaptureSession, ACameraThatRefusesToOpenIsWhatBeginReports) {
   EXPECT_EQ(camera->Opens(), 1) << "the camera was never asked, so this proves nothing about it";
 }
 
-TEST_F(CaptureSession, OnMotionPullsFromTheSensorWhenTheClientHasNothingToPush) {
-  // Two ways in exist because two kinds of client exist: one that already holds samples (the
-  // browser drains them in JavaScript) and one that does not (the bench replays a log through
-  // the port). A manager that only accepted pushed samples would make IMotionSensorAccess::Drain
-  // dead code on every platform, which is how a port stops being substitutable for its contract.
+TEST_F(CaptureSession, OnMotionTakesWhatTheSensorHolds) {
   Begin();
   sensor->EnqueueSpin(4, 10'000'000, 0.5);
 
-  auto guidance = manager->OnMotion({});
+  auto guidance = manager->OnMotion();
   ASSERT_TRUE(guidance.ok()) << guidance.status.detail;
   // The samples were consumed, not left for the next call to read again.
   ImuSample scratch[8];
   auto remaining = sensor->Drain(std::span<ImuSample>(scratch, 8));
   ASSERT_TRUE(remaining.ok());
   EXPECT_EQ(remaining.value, 0);
-}
-
-TEST_F(CaptureSession, PushedSamplesAreNotTakenTwice) {
-  // A client that pushes must not also get the port drained underneath it, or every sample would
-  // be integrated once from each path and the pose would advance at double rate.
-  Begin();
-  sensor->EnqueueSpin(4, 10'000'000, 0.5);
-
-  ImuSample pushed;
-  pushed.timestampNs = 1'000'000;
-  pushed.hasOrientation = true;
-  ASSERT_TRUE(manager->OnMotion(std::span<const ImuSample>(&pushed, 1)).ok());
-
-  ImuSample scratch[8];
-  auto remaining = sensor->Drain(std::span<ImuSample>(scratch, 8));
-  ASSERT_TRUE(remaining.ok());
-  EXPECT_EQ(remaining.value, 4);
 }
 
 TEST_F(CaptureSession, ASecondBeginWithoutAnEndIsRefused) {
@@ -182,7 +161,7 @@ TEST_F(CaptureSession, RejectsANonsensePlanSpecRatherThanStartingASession) {
 
 TEST_F(CaptureSession, WorkBeforeBeginIsRefused) {
   EXPECT_EQ(manager->GetPlan().status.code, StatusCode::FailedPrecondition);
-  EXPECT_EQ(manager->OnMotion({}).status.code, StatusCode::FailedPrecondition);
+  EXPECT_EQ(manager->OnMotion().status.code, StatusCode::FailedPrecondition);
   EXPECT_EQ(manager->Coverage().status.code, StatusCode::FailedPrecondition);
   EXPECT_EQ(manager->ArmBurst(NodeId{1}, BurstSpec{}).code, StatusCode::FailedPrecondition);
 }
@@ -191,7 +170,7 @@ TEST_F(CaptureSession, OnMotionWithNoSamplesIsNotAnError) {
   // The capture loop calls this every frame whether or not the sensor produced anything, and a
   // failure on an empty batch would make the common case the error path.
   Begin();
-  EXPECT_TRUE(manager->OnMotion({}).ok());
+  EXPECT_TRUE(manager->OnMotion().ok());
 }
 
 // Refuses to plan, so the manager's cleanup after a planning failure can be tested. The null
@@ -261,7 +240,7 @@ TEST_F(CaptureSession, EndClosesTheCameraSoTheIndicatorGoesOut) {
 TEST_F(CaptureSession, WorkAfterEndIsRefused) {
   Begin();
   ASSERT_TRUE(manager->End().ok());
-  EXPECT_EQ(manager->OnMotion({}).status.code, StatusCode::FailedPrecondition);
+  EXPECT_EQ(manager->OnMotion().status.code, StatusCode::FailedPrecondition);
 }
 
 TEST_F(CaptureSession, ASessionCanBeBegunAgainAfterEnding) {

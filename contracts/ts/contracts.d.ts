@@ -1088,7 +1088,8 @@ export interface CaptureSessionManager {
   resume(project: ProjectId): Promise<Result<SessionId>>;
   getPlan(): Promise<Result<CapturePlan>>;
   /**
-   * The session's tick, called at sensor rate from the capture loop. Cheap by contract.
+   * The session's tick, called from the capture loop whether or not the sensor has anything new:
+   * it takes what `IMotionSensorAccess` holds, folds it into the pose and answers where to go.
    * It also advances an armed burst by at most one frame, because this is the only call the
    * client makes often enough to pace one: a burst takes time, and time is something a
    * synchronous port cannot wait for (ADR 0018). Guidance reports `Firing` until the burst is
@@ -1104,7 +1105,7 @@ export interface CaptureSessionManager {
    * burst such a pose is no aim: guidance reads it with the claim dropped, as `Resume` restores
    * one, so `aimKnown` is false and nothing is held still over.
    */
-  onMotion(samples: ImuSample[]): Promise<Result<CaptureGuidance>>;
+  onMotion(): Promise<Result<CaptureGuidance>>;
   /**
    * Arms a burst at the given cell. It does not fire one: the frames arrive over the following
    * ticks, and the candidates are readable through Candidates(node) once guidance says CellDone.

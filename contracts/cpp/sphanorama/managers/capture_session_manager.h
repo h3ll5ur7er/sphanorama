@@ -81,7 +81,8 @@ class ICaptureSessionManager {
 
   virtual Result<CapturePlan> GetPlan() const = 0;
 
-  // The session's tick, called at sensor rate from the capture loop. Cheap by contract.
+  // The session's tick, called from the capture loop whether or not the sensor has anything new:
+  // it takes what `IMotionSensorAccess` holds, folds it into the pose and answers where to go.
   //
   // It also advances an armed burst by at most one frame, because this is the only call the
   // client makes often enough to pace one: a burst takes time, and time is something a
@@ -97,7 +98,7 @@ class ICaptureSessionManager {
   // takes a frame, the pose engine reports a pose `Refine` would refuse (ADR 0065). Outside a
   // burst such a pose is no aim: guidance reads it with the claim dropped, as `Resume` restores
   // one, so `aimKnown` is false and nothing is held still over.
-  virtual Result<CaptureGuidance> OnMotion(std::span<const ImuSample> samples) = 0;
+  virtual Result<CaptureGuidance> OnMotion() = 0;
 
   // Arms a burst at the given cell. It does not fire one: the frames arrive over the following
   // ticks, and the candidates are readable through Candidates(node) once guidance says CellDone.

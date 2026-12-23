@@ -1447,7 +1447,7 @@ function pump(core: SphanoramaCore, plan: CapturePlan | null, motionRunning: boo
       // for what it does to `firing` and `armed`, which is the one thing the two failures do not
       // share. `unreached` is what tells them apart.
       let unreached = false;
-      const guided = await core.captureSession.onMotion([]).catch((cause) => {
+      const guided = await core.captureSession.onMotion().catch((cause) => {
         unreached = true;
         return {
           ok: false as const,

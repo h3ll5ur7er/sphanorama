@@ -21,7 +21,7 @@ TEST_F(CaptureSession, ARetakeOfTheCellBeingFiredAtAbandonsThatBurst) {
   const NodeId node = FirstNode();
   ASSERT_TRUE(manager->ArmBurst(node, burst).ok());
   clock.AdvanceMs(burst.settleMs);   // past the settle, so the tick below takes a frame
-  ASSERT_TRUE(manager->OnMotion({}).ok());
+  ASSERT_TRUE(manager->OnMotion().ok());
   const int64_t held = store->Budget().value.heapUsedBytes;
   ASSERT_GT(held, 0);
 

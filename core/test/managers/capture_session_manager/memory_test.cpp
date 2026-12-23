@@ -130,7 +130,7 @@ TEST_F(CaptureSessionUnderPressure, ASphereLargerThanTheCeilingIsStillCaptured) 
   for (size_t cell = 0; cell < 6; ++cell) {
     // Turned to face each cell before shooting it, because a burst may only be armed at the cell
     // the camera is on. Six cells is six places to stand, which is what capturing a sphere is.
-    TurnTo(*manager, aiming, nodes[cell].targetOrientation);
+    TurnTo(*manager, *sensor, aiming, nodes[cell].targetOrientation);
     const Status fired = FireBurst(nodes[cell].id, burst);
     ASSERT_TRUE(fired.ok()) << "cell " << cell << ": " << fired.detail;
     captured += kPreviewFrameBytes * burst.frameCount;
@@ -257,9 +257,9 @@ TEST_F(CaptureSessionUnderPressure, ARetakeThatIsAbandonedStillCoolsWhatItFaulte
   ASSERT_TRUE(real.RequestRetake(node, /*replace=*/false).ok());
   ASSERT_TRUE(real.ArmBurst(node, burst).ok());
   clock.AdvanceMs(burst.settleMs);   // past the settle, so the tick below takes a frame
-  ASSERT_TRUE(real.OnMotion({}).ok());
+  ASSERT_TRUE(real.OnMotion().ok());
   clock.AdvanceMs(burst.intervalMs);
-  ASSERT_TRUE(real.OnMotion({}).ok());
+  ASSERT_TRUE(real.OnMotion().ok());
   ASSERT_GT(store->Budget().value.heapUsedBytes, 0) << "nothing was faulted in to leave behind";
 
   ASSERT_TRUE(real.RequestRetake(node, /*replace=*/false).ok());

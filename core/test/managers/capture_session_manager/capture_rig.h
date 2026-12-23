@@ -51,7 +51,7 @@ inline Status FireBurstOn(ICaptureSessionManager& manager, ManualClock& clock, N
   // (ADR 0032), so the clock has to cross the settle before any of the intervals below matter.
   clock.AdvanceMs(burst.settleMs);
   for (int32_t tick = 0; tick < burst.frameCount * 4 + 8; ++tick) {
-    auto guidance = manager.OnMotion({});
+    auto guidance = manager.OnMotion();
     if (!guidance.ok()) return guidance.status;
     if (guidance.value.action == GuidanceAction::CellDone) return Status::Ok();
     clock.AdvanceMs(burst.intervalMs);
@@ -119,15 +119,13 @@ class CaptureOrderQualityEngine final : public IFrameQualityEngine {
   }
 };
 
-// Turns the camera to face a cell, and makes the manager notice.
-//
-// `LookAt` alone changes nothing the manager can see: the pose is only re-integrated when a sample
-// arrives, so a test that aims without ticking is still pointing wherever it began. One empty
-// sample is enough to make the batch non-empty and run the integrate.
-inline void TurnTo(ICaptureSessionManager& manager, AimablePoseEngine& aiming, const Quat& orientation) {
+// Turns the camera to face a cell, and makes the manager notice: the pose is only re-integrated
+// when a reading arrives, so `LookAt` alone changes nothing the manager can see.
+inline void TurnTo(ICaptureSessionManager& manager, FakeMotionSensorAccess& sensor,
+                   AimablePoseEngine& aiming, const Quat& orientation) {
   aiming.LookAt(orientation);
-  const ImuSample sample{};
-  auto guidance = manager.OnMotion(std::span<const ImuSample>(&sample, 1));
+  sensor.Enqueue(ImuSample{});
+  auto guidance = manager.OnMotion();
   EXPECT_TRUE(guidance.ok()) << guidance.status.detail;
 }
 
@@ -136,7 +134,7 @@ inline void TurnTo(ICaptureSessionManager& manager, AimablePoseEngine& aiming, c
 // has no reason to be the one under the camera, so a test whose subject is not aim takes whichever
 // cell guidance names.
 inline NodeId AimedNode(ICaptureSessionManager& manager) {
-  auto guidance = manager.OnMotion({});
+  auto guidance = manager.OnMotion();
   if (!guidance.ok()) {
     ADD_FAILURE() << "there is no aimed cell, guidance was refused: " << guidance.status.detail;
     return NodeId{};
