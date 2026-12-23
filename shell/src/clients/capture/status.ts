@@ -71,16 +71,9 @@ export function describeFailure(status: Status): string {
 }
 
 /**
- * A failed tick, for the line under the reticle.
- *
- * The code alone is what an iPhone reported when its frame store ran out — `FrameStoreExhausted`
- * and nothing else — and the store had in fact said which of two opposite problems it was: a
- * sphere too large for the device, or a spill sink that refused a write and left the heap holding
- * what it hoped to give back (ADR 0023). One is "capture less", the other is "free some disk",
- * and the sentence that told them apart was being dropped at the call site.
- *
- * The code stays because it is short, greppable, and the same word the logs use; the detail joins
- * it when the component had one to give.
+ * A failed tick, for the line beside the circle. The code because it is short and the word the logs
+ * use, and the detail because one code can cover opposite problems: a sphere too large for the
+ * device, or a disk that would not take a frame (ADR 0023).
  */
 export function describeGuidanceFailure(status: Status): string {
   return status.detail ? `${status.code} — ${status.detail}` : status.code;

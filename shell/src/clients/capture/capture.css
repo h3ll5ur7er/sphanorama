@@ -28,23 +28,11 @@ html, body { height: 100%; margin: 0; background: var(--bg); color: var(--ink);
 }
 
 /*
- * The cells, where they fall in the picture — in exactly the box the video is painted into.
+ * The cells, in exactly the box the video is painted into, since each is placed as a fraction of the
+ * camera's frame (ADR 0028). A cell the panel covers is covered.
  *
- * This layer used to stop where the panel began, so that a ring was never drawn over the status
- * lines. That put every marker in the wrong place. A marker is a fraction of the camera frame, and
- * mapping those fractions onto a box two thirds the height of the picture squeezes the whole field
- * of view into the strip above the panel: the cell being aimed at drew a third of a screen above
- * the reticle that is supposed to be sitting on it. Seen on a Pixel, where the AR "took a bit to
- * get used to".
- *
- * So the layer is the picture, the same as #horizon, and a marker the panel covers is covered —
- * which is a panel problem, and the panel folds away while a capture is running. `object-fit:
- * cover` crops the frame into this box on top of that, and the client maps through the crop
- * (`intoViewfinder`); nothing here can express it, because CSS does not know the camera's shape.
- *
- * Percentages of the box, which is why these are positioned elements rather than shapes inside
- * #horizon: one SVG spanning the frame has to either letterbox its coordinates, putting markers in
- * the wrong place, or stretch them, turning every ring into an ellipse.
+ * Positioned elements rather than shapes in #horizon: one SVG across the frame would either
+ * letterbox the markers into the wrong place or stretch every ring into an ellipse.
  */
 #cell-layer { position: absolute; inset: 0; pointer-events: none; }
 .cell-ring { position: absolute; width: 26px; height: 26px; margin: -13px 0 0 -13px; }
@@ -55,62 +43,27 @@ html, body { height: 100%; margin: 0; background: var(--bg); color: var(--ink);
 /* The cell being aimed at, so the one that matters is findable among the rest. */
 .cell-ring[data-target='true'] .ring-track { opacity: .9; stroke-width: 2; }
 /*
- * A cell that already holds a capture, told apart by colour rather than by how full it is.
- *
- * The fill reaches all the way round two ways — a captured cell, and one the phone has been held
- * on long enough to fire. The second road is not open yet: nothing in the shipped page passes
- * `holding`, so today `fill === 1` and `captured` always agree, and the dwell trigger is what will
- * separate them. Drawn for it now because that is when the distinction stops being visible, and
- * because until aim started naming the cell under the reticle whether or not it was captured
- * (ADR 0041), it never had to be. It does now: re-shooting a
- * cell is something a user chooses, and choosing it means seeing which cells are already done.
- *
- * Colour rather than a second glyph, so a sphere part-way through reads at a glance as a field of
- * green with the gaps standing out, and the gaps are what the capture is about.
+ * Captured, by colour as well as by the fill: a ring that has been held on long enough to fire is
+ * full too, and aim can rest on a captured cell to shoot it again (ADR 0041).
  */
 .cell-ring[data-captured='true'] .ring-fill { stroke: var(--captured); opacity: .85; }
 .cell-ring[data-captured='true'] .ring-track { stroke: var(--captured); opacity: .3; }
 /*
- * A captured cell that is also the one being aimed at keeps the emphasis.
- *
- * The two rules above have the same specificity as the target rule and are written after it, so
- * `target + captured` computed a track opacity of .3 — fainter than an ordinary untaken ring at
- * .35, and the faintest thing on screen. The combination is not a corner: since ADR 0041 the cell
- * under the reticle is named whether or not it is captured, so resting on a finished cell is the
- * ordinary state after every burst, and it is precisely when the user is deciding whether to
- * re-shoot.
- *
- * Colour from `captured`, weight from `target`, stated as its own rule rather than left to the
- * order the two happen to be written in.
+ * A captured cell being aimed at takes its colour from the one and its weight from the other. Left
+ * to the order of the rules above it would be the faintest ring on screen.
  */
 .cell-ring[data-captured='true'][data-target='true'] .ring-track {
   stroke: var(--captured); opacity: .9; stroke-width: 2; }
 
 /*
- * The signpost to the cell being aimed at: out on the side it is on rather than in the middle, and
- * carrying how far there is to turn. Positioned by the client in percentages of the picture and
- * pulled back onto its own centre here, so the arithmetic stays in one place.
+ * The signpost to the cell being aimed at, on the side it is on. The client places its centre.
  *
- * No transition on the rotation. The bearing wraps at 360, and an interpolated rotation crossing
- * that point spins the long way round — a target just left of straight up would send the arrow
- * sweeping through every other direction to get there.
+ * No transition on the rotation: the bearing wraps at 360, and an animated one would go the long
+ * way round there.
  */
 #target-arrow { position: absolute; display: grid; justify-items: center; gap: 2px;
   transform: translate(-50%, -50%); pointer-events: none; }
-/*
- * `hidden` has to win, and against an author `display` rule it does not on its own: the UA
- * stylesheet's `[hidden] { display: none }` is a lower-origin rule than the one above it, so the
- * painter setting `arrow.hidden = true` changed nothing on screen. The arrow was therefore on
- * screen at every attitude — and because the painter also stops *updating* it when there is no
- * target to point at, it sat there showing its last bearing and its last distance.
- *
- * That is the device report "the arrow only moves while I am pointing the phone down": it was not
- * moving while pointing down, it was frozen the rest of the time. At page load a quarter of the
- * glyph sits in the corner of the app with a stale angle on it.
- *
- * A selector rather than `!important`, because `#target-arrow[hidden]` (1,1,0) simply outranks
- * `#target-arrow` (1,0,0) and says why in its own shape.
- */
+/* Restated, because the `display` above outranks the browser's own rule for `hidden`. */
 #target-arrow[hidden] { display: none; }
 #target-arrow svg { width: 54px; height: 54px; fill: var(--accent); opacity: .85;
   filter: drop-shadow(0 0 6px rgba(13, 21, 20, .8)); }

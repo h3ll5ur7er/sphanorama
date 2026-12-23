@@ -559,18 +559,7 @@ async function enable(core: SphanoramaCore, resume: ProjectId | null) {
   enableButton.hidden = true;
   resumeButton.hidden = true;
   motionIsRunning = started.ok;
-  // The sensor was checked at the top of this function and the manager checks it again inside
-  // `beginSession`, which is where the rule lives (ADR 0044). Two checks rather than one because
-  // they answer different questions: the core's is the rule, and the page's is about *when* to
-  // ask, which the core cannot decide from behind a synchronous port — its camera is this page's,
-  // already open by the time `Begin` runs.
-  //
-  // Asked of the stream rather than of `opened.ok`, because they answer different questions.
-  // `opened.ok` is a fact about a call that has already returned; two awaits sit between it and
-  // here — the motion capability and the sensor start — and a track that ends inside that window
-  // runs `forgetCamera` and nulls the stream. The page then began a session against a camera
-  // nobody was holding: "capturing — 32 cells planned", the panel folded, the shutter enabled,
-  // and `#camera-state` saying the camera had been taken away, all on screen at once.
+  // The tracks are asked as well as `opened.ok`: a camera can end during the awaits since it opened.
   if (opened.ok && cameraHeld()) {
     await beginSession(core, started.ok, resume);
     return;
@@ -1756,49 +1745,14 @@ async function main() {
       resumeButton.hidden = true;
       enableButton.hidden = true;
     }
-    // Whether a session is already on its way up.
-    //
-    // Each of the three offers used to disable only itself, which answers "was this button pressed
-    // again?" when the question is "is a session already starting?". They are not the same
-    // question, and the difference is reachable by design: a refused resume raises `#resume` and
-    // `#new-capture` together (ADR 0039), and `#enable` sits beside `#resume` at load. Pressing
-    // one and then the other inside the `create` or `Resume` round trip started two sessions and
-    // two render loops over one `#cell-layer` — two ring painters whose pools cannot see each
-    // other, so the first session's rings stay in the DOM with its `data-captured` and two
-    // elements end up sharing a `data-node`, and one module-scope `targetNode` shared between two
-    // plans that need not have the same cells at all.
-    //
-    // `pump` hides the buttons, and that is what stops a *third* press — but it runs after a
-    // session is already up, so it cannot retract one already in flight. This is the guard that
-    // can.
-    //
-    // **No reachable failing case today, and the reason is not the one recorded here for three
-    // rounds.** With this guard neutered, both routes into a second start were driven and `pump`
-    // still ran exactly once — that measurement holds. What was wrong is the explanation of the
-    // first route: *"the second `enable` dies in the camera adapter, which will not open a device
-    // it is already holding"*. A reviewer checked the adapter and it has no such check; Chromium
-    // hands out a second live stream through the adapter's own `ideal` fallback. What actually
-    // closes that route is the two `disabled` writes at the top of `enable`, which is a far more
-    // fragile thing to be resting on and worth knowing you are resting on it.
-    //
-    // `#resume` beside `#new-capture` after a refusal is closed for the reason given: the refusal
-    // that raised both offers is one that refuses again, so `pickUp` does not reach `pump` on the
-    // second press. What makes the case real rather than theoretical is ADR 0039's own reason for
-    // keeping the offer up — a refusal that *might* succeed next time — and the first such refusal
-    // to exist makes two presses two sessions.
-    //
-    // The guard is here so that day is not also the day this is discovered. It has no test for the
-    // same reason it has no failing case; that this paragraph was itself wrong for three rounds is
-    // the argument for the guard rather than against it.
+    // Whether a session is already on its way up. Several of these buttons can be on screen at once,
+    // and a second press before the first has a session would start a second render loop over the
+    // same `#cell-layer`.
     let sessionStarting = false;
     const startOnce = (attempt: () => Promise<unknown>) => {
       if (sessionStarting) return;
       sessionStarting = true;
-      // Caught, because the four facade calls under here — `getPlan`, `resume`, `create`, `begin`
-      // — are awaited bare and reject exactly as `onMotion` did. A rejection unwinds past the
-      // lines that hide the buttons, `.finally` clears this flag, and `void` swallows it: a live
-      // viewfinder, no buttons, no loop, and a stage line still offering to resume. `main()`'s own
-      // try/catch covers this class at load and cannot see it behind a press.
+      // A core call that rejects would otherwise leave no buttons, no loop and no reason on screen.
       void attempt()
         .catch((cause) => {
           stage.textContent =
@@ -1840,48 +1794,22 @@ async function main() {
       const { resume } = waiting;
       if (resume === null) return;
       startOnce(() => {
-        // Disabled while the attempt runs rather than hidden by it, the same way the fresh-start
-        // button is: `pickUp` decides whether this offer survives its own refusal, and hiding on
-        // the way in would take that decision away from it.
+        // Disabled rather than hidden: `pickUp` decides whether the offer survives its own refusal.
         resumeButton.disabled = true;
-        // A refused resume can put this button back (ADR 0039), and by then `enable` has usually
-        // run: the camera is open, the motion permission has been answered, and the gesture that
-        // did both is long spent. So a second press retries the session and nothing else — asking
-        // for a camera already in hand is at best a wasted round trip and at worst a second
-        // permission story.
-        //
-        // `cameraHeld()` rather than `cameraStream !== null`, because the two answer different
-        // questions and the drift is reachable: a MediaStream whose tracks have all ended is still
-        // a MediaStream, so the flag form says "a camera is in hand" about one that was taken
-        // away. `Resume` opens the camera and can still fail after it, in `StartTracking`, and
-        // that failure closes the camera on the way out — the page learns through `onCloseCamera`
-        // and stops the tracks. Reading the tracks is what tells those apart.
+        // A camera still in hand is used as it is, since the press that granted it is spent.
+        // `Resume` can also close it on its way to refusing, and then it is opened again.
         const attempt = cameraHeld()
           ? beginSession(core, motionIsRunning, resume)
           : enable(core, resume);
         return attempt.finally(() => { resumeButton.disabled = false; });
       });
     });
-    // The way out of a refused resume. Disabled while the attempt runs rather than hidden by it:
-    // `beginSession` can return having started nothing — a project that could not be created is
-    // the one path that does — and hiding on the way in would take away the only thing left to
-    // press. What hides it is `pump`, once something is actually running.
+    // The way out of a refused resume. Disabled rather than hidden, since an attempt can end having
+    // started nothing. `pump` hides it once something is running.
     newCaptureButton.addEventListener('click', () => {
       askThenStart(newCaptureButton, () => startOnce(() => {
         newCaptureButton.disabled = true;
-        // The same `cameraHeld()` fork `#resume` has, for the same reason and the same window.
-        // ADR 0039 puts *both* offers back after a refusal that might succeed next time, and the
-        // refusal that raises them is `Resume` failing inside `StartTracking` — which closes the
-        // camera on its way out. So this button is routinely the one pressed with no camera in
-        // hand and no loop watching, and without the fork it reached the core and came back with
-        // `CameraUnavailable` rendered as "another tab of this app may be holding it — close them
-        // and reload", which is wrong about the cause and terminal about a state one press fixes.
-        //
-        // Reopening rather than refusing, which is the half a first attempt at this got wrong: the
-        // guard went in `beginSession`, where `#resume` had already asked one statement earlier
-        // (so it could never fire) and where the only caller it *could* fire for is this one — and
-        // it answered "reload to start again" while the button beside it fixed the same state in
-        // one press. A reviewer read both call sites rather than the function.
+        // As for `#resume`: the refusal that raised this button may have closed the camera.
         const attempt = cameraHeld()
           ? beginSession(core, motionIsRunning, null)
           : enable(core, null);
