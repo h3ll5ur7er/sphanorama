@@ -1,16 +1,9 @@
-# The Python tooling's environment, so that "it works here" is a fact about the repository rather
-# than about a machine.
+# The Python tooling's environment: `uv run` takes the interpreter and the packages from here and
+# from uv.lock, so every machine runs the same ones.
 #
-# The checkers under tools/ are standard library only and are meant to stay that way — a dependency
-# there is a dependency on every build that runs them. (An earlier version of this comment said
-# "every CI job"; measured, two of the five set Python up at all, and the count of checkers this
-# repository quotes in three places matches nothing countable — so neither number is stated here.) `dependencies` below is
-# therefore empty, and the one tool with dependencies — the dataset renderer, which needs numpy to
-# compute on a panorama and Pillow to read one — names the `datasets` group at its call site
-# instead (ADR 0050, ADR 0059). What keeps that true is the ordering in ci.yml: the
-# checker steps run before the step that installs the group. The reason this
-# file exists anyway is the interpreter itself: `python3` was whatever the machine happened to have,
-# CI pinned 3.11 in one place, and nothing tied the two together. `uv run` resolves both from here.
+# The checkers under tools/ use the standard library only, because every build runs them. The one
+# tool that needs more, the dataset renderer, names the `datasets` group where it is called (ADR
+# 0050). `tools/gate.sh` runs the checkers before anything installs that group.
 #
 # Dependencies are added with `uv add`, never with pip, and the lock file is committed.
 
