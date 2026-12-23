@@ -573,7 +573,8 @@ Status PanoramaBuildManager::Invalidate(BuildId id, std::span<const NodeId>) {
 Status PanoramaBuildManager::Cancel(BuildId id) {
   SPH_TRY(Build* const build, Find(id));
   if (Status released = Release(*build); !released.ok()) {
-    if (build->progress.stage != BuildStage::Complete) {
+    if (build->progress.stage != BuildStage::Complete
+        && build->progress.stage != BuildStage::Failed) {
       build->progress.stage = BuildStage::Failed;
       build->progress.failure = Fail(StatusCode::Cancelled, kComponent, "cancelled");
     }

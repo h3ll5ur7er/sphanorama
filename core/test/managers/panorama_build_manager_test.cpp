@@ -1767,6 +1767,29 @@ TEST_F(PanoramaBuildManagerTest, ACancelTheStoreRefusesIsTriedAgain) {
   EXPECT_EQ(manager.Poll(build.value).status.code, StatusCode::NotFound);
 }
 
+// Cancelled is what became of it afterwards; why it failed is what the page still has to show.
+TEST_F(PanoramaBuildManagerTest, AFailedBuildWhoseCancelIsRefusedStillSaysWhyItFailed) {
+  ReluctantFrameStore reluctant{store_};
+  PanoramaBuildManager manager{registration_, composition_, planner_, reluctant, projects_};
+  CaptureRing(3);
+  registration_.extractFailures[document_.candidates[1].frame.id.value] =
+      Fail(StatusCode::Unsupported, "test", "not a format it reads");
+  auto build = manager.Start(kProject, BuildSpec{});
+  ASSERT_TRUE(build.ok());
+  ASSERT_TRUE(manager.Poll(build.value).ok());
+  // Once for the build's own giving back as it fails, and once for the cancel's.
+  reluctant.forgetRefusals = 1;
+  ASSERT_EQ(manager.Poll(build.value).value.stage, BuildStage::Failed);
+  reluctant.forgetRefusals = 1;
+  ASSERT_EQ(manager.Cancel(build.value).code, StatusCode::Internal);
+
+  const BuildProgress after = manager.Poll(build.value).value;
+  EXPECT_EQ(after.stage, BuildStage::Failed);
+  EXPECT_EQ(after.failure.code, StatusCode::Unsupported);
+  EXPECT_EQ(after.failure.detail, "not a format it reads");
+  EXPECT_TRUE(manager.Cancel(build.value).ok());
+}
+
 TEST_F(PanoramaBuildManagerTest, ACompleteBuildWhoseCancelIsRefusedStaysComplete) {
   ReluctantFrameStore reluctant{store_};
   PanoramaBuildManager manager{registration_, composition_, planner_, reluctant, projects_};
