@@ -18,7 +18,7 @@ TEST_F(CaptureSession, ArmingACellTheCameraIsNotAimedAtIsRefused) {
   // will happily score. It came up on a phone: three presses without moving filled the cell in
   // front and two neighbours, and the neighbours held the first cell's frames.
   //
-  // The rings planner rather than the fixture's null one, because that has a single cell at
+  // The rings planner rather than the fixture's, because that has a single cell at
   // identity and every direction is inside it — there is no elsewhere to aim at.
   constexpr double kRadToDeg = 180.0 / std::numbers::pi;
   RingsCoveragePlannerEngine rings;
@@ -167,7 +167,7 @@ class UnlocatablePlannerEngine final : public ICoveragePlannerEngine {
   }
 
  private:
-  NullCoveragePlannerEngine inner_;
+  OneCellCoveragePlannerEngine inner_;
 };
 
 // Scores fine, cannot rank. Ranking is what turns a burst into a choice, so a set nobody could
@@ -436,7 +436,7 @@ TEST_F(CaptureSession, RefusesABurstOfNoFrames) {
 }
 
 // A rings-planned session for the tests about where a burst's frames were aimed, with the cell
-// the camera starts on. The fixture's null planner has one cell at identity that every direction
+// the camera starts on. The fixture's planner has one cell at identity that every direction
 // is inside, so nothing can leave it.
 struct AimedSession {
   RingsCoveragePlannerEngine rings;
@@ -702,7 +702,7 @@ TEST_F(CaptureSession, ATickThatFailsBeforeTheBurstStillGivesTheLocksBack) {
                                 *projects, clock);
   ASSERT_TRUE(manager.Begin(kProject, Spec()).ok());
   // Asked of the plan rather than of guidance, because this planner refuses to locate — there is
-  // nothing to ask. Its plan is the null one, a single cell straight ahead, so the camera is on it.
+  // nothing to ask. Its plan is the fixture's, a single cell straight ahead, so the camera is on it.
   const NodeId node = manager.GetPlan().value.nodes.front().id;
 
   BurstSpec burst;

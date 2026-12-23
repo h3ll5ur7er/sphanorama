@@ -5,8 +5,7 @@
 namespace sphanorama {
 
 // The roll a coverage planner reports in `CaptureGuidance::rollErrorDeg`, in degrees and in
-// (-180, 180] (ADR 0072). Shared by both engines because it is one policy, and a second copy of it
-// would be a second policy.
+// (-180, 180] (ADR 0072).
 //
 // It is `RollFromLevel(current)`, faded out within 15 degrees of straight up or down and gone
 // within 5, where level has no meaning. It takes no target on purpose: a roll measured against the

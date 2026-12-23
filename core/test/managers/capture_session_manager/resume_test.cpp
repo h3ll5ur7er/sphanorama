@@ -379,7 +379,7 @@ TEST_F(ResumedSession, ComesBackToTheSamePlanTheSessionWasCapturedAgainst) {
   // phone came back in another orientation. The plan the candidates were captured against is
   // part of the session, and it is stored rather than recomputed from the lens: as the plan's own
   // cells, since ADR 0077, and before that as the field of view it was replanned from.
-  // The real tessellation, not the null one: a planner that ignores the field of view lays the same
+  // The real tessellation, not the fixture's: a planner that ignores the field of view lays the same
   // plan from either lens, and could not tell the two apart.
   RingsCoveragePlannerEngine rings;
   auto first_store = NewStore();
@@ -453,7 +453,7 @@ TEST_F(ResumedSession, ASessionThatCannotBePlannedLeavesTheTierAlone) {
 
   CapturePlanSpec impossible = Spec();
   // A strategy the rings planner does not lay, which it refuses. It has to be a *real* planner: the
-  // fixture's null one plans anything, so nothing would refuse and the assertion below would pass
+  // fixture's plans anything, so nothing would refuse and the assertion below would pass
   // against a Begin that clears first. And it has to be a field nothing before the planner reads:
   // the field of view is substituted from the camera when the spec leaves it unset, which the first
   // arrangement here did and began perfectly happily. Nothing reads the strategy but the planner,

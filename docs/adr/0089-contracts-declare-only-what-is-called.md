@@ -29,7 +29,7 @@ The rule already cost these their place:
 - `IPoseEngine::Correct`, `ICoveragePlannerEngine::SuggestRetakes`, `IImageCodecAccess::Decode` and
   `IClock::WallMs`;
 - `ICaptureSessionManager::OfferFrame`, and the samples `OnMotion` took;
-- the null composition, pose and quality engines.
+- the null composition, planner, pose and quality engines.
 
 A manager's method the page will call soon may stay: retakes, export and deleting a project have
 their work planned.

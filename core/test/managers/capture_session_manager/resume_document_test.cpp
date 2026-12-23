@@ -585,8 +585,8 @@ class EmptyCoveragePlannerEngine final : public ICoveragePlannerEngine {
 
 TEST_F(ResumedSession, ABeginWhoseSpecNoResumeWouldTakeIsRefused) {
   // The same rule on the way in, whatever planner is wired in: a planner looser than it began a
-  // capture and saved a document the same build would never resume. The fixture's null planner
-  // plans anything with a cone, and the field of view comes from the camera.
+  // capture and saved a document the same build would never resume. The fixture's planner
+  // plans anything, and the field of view comes from the camera.
   const std::vector<std::tuple<double, double, double>> lenses = {
       {0.0, 0.0, 5.0}, {200.0, 150.0, 5.0}, {180.0, 180.0, 5.0}, {15.0, 15.0, 10.0}};
   for (const auto& [h, v, cone] : lenses) {
@@ -684,7 +684,7 @@ TEST_F(ResumedSession, AVersionTwoDocumentThePlannerRefusesIsKeptForABuildThatCa
   // horizontal field of 200 leaves the cone room on the 50-degree vertical one, so the
   // field-of-view clause alone refuses it. 24.5 on 66 by 50 is inside half the narrower field, so
   // only the rings planner's own degree of margin refuses it.
-  // Asked of the rings planner and of the fixture's null one, which plans anything with a cone,
+  // Asked of the rings planner and of the fixture's, which plans anything,
   // so that the rule and not the planner is what refuses the rule's edits.
   struct Edit {
     ICoveragePlannerEngine* planner;

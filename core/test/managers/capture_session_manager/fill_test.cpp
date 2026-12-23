@@ -19,8 +19,8 @@ CoverageGap GapAt(double azimuthDeg, double elevationDeg, double share = 0.01) {
 }
 
 // Three cells whose highest identity and highest ring are on neither the first nor the last, so a
-// fill that reads past "the plan's" from one cell rather than all of them is told apart. The null
-// planner's one cell is first, last and highest at once.
+// fill that reads past "the plan's" from one cell rather than all of them is told apart. A
+// plan of one cell has it first, last and highest at once.
 class ScatteredCoveragePlannerEngine final : public ICoveragePlannerEngine {
  public:
   static constexpr uint64_t kHighestId = 9;
@@ -56,7 +56,7 @@ class ScatteredCoveragePlannerEngine final : public ICoveragePlannerEngine {
   }
 
  private:
-  NullCoveragePlannerEngine inner_;
+  OneCellCoveragePlannerEngine inner_;
 };
 
 // Aims at a cell and shoots it.

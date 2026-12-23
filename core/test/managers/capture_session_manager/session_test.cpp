@@ -173,8 +173,7 @@ TEST_F(CaptureSession, OnMotionWithNoSamplesIsNotAnError) {
   EXPECT_TRUE(manager->OnMotion().ok());
 }
 
-// Refuses to plan, so the manager's cleanup after a planning failure can be tested. The null
-// planner always succeeds, which is why nothing reached this path.
+// Refuses to plan, so the manager's cleanup after a planning failure can be tested.
 class RefusingCoveragePlannerEngine final : public ICoveragePlannerEngine {
  public:
   Result<CapturePlan> Plan(const CapturePlanSpec&, const Intrinsics&) override {

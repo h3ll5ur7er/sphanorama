@@ -714,23 +714,11 @@ Result<CaptureGuidance> CaptureSessionManager::OnMotion() {
     dwell_ns_ += std::clamp(now - dwell_marked_ns_, int64_t{0}, kMaxDwellCreditNs);
   }
   dwell_marked_ns_ = now;
-  // Written on every tick, not only on held ones, because this field is the manager's answer and
-  // not the engine's. `guidance` is whatever `Locate` returned, and until this line was moved out
-  // of the `if` below, a `Seek`, `Firing`, `CellDone`, `AlreadyCaptured` or `SphereDone` tick —
-  // most ticks of a capture — shipped whatever the planner had left in it. Both engines leave it
-  // default-constructed, so the published value was 0 and the promise in `types.h` was kept by
-  // every implementation happening to behave, which is not what a promise is. `aimKnown` sixty
-  // lines above is re-derived unconditionally for exactly this reason, and there is no argument
-  // that covers one and not the other.
+  // Written on every tick, not only on held ones: the fraction is the manager's answer, and
+  // `Locate` may leave anything in it.
   //
-  // Capped, because the contract says `[0,1]` and the page draws an arc from it: `RingMark.fill`
-  // and `OverlayInput.holding` both promise the range, and a fraction past 1 sends
-  // `strokeDashoffset` the wrong side of the circumference. The overshoot is ordinary rather
-  // than theoretical — one tick can credit up to `kMaxDwellCreditNs`, so the tick that completes
-  // a dwell can be holding 2.3 seconds of a 2 second dwell, which is 1.15.
-  //
-  // Capped only above. The floor is held by the accumulation instead, where a negative delta
-  // would have to arrive; asserting it a second time here would be a guard no input can reach.
+  // Capped, because the page draws an arc from it and one tick can credit up to
+  // `kMaxDwellCreditNs`, so the tick that completes a dwell can hold more than a whole one.
   guidance.heldFraction = held ? std::min(1.0, static_cast<double>(dwell_ns_) / kDwellNs) : 0.0;
   if (held) {
     if (dwell_ns_ >= kDwellNs) {

@@ -124,7 +124,7 @@ class BlindClaimingPlannerEngine final : public ICoveragePlannerEngine {
   }
 
  private:
-  NullCoveragePlannerEngine inner_;
+  OneCellCoveragePlannerEngine inner_;
 };
 
 // One tick with a reading in it, which is what makes the manager re-integrate the pose and is
@@ -300,7 +300,7 @@ TEST(CaptureSessionClock, TimeRunningBackwardsDoesNotTakeBackDwellTheUserHeld) {
   FakeMotionSensorAccess sensor;
   FakeProjectStoreAccess projects;
   (void)projects.WriteDocument(kProject, "title", "test project");
-  NullCoveragePlannerEngine planner;
+  OneCellCoveragePlannerEngine planner;
   AimablePoseEngine pose;
   CaptureOrderQualityEngine quality;
   RefusingFramePreviewEngine preview;
@@ -509,7 +509,7 @@ TEST_F(CaptureSession, TheDwellStartsAgainWhenTheCellChangesEvenIfTheActionDoesN
   // accumulates across three cells and fires into whichever one it lands on — the shape of the bug
   // ADR 0041 exists to stop.
   //
-  // The rings planner, because the fixture's null one has a single cell at identity and there is no
+  // The rings planner, because the fixture's lays a single cell at identity and there is no
   // elsewhere to aim at.
   RingsCoveragePlannerEngine rings;
   AimablePoseEngine aiming;
@@ -578,7 +578,7 @@ TEST_F(CaptureSession, ADwellDoesNotRunOnATickNoPoseArrivedFor) {
 }
 
 TEST_F(CaptureSession, WhetherThereIsAnAimIsTheManagersAnswerRatherThanTheEngines) {
-  // Three places derive "is there an aim" from `PoseSample.confidence`: each planner engine, to
+  // Three places derive "is there an aim" from `PoseSample.confidence`: the planner engine, to
   // choose between aiming and covering; `ArmBurst`, to decide whether to enforce an acceptance
   // cone; and the guidance the page reads, to decide whether to offer a capture at all. They have
   // one source and they must not be able to disagree about it.
@@ -601,11 +601,11 @@ TEST_F(CaptureSession, WhetherThereIsAnAimIsTheManagersAnswerRatherThanTheEngine
 TEST_F(CaptureSession, GuidanceStopsAskingForACellOnceItIsCaptured) {
   // The engine decides what "still needed" means, but only if the manager actually hands it the
   // coverage — and a manager that passed a default-constructed state would look identical from
-  // the engine's own tests. The null planner lays a single cell, so filling it leaves nothing
+  // the engine's own tests. The fixture's planner lays a single cell, so filling it leaves nothing
   // missing, and a sphere with nothing missing says so.
   Begin();
   const NodeId node = FirstNode();
-  // Aimed at it already — the null plan's one cell sits at identity and so does the starting
+  // Aimed at it already — the plan's one cell sits at identity and so does the starting
   // pose — so the answer before capturing is to hold still, not to go looking.
   EXPECT_EQ(manager->OnMotion().value.action, GuidanceAction::HoldStill);
 
@@ -622,7 +622,7 @@ TEST_F(CaptureSession, GuidanceTargetsTheArmedCellWhileFiring) {
   // drops the burst when its next frame falls due (ADR 0075); until then, which is every tick this
   // test makes, the burst is still the armed cell's and guidance names it.
   //
-  // This one needs the real tessellation. The null planner makes a one-cell plan, where "the cell
+  // This one needs the real tessellation. The fixture's planner makes a one-cell plan, where "the cell
   // being fired at" and "the nearest cell" are the same answer and the assertion cannot fail —
   // which it did not, until a deliberate sabotage of the line under test failed to turn it red.
   RingsCoveragePlannerEngine rings;

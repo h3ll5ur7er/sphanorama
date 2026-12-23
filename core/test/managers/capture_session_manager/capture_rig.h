@@ -16,7 +16,6 @@
 #include <tuple>
 #include <vector>
 
-#include "engines/coverage_planner_engine/null_coverage_planner_engine.h"
 #include "engines/coverage_planner_engine/rings_coverage_planner_engine.h"
 #include "engines/frame_preview_engine/box_frame_preview_engine.h"
 #include "engines/frame_quality_engine/sharpness_frame_quality_engine.h"
@@ -58,6 +57,37 @@ inline Status FireBurstOn(ICaptureSessionManager& manager, ManualClock& clock, N
   }
   return Fail(StatusCode::Internal, "test", "the burst never finished");
 }
+
+// One cell straight ahead whatever the lens, so a test fills its whole plan with one burst and
+// need not aim. Everything asked of that plan is answered by the real planner.
+class OneCellCoveragePlannerEngine final : public ICoveragePlannerEngine {
+ public:
+  Result<CapturePlan> Plan(const CapturePlanSpec& spec, const Intrinsics&) override {
+    CapturePlan plan;
+    plan.spec = spec;
+    CoverageNode node;
+    node.id = NodeId{1};
+    node.acceptanceConeDeg = spec.acceptanceConeDeg;
+    plan.nodes.push_back(node);
+    return Ok(std::move(plan));
+  }
+  Result<CaptureGuidance> Locate(const PoseSample& current, const CapturePlan& plan,
+                                 const CoverageState& coverage) override {
+    return rings_.Locate(current, plan, coverage);
+  }
+  Result<CoverageState> Evaluate(const CapturePlan& plan,
+                                 std::span<const Candidate> candidates) override {
+    return rings_.Evaluate(plan, candidates);
+  }
+  Result<std::vector<CoverageGap>> FindGaps(const CapturePlan& plan,
+                                            std::span<const PlacedFrame> frames,
+                                            const Intrinsics& fillLens) override {
+    return rings_.FindGaps(plan, frames, fillLens);
+  }
+
+ private:
+  RingsCoveragePlannerEngine rings_;
+};
 
 // A pose engine a test can aim: a phone whose sensor works, looking wherever it is told to.
 class AimablePoseEngine final : public IPoseEngine {
@@ -238,7 +268,7 @@ class CaptureSession : public ::testing::Test {
     return found;
   }
 
-  NullCoveragePlannerEngine planner;
+  OneCellCoveragePlannerEngine planner;
   // A phone that can say where it is pointing, looking straight ahead.
   AimablePoseEngine pose;
   CaptureOrderQualityEngine quality;
@@ -251,7 +281,7 @@ class CaptureSession : public ::testing::Test {
   std::unique_ptr<CaptureSessionManager> manager;
 };
 
-// A planner that hands out cells nothing can be measured against, which both shipped ones refuse
+// A planner that hands out cells nothing can be measured against, which the shipped one refuses
 // to produce. A manager does not get to assume every implementation of a contract validates its
 // own output, so `Begin` is driven with one that does not.
 class CarelessCoveragePlannerEngine final : public ICoveragePlannerEngine {
@@ -274,10 +304,7 @@ class CarelessCoveragePlannerEngine final : public ICoveragePlannerEngine {
     CaptureGuidance guidance;
     guidance.targetNode = plan.nodes.front().id;
     guidance.action = GuidanceAction::Seek;
-    // Carelessly, which is the fake's whole job. `heldFraction` is the manager's answer — the
-    // number the page draws the ring from — and an engine has no business filling it in. Both
-    // shipped engines leave it at zero, so a manager that simply passed `Locate`'s struct through
-    // published the right value by their good manners rather than by deciding anything.
+    // Not the engine's to fill in, so a manager that passed it through publishes this.
     guidance.heldFraction = 7.0;
     return Ok(guidance);
   }
