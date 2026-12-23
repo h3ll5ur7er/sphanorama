@@ -60,6 +60,8 @@ My recommendation is yes to all four. "Go" accepts them.
 
 ## Wave 0: prepare
 
+**Done.** Merged in [#117](https://github.com/h3ll5ur7er/sphanorama/pull/117).
+
 I do this alone. It moves code and changes no behaviour. The proof is the same tests passing before and after,
 and generated code that differs only where it names a header.
 
@@ -71,6 +73,8 @@ and generated code that differs only where it names a header.
   rebuild OpenCV.
 
 ## Wave 1: first aid and clearing
+
+**Done.** Everything in the last column is closed.
 
 | Task | Owns | Does | Closes |
 | --- | --- | --- | --- |

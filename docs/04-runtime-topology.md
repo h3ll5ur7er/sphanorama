@@ -11,7 +11,7 @@ nobody has built. If a sentence above 4.8 is not true of the code, it is a mista
 | Core worker | The WebAssembly module with all managers and engines. Beside it the stored documents (IndexedDB) and the spill file (OPFS) | Stitching cannot stall the picture, and the kind of file handle the core needs exists only in a worker (ADR 0019) |
 | Service worker | Caches the app, so that it opens with no network | The browser runs it for us |
 
-There are no threads inside the core (ADR [0088](adr/0088-one-build-ships-and-it-deploys-when-ci-is-green.md)). So nothing in the core
+There are no threads inside the core (ADR [0088](adr/0088-one-build-ships.md)). So nothing in the core
 may take long: a build does one step per `Poll`, and a burst takes one frame per tick.
 
 **Pixels** go from the page to the worker by transfer, without a copy, and the core copies them once

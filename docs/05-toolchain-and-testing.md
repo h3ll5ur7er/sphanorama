@@ -21,7 +21,7 @@ and Pillow are in a group of their own. The checkers use the standard library on
 - **CMake presets:** `native-debug` is the one to work with. `native-asan` adds the address and undefined
   behaviour sanitizers. `wasm-release` is what ships. `native-release` and `wasm-debug` are for timing
   something or chasing something by hand, and nothing builds them for you.
-- **One WebAssembly build ships,** with SIMD and without threads (ADR [0088](adr/0088-one-build-ships-and-it-deploys-when-ci-is-green.md)).
+- **One WebAssembly build ships,** with SIMD and without threads (ADR [0088](adr/0088-one-build-ships.md)).
   It produces `sphanorama-core.wasm` and `sphanorama-core.js`. `tools/stage_core.mjs` copies them to where
   the page loads them from.
 - **OpenCV** is built from source at a pinned commit, which is checked after the download, and cut down

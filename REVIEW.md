@@ -2,8 +2,8 @@
 
 This is a point-in-time review of the whole repository, not of a pull request. The line numbers
 match e1cd175; once the code has moved, read a location as "near here". Each finding is meant to
-become a PR, or a decision recorded somewhere, and then be struck from this file. When every
-finding is gone, delete the file.
+become a PR, or a decision recorded somewhere. [FIX-PLAN.md](FIX-PLAN.md) says which are closed. When
+all are, delete the file.
 
 > **Read [REVIEW-2.md](REVIEW-2.md) first.** A second review ran the app and found that it does lose
 > captures through ordinary use. It also corrects several entries here, two of them in "Examined and found
