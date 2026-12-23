@@ -237,26 +237,33 @@ TEST_F(SavingCapture, AFailingTickSavesWhatIsWaiting) {
 }
 
 TEST_F(SavingCapture, AFullDiskIsSaidAndSavingResumesOnceThereIsRoom) {
-  ASSERT_TRUE(saving->Begin(kProject, Spec()).ok());
-  const NodeId node = AimedNode(*saving);
-  ASSERT_EQ(Idle(*saving).saveState, SaveState::Saved);
+  StubbornStore counted(tiered);
+  CaptureSessionManager capture =
+      Manager({.planner = &rings, .camera = lens.get(), .frames = &counted});
+  ASSERT_TRUE(capture.Begin(kProject, Spec()).ok());
+  const NodeId node = AimedNode(capture);
+  ASSERT_EQ(Idle(capture).saveState, SaveState::Saved);
   sink.FailWrites(true);
-  FillWithoutSaving(*saving, node);
-  EXPECT_EQ(Idle(*saving, 6).saveState, SaveState::NotSaving);
+  FillWithoutSaving(capture, node);
+  EXPECT_EQ(Idle(capture, 6).saveState, SaveState::NotSaving);
   // Captured all the same, and named, so that a build in this tab has the photos.
-  EXPECT_EQ(saving->Candidates(node).value.size(), 5u);
+  EXPECT_EQ(capture.Candidates(node).value.size(), 5u);
   EXPECT_EQ(FramesOnDisk(*projects).size(), 5u);
   EXPECT_EQ(sink.HeldCount(), 0u);
 
-  // Not offered five megabytes on every tick meanwhile.
-  const int refused = sink.Writes();
+  // Not offered megabytes on every tick meanwhile.
+  const int refused = counted.Demotions();
+  EXPECT_EQ(refused, 5);
   clock.AdvanceMs(1'000);
-  Idle(*saving, 20);
-  EXPECT_LE(sink.Writes(), refused + 1);
+  Idle(capture, 20);
+  EXPECT_EQ(counted.Demotions(), refused);
+  clock.AdvanceMs(10'000);
+  Idle(capture, 20);
+  EXPECT_EQ(counted.Demotions(), refused + 1);
 
   sink.FailWrites(false);
   clock.AdvanceMs(10'000);
-  EXPECT_EQ(Idle(*saving, 6).saveState, SaveState::Saved);
+  EXPECT_EQ(Idle(capture, 6).saveState, SaveState::Saved);
   EXPECT_EQ(sink.HeldCount(), 5u);
 }
 
@@ -394,16 +401,17 @@ TEST_F(LostPhotos, ATierThatCannotSayReopensNothing) {
 }
 
 TEST_F(LostPhotos, AFrameNoStoreCouldHoldCostsItsPhotoAndNotTheResume) {
+  size_t left = lost.size();
   for (const StatusCode code : {StatusCode::InvalidArgument, StatusCode::FrameStoreExhausted}) {
     auto inner = NewStore();
     FakeCameraAccess camera(inner);
     StubbornStore stubborn(inner);
-    stubborn.RefuseToAdopt(lost.front().frame.id, code);
+    stubborn.RefuseToAdopt(lost[--left].frame.id, code);
     CaptureSessionManager resumed =
         Manager({.planner = &rings, .camera = &camera, .frames = &stubborn});
     const auto session = resumed.Resume(kProject);
     ASSERT_TRUE(session.ok()) << session.status.detail;
-    EXPECT_EQ(resumed.Candidates(cells[0]).value.size(), 4u);
+    EXPECT_EQ(resumed.Candidates(cells[0]).value.size(), left);
     EXPECT_EQ(resumed.Candidates(cells[1]).value.size(), 5u);
     ASSERT_TRUE(resumed.End().ok());
   }

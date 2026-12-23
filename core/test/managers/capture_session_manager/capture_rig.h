@@ -485,7 +485,10 @@ class StubbornStore final : public IFrameStoreAccess {
   Status Release(const FrameRef& f) override { return inner_->Release(f); }
   Result<Residency> ResidencyOf(const FrameRef& f) override { return inner_->ResidencyOf(f); }
   Result<bool> Has(const FrameRef& f) override { return inner_->Has(f); }
-  Status Demote(const FrameRef& f, Residency t) override { return inner_->Demote(f, t); }
+  Status Demote(const FrameRef& f, Residency t) override {
+    ++demotions_;
+    return inner_->Demote(f, t);
+  }
   Status Forget(const FrameRef& f) override {
     if (refuse_forget_) return Fail(StatusCode::Internal, "test", "not letting go");
     return inner_->Forget(f);
@@ -511,10 +514,12 @@ class StubbornStore final : public IFrameStoreAccess {
     unadoptable_code_ = code;
   }
   int Clears() const { return clears_; }
+  int Demotions() const { return demotions_; }
 
  private:
   std::shared_ptr<IFrameStoreAccess> inner_;
   int adoptions_;
+  int demotions_ = 0;
   bool refuse_clear_ = false;
   bool refuse_forget_ = false;
   FrameId unadoptable_;
