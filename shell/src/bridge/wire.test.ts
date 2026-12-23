@@ -36,6 +36,11 @@ describe('wire primitives', () => {
     expect(roundTrip((w) => w.string('sphère · 全景')).string()).toBe('sphère · 全景');
   });
 
+  it('keeps a string that begins with a byte order mark', () => {
+    // A decoder drops one unless it is told not to, and here it is a character of the title.
+    expect(roundTrip((w) => w.string('\ufeffattic')).string()).toBe('\ufeffattic');
+  });
+
   it('handles empty strings and byte payloads', () => {
     const reader = roundTrip((w) => {
       w.string('');

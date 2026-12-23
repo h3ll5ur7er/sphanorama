@@ -9,7 +9,11 @@
  * Little-endian throughout, matching the C++ side and WebAssembly's own memory layout.
  */
 
-const UTF8 = { encoder: new TextEncoder(), decoder: new TextDecoder() };
+const UTF8 = {
+  encoder: new TextEncoder(),
+  // Without the option a leading byte order mark is dropped, and here it is part of the string.
+  decoder: new TextDecoder('utf-8', { ignoreBOM: true }),
+};
 
 export class Writer {
   private parts: Uint8Array[] = [];
