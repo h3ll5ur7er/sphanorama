@@ -32,11 +32,10 @@ EM_JS(double, host_camera_metric, (int32_t which), {
     case 1: return caps.maxHeight;
     case 2: return caps.horizontalFovDeg;
     case 3: return caps.verticalFovDeg;
-    case 4: return caps.supportsTorch ? 1 : 0;
-    case 5: return caps.supportsExposureLock ? 1 : 0;
-    case 6: return caps.supportsWhiteBalanceLock ? 1 : 0;
-    case 7: return caps.supportsFocusLock ? 1 : 0;
-    case 8: return caps.maxBurstFps;
+    case 4: return caps.supportsExposureLock ? 1 : 0;
+    case 5: return caps.supportsWhiteBalanceLock ? 1 : 0;
+    case 6: return caps.supportsFocusLock ? 1 : 0;
+    case 7: return caps.maxBurstFps;
     default: return 0;
   }
 });
@@ -102,14 +101,13 @@ CameraCapabilities ReadCapabilities() {
                       std::isfinite(verticalFovDeg) && verticalFovDeg > 0.0;
   capabilities.horizontalFovDeg = angles ? horizontalFovDeg : 0.0;
   capabilities.verticalFovDeg = angles ? verticalFovDeg : 0.0;
-  capabilities.supportsTorch = host_camera_metric(4) != 0.0;
   // What the track says it can do. Most webcams have no manual exposure: the client then asks for
   // no lock, and the burst still fires.
-  capabilities.supportsExposureLock = host_camera_metric(5) != 0.0;
-  // Number 6 is a white-balance lock, which `CameraCapabilities` has no field for
+  capabilities.supportsExposureLock = host_camera_metric(4) != 0.0;
+  // Number 5 is a white-balance lock, which `CameraCapabilities` has no field for
   // (`docs/06-roadmap.md`).
-  capabilities.supportsFocusLock = host_camera_metric(7) != 0.0;
-  const double fps = host_camera_metric(8);
+  capabilities.supportsFocusLock = host_camera_metric(6) != 0.0;
+  const double fps = host_camera_metric(7);
   capabilities.maxBurstFps = std::isfinite(fps) && fps > 0.0 ? fps : 0.0;
   return capabilities;
 }

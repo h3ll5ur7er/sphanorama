@@ -362,8 +362,6 @@ Result<CoverageState> RingsCoveragePlannerEngine::Evaluate(const CapturePlan& pl
       state.holes.push_back(node.id);
     }
   }
-  state.coveredSolidAngleFraction =
-      state.nodesTotal == 0 ? 0.0 : static_cast<double>(state.nodesSatisfied) / state.nodesTotal;
   return Ok(std::move(state));
 }
 

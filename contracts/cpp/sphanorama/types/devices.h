@@ -12,7 +12,7 @@ namespace sphanorama {
 // value where a new one is zero, and a guessed 30 frames a second would replace a measured 15
 // (ADR 0045).
 //
-// Two exceptions. A `false` lock or torch means "no" and "did not say" alike. And the angles are
+// Two exceptions. A `false` lock means "no" and "did not say" alike. And the angles are
 // derived from the shape of the frame: both or neither, and zero on either of them or on either
 // side says nothing of all four.
 struct CameraCapabilities {
@@ -24,7 +24,6 @@ struct CameraCapabilities {
   double horizontalFovDeg = 0, verticalFovDeg = 0;
   bool supportsExposureLock = false;
   bool supportsFocusLock = false;
-  bool supportsTorch = false;
   // Frames per second the camera settled on. A burst asks for them no faster, and waits at least
   // one of them before its first (ADR 0018, ADR 0032): asked for faster than the camera makes them,
   // frames are copies of one exposure.

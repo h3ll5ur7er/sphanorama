@@ -591,11 +591,6 @@ Result<CaptureGuidance> CaptureSessionManager::OnMotion() {
   // that `ArmBurst` refuses on.
   guidance.aimKnown = aim.confidence > 0.0;
 
-  // Advisory: an engine that cannot estimate it yet does not fail the tick.
-  if (auto stability = pose_.Stability(batch); stability.ok()) {
-    guidance.stability = stability.value;
-  }
-
   // After the pose, so the frame is scored against the attitude this batch produced (ADR 0018).
   if (session_->burst) {
     // The armed cell, not the nearest: a burst that followed the user would mix two cells in one

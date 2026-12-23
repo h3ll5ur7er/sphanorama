@@ -9,11 +9,6 @@
 namespace sphanorama {
 namespace {
 
-constexpr const char* kComponent = "OrientationPoseEngine";
-
-// Above this the device is being swung and not aimed. A starting point and not a measurement.
-constexpr double kUnusableRateRadPerSec = 2.0;
-
 double Magnitude(const Vec3& v) {
   return std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
 }
@@ -222,46 +217,6 @@ Result<PoseState> OrientationPoseEngine::Integrate(const PoseState& prior,
   // has never been told where it started.
   state.pose.confidence = !state.anchored ? 0.0 : (state.absolute ? 1.0 : 0.5);
   return Ok(state);
-}
-
-Result<double> OrientationPoseEngine::Stability(std::span<const ImuSample> samples) {
-  if (samples.empty()) {
-    // Not "perfectly still": a dropout says nothing about whether the device is moving.
-    return Err<double>(StatusCode::FailedPrecondition, kComponent,
-                       "no samples to judge stability from");
-  }
-
-  // Each gap between samples is judged by the better signal there is for *that* gap: a measured rate,
-  // or the difference between two attitudes, which is noisier. Chosen once for the batch, one measured
-  // zero at its start would hide a swing after it (ADR 0025).
-  double peak = 0.0;
-  bool measured = false;
-  const ImuSample* previous = nullptr;
-
-  for (const ImuSample& sample : samples) {
-    if (Measured(sample)) {
-      peak = std::max(peak, Magnitude(sample.angularVelocity));
-      measured = true;
-    } else if (previous != nullptr && Attitude(sample) &&
-               sample.timestampNs > previous->timestampNs) {
-      const double seconds = static_cast<double>(sample.timestampNs - previous->timestampNs) * 1e-9;
-      // In one frame first: across a page turn a still phone's attitudes are a quarter-turn apart.
-      const Quat before = Multiply(previous->orientation,
-                                   FrameTurn(previous->screenAngleDeg, sample.screenAngleDeg));
-      peak = std::max(peak, AngleBetween(before, sample.orientation) / seconds);
-      measured = true;
-    }
-    // Whatever carried an attitude is what the next gap is measured from.
-    if (Attitude(sample)) previous = &sample;
-  }
-
-  if (!measured) {
-    // One attitude says where the phone is, not whether it is moving, and "perfectly still" from it
-    // would be an answer nobody measured.
-    return Err<double>(StatusCode::FailedPrecondition, kComponent,
-                       "a single sample cannot show whether the device is moving");
-  }
-  return Ok(std::clamp(1.0 - peak / kUnusableRateRadPerSec, 0.0, 1.0));
 }
 
 }  // namespace sphanorama

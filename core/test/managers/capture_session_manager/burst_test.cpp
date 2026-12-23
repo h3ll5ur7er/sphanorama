@@ -111,9 +111,6 @@ class UnintegrablePoseEngine final : public IPoseEngine {
   Result<PoseState> Integrate(const PoseState&, std::span<const ImuSample>) override {
     return Err<PoseState>(StatusCode::Cancelled, "test", "cannot integrate");
   }
-  Result<double> Stability(std::span<const ImuSample> samples) override {
-    return inner_.Stability(samples);
-  }
 
  private:
   AimablePoseEngine inner_;

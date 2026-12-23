@@ -24,7 +24,6 @@ export interface CameraCapabilities {
    * floor" under a burst's pace (ADR 0018, ADR 0032).
    */
   maxBurstFps: number;
-  supportsTorch: boolean;
   /**
    * Whether the track offers a mode that holds each still. A burst that took a lock for granted would
    * compare photos that the camera had metered differently (ADR 0022).
@@ -167,7 +166,6 @@ function describe(
     maxHeight: (settings.height as number | undefined) ?? 0,
     // Not guessed at: an invented rate would slow every burst on a browser that does not answer.
     maxBurstFps: typeof rate === 'number' && Number.isFinite(rate) && rate > 0 ? rate : 0,
-    supportsTorch: 'torch' in capabilities,
     supportsExposureLock: offersManual(capabilities.exposureMode),
     supportsWhiteBalanceLock: offersManual(capabilities.whiteBalanceMode),
     supportsFocusLock: offersManual(capabilities.focusMode),

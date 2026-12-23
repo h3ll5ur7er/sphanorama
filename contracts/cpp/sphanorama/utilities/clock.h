@@ -4,7 +4,7 @@
 namespace sphanorama {
 
 // Injected rather than called directly so that time-dependent behaviour (burst intervals,
-// stability windows, timeouts) is deterministic under test.
+// the dwell, timeouts) is deterministic under test.
 class IClock {
  public:
   virtual ~IClock() = default;

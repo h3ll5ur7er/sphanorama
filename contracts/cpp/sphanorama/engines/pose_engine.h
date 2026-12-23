@@ -18,8 +18,6 @@ class IPoseEngine {
   // Folds a batch of samples into the prior state. The same prior and samples give the same answer,
   // so a filter can be judged by replaying a recorded log.
   virtual Result<PoseState> Integrate(const PoseState& prior, std::span<const ImuSample>) = 0;
-
-  virtual Result<double> Stability(std::span<const ImuSample>) = 0;  // [0,1]
 };
 
 }  // namespace sphanorama

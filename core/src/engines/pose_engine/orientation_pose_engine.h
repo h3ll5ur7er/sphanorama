@@ -13,7 +13,6 @@ class OrientationPoseEngine final : public IPoseEngine {
  public:
   Result<PoseState> Initial(PoseMode mode, MotionCapability capability) override;
   Result<PoseState> Integrate(const PoseState& prior, std::span<const ImuSample> samples) override;
-  Result<double> Stability(std::span<const ImuSample> samples) override;
 };
 
 }  // namespace sphanorama

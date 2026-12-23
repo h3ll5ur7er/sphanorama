@@ -54,7 +54,6 @@ struct CaptureGuidance {
   // within 15 degrees of straight up or down and is zero within 5, so a cell at a pole asks for no
   // roll (ADR 0072).
   double rollErrorDeg = 0;
-  double stability = 0;  // [0,1]
   GuidanceAction action = GuidanceAction::Seek;
   // Whether a sensor has measured the direction the rest was worked out from. Without one the errors
   // are measured from a direction nobody chose, and can read zero.
@@ -71,9 +70,7 @@ struct CaptureGuidance {
 struct CoverageState {
   int32_t nodesTotal = 0;
   int32_t nodesSatisfied = 0;
-  double coveredSolidAngleFraction = 0;
   std::vector<NodeId> holes;
-  std::vector<NodeId> underOverlapped;
 };
 
 }  // namespace sphanorama

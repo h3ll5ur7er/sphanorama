@@ -113,9 +113,8 @@ nowhere to live but engine members is a contract defect, not an exception to thi
 ADR [0016](adr/0016-pose-state-is-a-value-the-manager-owns.md), which is the fix for one.
 
 **ResourceAccess** turns a resource's raw API into atomic business verbs. `ICameraAccess` exposes
-`PeekPreviewFrame()` and a lens, not `getUserMedia`. *Atomic* is the operative word: it had a
-`CaptureBurst(BurstSpec)` too, and that was the one verb that could not be implemented, because a
-burst takes time and a synchronous port has none to give. Sequencing several atomic calls into
+`PeekPreviewFrame()` and a lens, not `getUserMedia`. *Atomic* is the operative word: a verb such as
+"take a burst" takes time, and a synchronous port has none to give. Sequencing several atomic calls into
 something that takes time is a manager's job — see ADR
 [0018](adr/0018-the-burst-is-paced-by-the-manager-over-a-resident-frame.md). This layer is where
 every browser API and every platform quirk lives.
@@ -160,7 +159,7 @@ estimate. Its loop is:
 - `OnMotion()` → the tick the client makes for every frame it draws. It drains the motion sensor, asks
   `PoseEngine` for an orientation, asks `CoveragePlannerEngine` which cell that orientation targets
   and how far off it is, takes the next frame of a burst when one is due, and returns
-  `CaptureGuidance` (which reticle, angular error, stability, "hold still", "fire").
+  `CaptureGuidance` (which reticle, angular error, "hold still", "fire").
 - `ArmBurst(node, burst)` → locks the camera and starts a burst on the cell the camera is aimed at. The
   frames arrive over the ticks that follow, and `FrameQualityEngine` scores each on the tick that takes
   it. When the last one is in, the manager has them ranked and keeps the best. The ticks after that write one
@@ -295,8 +294,8 @@ because they live in normalised coordinates, and `cx`/`cy` from such a calibrati
 The frame is the **viewfinder's**, not the chassis'. Every platform reading describes the case the
 user is holding, and the browser re-orients the page inside it; the adapter folds
 `screen.orientation.angle` in so that +X means "the right edge of the picture" (ADR 0017). Roll is
-measured from that axis, so getting it wrong is a level horizon drawn on end in landscape and
-nothing else — which is why it survived a phase. The conversion stays the adapter's, but the
+measured from that axis, so getting it wrong shows only in landscape, as a level horizon drawn on
+end. The conversion stays the adapter's, but the
 viewfinder's frame turns when the page does, so each sample also says which angle it was
 converted with (`ImuSample::screenAngleDeg`): the pose engine carries what it has learned from
 sample to sample, and has to carry it into the new frame (ADR 0074).
@@ -320,8 +319,8 @@ sequenceDiagram
   U->>M: OnMotion()
   M->>S: Drain()
   S-->>M: the samples since the last tick
-  M->>P: Integrate + Stability
-  P-->>M: pose, stability
+  M->>P: Integrate
+  P-->>M: pose
   M->>V: Locate(pose, plan)
   V-->>M: nodeId, angular error
   M-->>U: Guidance{node, error, "hold still", heldFraction}

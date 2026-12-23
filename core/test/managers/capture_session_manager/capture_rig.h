@@ -113,9 +113,6 @@ class AimablePoseEngine final : public IPoseEngine {
     Aim(state);
     return Ok(state);
   }
-  Result<double> Stability(std::span<const ImuSample>) override {
-    return Err<double>(StatusCode::Unsupported, "test", "judges no stability");
-  }
 
  private:
   // Every field, because a state that is confident and not anchored is one the real engine cannot

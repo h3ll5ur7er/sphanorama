@@ -304,7 +304,6 @@ inline void Encode(Writer& out, const CaptureGuidance& value) {
   out.PutF64(static_cast<double>(value.targetNode.value));
   out.PutF64(static_cast<double>(value.angularErrorDeg));
   out.PutF64(static_cast<double>(value.rollErrorDeg));
-  out.PutF64(static_cast<double>(value.stability));
   out.PutI32(static_cast<int32_t>(value.action));
   out.PutBool(value.aimKnown);
   out.PutF64(static_cast<double>(value.heldFraction));
@@ -316,7 +315,6 @@ inline bool Decode(Reader& in, CaptureGuidance& value) {
   value.targetNode.value = in.GetId();
   value.angularErrorDeg = static_cast<decltype(value.angularErrorDeg)>(in.GetF64());
   value.rollErrorDeg = static_cast<decltype(value.rollErrorDeg)>(in.GetF64());
-  value.stability = static_cast<decltype(value.stability)>(in.GetF64());
   value.action = static_cast<GuidanceAction>(in.GetI32());
   value.aimKnown = in.GetBool();
   value.heldFraction = static_cast<decltype(value.heldFraction)>(in.GetF64());
@@ -328,27 +326,18 @@ inline bool Decode(Reader& in, CaptureGuidance& value) {
 inline void Encode(Writer& out, const CoverageState& value) {
   out.PutF64(static_cast<double>(value.nodesTotal));
   out.PutF64(static_cast<double>(value.nodesSatisfied));
-  out.PutF64(static_cast<double>(value.coveredSolidAngleFraction));
   out.PutCount(value.holes.size());
   for (const auto& item : value.holes) { out.PutF64(static_cast<double>(item.value)); }
-  out.PutCount(value.underOverlapped.size());
-  for (const auto& item : value.underOverlapped) { out.PutF64(static_cast<double>(item.value)); }
 }
 
 inline bool Decode(Reader& in, CoverageState& value) {
   value.nodesTotal = in.GetInteger<int32_t>();
   value.nodesSatisfied = in.GetInteger<int32_t>();
-  value.coveredSolidAngleFraction = static_cast<decltype(value.coveredSolidAngleFraction)>(in.GetF64());
   { const size_t count = in.GetCount(8);
     if (!in.ok()) return false;
     value.holes.clear();
     value.holes.resize(count);
     for (auto& item : value.holes) { item.value = in.GetId(); } }
-  { const size_t count = in.GetCount(8);
-    if (!in.ok()) return false;
-    value.underOverlapped.clear();
-    value.underOverlapped.resize(count);
-    for (auto& item : value.underOverlapped) { item.value = in.GetId(); } }
   return in.ok();
 }
 
@@ -371,8 +360,6 @@ inline void Encode(Writer& out, const BuildProgress& value) {
   out.PutF64(static_cast<double>(value.id.value));
   out.PutI32(static_cast<int32_t>(value.stage));
   out.PutF64(static_cast<double>(value.fraction));
-  out.PutF64(static_cast<double>(value.tilesReady));
-  out.PutF64(static_cast<double>(value.tilesTotal));
   Encode(out, value.failure);
   out.PutF64(static_cast<double>(value.framesTotal));
   out.PutF64(static_cast<double>(value.framesPlacedBySensor));
@@ -383,8 +370,6 @@ inline bool Decode(Reader& in, BuildProgress& value) {
   value.id.value = in.GetId();
   value.stage = static_cast<BuildStage>(in.GetI32());
   value.fraction = static_cast<decltype(value.fraction)>(in.GetF64());
-  value.tilesReady = in.GetInteger<int32_t>();
-  value.tilesTotal = in.GetInteger<int32_t>();
   if (!Decode(in, value.failure)) return false;
   value.framesTotal = in.GetInteger<int32_t>();
   value.framesPlacedBySensor = in.GetInteger<int32_t>();
@@ -414,9 +399,6 @@ inline void Encode(Writer& out, const PanoramaRef& value) {
   out.PutI32(static_cast<int32_t>(value.projection));
   out.PutF64(static_cast<double>(value.width));
   out.PutF64(static_cast<double>(value.height));
-  out.PutF64(static_cast<double>(value.tileSize));
-  out.PutCount(value.tiles.size());
-  for (const auto& item : value.tiles) { Encode(out, item); }
   Encode(out, value.preview);
 }
 
@@ -425,12 +407,6 @@ inline bool Decode(Reader& in, PanoramaRef& value) {
   value.projection = static_cast<Projection>(in.GetI32());
   value.width = in.GetInteger<int32_t>();
   value.height = in.GetInteger<int32_t>();
-  value.tileSize = in.GetInteger<int32_t>();
-  { const size_t count = in.GetCount(52);
-    if (!in.ok()) return false;
-    value.tiles.clear();
-    value.tiles.resize(count);
-    for (auto& item : value.tiles) { if (!Decode(in, item)) return false; } }
   if (!Decode(in, value.preview)) return false;
   return in.ok();
 }
@@ -442,7 +418,6 @@ inline void Encode(Writer& out, const CameraCapabilities& value) {
   out.PutF64(static_cast<double>(value.verticalFovDeg));
   out.PutBool(value.supportsExposureLock);
   out.PutBool(value.supportsFocusLock);
-  out.PutBool(value.supportsTorch);
   out.PutF64(static_cast<double>(value.maxBurstFps));
 }
 
@@ -453,7 +428,6 @@ inline bool Decode(Reader& in, CameraCapabilities& value) {
   value.verticalFovDeg = static_cast<decltype(value.verticalFovDeg)>(in.GetF64());
   value.supportsExposureLock = in.GetBool();
   value.supportsFocusLock = in.GetBool();
-  value.supportsTorch = in.GetBool();
   value.maxBurstFps = static_cast<decltype(value.maxBurstFps)>(in.GetF64());
   return in.ok();
 }

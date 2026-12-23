@@ -235,7 +235,7 @@ afterEach(() => {
 });
 
 const plan = { nodes: [node(1, 0), node(2, 90)], spec: {} } as unknown as CapturePlan;
-const coverage = { nodesSatisfied: 0, holes: [], underOverlapped: [] } as unknown as CoverageState;
+const coverage = { nodesSatisfied: 0, holes: [] } as unknown as CoverageState;
 
 /** The cells the map marks as open, by the name a screen reader gives them. */
 function pressedCells(ui: ReviewElements): Array<string | null> {

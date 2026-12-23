@@ -433,9 +433,6 @@ class UnwillingPoseEngine final : public IPoseEngine {
   Result<PoseState> Integrate(const PoseState&, std::span<const ImuSample>) override {
     return Err<PoseState>(StatusCode::SensorUnavailable, "test", "not starting today");
   }
-  Result<double> Stability(std::span<const ImuSample>) override {
-    return Err<double>(StatusCode::SensorUnavailable, "test", "not starting today");
-  }
 };
 
 TEST_F(ResumedSession, AFailedRestoreLeavesTheCaptureWhereItWas) {

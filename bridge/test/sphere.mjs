@@ -212,7 +212,6 @@ export async function takeSphere(factory, instantiate) {
     maxWidth: WIDTH,
     maxHeight: HEIGHT,
     maxBurstFps: 30,
-    supportsTorch: false,
     supportsExposureLock: false,
     supportsWhiteBalanceLock: false,
     supportsFocusLock: false,

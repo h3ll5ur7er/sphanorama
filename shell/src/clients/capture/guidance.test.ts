@@ -12,7 +12,6 @@ const guidance = (over: Partial<CaptureGuidance> = {}): CaptureGuidance => ({
   targetNode: 7 as NodeId,
   angularErrorDeg: 12,
   rollErrorDeg: 0,
-  stability: 1,
   action: 'Seek',
   aimKnown: true,
   heldFraction: 0,

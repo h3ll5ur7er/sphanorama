@@ -817,7 +817,6 @@ TEST(CoveragePlanner, EveryCellIsAHoleBeforeAnythingIsShot) {
   ASSERT_TRUE(state.ok());
   EXPECT_EQ(state.value.nodesSatisfied, 0);
   EXPECT_EQ(state.value.holes.size(), plan.nodes.size());
-  EXPECT_DOUBLE_EQ(state.value.coveredSolidAngleFraction, 0.0);
 }
 
 TEST(CoveragePlanner, ShootingACellSatisfiesItAndOnlyIt) {

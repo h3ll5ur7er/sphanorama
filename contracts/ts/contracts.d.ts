@@ -288,8 +288,6 @@ export interface CaptureGuidance {
    * roll (ADR 0072).
    */
   rollErrorDeg: number;
-  /** [0,1] */
-  stability: number;
   action: GuidanceAction;
   /**
    * Whether a sensor has measured the direction the rest was worked out from. Without one the errors
@@ -312,9 +310,7 @@ export interface CaptureGuidance {
 export interface CoverageState {
   nodesTotal: number;
   nodesSatisfied: number;
-  coveredSolidAngleFraction: number;
   holes: NodeId[];
-  underOverlapped: NodeId[];
 }
 
 export type Projection = 'Equirectangular' | 'Cubemap';
@@ -332,14 +328,12 @@ export interface BuildSpec {
   ghostAware: boolean;
 }
 
-export type BuildStage = 'Queued' | 'Features' | 'PairwiseMatching' | 'GlobalSolve' | 'CoverageCheck' | 'ExposureCompensation' | 'GhostDetection' | 'SeamFinding' | 'Blending' | 'Projecting' | 'Complete' | 'Failed';
+export type BuildStage = 'Queued' | 'Features' | 'PairwiseMatching' | 'GlobalSolve' | 'CoverageCheck' | 'Projecting' | 'Complete' | 'Failed';
 
 export interface BuildProgress {
   id: BuildId;
   stage: BuildStage;
   fraction: number;
-  tilesReady: number;
-  tilesTotal: number;
   failure: Status;
   /**
    * Known once the solve is done, and zero until then. A frame no pair reached is placed by what
@@ -383,8 +377,6 @@ export interface PanoramaRef {
   projection: Projection;
   width: number;
   height: number;
-  tileSize: number;
-  tiles: FrameRef[];
   preview: FrameRef;
 }
 
@@ -618,7 +610,7 @@ export interface GlobalSolution {
  * silence, because a caller can act on a silence and cannot see a guess: `ArmBurst` keeps the last
  * value where a new one is zero, and a guessed 30 frames a second would replace a measured 15
  * (ADR 0045).
- * Two exceptions. A `false` lock or torch means "no" and "did not say" alike. And the angles are
+ * Two exceptions. A `false` lock means "no" and "did not say" alike. And the angles are
  * derived from the shape of the frame: both or neither, and zero on either of them or on either
  * side says nothing of all four.
  */
@@ -645,7 +637,6 @@ export interface CameraCapabilities {
   verticalFovDeg: number;
   supportsExposureLock: boolean;
   supportsFocusLock: boolean;
-  supportsTorch: boolean;
   /**
    * Frames per second the camera settled on. A burst asks for them no faster, and waits at least
    * one of them before its first (ADR 0018, ADR 0032): asked for faster than the camera makes them,

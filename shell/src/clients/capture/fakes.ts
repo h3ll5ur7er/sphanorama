@@ -85,7 +85,6 @@ export const LENS: CameraOpening = {
   maxWidth: 1280,
   maxHeight: 960,
   maxBurstFps: 30,
-  supportsTorch: false,
   supportsExposureLock: true,
   supportsWhiteBalanceLock: true,
   supportsFocusLock: true,
@@ -142,9 +141,7 @@ export function covering(plan: CapturePlan, ...done: number[]): CoverageState {
   return {
     nodesTotal: plan.nodes.length,
     nodesSatisfied: done.length,
-    coveredSolidAngleFraction: done.length / plan.nodes.length,
     holes: plan.nodes.map((node) => node.id).filter((id) => !done.includes(id as number)),
-    underOverlapped: [],
   };
 }
 
@@ -152,7 +149,6 @@ export const guidance = (over: Partial<CaptureGuidance> = {}): CaptureGuidance =
   targetNode: 1 as NodeId,
   angularErrorDeg: 12,
   rollErrorDeg: 0,
-  stability: 1,
   action: 'Seek',
   aimKnown: true,
   heldFraction: 0,

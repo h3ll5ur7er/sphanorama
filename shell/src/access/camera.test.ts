@@ -17,7 +17,7 @@ function fakeMedia(behaviour: { stream?: unknown; error?: { name: string; messag
           getVideoTracks: () => [
             {
               getSettings: () => ({ width: 1920, height: 1080 }),
-              getCapabilities: () => ({ torch: true }),
+              getCapabilities: () => ({}),
               stop: vi.fn(),
             },
           ],
@@ -95,7 +95,7 @@ describe('opening the camera', () => {
   it('says nothing before a camera is open', () => {
     // Zeros are the core's "the platform will not say".
     const camera = createCameraAccess(fakeMedia({}) as never);
-    expect(camera.capabilities()).toMatchObject({ maxWidth: 0, maxBurstFps: 0, supportsTorch: false });
+    expect(camera.capabilities()).toMatchObject({ maxWidth: 0, maxBurstFps: 0, supportsFocusLock: false });
   });
 
   it('says nothing about a track that has ended, rather than half of it', async () => {
@@ -103,7 +103,7 @@ describe('opening the camera', () => {
     // every lock it had. The core would plan from the one and pace a burst on the other, so it is told
     // nothing, which it has a word for.
     const track = fakeTrack({
-      capabilities: { torch: true, exposureMode: ['continuous', 'manual'] },
+      capabilities: { exposureMode: ['continuous', 'manual'] },
       initial: { width: 1280, height: 720, frameRate: 30 },
     });
     const camera = createCameraAccess(mediaWith(track) as never);
@@ -115,7 +115,6 @@ describe('opening the camera', () => {
     expect(now.maxWidth, 'geometry').toBe(0);
     expect(now.maxBurstFps, 'rate').toBe(0);
     expect(now.supportsExposureLock, 'a dead track was still promising an exposure lock').toBe(false);
-    expect(now.supportsTorch, 'and a torch').toBe(false);
   });
 
   it('treats a rate that is not a measurement as no answer at all', async () => {

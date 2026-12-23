@@ -15,7 +15,7 @@ export const GuidanceActionValues: C.GuidanceAction[] = ['Seek', 'HoldStill', 'F
 export const SaveStateValues: C.SaveState[] = ['Saved', 'Saving', 'NotSaving'];
 export const ProjectionValues: C.Projection[] = ['Equirectangular', 'Cubemap'];
 export const QualityTierValues: C.QualityTier[] = ['Preview', 'Standard', 'Maximum'];
-export const BuildStageValues: C.BuildStage[] = ['Queued', 'Features', 'PairwiseMatching', 'GlobalSolve', 'CoverageCheck', 'ExposureCompensation', 'GhostDetection', 'SeamFinding', 'Blending', 'Projecting', 'Complete', 'Failed'];
+export const BuildStageValues: C.BuildStage[] = ['Queued', 'Features', 'PairwiseMatching', 'GlobalSolve', 'CoverageCheck', 'Projecting', 'Complete', 'Failed'];
 export const EncodeFormatValues: C.EncodeFormat[] = ['Jpeg', 'Avif', 'Png'];
 
 export function encodeStatus(out: Writer, value: C.Status): void {
@@ -264,7 +264,6 @@ export function encodeCaptureGuidance(out: Writer, value: C.CaptureGuidance): vo
   out.f64(value.targetNode);
   out.f64(value.angularErrorDeg);
   out.f64(value.rollErrorDeg);
-  out.f64(value.stability);
   out.i32(GuidanceActionValues.indexOf(value.action));
   out.bool(value.aimKnown);
   out.f64(value.heldFraction);
@@ -277,7 +276,6 @@ export function decodeCaptureGuidance(input: Reader): C.CaptureGuidance {
     targetNode: input.f64() as C.NodeId,
     angularErrorDeg: input.f64(),
     rollErrorDeg: input.f64(),
-    stability: input.f64(),
     action: GuidanceActionValues[input.i32()],
     aimKnown: input.bool(),
     heldFraction: input.f64(),
@@ -289,20 +287,15 @@ export function decodeCaptureGuidance(input: Reader): C.CaptureGuidance {
 export function encodeCoverageState(out: Writer, value: C.CoverageState): void {
   out.f64(value.nodesTotal);
   out.f64(value.nodesSatisfied);
-  out.f64(value.coveredSolidAngleFraction);
   out.count(value.holes.length);
   for (const item of value.holes) { out.f64(item); }
-  out.count(value.underOverlapped.length);
-  for (const item of value.underOverlapped) { out.f64(item); }
 }
 
 export function decodeCoverageState(input: Reader): C.CoverageState {
   return {
     nodesTotal: input.f64(),
     nodesSatisfied: input.f64(),
-    coveredSolidAngleFraction: input.f64(),
     holes: Array.from({ length: input.count() }, () => input.f64() as C.NodeId),
-    underOverlapped: Array.from({ length: input.count() }, () => input.f64() as C.NodeId),
   };
 }
 
@@ -326,8 +319,6 @@ export function encodeBuildProgress(out: Writer, value: C.BuildProgress): void {
   out.f64(value.id);
   out.i32(BuildStageValues.indexOf(value.stage));
   out.f64(value.fraction);
-  out.f64(value.tilesReady);
-  out.f64(value.tilesTotal);
   encodeStatus(out, value.failure);
   out.f64(value.framesTotal);
   out.f64(value.framesPlacedBySensor);
@@ -339,8 +330,6 @@ export function decodeBuildProgress(input: Reader): C.BuildProgress {
     id: input.f64() as C.BuildId,
     stage: BuildStageValues[input.i32()],
     fraction: input.f64(),
-    tilesReady: input.f64(),
-    tilesTotal: input.f64(),
     failure: decodeStatus(input),
     framesTotal: input.f64(),
     framesPlacedBySensor: input.f64(),
@@ -371,9 +360,6 @@ export function encodePanoramaRef(out: Writer, value: C.PanoramaRef): void {
   out.i32(ProjectionValues.indexOf(value.projection));
   out.f64(value.width);
   out.f64(value.height);
-  out.f64(value.tileSize);
-  out.count(value.tiles.length);
-  for (const item of value.tiles) { encodeFrameRef(out, item); }
   encodeFrameRef(out, value.preview);
 }
 
@@ -383,8 +369,6 @@ export function decodePanoramaRef(input: Reader): C.PanoramaRef {
     projection: ProjectionValues[input.i32()],
     width: input.f64(),
     height: input.f64(),
-    tileSize: input.f64(),
-    tiles: Array.from({ length: input.count() }, () => decodeFrameRef(input)),
     preview: decodeFrameRef(input),
   };
 }
@@ -396,7 +380,6 @@ export function encodeCameraCapabilities(out: Writer, value: C.CameraCapabilitie
   out.f64(value.verticalFovDeg);
   out.bool(value.supportsExposureLock);
   out.bool(value.supportsFocusLock);
-  out.bool(value.supportsTorch);
   out.f64(value.maxBurstFps);
 }
 
@@ -408,7 +391,6 @@ export function decodeCameraCapabilities(input: Reader): C.CameraCapabilities {
     verticalFovDeg: input.f64(),
     supportsExposureLock: input.bool(),
     supportsFocusLock: input.bool(),
-    supportsTorch: input.bool(),
     maxBurstFps: input.f64(),
   };
 }

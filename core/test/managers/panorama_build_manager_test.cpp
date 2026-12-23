@@ -1187,7 +1187,6 @@ TEST_F(PanoramaBuildManagerTest, APanoramaIsThePreviewAtTheSpecsWidthOrTwoThousa
   EXPECT_EQ(panorama.value.projection, Projection::Equirectangular);
   EXPECT_EQ(panorama.value.width, 512);
   EXPECT_EQ(panorama.value.height, 256);
-  EXPECT_TRUE(panorama.value.tiles.empty());
   EXPECT_TRUE(store_.ResidencyOf(panorama.value.preview).ok());
 
   ASSERT_TRUE(manager_.Cancel(build.value).ok());

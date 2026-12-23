@@ -1,5 +1,5 @@
-// The pose engine (V5): an absolute orientation fused with gyro rates, rates alone integrated, and
-// stability from how fast the device moves. The estimate cannot be written down in advance, but
+// The pose engine (V5): an absolute orientation fused with gyro rates, and rates alone integrated.
+// The estimate cannot be written down in advance, but
 // these are known: integrating nothing changes nothing, a known rate for a known time turns by a
 // known angle, and an engine that cannot estimate says so.
 #include <gtest/gtest.h>
@@ -264,11 +264,6 @@ TEST(PoseEngine, ARateTooLargeToSquareDoesNotTurnThePhone) {
       << "a rate too large to square turned the phone";
   EXPECT_GT(AngleBetween(after.value.pose.orientation, Quat{}), 0.1)
       << "the estimate collapsed onto the identity, which is a cell the plan can name";
-
-  // Infinity is not "still", so nothing arms on it.
-  auto stability = engine.Stability(std::span<const ImuSample>(&huge, 1));
-  ASSERT_TRUE(stability.ok()) << stability.status.detail;
-  EXPECT_LT(stability.value, 0.2) << "a rate too large to square was read as a phone holding still";
 }
 
 TEST(PoseEngine, ARateThatIsNotAMeasurementDoesNotTurnThePhone) {
@@ -554,51 +549,6 @@ TEST(PoseEngine, DeadReckoningAfterAnAbsoluteFixDropsBackToHalfConfidence) {
   EXPECT_FALSE(guessed.value.absolute);
 }
 
-TEST(PoseEngine, AStreamThatMeasuredNothingUsableIsNotPerfectlyStill) {
-  // `hasAngularVelocity` and `hasOrientation` are claims, and a platform can set either beside a
-  // value that is not a measurement. Believed, both of these streams would read 1.0, "perfectly
-  // still", which is what a burst waits for.
-  const double nan = std::numeric_limits<double>::quiet_NaN();
-  OrientationPoseEngine engine;
-
-  {
-    // A rate that is not a number, claimed as one.
-    ImuSample claimed;
-    claimed.timestampNs = 0;
-    claimed.hasAngularVelocity = true;
-    claimed.angularVelocity = Vec3{nan, 0, 0};
-    ImuSample later = claimed;
-    later.timestampNs = 100'000'000;
-    const std::vector<ImuSample> samples{claimed, later};
-
-    auto stability = engine.Stability(samples);
-    EXPECT_FALSE(stability.ok() && stability.value > 0.9)
-        << "a rate nobody could have measured was read as a phone holding still";
-    if (!stability.ok()) {
-      EXPECT_EQ(stability.status.code, StatusCode::FailedPrecondition);
-    }
-  }
-
-  {
-    // No rates, and an attitude that is not a rotation, so no gap between two attitudes can be
-    // measured.
-    const std::vector<ImuSample> samples{Oriented(0, 0.0, 0.0), [&] {
-                                           ImuSample broken;
-                                           broken.timestampNs = 100'000'000;
-                                           broken.hasOrientation = true;
-                                           broken.orientation = Quat{0, 0, 0, 0};
-                                           return broken;
-                                         }()};
-
-    auto stability = engine.Stability(samples);
-    EXPECT_FALSE(stability.ok() && stability.value > 0.9)
-        << "an attitude that is not a rotation was read as a phone holding still";
-    if (!stability.ok()) {
-      EXPECT_EQ(stability.status.code, StatusCode::FailedPrecondition);
-    }
-  }
-}
-
 TEST(PoseEngine, ARateNobodyMeasuredIsNotPublished) {
   // A pose is written into the session document, which cannot hold a number that is not finite.
   OrientationPoseEngine engine;
@@ -617,122 +567,6 @@ TEST(PoseEngine, ARateNobodyMeasuredIsNotPublished) {
     EXPECT_EQ(after.pose.angularVelocity.x, 0.0);
     EXPECT_EQ(after.pose.angularVelocity.y, 0.0);
     EXPECT_DOUBLE_EQ(after.pose.confidence, 1.0);
-  }
-}
-
-TEST(PoseEngine, AStillDeviceIsPerfectlyStable) {
-  OrientationPoseEngine engine;
-  const std::vector<ImuSample> samples{Spinning(0, 0.0), Spinning(100'000'000, 0.0)};
-  auto stability = engine.Stability(samples);
-  ASSERT_TRUE(stability.ok());
-  EXPECT_NEAR(stability.value, 1.0, 1e-9);
-}
-
-TEST(PoseEngine, AMovingDeviceIsNotStable) {
-  // A burst fired mid-swing is all blurred frames.
-  OrientationPoseEngine engine;
-  const std::vector<ImuSample> samples{Spinning(0, 3.0), Spinning(100'000'000, 3.0)};
-  auto stability = engine.Stability(samples);
-  ASSERT_TRUE(stability.ok());
-  EXPECT_LT(stability.value, 0.2);
-}
-
-TEST(PoseEngine, StabilityStaysWithinItsRange) {
-  OrientationPoseEngine engine;
-  for (double rate : {0.0, 0.05, 0.5, 5.0, 50.0}) {
-    const std::vector<ImuSample> samples{Spinning(0, rate), Spinning(50'000'000, rate)};
-    auto stability = engine.Stability(samples);
-    ASSERT_TRUE(stability.ok());
-    EXPECT_GE(stability.value, 0.0);
-    EXPECT_LE(stability.value, 1.0);
-  }
-}
-
-TEST(PoseEngine, StabilityOfNothingIsUnknownRatherThanPerfect) {
-  // Or a burst would fire during a dropout.
-  OrientationPoseEngine engine;
-  EXPECT_FALSE(engine.Stability({}).ok());
-}
-
-TEST(PoseEngine, ASwingingPhoneIsUnstableEvenWithNoRatesToReadIt) {
-  // A browser may report attitudes and no rates. Every `angularVelocity` is then a zero that means
-  // "not measured", and read as a measurement it would say that a phone being whipped around is
-  // still.
-  OrientationPoseEngine engine;
-  const std::vector<ImuSample> swung{
-      Oriented(0, 0.0, 0.0),
-      Oriented(100'000'000, 30.0, 0.0),  // 30 degrees in a tenth of a second
-      Oriented(200'000'000, 60.0, 0.0),
-  };
-  auto stability = engine.Stability(swung);
-  ASSERT_TRUE(stability.ok());
-  EXPECT_LT(stability.value, 0.2);
-}
-
-TEST(PoseEngine, APhoneHeldStillIsStableFromOrientationsAlone) {
-  OrientationPoseEngine engine;
-  const std::vector<ImuSample> held{
-      Oriented(0, 42.0, 10.0),
-      Oriented(100'000'000, 42.0, 10.0),
-      Oriented(200'000'000, 42.0, 10.0),
-  };
-  auto stability = engine.Stability(held);
-  ASSERT_TRUE(stability.ok());
-  EXPECT_NEAR(stability.value, 1.0, 1e-6);
-}
-
-TEST(PoseEngine, APageTurnIsNotASwing) {
-  // Across a page turn two attitudes of a still phone are a quarter-turn apart, because the frame
-  // they are reported in turned. Compared as they stand, a still phone would score 0.
-  OrientationPoseEngine engine;
-  const Quat page = FromAxisAngle(Vec3{0, 0, 1}, -90.0 / kRadToDeg);
-  std::vector<ImuSample> held;
-  for (int step = 0; step < 4; ++step) {
-    ImuSample sample = Oriented(step * 16'000'000, 42.0, 10.0);
-    if (step >= 2) {
-      sample.orientation = Multiply(sample.orientation, page);
-      sample.screenAngleDeg = 90.0;
-    }
-    held.push_back(sample);
-  }
-  auto stability = engine.Stability(held);
-  ASSERT_TRUE(stability.ok());
-  EXPECT_NEAR(stability.value, 1.0, 1e-6);
-
-  // A phone that swings across the page turn scores what the same swing scores without it.
-  std::vector<ImuSample> swung;
-  std::vector<ImuSample> swungTurned;
-  for (int step = 0; step < 4; ++step) {
-    const double azimuthDeg = step >= 2 ? 42.0 + 1.0 * 0.016 * kRadToDeg : 42.0;
-    ImuSample sample = Oriented(step * 16'000'000, azimuthDeg, 10.0);
-    swung.push_back(sample);
-    if (step >= 2) {
-      sample.orientation = Multiply(sample.orientation, page);
-      sample.screenAngleDeg = 90.0;
-    }
-    swungTurned.push_back(sample);
-  }
-  auto unturned = engine.Stability(swung);
-  auto turned = engine.Stability(swungTurned);
-  ASSERT_TRUE(unturned.ok() && turned.ok());
-  EXPECT_LT(unturned.value, 0.9);
-  EXPECT_NEAR(turned.value, unturned.value, 1e-6);
-}
-
-TEST(PoseEngine, OneOrientationIsNotEnoughToJudgeMotion) {
-  // One attitude says where the phone is and not whether it is moving.
-  OrientationPoseEngine engine;
-  const std::vector<ImuSample> single{Oriented(0, 0.0, 0.0)};
-  EXPECT_FALSE(engine.Stability(single).ok());
-}
-
-TEST(PoseEngine, IgnoresATimestampThatDidNotAdvance) {
-  // Divided naively, two samples at one timestamp give an infinite rate.
-  OrientationPoseEngine engine;
-  const std::vector<ImuSample> stuck{Oriented(1'000, 0.0, 0.0), Oriented(1'000, 90.0, 0.0)};
-  auto stability = engine.Stability(stuck);
-  if (stability.ok()) {
-    EXPECT_TRUE(std::isfinite(stability.value));
   }
 }
 
@@ -805,18 +639,6 @@ TEST(PoseEngine, ARateNobodyMeasuredIsNotIntegratedEither) {
   EXPECT_LT(AngleBetween(state.pose.orientation, settled) * kRadToDeg, 1e-9);
 }
 
-TEST(PoseEngine, ASingleMeasuredSampleDoesNotBlindTheRestOfTheBatch) {
-  // One batch can hold more than one kind of sample. One measured rate of zero at the start must
-  // not switch off the attitudes after it, which sweep through 90 degrees.
-  OrientationPoseEngine engine;
-  ImuSample still = Fused(0, 0.0, 0.0, Vec3{0.0, 0.0, 0.0});
-  const std::vector<ImuSample> batch{still, Oriented(100'000'000, 0.0, 0.0),
-                                     Oriented(200'000'000, 90.0, 0.0)};
-  auto stability = engine.Stability(batch);
-  ASSERT_TRUE(stability.ok());
-  EXPECT_LT(stability.value, 0.2) << "reported " << stability.value;
-}
-
 TEST(PoseEngine, ARateNobodyMeasuredIsNotFusedAgainst) {
   // A `DeviceMotionEvent` can fire with a null `rotationRate`: the device has the API and reports
   // no rate. The capability says what the platform has and the flag what the sample has, and the
@@ -835,18 +657,6 @@ TEST(PoseEngine, ARateNobodyMeasuredIsNotFusedAgainst) {
   EXPECT_LT(AngleBetween(state.pose.orientation, FromAzimuthElevation(30.0, 0.0)) * kRadToDeg,
             1e-6);
   EXPECT_EQ(state.gyroBias.x, 0.0);
-}
-
-TEST(PoseEngine, ASwingingPhoneIsUnstableEvenWhenTheSampleAlsoCarriesAnAttitude) {
-  // Two identical attitudes say still while the gyroscope in the same samples says 3 rad/s. The
-  // gyroscope wins.
-  OrientationPoseEngine engine;
-  const Vec3 swung{0.0, 3.0, 0.0};
-  const std::vector<ImuSample> samples{Fused(0, 0.0, 0.0, swung),
-                                       Fused(100'000'000, 0.0, 0.0, swung)};
-  auto stability = engine.Stability(samples);
-  ASSERT_TRUE(stability.ok());
-  EXPECT_LT(stability.value, 0.2);
 }
 
 TEST(PoseEngine, AGyroscopeCountsWhateverElseTheDeviceHasBesideIt) {

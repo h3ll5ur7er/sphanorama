@@ -17,7 +17,7 @@ import { Reader, Writer } from './wire';
 import type * as C from '../../../contracts/ts/contracts';
 
 const GOLDEN_CAPTURE_GUIDANCE =
-  '0000000000001c4000000000000029400000000000000ac0000000000000e03f010000000000000000000000000102000000';
+  '0000000000001c4000000000000029400000000000000ac0010000000000000000000000000102000000';
 
 // Pixels cross with their length in front (ADR 0038). Two halves that disagreed about it would decode a
 // picture of the wrong size, and not fail.
@@ -38,7 +38,6 @@ describe('cross-language wire format', () => {
     expect(guidance.targetNode).toBe(7);
     expect(guidance.angularErrorDeg).toBe(12.5);
     expect(guidance.rollErrorDeg).toBe(-3.25);
-    expect(guidance.stability).toBe(0.5);
     expect(guidance.aimKnown).toBe(false);
     expect(guidance.heldFraction).toBe(0);
     // Every field is read here, the last one included: one that is skipped is one the two halves may
@@ -54,7 +53,6 @@ describe('cross-language wire format', () => {
       targetNode: 7 as C.NodeId,
       angularErrorDeg: 12.5,
       rollErrorDeg: -3.25,
-      stability: 0.5,
       action: 'HoldStill',
       aimKnown: false,
       heldFraction: 0,
@@ -105,7 +103,6 @@ describe('round trips', () => {
       aimKnown: true,
       angularErrorDeg: 1.5,
       rollErrorDeg: 0,
-      stability: 0.25,
       action: 'Seek',
       heldFraction: 0.75,
       cameraStillLocked: false,
@@ -189,7 +186,6 @@ describe('round trips', () => {
       targetNode: 1 as C.NodeId,
       angularErrorDeg: 1,
       rollErrorDeg: 1,
-      stability: 1,
       action: 'Seek',
       aimKnown: true,
       heldFraction: 0,
@@ -208,7 +204,6 @@ describe('round trips', () => {
       targetNode: 1 as C.NodeId,
       angularErrorDeg: 1,
       rollErrorDeg: 1,
-      stability: 1,
       action: 'Seek',
       aimKnown: true,
       heldFraction: 0,

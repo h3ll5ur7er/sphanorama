@@ -36,7 +36,6 @@ TEST(Codec, RoundTripsAFlatStruct) {
   guidance.targetNode = NodeId{7};
   guidance.angularErrorDeg = 12.5;
   guidance.rollErrorDeg = -3.25;
-  guidance.stability = 0.5;
   guidance.action = GuidanceAction::HoldStill;
 
   const CaptureGuidance decoded = RoundTrip(guidance);
@@ -108,7 +107,6 @@ TEST(Codec, TheWireFormatIsPinnedAcrossLanguages) {
   guidance.targetNode = NodeId{7};
   guidance.angularErrorDeg = 12.5;
   guidance.rollErrorDeg = -3.25;
-  guidance.stability = 0.5;
   guidance.action = GuidanceAction::HoldStill;
   guidance.aimKnown = false;
   guidance.heldFraction = 0.0;
@@ -119,7 +117,7 @@ TEST(Codec, TheWireFormatIsPinnedAcrossLanguages) {
   Writer writer;
   Encode(writer, guidance);
   EXPECT_EQ(Hex(writer.bytes()),
-            "0000000000001c4000000000000029400000000000000ac0000000000000e03f"
+            "0000000000001c4000000000000029400000000000000ac0"
             "010000000000000000000000000102000000");
 }
 

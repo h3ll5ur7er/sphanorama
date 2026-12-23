@@ -42,8 +42,6 @@ function progress(
     id: 1 as BuildId,
     stage,
     fraction,
-    tilesReady: 0,
-    tilesTotal: 0,
     failure,
     framesTotal: 12,
     framesPlacedBySensor: 0,

@@ -102,7 +102,7 @@ The Status column says what became of a record after it was written.
 | [0086](0086-a-fill-appends-cells-to-the-live-session.md) | A fill appends cells to the live session's plan | accepted; amended by 0089 and 0106 | Each gap becomes a cell to shoot, and no existing cell moves. |
 | [0087](0087-an-export-is-a-jpeg-the-core-writes-and-tags-as-a-sphere.md) | An export is a JPEG the core writes and tags as a sphere | accepted; amended by 0089 and 0094 | The browser's own encoders answer too late for a synchronous call. |
 | [0088](0088-one-build-ships.md) | One build ships, and it deploys when CI is green | accepted | The single-threaded module is the only one, and CI deploys what it tested. |
-| [0089](0089-contracts-declare-only-what-is-called.md) | Contracts declare only what is called | accepted; amended by 0094 | A method nothing calls is deleted, and returns with its first caller. |
+| [0089](0089-contracts-declare-only-what-is-called.md) | Contracts declare only what is called | accepted; amended by 0094, extended by 0108 | A method nothing calls is deleted, and returns with its first caller. |
 | [0090](0090-six-checkers-are-retired.md) | Six checkers are retired | accepted | What they guarded was smaller than they were. |
 | [0091](0091-a-throw-ends-the-core.md) | A throw ends the core, and only text crosses as text | accepted | After one, the core is half changed. Bytes that are not UTF-8 come back from the browser changed. |
 | [0092](0092-a-page-and-a-core-compare-their-contracts.md) | A page and a core compare their contracts before either calls the other | accepted; amended by 0100 | They are cached separately, and each reads the other's bytes by position. |
@@ -121,3 +121,4 @@ The Status column says what became of a record after it was written.
 | [0105](0105-the-arrow-leads-on-from-a-finished-cell.md) | The arrow leads on from a finished cell | accepted; extends 0028 and 0041, extended by 0106 | Once a cell has its photos, the arrow points at the nearest one that has none. |
 | [0106](0106-a-retake-opens-its-cell-until-a-burst-fills-it.md) | A retake opens its cell until a burst fills it | accepted; extends 0041 and 0105, amends 0086 | Guidance leads back to a cell asked for again before any other, and its old photos stay. |
 | [0107](0107-the-code-is-formatted-by-a-tool.md) | The code is formatted by a tool, and the page's code is linted | accepted | A reviewer sees what changed and not how it is laid out. |
+| [0108](0108-a-contract-field-has-a-reader.md) | A contract field has somebody who fills it and somebody who reads it | accepted; extends 0089 | A field that nothing fills or reads tells whoever reads the contract something untrue. |

@@ -14,7 +14,6 @@ const CAMERA = {
   maxWidth: WIDTH,
   maxHeight: HEIGHT,
   maxBurstFps: 30,
-  supportsTorch: false,
   supportsExposureLock: true,
   supportsWhiteBalanceLock: true,
   supportsFocusLock: true,

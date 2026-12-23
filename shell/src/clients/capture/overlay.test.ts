@@ -37,9 +37,7 @@ function coverage(...holes: number[]): CoverageState {
   return {
     nodesTotal: 0,
     nodesSatisfied: 0,
-    coveredSolidAngleFraction: 0,
     holes: holes as NodeId[],
-    underOverlapped: [],
   };
 }
 

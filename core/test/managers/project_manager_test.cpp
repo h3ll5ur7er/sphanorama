@@ -112,7 +112,7 @@ class Projects : public ::testing::Test {
   std::unique_ptr<ProjectManager> manager;
 
   // A complete build's panorama, as `IPanoramaBuildManager::Panorama` answers one: a preview the
-  // core holds, and no tiles.
+  // core holds.
   PanoramaRef Panorama(int32_t width = 64, int32_t height = 32) {
     auto frame = frames.Allocate(width, height, PixelFormat::RGBA8);
     EXPECT_TRUE(frame.ok());

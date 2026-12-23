@@ -45,8 +45,8 @@ export interface BuildElements {
  */
 export type PaintPanorama = (canvas: HTMLCanvasElement, preview: FramePreview) => void;
 
-/** The stages of a preview, in words. The others belong to a full render, which no build does. */
-const doing: Partial<Record<BuildStage, string>> = {
+/** What a build is doing, in words. */
+const doing: Record<Exclude<BuildStage, 'Complete' | 'Failed'>, string> = {
   Queued: 'starting',
   Features: 'finding features in each frame',
   PairwiseMatching: 'matching neighbouring frames',
@@ -217,7 +217,7 @@ export function createBuildClient(
         matched = polled.value.framesPlacedBySensor < polled.value.framesTotal;
         break;
       }
-      say('building', `Building a preview: ${doing[stage] ?? stage}.`);
+      say('building', `Building a preview: ${doing[stage]}.`);
     }
     await yieldToPage();
     const preview = await core.preview(started.value);

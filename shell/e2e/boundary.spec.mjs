@@ -39,14 +39,10 @@ test('every camera capability the core reads crosses the seam it reads it throug
 
     // Against what the page reads off the same track, field by field: that a number is above zero also
     // holds where two of them have changed places.
-    //
-    // `supportsTorch` proves nothing here. Chromium's fake camera has no torch, so a core that never read
-    // the field would answer the same.
     const pageSees = await page.evaluate(() => window.sphanoramaCameraCapabilities());
     expect(seen.maxWidth, 'maxWidth').toBe(pageSees.maxWidth);
     expect(seen.maxHeight, 'maxHeight').toBe(pageSees.maxHeight);
     expect(seen.maxBurstFps, 'maxBurstFps').toBe(pageSees.maxBurstFps);
-    expect(seen.supportsTorch, 'supportsTorch').toBe(pageSees.supportsTorch);
     expect(seen.supportsExposureLock, 'supportsExposureLock').toBe(pageSees.supportsExposureLock);
     expect(seen.supportsFocusLock, 'supportsFocusLock').toBe(pageSees.supportsFocusLock);
 

@@ -240,7 +240,6 @@ export function createCaptureHost(options: CaptureHostOptions = {}): CaptureHost
           horizontalFovDeg: 0,
           verticalFovDeg: 0,
           maxBurstFps: 0,
-          supportsTorch: false,
           supportsExposureLock: false,
           supportsWhiteBalanceLock: false,
           supportsFocusLock: false,
