@@ -14,7 +14,8 @@ import { describeStatus } from './status';
 
 export interface ArmerPorts {
   camera: Pick<CameraHold,
-    'held' | 'takenAway' | 'current' | 'lockable' | 'lock' | 'confirm' | 'record' | 'release'>;
+    'held' | 'takenAway' | 'muted' | 'current' | 'lockable' | 'lock' | 'confirm' | 'record'
+    | 'release'>;
   arm(node: NodeId, burst: BurstSpec): Promise<Result<void>>;
   /** Whether the core stopped answering, which no tick or press changes any more. */
   coreGone(): boolean;
@@ -43,6 +44,9 @@ export interface BurstArmer {
   over(): void;
 }
 
+/** Why nothing is captured: the line on the screen, and the locks row in Diagnostics. */
+interface Reason { say: string; row: string }
+
 const LOCK_WORDS: [keyof LockReport, string][] = [
   ['exposure', 'exposure'], ['whiteBalance', 'white balance'], ['focus', 'focus'],
 ];
@@ -53,13 +57,13 @@ export function createBurstArmer(ports: ArmerPorts): BurstArmer {
   let releasing = false;
 
   /**
-   * Why an arm on this camera must not go ahead, or null when it may: the most telling reason first,
+   * Why there is nothing left to capture with on this camera, or null: the most telling reason first,
    * since each of them also closes the camera.
    *
    * An arm hands the core the camera's locks and capabilities. Landing those after a close would give
    * it a camera that is not there, and after the next opening, locks that the new one does not have.
    */
-  const cannotArm = (on: MediaStream | null): { say: string; row: string } | null => {
+  const whatWent = (on: MediaStream | null): Reason | null => {
     if (ports.coreGone()) {
       return {
         say: 'the app stopped working — reload to go on',
@@ -77,6 +81,15 @@ export function createBurstArmer(ports: ArmerPorts): BurstArmer {
     }
     return null;
   };
+
+  /**
+   * Why an arm on this camera must not go ahead, or null when it may. A muted camera leaves its last
+   * picture on the screen, and a burst would keep that one five times.
+   */
+  const cannotArm = (on: MediaStream | null): Reason | null => whatWent(on) ?? (camera.muted() ? {
+    say: 'no picture is coming from the camera — end a phone call, or close other apps that use it',
+    row: 'the camera sent no picture mid-arm',
+  } : null);
 
   /**
    * An arm that came to nothing. The core releases the locks when a burst ends, and here there was
@@ -102,8 +115,8 @@ export function createBurstArmer(ports: ArmerPorts): BurstArmer {
       const write = await camera.lock(wanted);
       // The camera and the core can both have gone while the write was out, and nothing awaits
       // between here and the two calls to the core.
-      const gone = cannotArm(on);
-      if (gone !== null) return giveUp(gone.say, gone.row);
+      const cannot = cannotArm(on);
+      if (cannot !== null) return giveUp(cannot.say, cannot.row);
       if (!write.answered) {
         // The write is still on its way to the track, so a burst now would straddle whatever it
         // changes, and the core would have been told that nothing was locked.
@@ -122,12 +135,13 @@ export function createBurstArmer(ports: ArmerPorts): BurstArmer {
         lockExposure: got.exposure, lockWhiteBalance: got.whiteBalance, lockFocus: got.focus,
       });
     } catch (cause) {
-      const gone = cannotArm(on);
+      const gone = whatWent(on);
       return gone !== null ? giveUp(gone.say, gone.row)
         : refused(cause instanceof Error ? cause.message : String(cause));
     }
-    // The core has the burst, and no tick is coming that would finish it or release its locks.
-    const lost = cannotArm(on);
+    // The core has the burst, and no tick is coming that would finish it or release its locks. One is
+    // where the camera is only muted, and it finds no picture.
+    const lost = whatWent(on);
     if (lost !== null) return giveUp(lost.say);
     if (!answer.ok) return refused(describeStatus(answer.status));
     now.armed = true;

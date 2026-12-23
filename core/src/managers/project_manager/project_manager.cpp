@@ -66,8 +66,6 @@ Result<std::vector<ProjectSummary>> ProjectManager::List() {
 
   std::vector<ProjectSummary> summaries;
   summaries.reserve(ids.size());
-  // Asked once a capture needs placing, so a listing with none does not depend on the tier.
-  std::optional<uint64_t> tier;
   // Read on every listing rather than remembered: a capture is saved while this manager is alive,
   // by the very tab that would then be told there is nothing to resume.
   for (const ProjectId id : ids) {
@@ -79,21 +77,24 @@ Result<std::vector<ProjectSummary>> ProjectManager::List() {
 
     const auto document = store_.ReadDocument(id, kSessionDocumentKey);
     const auto capture = ReadCapture(id, document, kComponent);
-    // Said to have none, a capture is not offered back, and the page's next press empties the tier
-    // its photos are in. A read that failed has not said that, so the listing fails with it (ADR
-    // 0078).
+    // Said to have none, a capture is not offered back. A read that failed has not said that, so the
+    // listing fails with it (ADR 0078).
     if (!document.ok() && document.status.code != StatusCode::NotFound) return document.status;
     summary.hasSession = document.ok();
     summary.sessionUnreadable = document.ok() && !capture.ok();
     if (capture.ok()) {
       std::set<uint64_t> filled;
-      for (const Candidate& candidate : capture.value.candidates) filled.insert(candidate.node.value);
+      for (const Candidate& candidate : capture.value.candidates) {
+        if (!capture.value.unsaved.contains(candidate.frame.id.value)) filled.insert(candidate.node.value);
+      }
       summary.nodesTotal = static_cast<int32_t>(capture.value.nodes.size());
       summary.nodesSatisfied = static_cast<int32_t>(filled.size());
-      if (!tier) {
-        SPH_TRY(tier, frames_.TierGeneration());
+      if (!capture.value.candidates.empty()) {
+        // One that cannot be looked for is not gone, and must not take the other captures off the list.
+        // Whoever opens it is told why.
+        const auto has = frames_.HasPhotosOf(id);
+        summary.photosMissing = has.ok() && !has.value;
       }
-      summary.sessionInAnotherTier = !TierHolds(*tier, capture.value);
     }
     summaries.push_back(std::move(summary));
   }
@@ -118,6 +119,9 @@ Result<ProjectId> ProjectManager::Create(std::string_view title) {
 }
 
 Status ProjectManager::Delete(ProjectId project) {
+  // The photos first: a tab killed between the two leaves a project that is listed and can be deleted
+  // again, where the other order leaves photos nothing names.
+  if (Status removed = frames_.Remove(project); !removed.ok()) return removed;
   return store_.DeleteProject(project);
 }
 
@@ -181,8 +185,8 @@ Status ProjectManager::Export(const PanoramaRef& panorama, const ExportSpec& spe
   if (!panorama.preview.id.valid()) {
     return Fail(StatusCode::InvalidArgument, kComponent, "this panorama has no preview to write");
   }
-  // A new capture empties the store, so a panorama handed across before one is gone, and is to be
-  // built again. Only `NotFound` says so; a store that could not answer has not said it.
+  // Opening another capture empties the store, so a panorama handed across before that is gone, and is
+  // to be built again. Only `NotFound` says so; a store that could not answer has not said it.
   if (auto held = frames_.ResidencyOf(panorama.preview); !held.ok()) {
     if (held.status.code != StatusCode::NotFound) return held.status;
     return Fail(StatusCode::FailedPrecondition, kComponent,

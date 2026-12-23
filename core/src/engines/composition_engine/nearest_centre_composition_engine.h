@@ -17,14 +17,14 @@ namespace sphanorama {
 // A pixel takes the mean of what it covers of that frame, about three of its pixels each way on a
 // phone, and not the one under its middle: the preview is also the picture that is exported.
 //
-// It reads pixels and allocates its answer, so it holds `IFrameStoreAccess`, the one resource
+// It reads pixels and allocates the picture, so it holds `IFrameStoreAccess`, the one resource
 // access an engine may touch (docs/03 §3.3 rule 5).
 class NearestCentreCompositionEngine final : public ICompositionEngine {
  public:
   explicit NearestCentreCompositionEngine(IFrameStoreAccess& frames) : frames_(frames) {}
 
-  Result<FrameRef> RenderPreview(const GlobalSolution& solution, std::span<const FrameRef> frames,
-                                 int32_t maxWidth) override;
+  Status PaintPreview(const GlobalSolution& solution, std::span<const FrameRef> frames,
+                      int32_t maxWidth, int32_t rows, PreviewDraft& draft) override;
 
  private:
   IFrameStoreAccess& frames_;

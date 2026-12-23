@@ -3,7 +3,7 @@
  * pick.
  *
  * It decides nothing: where a cell sits comes from `mapCoverage`, the strip's order from the core's
- * ranking, and a click is a `SetSelection` (UC-3). The core arrives as four functions rather than
+ * ranking, and a click is a `SetSelection` (UC-3). The core arrives as a few functions rather than
  * the facade, so the panel can be driven without a worker and can call nothing else.
  */
 import type {
@@ -16,6 +16,8 @@ export interface ReviewElements {
   panel: HTMLElement;
   map: HTMLElement;
   stripHeading: HTMLElement;
+  /** Asks for the open cell again, where it has photos. */
+  retake: HTMLButtonElement;
   strip: HTMLElement;
 }
 
@@ -51,6 +53,8 @@ export interface ReviewCore {
   /** A refusal carries the core's status, which goes to the console: the screen cannot say why. */
   setSelection(
     node: NodeId, candidate: CandidateId): Promise<{ readonly ok: boolean; readonly status?: unknown }>;
+  /** Leads the capture back to this cell. Its photos stay, beside the ones to come. */
+  retake(node: NodeId): Promise<{ readonly ok: boolean; readonly status?: unknown }>;
   /** What the core has recorded for this cell. A zero candidate means nobody has chosen. */
   selection(node: NodeId): Promise<Answered<CandidateId>>;
 }
@@ -103,7 +107,11 @@ export interface ReviewPanel {
   show(plan: CapturePlan, coverage: CoverageState): void;
   /** Opens a cell's strip, as clicking its dot does. Exposed so a test can drive it. */
   open(node: NodeId): Promise<void>;
+  /** The session is over: leaves nothing of it on the page, which the next one's panel draws on. */
+  close(): void;
 }
+
+const NO_CELL_OPEN = 'Pick a cell to see its photos.';
 
 const percent = (fraction: number) => `${(fraction * 100).toFixed(2)}%`;
 
@@ -125,6 +133,8 @@ export function createReviewPanel(
   // Counted, rather than asking which was issued last, because the answers may arrive in any order
   // and the strip has to show what the core ended up holding.
   const outstanding = new Map<NodeId, number>();
+  elements.stripHeading.textContent = NO_CELL_OPEN;
+  elements.retake.hidden = true;
 
   /**
    * Fills in the strip's pictures one at a time, so they appear as they arrive and a cell the user
@@ -146,7 +156,7 @@ export function createReviewPanel(
       if (ticket !== latest) return;
       if (!answered.ok) {
         // A retake can forget a frame between the list being read and its picture being asked for.
-        // The row keeps its scores and says only that the picture is not there.
+        // The row stays and says only that the picture is not there.
         canvas.dataset.preview = 'missing';
         continue;
       }
@@ -169,6 +179,20 @@ export function createReviewPanel(
     for (const [node, dot] of dots) dot.setAttribute('aria-pressed', String(node === opened));
   }
 
+  async function retake(node: NodeId): Promise<void> {
+    const ticket = latest;
+    elements.retake.disabled = true;
+    const asked = await core.retake(node).catch((reason: unknown) => ({ ok: false, status: reason }));
+    elements.retake.disabled = false;
+    // A browser takes the focus from a button that is disabled.
+    if (document.activeElement === document.body) elements.retake.focus();
+    if (asked.ok) return;
+    console.error('sphanorama review: the core refused a retake', asked.status);
+    if (ticket === latest) {
+      elements.stripHeading.textContent = `Cell ${node} cannot be retaken now. Try again.`;
+    }
+  }
+
   async function open(node: NodeId): Promise<void> {
     opened = node;
     // Before the await: the mark answers the tap, and the strip follows when the core does.
@@ -186,6 +210,9 @@ export function createReviewPanel(
     };
     buttons.clear();
     elements.strip.replaceChildren();
+    // Guidance leads to a cell without photos in any case.
+    elements.retake.hidden = !answered.ok || answered.value.length === 0;
+    elements.retake.onclick = () => { void retake(node); };
     if (!answered.ok) {
       elements.stripHeading.textContent = `Cell ${node} could not be read.`;
       restoreFocus();
@@ -224,12 +251,9 @@ export function createReviewPanel(
       // Marked from the start, so the box has its shape and the strip does not move as pictures
       // land.
       thumbnail.dataset.preview = 'pending';
-      const notes = [`sharpness ${entry.quality.sharpness.toFixed(3)}`,
-                     `exposure ${entry.quality.exposureAgreement.toFixed(2)}`];
-      if (entry.isAutomaticPick) notes.push('the core’s pick');
       const label = document.createElement('span');
       label.className = 'strip-label';
-      label.textContent = `#${entry.candidate} — ${notes.join(' · ')}`;
+      label.textContent = `#${entry.candidate}${entry.isAutomaticPick ? ' · best' : ''}`;
       button.append(thumbnail, label);
       button.addEventListener('click', () => {
         void (async () => {
@@ -272,8 +296,6 @@ export function createReviewPanel(
   return {
     show(plan, coverage) {
       elements.panel.dataset.active = 'true';
-      // An earlier session drew its own cells on this map.
-      if (dots.size === 0) elements.map.replaceChildren();
       let openedChanged = false;
       for (const cell of mapCoverage(plan, coverage)) {
         // A cell that is drawn already is updated where it stands: replacing it would take the
@@ -293,5 +315,14 @@ export function createReviewPanel(
       if (openedChanged && opened !== null) void open(opened);
     },
     open,
+    close() {
+      latest += 1;
+      opened = null;
+      elements.panel.dataset.active = 'false';
+      elements.map.replaceChildren();
+      elements.strip.replaceChildren();
+      elements.stripHeading.textContent = NO_CELL_OPEN;
+      elements.retake.hidden = true;
+    },
   };
 }

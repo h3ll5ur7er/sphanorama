@@ -88,7 +88,6 @@ export function encodeFrameRef(out: Writer, value: C.FrameRef): void {
   out.f64(value.height);
   out.f64(value.stride);
   out.f64(value.timestampNs);
-  out.u64(value.contentHash);
 }
 
 export function decodeFrameRef(input: Reader): C.FrameRef {
@@ -100,7 +99,6 @@ export function decodeFrameRef(input: Reader): C.FrameRef {
     height: input.f64(),
     stride: input.f64(),
     timestampNs: input.f64(),
-    contentHash: input.u64(),
   };
 }
 
@@ -214,22 +212,12 @@ export function decodeFoundGaps(input: Reader): C.FoundGaps {
 
 export function encodeQualityScore(out: Writer, value: C.QualityScore): void {
   out.f64(value.sharpness);
-  out.f64(value.motionBlur);
-  out.f64(value.exposureAgreement);
-  out.f64(value.alignmentResidual);
-  out.f64(value.moverPenalty);
-  out.f64(value.aggregate);
   out.f64(value.meanLuma);
 }
 
 export function decodeQualityScore(input: Reader): C.QualityScore {
   return {
     sharpness: input.f64(),
-    motionBlur: input.f64(),
-    exposureAgreement: input.f64(),
-    alignmentResidual: input.f64(),
-    moverPenalty: input.f64(),
-    aggregate: input.f64(),
     meanLuma: input.f64(),
   };
 }
@@ -431,7 +419,7 @@ export function encodeProjectSummary(out: Writer, value: C.ProjectSummary): void
   out.f64(value.nodesTotal);
   out.f64(value.nodesSatisfied);
   out.bool(value.hasSession);
-  out.bool(value.sessionInAnotherTier);
+  out.bool(value.photosMissing);
   out.bool(value.sessionUnreadable);
 }
 
@@ -442,7 +430,7 @@ export function decodeProjectSummary(input: Reader): C.ProjectSummary {
     nodesTotal: input.f64(),
     nodesSatisfied: input.f64(),
     hasSession: input.bool(),
-    sessionInAnotherTier: input.bool(),
+    photosMissing: input.bool(),
     sessionUnreadable: input.bool(),
   };
 }

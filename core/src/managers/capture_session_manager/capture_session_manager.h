@@ -3,6 +3,7 @@
 #include <deque>
 #include <map>
 #include <optional>
+#include <set>
 #include <vector>
 
 #include "sphanorama/engines/coverage_planner_engine.h"
@@ -89,6 +90,9 @@ class CaptureSessionManager final : public ICaptureSessionManager {
     // When the pose last caught up with the readings. It keeps its confidence after the sensor stops.
     int64_t lastSampleNs = 0;
     std::map<uint64_t, std::vector<Candidate>> candidates;
+    // Cells with photos that were asked for once more. No document says so: whoever comes back to
+    // the capture later finds them covered.
+    std::set<uint64_t> retakes;
     // Asked again at every arm (ADR 0045).
     CameraCapabilities camera;
     Dwell dwell;
@@ -98,6 +102,7 @@ class CaptureSessionManager final : public ICaptureSessionManager {
     bool cameraStillLocked = false;
   };
 
+  Status Exists(ProjectId project) const;
   Status RequireSession() const;
   // Refuses a device that cannot sense which way it points, or cannot say (ADR 0044).
   Result<MotionCapability> RequireMotion();
@@ -129,7 +134,8 @@ class CaptureSessionManager final : public ICaptureSessionManager {
   std::vector<Candidate> AllCandidates() const;
   // Puts a cell's frames in line for the store's cheaper tier (ADR 0023).
   void Cool(const std::vector<Candidate>& candidates);
-  // Drops a ranked cell's surplus, of the first `judged` candidates only (ADR 0037).
+  // Drops a ranked cell's surplus, of the first `judged` candidates only (ADR 0037), and never the one
+  // the user picked.
   void Trim(std::vector<Candidate>& cell, size_t judged);
 
   // The camera's own frame period, or zero when the platform will not say.

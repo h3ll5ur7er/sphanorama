@@ -312,7 +312,7 @@ TEST_F(ResumedSession, AResumeStepsPastNoIdentityThatLeavesNoHeadroom) {
   };
   for (const auto& [tag, field, value, headroom, resumesAgain] : cases) {
     SCOPED_TRACE(tag + " field " + std::to_string(field) + " = " + std::to_string(value));
-    // A capture of its own each time: the follow-up `Begin` below empties the tier.
+    // A capture of its own each time: the follow-up `Begin` below removes its photos.
     auto first_store = NewStore();
     FakeCameraAccess first_camera(first_store);
     CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
@@ -332,9 +332,9 @@ TEST_F(ResumedSession, AResumeStepsPastNoIdentityThatLeavesNoHeadroom) {
     auto resumed = manager.Resume(kProject);
     if (!headroom) {
       EXPECT_EQ(resumed.status.code, StatusCode::Unsupported);
-      // Before anything with a side effect: no camera, and no counter stepped — the store's survives
-      // even `Clear`, so a frame adopted on the way to refusing would leave every later capture in
-      // the tab issuing what `Resume` refuses.
+      // Before anything with a side effect: no camera, and no counter stepped. The store's counts on from
+      // one capture to the next, so a frame adopted on the way to refusing would leave every later capture
+      // in the tab issuing what `Resume` refuses.
       EXPECT_EQ(camera.Opens(), 0);
       constexpr ProjectId kOther{2};
       ASSERT_TRUE(projects->WriteDocument(kOther, "title", "another").ok());

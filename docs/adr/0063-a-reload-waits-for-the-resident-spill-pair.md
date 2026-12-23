@@ -1,6 +1,6 @@
 # 0063 — The resident spill pair is handed to the page that replaces its holder
 
-**Status:** accepted
+**Status:** superseded by [0097](0097-each-capture-has-its-own-files.md)
 
 ## Context
 

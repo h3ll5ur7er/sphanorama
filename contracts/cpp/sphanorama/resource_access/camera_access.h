@@ -60,6 +60,10 @@ class ICameraAccess {
   // exception rather than each camera being one.
   virtual Result<FrameRef> PeekPreviewFrame() = 0;
 
+  // Takes these locks, or is `FailedPrecondition` where the camera does not hold every one of them
+  // already: the page sets them first and reads them back, because a burst must not believe in an
+  // exposure that is still moving. With none named it gives them all back, which is asked for and
+  // not waited for, so there `Ok` does not say that the camera let go (ADR 0022).
   virtual Status SetLocks(bool exposure, bool whiteBalance, bool focus) = 0;
   virtual Status Close() = 0;
 };

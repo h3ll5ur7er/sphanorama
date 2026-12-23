@@ -13,13 +13,14 @@ namespace sphanorama {
 // What each code means here. A refusal by a port or a store keeps its own code.
 //
 //   FailedPrecondition   no session is open; for `Begin` and `Resume`, one is
-//                        `Resume`: the photos on disk are another capture's by now
+//                        `Resume`: none of the capture's photos are on this device
 //                        `FillGaps`: a cell is still to shoot, or the capture has changed since the
 //                        build that found the gaps
 //   NotFound             no such project, no capture to resume, no such cell, no such candidate
 //   SensorUnavailable    `Begin`, `Resume`: nothing here says which way the phone points (ADR 0044)
 //   NotAimed             `ArmBurst`: the camera is off the cell, or no recent reading says where it is
 //   Busy                 `ArmBurst`, `FillGaps`: a burst is under way
+//                        `Begin`, `Resume`: another tab has this capture open
 //   InvalidArgument      a plan spec, burst spec or gap that means nothing
 //   Unsupported          `Resume`: a document no capture could have written, which is kept
 //   Internal             an engine answered a plan or a pose that nothing could use
@@ -28,8 +29,10 @@ class ICaptureSessionManager {
  public:
   virtual ~ICaptureSessionManager() = default;
 
-  // Opens a session on a project that already exists, and turns on the camera and the sensor. A
-  // refusal turns them off again and leaves the last capture as it was; success ends it.
+  // Opens a session on a project that already exists, and turns on the camera and the sensor. Success
+  // replaces the capture the project held, and no other project's (ADR 0097). A refusal turns them off
+  // again and leaves the project as it was, but for one: where the old photos were deleted and the phone
+  // then gave no files for new ones, the capture is gone.
   //
   // It never issues a candidate identity that a recorded pick of this plan names (ADR 0070).
   virtual Result<SessionId> Begin(ProjectId project, const CapturePlanSpec& spec) = 0;
@@ -76,9 +79,14 @@ class ICaptureSessionManager {
 
   // Makes a cell ready to be shot again, dropping a burst in flight on it.
   //
-  // With `replace`, its photos are deleted and it is a hole that guidance leads back to. That is
-  // written down first, so a store that will not write it keeps the photos. Without `replace` they
-  // stay: the cell still reads as captured, and nothing asks for the new burst by itself.
+  // The cell is a hole that guidance leads back to, until a burst fills it. With `replace` its photos
+  // are deleted, which is written down first, so a store that will not write it keeps them. Without
+  // `replace` they stay until that burst, which is then kept whole: a cell holds eight photos, so the
+  // worst of the old ones go, but never the one that was picked. The session forgets such a request when
+  // it ends.
+  //
+  // A camera that would not give its locks back is reported in place of all that. The burst is gone, and
+  // asking again does the rest.
   virtual Status RequestRetake(NodeId node, bool replace) = 0;
 
   // Appends a cell at each gap's target, so guidance leads there, writes the plan down and answers

@@ -173,7 +173,7 @@ class UnlocatablePlannerEngine final : public ICoveragePlannerEngine {
 // rank is not a captured cell.
 class UnrankableFrameQualityEngine final : public IFrameQualityEngine {
  public:
-  Result<QualityScore> Score(const FrameRef&, const PoseSample&, const NodeContext&) override {
+  Result<QualityScore> Score(const FrameRef&) override {
     return Ok(QualityScore{});
   }
   Result<std::vector<CandidateId>> Rank(std::span<const Candidate>,
@@ -1115,6 +1115,31 @@ TEST_F(CaptureSession, ATickThatFailsWhileTheUnlockAlsoFailsReportsBothRatherTha
   EXPECT_EQ(failed.code, StatusCode::Cancelled) << "the cause was replaced, not kept";
   EXPECT_NE(failed.detail.find("still locked"), std::string::npos)
       << "the unlock failure was discarded: " << failed.detail;
+}
+
+TEST_F(CaptureSession, ACameraThatGoesMidBurstIsNotCalledLocked) {
+  // It took its locks with it, so there is nothing to give back and nobody to tell.
+  Begin();
+  ASSERT_TRUE(manager->ArmBurst(FirstNode(), BurstSpec{}).ok());
+  camera->EndStream();
+  clock.AdvanceMs(BurstSpec{}.settleMs);
+
+  const Status failed = manager->OnMotion().status;
+  ASSERT_FALSE(failed.ok()) << "the burst has to miss its frame";
+  EXPECT_EQ(failed.detail.find("still locked"), std::string::npos) << failed.detail;
+  EXPECT_FALSE(manager->OnMotion().value.cameraStillLocked);
+}
+
+TEST_F(CaptureSession, ALockThatWouldNotGoEndsWithItsCamera) {
+  Begin();
+  BurstSpec burst;
+  burst.frameCount = 1;
+  camera->FailUnlock(true);
+  ASSERT_TRUE(FireBurst(FirstNode(), burst).ok());
+  ASSERT_TRUE(manager->OnMotion().value.cameraStillLocked);
+
+  camera->EndStream();
+  EXPECT_FALSE(manager->OnMotion().value.cameraStillLocked);
 }
 
 TEST_F(CaptureSession, EndingMidBurstIsCleanWhenTheCameraClosesDespiteARefusedUnlock) {

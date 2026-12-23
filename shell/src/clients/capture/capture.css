@@ -56,12 +56,16 @@ html, body { height: 100%; margin: 0; background: var(--bg); color: var(--ink);
   stroke: var(--captured); opacity: .9; stroke-width: 2; }
 
 /*
- * The signpost to the cell being aimed at, on the side it is on. The client places its centre.
+ * The signpost to the cell to go to, on the side it is on. The client says where its centre belongs,
+ * and it stops short of the top edge and of the folded panel, which would cover all of it on a phone
+ * held sideways.
  *
  * No transition on the rotation: the bearing wraps at 360, and an animated one would go the long
  * way round there.
  */
 #target-arrow { position: absolute; display: grid; justify-items: center; gap: 2px;
+  left: var(--x); top: clamp(44px + env(safe-area-inset-top), var(--y),
+    100% - 140px - env(safe-area-inset-bottom));
   transform: translate(-50%, -50%); pointer-events: none; }
 /* Restated, because the `display` above outranks the browser's own rule for `hidden`. */
 #target-arrow[hidden] { display: none; }
@@ -104,7 +108,7 @@ main:has(#panel[data-open='true']) #guidance-line { bottom: max(50% + 11vmin, 62
 h1 { margin: 0; font-size: 1rem; letter-spacing: .02em; }
 #stage { margin: 0; color: var(--accent); font-weight: 500; }
 #intro, #ask-text { margin: 0; }
-/* Far enough apart that reaching for one does not press the other: one of them can erase. */
+/* Far enough apart that reaching for one does not press the other. */
 #offers, #ask { display: flex; flex-wrap: wrap; gap: 20px 32px; }
 #ask-text { flex-basis: 100%; }
 #offers[hidden], #ask[hidden] { display: none; }

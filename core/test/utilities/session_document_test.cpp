@@ -22,7 +22,6 @@ SessionDocument Full() {
   SessionDocument document;
   document.session = 41;
   document.nextCandidate = 53;
-  document.generation = 67;
   document.spec.strategy = TessellationStrategy::Adaptive;
   document.spec.horizontalFovDeg = 65.5;
   document.spec.verticalFovDeg = 51.25;
@@ -53,37 +52,36 @@ SessionDocument Full() {
   candidate.frame.height = 960;
   candidate.frame.stride = 5120;
   candidate.frame.timestampNs = -7000000001;
-  candidate.frame.contentHash = 18446744073709551615u;
   candidate.pose.timestampNs = 9000000002;
   candidate.pose.orientation = Quat{k2, k4, -k1, k10};
   candidate.pose.angularVelocity = Vec3{-0.5, 0.25, 0.125};
   candidate.pose.confidence = 0.75;
   candidate.quality.sharpness = 1145.5;
   candidate.quality.meanLuma = 117.25;
-  candidate.quality.exposureAgreement = 0.625;
   document.candidates.push_back(candidate);
   candidate.id = CandidateId{29};
   candidate.node = NodeId{11};
   candidate.frame.id = FrameId{103};
   candidate.pose.confidence = 0.0;
   document.candidates.push_back(candidate);
+  document.unsaved = {103};
   return document;
 }
 
 constexpr const char* kText =
     "sphanorama-session 3\n"
     "session 41 53\n"
-    "tier 67\n"
+    "tier 0\n"
     "lens 0 0\n"
     "spec 2 65.5 51.25 0.375 7.5 0 3\n"
     "cell 11 2 0.90909090909090906 0.090909090909090912 0.18181818181818182 0.36363636363636365 6.25\n"
     "cell 12 3 0.36363636363636365 -0.90909090909090906 0.090909090909090912 -0.18181818181818182 5.5\n"
-    "candidate 31 12 101 202 4 1280 960 5120 -7000000001 18446744073709551615 9000000002"
+    "candidate 31 12 101 202 4 1280 960 5120 -7000000001 0 9000000002"
     " 0.18181818181818182 0.36363636363636365 -0.090909090909090912 0.90909090909090906"
-    " -0.5 0.25 0.125 0.75 0 1145.5 117.25 0.625 0 0 0\n"
-    "candidate 29 11 103 202 4 1280 960 5120 -7000000001 18446744073709551615 9000000002"
+    " -0.5 0.25 0.125 0.75 0 1145.5 117.25 1 0 0 0\n"
+    "candidate 29 11 103 202 4 1280 960 5120 -7000000001 0 9000000002"
     " 0.18181818181818182 0.36363636363636365 -0.090909090909090912 0.90909090909090906"
-    " -0.5 0.25 0.125 0 0 1145.5 117.25 0.625 0 0 0\n";
+    " -0.5 0.25 0.125 0 1 1145.5 117.25 1 0 0 0\n";
 
 void ExpectSame(const Quat& read, const Quat& written) {
   EXPECT_EQ(read.w, written.w);
@@ -95,7 +93,6 @@ void ExpectSame(const Quat& read, const Quat& written) {
 void ExpectSame(const SessionDocument& read, const SessionDocument& written) {
   EXPECT_EQ(read.session, written.session);
   EXPECT_EQ(read.nextCandidate, written.nextCandidate);
-  EXPECT_EQ(read.generation, written.generation);
   EXPECT_EQ(read.spec.strategy, written.spec.strategy);
   EXPECT_EQ(read.spec.horizontalFovDeg, written.spec.horizontalFovDeg);
   EXPECT_EQ(read.spec.verticalFovDeg, written.spec.verticalFovDeg);
@@ -110,6 +107,7 @@ void ExpectSame(const SessionDocument& read, const SessionDocument& written) {
     ExpectSame(read.nodes[i].targetOrientation, written.nodes[i].targetOrientation);
     EXPECT_EQ(read.nodes[i].acceptanceConeDeg, written.nodes[i].acceptanceConeDeg) << i;
   }
+  EXPECT_EQ(read.unsaved, written.unsaved);
   ASSERT_EQ(read.candidates.size(), written.candidates.size());
   for (size_t i = 0; i < read.candidates.size(); ++i) {
     const Candidate& back = read.candidates[i];
@@ -123,7 +121,6 @@ void ExpectSame(const SessionDocument& read, const SessionDocument& written) {
     EXPECT_EQ(back.frame.height, was.frame.height) << i;
     EXPECT_EQ(back.frame.stride, was.frame.stride) << i;
     EXPECT_EQ(back.frame.timestampNs, was.frame.timestampNs) << i;
-    EXPECT_EQ(back.frame.contentHash, was.frame.contentHash) << i;
     EXPECT_EQ(back.pose.timestampNs, was.pose.timestampNs) << i;
     ExpectSame(back.pose.orientation, was.pose.orientation);
     EXPECT_EQ(back.pose.angularVelocity.x, was.pose.angularVelocity.x) << i;
@@ -132,7 +129,6 @@ void ExpectSame(const SessionDocument& read, const SessionDocument& written) {
     EXPECT_EQ(back.pose.confidence, was.pose.confidence) << i;
     EXPECT_EQ(back.quality.sharpness, was.quality.sharpness) << i;
     EXPECT_EQ(back.quality.meanLuma, was.quality.meanLuma) << i;
-    EXPECT_EQ(back.quality.exposureAgreement, was.quality.exposureAgreement) << i;
   }
 }
 
@@ -159,24 +155,26 @@ TEST(SessionDocument, GivesBackEveryFieldItKeeps) {
 TEST(SessionDocument, GivesADoubleBackBitForBit) {
   SessionDocument written = Full();
   written.candidates[0].quality.sharpness = 0.1 + 0.2;
-  written.candidates[0].quality.meanLuma = 1.0 / 3.0;
-  written.candidates[0].quality.exposureAgreement = std::numeric_limits<double>::denorm_min();
+  written.candidates[0].quality.meanLuma = std::numeric_limits<double>::denorm_min();
   SessionDocument read;
   ASSERT_TRUE(DecodeSessionDocument(EncodeSessionDocument(written), read));
   ExpectSame(read, written);
 }
 
-// What a build before this one wrote, with a value in every place: the camera's size and four in each
-// photo are read by nothing, and the one after the sharpness was a blur no build measured. That is
-// where the brightness goes, so an older photo reads as zero, which is "nobody measured it".
+// What a build before this one wrote, with a value in every place that one could have had one: the camera's
+// size and five in each photo are read by nothing, and the one after the sharpness was a blur no build
+// measured. That is where the brightness goes, so an older photo reads as zero, which is "nobody measured
+// it". Which photos were unsaved it did not say.
 TEST(SessionDocument, ReadsAnEarlierBuildsDocument) {
   std::string older = Replaced(kText, "lens 0 0\n", "lens 4000 3000\n");
-  older = Replaced(older, " 0.75 0 1145.5 117.25 0.625 0 0 0\n", " 0.75 1 1145.5 0 0.625 4.5 5.5 6.5\n");
-  older = Replaced(older, " 0 0 1145.5 117.25 0.625 0 0 0\n", " 0 1 1145.5 0 0.625 nan inf -inf\n");
+  older = Replaced(older, " -7000000001 0 ", " -7000000001 18446744073709551615 ");
+  older = Replaced(older, " 0.75 0 1145.5 117.25 1 0 0 0\n", " 0.75 0 1145.5 0 0.625 4.5 5.5 6.5\n");
+  older = Replaced(older, " 0 1 1145.5 117.25 1 0 0 0\n", " 0 0 1145.5 0 -nan nan inf -inf\n");
   SessionDocument read;
   ASSERT_TRUE(DecodeSessionDocument(older, read));
   SessionDocument expected = Full();
   expected.candidates[0].quality.meanLuma = expected.candidates[1].quality.meanLuma = 0.0;
+  expected.unsaved.clear();
   ExpectSame(read, expected);
 }
 
@@ -228,7 +226,6 @@ TEST(SessionDocument, AMeasurementThatIsNotANumberIsNeitherWrittenNorRead) {
       {" 0.125 ", [](Candidate& c) -> double& { return c.pose.angularVelocity.z; }},
       {" 1145.5 ", [](Candidate& c) -> double& { return c.quality.sharpness; }},
       {" 117.25 ", [](Candidate& c) -> double& { return c.quality.meanLuma; }},
-      {" 0.625 ", [](Candidate& c) -> double& { return c.quality.exposureAgreement; }},
   };
   for (const auto& [text, place] : places) {
     for (const double value : {kNaN, kInfinity, -kInfinity}) {
@@ -273,7 +270,7 @@ TEST(SessionDocument, RefusesAShapeItDoesNotKnow) {
 }
 
 TEST(SessionDocument, RefusesADocumentMissingALine) {
-  for (const char* line : {"session 41 53\n", "tier 67\n", "lens 0 0\n",
+  for (const char* line : {"session 41 53\n", "tier 0\n", "lens 0 0\n",
                            "spec 2 65.5 51.25 0.375 7.5 0 3\n"}) {
     EXPECT_FALSE(Reads(Replaced(kText, line, ""))) << line;
   }

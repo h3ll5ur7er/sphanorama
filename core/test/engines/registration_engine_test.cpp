@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <numbers>
 #include <random>
@@ -112,8 +113,9 @@ class PaddingFrameStore : public IFrameStoreAccess {
   Result<bool> Has(const FrameRef& f) override { return inner_.Has(Real(f)); }
   Status Demote(const FrameRef& f, Residency t) override { return inner_.Demote(Real(f), t); }
   Status Adopt(const FrameRef& f) override { return inner_.Adopt(Real(f)); }
-  Status Clear() override { return inner_.Clear(); }
-  Result<uint64_t> TierGeneration() override { return inner_.TierGeneration(); }
+  Status Open(ProjectId project) override { return inner_.Open(project); }
+  Status Remove(ProjectId project) override { return inner_.Remove(project); }
+  Result<bool> HasPhotosOf(ProjectId project) override { return inner_.HasPhotosOf(project); }
 
  private:
   static constexpr int32_t kPad = 8;
@@ -477,196 +479,6 @@ TEST_P(Extraction, EachDescriptorStaysWithItsKeypoint) {
   ForgetOutputs(features.value);
 }
 
-TEST_P(Extraction, RefusesAFrameTheStoreDoesNotHave) {
-  // A `FrameRef` is a plain value a caller passes in, so it can name a frame that never existed.
-  FeatureRegistrationEngine engine = Engine();
-  FrameRef stranger;
-  stranger.width = kWidth;
-  stranger.height = kHeight;
-  stranger.format = PixelFormat::RGBA8;
-
-  const Result<FeatureSet> features = engine.ExtractFeatures(stranger);
-  ASSERT_FALSE(features.ok());
-  // The code, not just the refusal: `stranger` is a valid RGBA8 frame in every respect except that
-  // the store has never heard of it, so the only thing entitled to turn it away is `Pin`. Asserting
-  // only `!ok()` would pass just as well if a future format or dimension check refused it first,
-  // and this test would then no longer be about an unknown frame at all.
-  EXPECT_EQ(features.status.code, StatusCode::NotFound) << features.status.detail;
-}
-
-TEST_P(Extraction, RefusesAFrameClaimingMorePixelsThanTheStoreHolds) {
-  // A `FrameRef` is a plain value the caller passes in, and `Pin` resolves it by `id` alone — so
-  // the width, height and stride are the *caller's* account of a frame and nothing upstream makes
-  // them describe the allocation. Without a check, every read below indexes the store's real span
-  // with that account. `SharpnessFrameQualityEngine` has the same guard for the same reason, and a
-  // reviewer reproduced this exact overflow under AddressSanitizer there before it did.
-  FeatureRegistrationEngine engine = Engine();
-  FrameRef inflated = Textured();
-  inflated.height = kHeight + 1;
-
-  const Result<FeatureSet> features = engine.ExtractFeatures(inflated);
-  ASSERT_FALSE(features.ok());
-  EXPECT_EQ(features.status.code, StatusCode::InvalidArgument) << features.status.detail;
-}
-
-TEST_P(Extraction, RefusesAHandleWhoseOwnArithmeticWouldOverflow) {
-  // The guard added last round widened `width * bytesPerPixel` into int64 and then multiplied again
-  // without asking. `(height - 1) * stride` overflows when `stride` falls back to `rowBytes`: with
-  // `stride <= 0` the fallback is `width * 4`, which is bounded by 2^33 rather than by `int32_t`,
-  // so a claim of INT32_MAX by INT32_MAX reaches ~1.8e19 and wraps **negative** — and a negative
-  // `needed` is less than any size, so the guard passes the handle it was written to refuse.
-  //
-  // Under the sanitizer preset it is `-fno-sanitize-recover=all` on a signed overflow, so the job
-  // aborts; without sanitizers it is a silent bypass into a `cv::Mat` over 16 KB. What stops it
-  // being an out-of-bounds read today is an accident — the dimensions are so large that OpenCV's
-  // allocator throws first, into the `catch` this PR happens to have added.
-  FeatureRegistrationEngine engine = Engine();
-  FrameRef absurd = Textured();
-  absurd.format = PixelFormat::RGBA8;
-  absurd.width = std::numeric_limits<int32_t>::max();
-  absurd.height = std::numeric_limits<int32_t>::max();
-  absurd.stride = 0;   // forces the `: rowBytes` half of the ternary, which is the unbounded one
-
-  const Result<FeatureSet> features = engine.ExtractFeatures(absurd);
-  ASSERT_FALSE(features.ok());
-  EXPECT_EQ(features.status.code, StatusCode::InvalidArgument) << features.status.detail;
-}
-
-TEST_P(Extraction, RefusesAPlanarHandleClaimingChromaIsPicture) {
-  // For NV12 and I420 the pinned buffer holds chroma after the luma plane, so bounding the claim by
-  // the *bytes pinned* is not the same as bounding it by the *picture*. A real I420 128x128 is
-  // 24,576 bytes; a handle claiming 192 rows needs exactly 24,576 by the luma arithmetic and is
-  // accepted, so 64 rows of chroma get detected as picture — in bounds, so ASan stays silent.
-  const Result<FrameRef> allocated = store.Allocate(kWidth, kHeight, PixelFormat::I420);
-  ASSERT_TRUE(allocated.ok()) << allocated.status.detail;
-  FrameRef overclaimed = allocated.value;
-  overclaimed.height = kHeight + kHeight / 2;
-
-  const Result<FeatureSet> features = Engine().ExtractFeatures(overclaimed);
-  ASSERT_FALSE(features.ok());
-  EXPECT_EQ(features.status.code, StatusCode::InvalidArgument) << features.status.detail;
-}
-
-TEST_P(Extraction, RefusesAPlanarHandleThatHidesChromaBehindAWideStride) {
-  // The planar check bounds `FrameByteSize(width, height, format)`, which is *packed* bytes, while
-  // the luma check above it is in *strided* bytes. A claim whose stride exceeds its width satisfies
-  // both at once, so narrowing the claimed width buys enough packed budget to pay for extra rows.
-  //
-  // Against a real packed I420 640x480 (460,800 bytes, picture ending at 307,200) the handle
-  // {width 400, height 720, stride 640} passes every check — `FrameByteSize(400, 720, I420)` is
-  // 432,000 — and a detector then reads 240 rows of chroma as picture. In bounds, so ASan is silent.
-  //
-  // Refusing a planar frame whose rows are not packed is what closes it, and it refuses nothing
-  // real: `MemoryFrameStoreAccess::Allocate` is the only line in the repository that ever sets a
-  // stride, and it packs planar rows.
-  const Result<FrameRef> allocated = store.Allocate(640, 480, PixelFormat::I420);
-  ASSERT_TRUE(allocated.ok()) << allocated.status.detail;
-  FrameRef smuggled = allocated.value;
-  smuggled.width = 400;
-  smuggled.height = 720;
-  smuggled.stride = 640;
-
-  const Result<FeatureSet> features = Engine().ExtractFeatures(smuggled);
-  ASSERT_FALSE(features.ok()) << "chroma was accepted as picture";
-  EXPECT_EQ(features.status.code, StatusCode::InvalidArgument) << features.status.detail;
-  EXPECT_TRUE(store.Forget(allocated.value).ok());
-}
-
-TEST_P(Extraction, RefusesAFormatWithNoLumaPlaneToRead) {
-  // The contract promises `Unsupported` for "a format with no luma plane to read", and nothing
-  // asked. Found by sabotage rather than by reading: making the engine's format list claim an
-  // *encoded* frame carries a planar luma passed all 708 tests, because every other case in this
-  // file hands in a format that does have one. The opposite direction was covered six times over.
-  //
-  // `EncodedJpeg` is the real instance — a frame straight off a camera that has not been decoded —
-  // and reading its bytes as a luma plane would score compressed data as picture.
-  // **Against a cold frame, because that is the only arrangement that can tell where the guard
-  // is.** The first version allocated a resident frame and asserted its residency was still
-  // `HeapEncoded` afterwards — which the `Unpin` holder delivers whether the format is checked
-  // before the pin or after it, so a reviewer moved `HasReadableLuma` to below the pin and all 714
-  // tests stayed green. A spilled frame separates them: `Pin` faults one back into the heap and
-  // leaves it there (`ReadingASpilledFrameLeavesItInTheHeap` is the proof), so a guard that ran
-  // after the pin would un-cool a frame `CaptureSessionManager` deliberately cooled — on a call
-  // whose whole job here is to refuse for free.
-  FakeSpillSink sink;
-  MemoryFrameStoreAccess spilling{1 << 24, &sink};
-  const Result<FrameRef> allocated = spilling.Allocate(kWidth, kHeight, PixelFormat::RGBA8);
-  ASSERT_TRUE(allocated.ok()) << allocated.status.detail;
-  ASSERT_TRUE(spilling.Demote(allocated.value, Residency::Spilled).ok());
-  const Result<Residency> cold = spilling.ResidencyOf(allocated.value);
-  ASSERT_TRUE(cold.ok());
-  ASSERT_EQ(cold.value, Residency::Spilled) << "the fixture did not manage to cool the frame";
-
-  FrameRef encoded = allocated.value;
-  encoded.format = PixelFormat::EncodedJpeg;
-
-  FeatureRegistrationEngine engine{spilling, GetParam()};
-  const Result<FeatureSet> features = engine.ExtractFeatures(encoded);
-  EXPECT_FALSE(features.ok()) << "an encoded frame's bytes are not a picture";
-  EXPECT_EQ(features.status.code, StatusCode::Unsupported);
-
-  const Result<Residency> after = spilling.ResidencyOf(allocated.value);
-  ASSERT_TRUE(after.ok());
-  EXPECT_EQ(after.value, Residency::Spilled)
-      << "the refusal faulted the frame in, so the format guard is running after the pin rather "
-         "than before it";
-  EXPECT_TRUE(spilling.Forget(allocated.value).ok());
-}
-
-TEST_P(Extraction, RefusesAFrameWithNoPixelsInIt) {
-  // The first line of the guard pair, and the one nothing asked about — removing `width <= 0 ||
-  // height <= 0` from *both* engines leaves every test in the repository green. What it buys is the
-  // difference between a refusal a caller can branch on and OpenCV's assertion text arriving as
-  // `Internal`: without it, a zero or negative dimension reaches `cv::Mat` and comes back as a
-  // converted exception saying nothing a caller could act on.
-  FeatureRegistrationEngine engine = Engine();
-  const FrameRef source = Textured();
-  for (const auto& [width, height] : std::vector<std::pair<int32_t, int32_t>>{
-           {0, kHeight}, {kWidth, 0}, {-1, kHeight}, {kWidth, -1}, {-1000000, kHeight}}) {
-    FrameRef empty = source;
-    empty.width = width;
-    empty.height = height;
-    const Result<FeatureSet> features = engine.ExtractFeatures(empty);
-    ASSERT_FALSE(features.ok()) << width << "x" << height;
-    EXPECT_EQ(features.status.code, StatusCode::InvalidArgument)
-        << width << "x" << height << ": " << features.status.detail;
-  }
-}
-
-TEST_P(Extraction, RefusesOneEnormousRowTheStoreIsNotHolding) {
-  // The `else` branch of the geometry bound, which round 3 claimed was load-bearing and no test
-  // held. A frame of exactly one row skips the division — there is no product to bound — so this is
-  // the only thing between a single enormous row and the span it would be read from. Deleting it
-  // leaves every test in the repository green and gives ASan `heap-buffer-overflow READ of size
-  // 400000` out of a **16-byte** region — the frame allocated two lines below — inside ORB's
-  // `copyMakeBorder_8u`. An earlier draft said 64, which was not this test's allocation.
-  const Result<FrameRef> allocated = store.Allocate(16, 1, PixelFormat::Gray8);
-  ASSERT_TRUE(allocated.ok()) << allocated.status.detail;
-  FrameRef oneHugeRow = allocated.value;
-  oneHugeRow.width = 400000;
-  oneHugeRow.height = 1;
-  oneHugeRow.stride = 0;   // no stride to fall back on, so the row itself is the whole claim
-
-  const Result<FeatureSet> features = Engine().ExtractFeatures(oneHugeRow);
-  ASSERT_FALSE(features.ok());
-  EXPECT_EQ(features.status.code, StatusCode::InvalidArgument) << features.status.detail;
-  EXPECT_TRUE(store.Forget(allocated.value).ok());
-}
-
-TEST_P(Extraction, RefusesAStrideNarrowerThanOneRow) {
-  // Not because it reads out of bounds — it does not. Rows that overlap are not a frame anybody
-  // allocated. It also matters that *we* refuse it rather than OpenCV: `cv::Mat` asserts its step
-  // against the row and **throws**, and the core is built `-fno-exceptions`, so an OpenCV refusal
-  // here is a `terminate` where the contract promises a `Result`.
-  FeatureRegistrationEngine engine = Engine();
-  FrameRef sheared = Textured();
-  sheared.stride = 4;
-
-  const Result<FeatureSet> features = engine.ExtractFeatures(sheared);
-  ASSERT_FALSE(features.ok());
-  EXPECT_EQ(features.status.code, StatusCode::InvalidArgument) << features.status.detail;
-}
-
 TEST_P(Extraction, TheKeypointFrameHoldsACoordinatePairPerFeature) {
   // The other half of ADR 0051's shape, which nothing asserted. A reviewer zeroed every coordinate,
   // handed back `features.keypoints = FrameRef{}` and dropped `features.frame`, and the whole file
@@ -912,32 +724,6 @@ TEST_P(Extraction, NoDetectorReturnsMoreFeaturesThanTheBudget) {
   ForgetOutputs(features.value);
 }
 
-TEST_P(Extraction, ReleasesTheFrameItWasGivenWhetherItSucceedsOrRefuses) {
-  // "Released on every path out" is what the `Unpin` holder promises, and nothing asked. A reviewer
-  // deleted the holder outright and every test in this file still passed. `Release` on an unpinned
-  // frame answers `FailedPrecondition`, so an extra one is a question the store can answer: if the
-  // engine left its pin behind, this succeeds instead.
-  FeatureRegistrationEngine engine = Engine();
-
-  const FrameRef good = Textured();
-  const Result<FeatureSet> features = engine.ExtractFeatures(good);
-  ASSERT_TRUE(features.ok()) << features.status.detail;
-  EXPECT_EQ(store.Release(good).code, StatusCode::FailedPrecondition)
-      << "the engine kept a pin on the frame it succeeded with";
-  ForgetOutputs(features.value);
-
-  // And a refusal, which unwinds through the same holder. This one is refused by the engine's own
-  // stride guard *before* OpenCV is entered — an earlier comment here called it "the path an
-  // exception would unwind through", which it is not, and the degenerate-frame test below is the
-  // one that actually throws. Both paths are worth holding: a guard's `return` and a throw unwind
-  // the same destructor, but only one of them existed when it was written.
-  FrameRef sheared = Textured();
-  sheared.stride = 4;
-  EXPECT_FALSE(engine.ExtractFeatures(sheared).ok());
-  EXPECT_EQ(store.Release(sheared).code, StatusCode::FailedPrecondition)
-      << "the engine kept a pin on the frame it refused";
-}
-
 TEST_P(Extraction, ARefusedExtractionGivesBackEveryByteItTook) {
   // The rollback, which was reachable and untested: a reviewer deleted the `Forget` that unwinds
   // the descriptor frame and all 640 tests passed, while the deleted line leaked 50,688 bytes per
@@ -1036,18 +822,8 @@ class CountingForgets final : public IFrameStoreAccess {
   explicit CountingForgets(IFrameStoreAccess& inner) : inner_(inner) {}
 
   int forgets = 0;
-  // **Pins are counted so "it refused before touching anything" and "it refused after pinning the
-  // four" are observable rather than asserted in prose.** Both refusals are `InvalidArgument`, so
-  // the status cannot separate them; the count can, and it is the *only* thing here that can, since
-  // every refusal past the pins takes the same four. The enumeration that used to sit here named
-  // three of them and this file names five elsewhere, so it is a predicate now rather than a list:
-  // *anything* that refuses after the pin loop counts four, and nothing here tells those apart.
-  //
-  // An earlier version of this docblock said the count "needs to tell a refusal past both
-  // `ReadBearings` passes from one before them". It cannot: the pins are all taken up front, so a
-  // refusal on either side of `ReadBearings` counts four. That claim was retracted at both use
-  // sites and survived here, which is the third time on this branch a correction has missed a
-  // copy — and this one is the copy a reader meets first.
+  // Counted so that a refusal made before anything is touched can be told from one made after the four
+  // frames were pinned: the two carry the same status.
   int pins = 0;
 
   Status Forget(const FrameRef& f) override {
@@ -1067,8 +843,9 @@ class CountingForgets final : public IFrameStoreAccess {
   Result<bool> Has(const FrameRef& f) override { return inner_.Has(f); }
   Status Demote(const FrameRef& f, Residency t) override { return inner_.Demote(f, t); }
   Status Adopt(const FrameRef& f) override { return inner_.Adopt(f); }
-  Status Clear() override { return inner_.Clear(); }
-  Result<uint64_t> TierGeneration() override { return inner_.TierGeneration(); }
+  Status Open(ProjectId project) override { return inner_.Open(project); }
+  Status Remove(ProjectId project) override { return inner_.Remove(project); }
+  Result<bool> HasPhotosOf(ProjectId project) override { return inner_.HasPhotosOf(project); }
 
  private:
   IFrameStoreAccess& inner_;
@@ -1195,13 +972,10 @@ TEST_P(Extraction, EstimatePairwiseForgetsNoneOfTheFourFramesItIsHanded) {
   // half an implementation is most likely to get wrong: an error path that "cleans up" is the
   // natural thing to write and is exactly what must not happen here.
   //
-  // Four refusals are driven, and the fourth is the one that matters. **Three of them refuse before
-  // a single `Pin` is taken** — the empty set, the lens guard, the prior guard — so a `Forget` in
-  // the pinned region could not have been reached by any of them, and an earlier version of this
-  // comment claimed otherwise. The fourth hands the engine two feature sets made by *different*
-  // detectors: all four frames are pinned and both keypoint sets are lifted to bearings before the
-  // descriptor widths are compared, so the exit it takes is past every `BorrowedFrame` in the
-  // function. That is the exit an over-helpful rollback would live in.
+  // Four refusals are driven, and the last is the one that matters. The others are made before a single
+  // `Pin`, so a `Forget` among the pins could not be reached by any of them. The last is about what a
+  // keypoint says, so all four frames are pinned by then. That is the exit an over-helpful rollback
+  // would live in.
   //
   // Still not covered, and said here rather than implied: the exits inside the matching loop — too
   // few correspondences surviving the ratio test, and the consensus search coming back empty. Both
@@ -1309,16 +1083,17 @@ TEST_P(Extraction, EstimatePairwiseForgetsNoneOfTheFourFramesItIsHanded) {
   // first. Four pins is what a pair costs — keypoints and descriptors for each set — taken up
   // front.
   //
-  // A doctored stride is the vehicle because provenance is checked before anything is pinned now,
-  // so a foreign set no longer gets far enough. The count says the refusal was past the pins and
-  // not where: `ReadBearings`, `ReadDescriptors` and the width guard all refuse with
-  // `InvalidArgument` after exactly these four, and telling them apart is
-  // `EveryBoundsGuardRefusesRatherThanReadingPastTheFrame`'s job.
-  FeatureSet doctored = b.value;
-  doctored.descriptors.stride = doctored.descriptors.stride / 2;
+  // A set that says its frame was smaller than it was is only found out by its keypoints, which have to
+  // be read. So this is past every pin and before the matcher.
+  FeatureSet smallerA = a.value;
+  FeatureSet smallerB = b.value;
+  for (FeatureSet* set : {&smallerA, &smallerB}) {
+    set->width = kWidth / 2;
+    set->height = kHeight / 2;
+  }
   const int pinsBeforeMismatch = counting.pins;
   const Result<PairwiseResult> mismatched =
-      engine.EstimatePairwise(a.value, doctored, Quat{1, 0, 0, 0}, Lens());
+      engine.EstimatePairwise(smallerA, smallerB, Quat{1, 0, 0, 0}, Lens(kWidth / 2));
   ASSERT_FALSE(mismatched.ok());
   EXPECT_EQ(mismatched.status.code, StatusCode::InvalidArgument) << mismatched.status.detail;
   EXPECT_EQ(counting.pins - pinsBeforeMismatch, 4)
@@ -1382,7 +1157,7 @@ TEST_P(Extraction, APinRefusalKeepsTheStoresOwnComponent) {
   ASSERT_TRUE(a.ok() && b.ok());
 
   FeatureSet dangling = a.value;
-  dangling.keypoints = FrameRef{};
+  dangling.keypoints.id = FrameId{999999};
 
   const Result<PairwiseResult> pair =
       engine.EstimatePairwise(dangling, b.value, Quat{1, 0, 0, 0}, Lens());
@@ -1396,10 +1171,10 @@ TEST_P(Extraction, APinRefusalKeepsTheStoresOwnComponent) {
 }
 
 /**
- * Every bounds guard on the way into `EstimatePairwise`, driven. A `FeatureSet` is a value its caller
- * fills in, so a caller that mislays a stride or doubles a count reaches each of them. Without its guard
- * most of these are refused all the same, after reading past the frame, so each case asks for the
- * sentence of the guard it is for.
+ * Every guard on the way into `EstimatePairwise`, driven. A `FeatureSet` is a value its caller fills in,
+ * so one that mislays a width or doubles a count reaches each of them. Without its guard most of these
+ * are refused all the same, after reading past the frame, so each case asks for the sentence of the
+ * guard it is for.
  */
 TEST_P(Extraction, EveryBoundsGuardRefusesRatherThanReadingPastTheFrame) {
   FeatureRegistrationEngine engine = Engine();
@@ -1450,118 +1225,57 @@ TEST_P(Extraction, EveryBoundsGuardRefusesRatherThanReadingPastTheFrame) {
     EXPECT_NE(pair.status.detail.find("outside the frame"), std::string::npos)
         << pair.status.detail;
   }
-  // **A keypoint stride narrower than one row.** Eight bytes is a row — `FeatureSet::keypoints`
-  // spells that out in the contract — so seven describes a frame whose rows overlap, which no store
-  // produces and a caller can certainly claim.
+  // **A set whose rows its frames do not have.** Each set in turn, so that neither's check stands in for
+  // the other's. A handle that lies about its own bytes is `frame_readers_test.cpp`'s subject.
+  const struct {
+    const char* what;
+    const char* said;
+    std::function<void(FeatureSet&)> tell;
+  } claims[] = {
+      {"more rows than there are keypoints", "keypoint frame has fewer rows",
+       [](FeatureSet& set) {
+         set.count += 1;
+         set.descriptors.height += 1;
+       }},
+      {"more rows than there are descriptors", "descriptor frame has fewer rows",
+       [](FeatureSet& set) { set.descriptors.height = set.count - 1; }},
+      {"a keypoint row too short for two floats", "too short for one",
+       [](FeatureSet& set) { set.keypoints.width = 7; }},
+  };
+  for (const auto& claim : claims) {
+    FeatureSet told = a.value;
+    claim.tell(told);
+    EXPECT_NE(refuses(told, claim.what).find(claim.said), std::string::npos) << claim.what;
+    FeatureSet toldB = b.value;
+    claim.tell(toldB);
+    const Result<PairwiseResult> pair =
+        engine.EstimatePairwise(a.value, toldB, Quat{1, 0, 0, 0}, Lens());
+    EXPECT_EQ(pair.status.code, StatusCode::InvalidArgument) << claim.what;
+    EXPECT_NE(pair.status.detail.find(claim.said), std::string::npos)
+        << claim.what << ": " << pair.status.detail;
+  }
+
+  // Descriptors of another width than the other set's, which the matcher would throw at.
   {
     FeatureSet narrow = a.value;
-    narrow.keypoints.stride = 7;
-    EXPECT_NE(refuses(narrow, "a keypoint stride under one row").find("stride"), std::string::npos);
-  }
-  // More keypoint rows than the frame holds.
-  {
-    FeatureSet tooMany = a.value;
-    tooMany.count = a.value.count * 4;
-    EXPECT_NE(refuses(tooMany, "four times as many keypoint rows as the frame holds")
-                  .find("keypoint frame holds fewer bytes"),
+    narrow.descriptors.width -= 4;
+    EXPECT_NE(refuses(narrow, "descriptors a word short").find("different descriptor widths"),
               std::string::npos);
   }
-  // One side at a time, because either set's refusal has to reach the caller without the other's.
-  {
-    FeatureSet narrowB = b.value;
-    narrowB.keypoints.stride = 7;
-    const Result<PairwiseResult> pair =
-        engine.EstimatePairwise(a.value, narrowB, Quat{1, 0, 0, 0}, Lens());
-    ASSERT_FALSE(pair.ok()) << "a keypoint stride under one row on the second set answered, with "
-                            << pair.value.inliers << " inliers";
-    EXPECT_NE(pair.status.detail.find("stride"), std::string::npos)
-        << "refused, but not by the second set's keypoint bounds: " << pair.status.detail;
-  }
-  {
-    FeatureSet wideOnlyA = a.value;
-    wideOnlyA.descriptors.stride = a.value.descriptors.stride * 2;
-    const Result<PairwiseResult> pair =
-        engine.EstimatePairwise(wideOnlyA, b.value, Quat{1, 0, 0, 0}, Lens());
-    ASSERT_FALSE(pair.ok()) << "a doubled descriptor pitch on the first set answered, with "
-                            << pair.value.inliers << " inliers";
-    EXPECT_NE(pair.status.detail.find("its own row count"), std::string::npos)
-        << "refused, but not by the first set's descriptor bounds: " << pair.status.detail;
-  }
-  {
-    FeatureSet wideOnlyB = b.value;
-    wideOnlyB.descriptors.stride = b.value.descriptors.stride * 2;
-    const Result<PairwiseResult> pair =
-        engine.EstimatePairwise(a.value, wideOnlyB, Quat{1, 0, 0, 0}, Lens());
-    ASSERT_FALSE(pair.ok()) << "a doubled descriptor pitch on the second set answered, with "
-                            << pair.value.inliers << " inliers";
-    EXPECT_NE(pair.status.detail.find("its own row count"), std::string::npos)
-        << "refused, but not by the second set's descriptor bounds: " << pair.status.detail;
-  }
-
-  // **A descriptor pitch wider than the frame's real rows, claimed on *both* sets.** The widths
-  // agree, so the comparison between them has nothing to say, and the row-count division is the
-  // only thing between the matcher and a read past the end of the allocation.
-  {
-    FeatureSet wideA = a.value;
-    FeatureSet wideB = b.value;
-    wideA.descriptors.stride = a.value.descriptors.stride * 2;
-    wideB.descriptors.stride = b.value.descriptors.stride * 2;
-    const Result<PairwiseResult> pair =
-        engine.EstimatePairwise(wideA, wideB, Quat{1, 0, 0, 0}, Lens());
-    ASSERT_FALSE(pair.ok()) << "a doubled descriptor pitch on both sides answered instead of "
-                               "refusing, with " << pair.value.inliers << " inliers";
-    EXPECT_NE(pair.status.detail.find("its own row count"), std::string::npos)
-        << "refused, but not by the bounds check this case exists for: " << pair.status.detail;
-  }
-  // A descriptor pitch one byte over, on both sides.
-  {
-    FeatureSet raggedA = a.value;
-    FeatureSet raggedB = b.value;
-    raggedA.descriptors.stride = a.value.descriptors.stride + 1;
-    raggedB.descriptors.stride = b.value.descriptors.stride + 1;
-    const Result<PairwiseResult> pair =
-        engine.EstimatePairwise(raggedA, raggedB, Quat{1, 0, 0, 0}, Lens());
-    ASSERT_FALSE(pair.ok())
-        << "a descriptor pitch one byte over answered instead of refusing, with "
-        << pair.value.inliers << " inliers";
-    EXPECT_NE(pair.status.detail.find("its own row count"), std::string::npos) << pair.status.detail;
-  }
-
-  // A descriptor pitch narrower than a descriptor, which fits the frame however short it is: rows that
-  // overlap, so each would be read as the end of one descriptor and the start of the next.
-  {
-    FeatureSet narrowA = a.value;
-    FeatureSet narrowB = b.value;
-    narrowA.descriptors.stride = a.value.descriptors.width / 2;
-    narrowB.descriptors.stride = b.value.descriptors.width / 2;
-    const Result<PairwiseResult> pair =
-        engine.EstimatePairwise(narrowA, narrowB, Quat{1, 0, 0, 0}, Lens());
-    ASSERT_FALSE(pair.ok()) << "half a descriptor a row answered, with " << pair.value.inliers
-                            << " inliers";
-    EXPECT_NE(pair.status.detail.find("descriptor frame's stride is narrower than one row"),
-              std::string::npos)
-        << pair.status.detail;
-  }
-
-  // A descriptor pitch that fits the frame and is not a whole number of elements. Only SIFT's elements
-  // are wider than a byte, and half the count leaves room for the two bytes more.
+  // Rows that are not a whole number of elements, wide or apart. Only SIFT's elements are wider than a
+  // byte, and half the rows leave room for the two bytes more.
   if (GetParam() == FeatureDetector::Sift) {
-    FeatureSet ragged = a.value;
-    FeatureSet raggedB = b.value;
-    ragged.descriptors.stride = a.value.descriptors.stride + 2;
-    raggedB.descriptors.stride = b.value.descriptors.stride + 2;
-    ragged.count = a.value.count / 2;
-    raggedB.count = b.value.count / 2;
-    const Result<PairwiseResult> pair =
-        engine.EstimatePairwise(ragged, raggedB, Quat{1, 0, 0, 0}, Lens());
-    ASSERT_FALSE(pair.ok()) << "a 514-byte pitch over four-byte elements answered";
-    EXPECT_NE(pair.status.detail.find("whole number of elements"), std::string::npos)
-        << pair.status.detail;
+    FeatureSet uneven = a.value;
+    uneven.descriptors.width -= 2;
+    EXPECT_NE(refuses(uneven, "a 510-byte row").find("whole number of elements"),
+              std::string::npos);
+    FeatureSet apart = a.value;
+    apart.count /= 2;
+    apart.descriptors.height /= 2;
+    apart.descriptors.stride += 2;
+    EXPECT_NE(refuses(apart, "rows 514 bytes apart").find("whole number of elements"),
+              std::string::npos);
   }
-
-  // Three guards are not driven, because something refuses before them: no rows at all in
-  // `ReadDescriptors`, a descriptor pitch of zero, and more columns than an `int`, which would take a
-  // frame of two gibibytes. They stay, since the order of the calls is not a promise.
 
   ForgetOutputs(a.value);
   ForgetOutputs(b.value);
@@ -1570,20 +1284,9 @@ TEST_P(Extraction, EveryBoundsGuardRefusesRatherThanReadingPastTheFrame) {
 /**
  * A descriptor row is as wide as the frame says, not as wide as the pinned bytes divide out to.
  *
- * **The same defect `ReadBearings` was fixed for, in the reader beside it.** The keypoint reader
- * now takes its pitch from `FrameRef::stride`; the descriptor reader still computed
- * `pinned.size() / count`, which is the row width only when the pin returns exactly the rows the
- * set claims. Hand it a set claiming fewer rows than the frame holds — which a caller can do, since
- * `FeatureSet` is a value it owns and fills in — and every row came out twice as wide, built from
- * the bytes of two.
- *
- * Driven by halving `count` rather than by a padding store, because this is a statement about the
- * *set* disagreeing with its frame and not about how the store allocates. The two sets are
- * extracted from identical frames and one is doctored, so under the old reader `a` is 64 bytes a
- * row against `b`'s 32 and the mismatch guard refuses the pair; under the new one both are 32 and
- * the pair registers to the identity it should.
+ * A set may count fewer rows than its frame holds. Its rows are then no wider for that, and the pair
+ * registers to the identity it should.
  */
-
 TEST_P(Extraction, TheDescriptorWidthComesFromTheFrameAndNotFromTheByteCount) {
   FeatureRegistrationEngine engine = Engine();
   const Result<FeatureSet> a = engine.ExtractFeatures(Textured());
@@ -1806,14 +1509,17 @@ TEST_P(Extraction, LeavesThePixelsItReadExactlyAsItFoundThem) {
       EXPECT_TRUE(store.Release(allocated.value).ok());
     }
 
-    const Result<uint64_t> before = store.ContentHash(allocated.value);
-    ASSERT_TRUE(before.ok()) << before.status.detail;
+    const auto pixels = [&] {
+      const Result<std::span<uint8_t>> bytes = store.Pin(allocated.value);
+      EXPECT_TRUE(bytes.ok()) << bytes.status.detail;
+      EXPECT_TRUE(store.Release(allocated.value).ok());
+      return std::vector<uint8_t>(bytes.value.begin(), bytes.value.end());
+    };
+    const std::vector<uint8_t> before = pixels();
     const Result<FeatureSet> features = Engine().ExtractFeatures(allocated.value);
     ASSERT_TRUE(features.ok()) << features.status.detail;
-    const Result<uint64_t> after = store.ContentHash(allocated.value);
-    ASSERT_TRUE(after.ok()) << after.status.detail;
 
-    EXPECT_EQ(before.value, after.value)
+    EXPECT_TRUE(before == pixels())
         << "extraction wrote into the frame it was reading ("
         << (format == PixelFormat::RGBA8 ? "RGBA8" : "Gray8") << ")";
     ForgetOutputs(features.value);

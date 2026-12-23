@@ -28,7 +28,7 @@ Frames are most of the memory, so one component decides where their bytes are: t
 | --- | --- | --- |
 | In memory, in use | `HeapPinned` | A frame that somebody is reading. It cannot move |
 | In memory | `HeapEncoded` | A frame that nobody is reading. The name promises more than it does: the bytes are plain RGBA, not compressed |
-| Spill file | `Spilled` | The frames of finished cells, in one file on the device |
+| Spill file | `Spilled` | The frames of finished cells, in a file on the device, one for each project. A photo takes three eighths of its room in memory there |
 
 - **The store has a ceiling and refuses at it.** Running out of WebAssembly memory kills the tab, so the
   store stops well before. The ceiling is a sixteenth of the device's memory, between limits that
@@ -37,12 +37,21 @@ Frames are most of the memory, so one component decides where their bytes are: t
   moves a cell's frames to the spill file once its burst is over, one a tick (ADR 0093), and a cell keeps at
   most eight candidates (ADR 0037). The memory a capture needs is about one burst, whatever the size of
   the sphere. Anyone who reads a frame again gets it back into memory by pinning it.
-- **The spill file survives a reload.** Beside it is an index that says where each frame is and which
-  capture they belong to (ADR 0030, ADR 0035). One tab owns the file. A second tab gets one of its own,
-  and what it captures cannot be continued after a reload (ADR 0063). There is room for one capture: starting a new one empties the
-  file (ADR 0034).
-- **A browser without that kind of file still captures,** up to what fits in memory, but cannot build a
-  panorama from it (ADR 0070). The native build is the same, with a fixed ceiling.
+- **A photo loses some of its colour detail when it is stored, once.** It keeps the brightness of each pixel and
+  one colour for every four, as a camera's video does. From then on everyone who reads it gets the same
+  bytes (ADR 0103). The buffer it is packed in, 1.8 MB, is not counted by the ceiling.
+- **The spill file survives a reload,** with an index beside it that says where each frame is (ADR 0030).
+  Each project has its own, which stays until the project is deleted. One tab at a time has a project's file
+  open, and the worker opens it before it hands the core a `Begin`, a `Resume` or a `Delete` (ADR 0097).
+  When the app starts it deletes what is left of projects without a title, which nothing lists.
+- **The page looks for room before a new capture.** It compares every photo of the plan, at the size the core
+  says it stores one, with what the browser says is left, and asks whether to start where that is less. It
+  does not refuse, because the browser's number is an estimate, and Chromium's does not go down as the app
+  stores more (ADR 0104). It also asks the browser not to clear what is stored.
+- **A browser without that kind of file still captures and builds,** up to what fits in memory, and loses it
+  all when the tab closes or another capture takes its place. The native build is the same, with a fixed
+  ceiling. A browser that has them and does not answer is told from it: what was captured before is listed
+  there, and neither opened nor deleted (ADR 0097).
 
 Where the bytes of a spilled frame go is a constructor argument of the store, `ISpillSink`, so the rules
 above exist once (ADR 0020).
@@ -56,19 +65,23 @@ A project has:
 - its **session**: the plan, cell for cell, the field of view it was laid for, and each cell's candidates, best
   first, with pose, scores and the number of the frame. `core/src/utilities/session_document` holds the
   format. `CaptureSessionManager` writes it, and all three managers read it.
-  `core/src/utilities/saved_capture` says whether a project exists and whose photos are stored (ADR 0094);
+  `core/src/utilities/saved_capture` says whether a project exists and what its capture holds (ADR 0094);
 - one **pick** for each cell where the user chose a photo.
+
+The worker holds a copy of every document in memory, because the core reads and writes without waiting
+(ADR 0014). It reads them again when a page gets a capture's files, and when the captures are listed, since
+another tab may have written them. It keeps the files until its own writes are in the database (ADR 0097).
 
 The session is written after every burst, once its photos are in the spill file, and not at the end,
 because a tab that the browser killed never reaches the end. So continuing after a reload means reading a document and finding the frames again as
-they are needed (ADR 0029). A document names the capture that was in the spill file when it was written,
-and one that names another capture is refused, not matched with somebody else's photos (ADR 0035).
+they are needed (ADR 0029). No frame gets a number that another frame has had, on this page or an earlier
+one, so a document never finds somebody else's photo under a name it holds (ADR 0097).
 
 ## 4.4 A build
 
 A build runs from start to end, one step per `Poll`: features for each frame, one pair of neighbours at
-a time, the solve, the gaps, the preview ([03 §3.4](03-architecture.md)). Nothing is kept from one build
-to the next, so a changed pick or a retake means building again.
+a time, the solve, the gaps, the preview in pieces ([03 §3.4](03-architecture.md)). Nothing is kept from
+one build to the next, so a changed pick or a retake means building again.
 
 ## 4.5 Why a cell keeps several photos
 

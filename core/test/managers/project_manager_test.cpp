@@ -4,6 +4,7 @@
 
 #include <limits>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -75,17 +76,14 @@ class Projects : public ::testing::Test {
   void SetUp() override {
     manager = std::make_unique<ProjectManager>(store, frames, codec, exporter);
   }
-  // A project holding a capture whose counter stands at `next`, taken into the tier whose token is
-  // `tier`. A pick names a candidate a capture issued, so every test that records one needs a
-  // capture to have issued it.
-  Result<ProjectId> Captured(const char* title, uint64_t next = 100, uint64_t tier = 1,
-                             bool withFrame = false) {
+  // A project holding a capture whose counter stands at `next`. A pick names a candidate a capture
+  // issued, so every test that records one needs a capture to have issued it.
+  Result<ProjectId> Captured(const char* title, uint64_t next = 100, bool withFrame = false) {
     auto created = manager->Create(title);
     EXPECT_TRUE(created.ok());
     SessionDocument stored;
     stored.session = 1;
     stored.nextCandidate = next;
-    stored.generation = tier;
     // A plan has a cell at least, and a document without one is refused (ADR 0077).
     CoverageNode cell;
     cell.id = NodeId{1};
@@ -185,9 +183,8 @@ TEST_F(Projects, AProjectWithASessionDocumentIsOfferedBackToTheUser) {
 }
 
 TEST_F(Projects, AListingThatCannotTellWhetherThereIsASessionSaysSo) {
-  // `hasSession` false is what keeps a capture from being offered back, and the page's next press
-  // is then a new capture, whose `Begin` empties the spill tier that capture's frames are in. A
-  // read that failed is not a document that is absent, so it is not answered as one (ADR 0078).
+  // `hasSession` false is what keeps a capture from being offered back. A read that failed is not a
+  // document that is absent, so it is not answered as one (ADR 0078).
   auto interrupted = manager->Create("interrupted");
   ASSERT_TRUE(interrupted.ok());
   ASSERT_TRUE(store.WriteDocument(interrupted.value, "session", "sphanorama-session 1\n").ok());
@@ -226,69 +223,44 @@ TEST_F(Projects, TheSessionFlagIsReadOffTheStoreEveryTime) {
   EXPECT_TRUE(reloaded.List().value.front().hasSession);
 }
 
-// Only one tier is resident, and a tab beside the one holding it captures into a tier of its own
-// (ADR 0063), which can have the larger id. Offered, it was refused for naming another tier, and
-// offered again on every load, while the capture this tier holds was never offered (ADR 0083).
-TEST_F(Projects, ASessionCapturedIntoAnotherTierIsListedAsSo) {
-  auto here = Captured("here", 100, 1);
-  auto beside = Captured("beside", 100, 7);
-  ASSERT_TRUE(here.ok());
-  ASSERT_TRUE(beside.ok());
+// Offered, a capture whose photos are gone would be refused, and offered again on every load, while one
+// that can be resumed was not (ADR 0083).
+TEST_F(Projects, ACaptureWhosePhotosAreGoneIsListedAsSo) {
+  const auto kept = Captured("kept", 100, true);
+  const auto gone = Captured("gone", 100, true);
+  ASSERT_TRUE(Captured("no photo taken").ok());
+  ASSERT_TRUE(frames.Open(kept.value).ok());
+  const auto photo = frames.Allocate(8, 8, PixelFormat::RGBA8);
+  ASSERT_TRUE(frames.Demote(photo.value, Residency::Spilled).ok());
+  ASSERT_TRUE(frames.Open(ProjectId{404}).ok());
 
-  auto listed = manager->List();
-  ASSERT_TRUE(listed.ok()) << listed.status.detail;
-  ASSERT_EQ(listed.value.size(), 2u);
-  for (const ProjectSummary& summary : listed.value) {
-    EXPECT_TRUE(summary.hasSession) << "project " << summary.id.value;
-    EXPECT_EQ(summary.sessionInAnotherTier, summary.id.value == beside.value.value)
-        << "project " << summary.id.value;
-  }
-
-  // Asked of the tier on every listing: a new capture empties it under a token of its own, and
-  // then the capture it held is the one in another tier.
-  ASSERT_TRUE(sink.Clear().ok());
-  listed = manager->List();
-  ASSERT_TRUE(listed.ok()) << listed.status.detail;
-  for (const ProjectSummary& summary : listed.value) {
-    EXPECT_TRUE(summary.sessionInAnotherTier) << "project " << summary.id.value;
-  }
+  const auto missing = [&] {
+    std::set<std::string> titles;
+    const auto listed = manager->List();
+    EXPECT_TRUE(listed.ok()) << listed.status.detail;
+    EXPECT_EQ(listed.value.size(), 3u);
+    for (const ProjectSummary& summary : listed.value) {
+      EXPECT_TRUE(summary.hasSession) << summary.title;
+      if (summary.photosMissing) titles.insert(summary.title);
+    }
+    return titles;
+  };
+  EXPECT_EQ(missing(), std::set<std::string>{"gone"});
+  // Asked on every listing.
+  ASSERT_TRUE(frames.Remove(kept.value).ok());
+  EXPECT_EQ(missing(), (std::set<std::string>{"gone", "kept"}));
 }
 
-// Zero is a store with no tier at all, and a document written there matches it (ADR 0035) while
-// it names no frame. One that names a frame is elsewhere: zero does not vouch for an identity, and
-// a store with no tier adopts none, so `Resume` would refuse it.
-TEST_F(Projects, ASessionWithoutATierIsInTheTierOfAStoreWithoutOneUntilItNamesAFrame) {
-  MemoryFrameStoreAccess tierless{1 << 20};
-  ProjectManager listing(store, tierless, codec, exporter);
-  ASSERT_TRUE(Captured("tierless", 100, 0).ok());
-  ASSERT_TRUE(Captured("tierless with a frame", 100, 0, true).ok());
-  ASSERT_TRUE(Captured("tiered", 100, 1).ok());
-  auto listed = listing.List();
-  ASSERT_TRUE(listed.ok()) << listed.status.detail;
-  ASSERT_EQ(listed.value.size(), 3u);
-  for (const ProjectSummary& summary : listed.value) {
-    EXPECT_EQ(summary.sessionInAnotherTier, summary.title != "tierless") << summary.title;
-  }
-
-  // And the other way: a document written without a tier, read on a store that has one, is
-  // elsewhere whether or not it names a frame (ADR 0035).
-  listed = manager->List();
-  ASSERT_TRUE(listed.ok()) << listed.status.detail;
-  for (const ProjectSummary& summary : listed.value) {
-    EXPECT_EQ(summary.sessionInAnotherTier, summary.title != "tiered") << summary.title;
-  }
-}
-
-// A document this build cannot read cannot say which tier it names. It stays on offer, so the
+// A document this build cannot read cannot say which photos it names. It stays on offer, so the
 // refusal can say it is kept for a build that can read it (ADR 0039).
-TEST_F(Projects, ASessionThisBuildCannotReadIsNotSaidToBeElsewhere) {
+TEST_F(Projects, ASessionThisBuildCannotReadIsNotSaidToMissItsPhotos) {
   auto created = manager->Create("unreadable");
   ASSERT_TRUE(created.ok());
   ASSERT_TRUE(store.WriteDocument(created.value, "session", "sphanorama-session 1\n").ok());
   auto listed = manager->List();
   ASSERT_TRUE(listed.ok()) << listed.status.detail;
   EXPECT_TRUE(listed.value.front().hasSession);
-  EXPECT_FALSE(listed.value.front().sessionInAnotherTier);
+  EXPECT_FALSE(listed.value.front().photosMissing);
   // Said, so the page can rank it after any capture it can give back.
   EXPECT_TRUE(listed.value.front().sessionUnreadable);
 
@@ -302,30 +274,19 @@ TEST_F(Projects, ASessionThisBuildCannotReadIsNotSaidToBeElsewhere) {
   }
 }
 
-// A tier that cannot say which capture it holds cannot say which session is elsewhere, and a
-// listing that answered "none is" would offer one `Resume` refuses, as before. The listing fails
-// instead, as it does for a session it could not read (ADR 0078); a listing with no session to
-// place does not need the tier, and does not ask it.
-TEST_F(Projects, ATierThatCannotSayFailsAListingThatNeedsIt) {
-  sink.FailGenerations(true);
+// A device that cannot say whether it has a capture's photos has not said that it has none, and one such
+// capture must not hide the others. Opening it is what tells the reason.
+TEST_F(Projects, ACaptureWhosePhotosCannotBeLookedForIsListedAsIfTheyWereThere) {
+  ASSERT_TRUE(Captured("captured", 100, true).ok());
   ASSERT_TRUE(manager->Create("nothing captured").ok());
-  auto empty = manager->List();
-  ASSERT_TRUE(empty.ok()) << empty.status.detail;
-  // Nor does a session this build cannot read, which is placed against no tier.
-  auto unreadable = manager->Create("unreadable");
-  ASSERT_TRUE(unreadable.ok());
-  ASSERT_TRUE(store.WriteDocument(unreadable.value, "session", "sphanorama-session 1\n").ok());
-  auto unplaced = manager->List();
-  ASSERT_TRUE(unplaced.ok()) << unplaced.status.detail;
+  ASSERT_TRUE(manager->List().value.front().photosMissing) << "the premise: it has none";
 
-  ASSERT_TRUE(Captured("captured").ok());
-  // Two codes, so an answer of the manager's own choosing cannot pass for the tier's.
-  for (const StatusCode code : {StatusCode::Unsupported, StatusCode::Internal}) {
-    sink.FailGenerations(true, code);
-    auto listed = manager->List();
-    EXPECT_FALSE(listed.ok());
-    EXPECT_EQ(listed.status.code, code) << listed.status.detail;
-  }
+  sink.FailHasPhotos(true);
+  const auto listed = manager->List();
+  ASSERT_TRUE(listed.ok()) << listed.status.detail;
+  ASSERT_EQ(listed.value.size(), 2u);
+  EXPECT_TRUE(listed.value.front().hasSession);
+  EXPECT_FALSE(listed.value.front().photosMissing);
 }
 
 // What the page asks before it erases a capture: one without a photo costs nothing to start over.
@@ -342,7 +303,6 @@ TEST_F(Projects, AListingSaysHowManyCellsOfACaptureHoldAPhoto) {
   SessionDocument capture;
   capture.session = 1;
   capture.nextCandidate = 10;
-  capture.generation = 1;
   for (uint64_t node = 1; node <= 5; ++node) {
     CoverageNode cell;
     cell.id = NodeId{node};
@@ -370,6 +330,22 @@ TEST_F(Projects, AListingSaysHowManyCellsOfACaptureHoldAPhoto) {
   EXPECT_EQ(listed().nodesTotal, 5);
   EXPECT_EQ(listed().nodesSatisfied, 2);
 
+  // A photo that the disk never took is not there after a reload. One is enough for the cell.
+  capture.unsaved = {1, 2, 4};
+  ASSERT_TRUE(
+      store.WriteDocument(created.value, kSessionDocumentKey, EncodeSessionDocument(capture)).ok());
+  EXPECT_EQ(listed().nodesSatisfied, 2);
+  capture.unsaved = {2, 4, 5};
+  ASSERT_TRUE(
+      store.WriteDocument(created.value, kSessionDocumentKey, EncodeSessionDocument(capture)).ok());
+  EXPECT_EQ(listed().nodesSatisfied, 1);
+  // Of none at all `Resume` says that they are gone, and so does this.
+  capture.unsaved = {1, 2, 3, 4, 5};
+  ASSERT_TRUE(
+      store.WriteDocument(created.value, kSessionDocumentKey, EncodeSessionDocument(capture)).ok());
+  EXPECT_EQ(listed().nodesSatisfied, 0);
+  EXPECT_TRUE(listed().photosMissing);
+
   // One this build cannot read has not been counted, which is not the same as holding none.
   ASSERT_TRUE(store.WriteDocument(created.value, kSessionDocumentKey, filled + "gains 1\n").ok());
   EXPECT_TRUE(listed().sessionUnreadable);
@@ -377,11 +353,11 @@ TEST_F(Projects, AListingSaysHowManyCellsOfACaptureHoldAPhoto) {
   EXPECT_EQ(listed().nodesSatisfied, 0);
 }
 
-// A checkpoint creates what it writes to, so one that lands after its project was deleted leaves a
-// capture under an id with no title. No pick is taken in it and no build is made of it, so it is
-// not offered.
+// A tab that captured a project while another deleted it still has the title, and writes its document
+// back under an id that has none. No pick is taken in it and no build is made of it, so it is not
+// offered.
 TEST_F(Projects, ACaptureLeftUnderADeletedProjectIsNotListed) {
-  auto created = Captured("kitchen", 100, 1, true);
+  auto created = Captured("kitchen", 100, true);
   ASSERT_TRUE(created.ok());
   const std::string checkpoint = store.ReadDocument(created.value, kSessionDocumentKey).value;
   ASSERT_TRUE(manager->Delete(created.value).ok());
@@ -418,6 +394,40 @@ TEST_F(Projects, DeletingRemovesItFromTheListing) {
   auto created = manager->Create("kitchen");
   ASSERT_TRUE(manager->Delete(created.value).ok());
   EXPECT_TRUE(manager->List().value.empty());
+}
+
+TEST_F(Projects, DeletingTakesThePhotosWithIt) {
+  const auto kitchen = Captured("kitchen", 100, true);
+  const auto garden = Captured("garden", 100, true);
+  for (const ProjectId project : {garden.value, kitchen.value}) {
+    ASSERT_TRUE(frames.Open(project).ok());
+    const auto photo = frames.Allocate(8, 8, PixelFormat::RGBA8);
+    ASSERT_TRUE(frames.Demote(photo.value, Residency::Spilled).ok());
+  }
+  // The open one, and one from an earlier page.
+  ASSERT_TRUE(manager->Delete(kitchen.value).ok());
+  EXPECT_EQ(sink.HeldCount(kitchen.value), 0u);
+  EXPECT_EQ(sink.HeldCount(garden.value), 1u);
+  ASSERT_TRUE(manager->Delete(garden.value).ok());
+  EXPECT_EQ(sink.HeldCount(garden.value), 0u);
+  EXPECT_TRUE(manager->List().value.empty());
+}
+
+// The photos go first: refused by another tab, or killed before the documents went, the project is
+// still listed and can be deleted again. The other way round, gigabytes would stay that nothing names.
+TEST_F(Projects, ADeleteThatCannotTakeThePhotosLeavesTheProject) {
+  const auto created = Captured("kitchen", 100, true);
+  ASSERT_TRUE(frames.Open(created.value).ok());
+  const auto photo = frames.Allocate(8, 8, PixelFormat::RGBA8);
+  ASSERT_TRUE(frames.Demote(photo.value, Residency::Spilled).ok());
+
+  sink.FailRemoves(true);
+  EXPECT_EQ(manager->Delete(created.value).code, StatusCode::Busy);
+  ASSERT_EQ(manager->List().value.size(), 1u);
+  EXPECT_FALSE(manager->List().value.front().photosMissing);
+
+  sink.FailRemoves(false);
+  EXPECT_TRUE(manager->Delete(created.value).ok());
 }
 
 TEST_F(Projects, DeletingSomethingThatDoesNotExistIsRefused) {
@@ -749,12 +759,12 @@ TEST_F(Projects, ANameThatSaysAnotherFormatIsRefused) {
   EXPECT_EQ(exporter.artifacts().size(), 6u) << "a name in any script, or with a space, is a name";
 }
 
-// A new capture empties the store, so a panorama handed across before it is no longer there: built
+// Opening another capture empties the store, so a panorama from before that is no longer there: built
 // again rather than read as a project that is gone, as `Panorama` would have said one call earlier.
 TEST_F(Projects, APanoramaTheStoreNoLongerHoldsIsToBeBuiltAgain) {
   const PanoramaRef panorama = Panorama();
   ASSERT_TRUE(manager->Export(panorama, Spec()).ok());
-  ASSERT_TRUE(frames.Clear().ok());
+  ASSERT_TRUE(frames.Open(ProjectId{404}).ok());
   const int encodes = codec.EncodeCalls();
   const Status stale = manager->Export(panorama, Spec());
   EXPECT_EQ(stale.code, StatusCode::FailedPrecondition);

@@ -61,6 +61,17 @@ describe('the camera in hand', () => {
     expect(screen.state).toBe('taken away');
   });
 
+  it('is muted only while it is in hand', async () => {
+    const { hold, track } = rig();
+    expect(hold.muted()).toBe(false);
+    await hold.open();
+    expect(hold.muted()).toBe(false);
+    track().muted = true;
+    expect(hold.muted()).toBe(true);
+    hold.close();
+    expect(hold.muted()).toBe(false);
+  });
+
   it('knows a camera that was dead when it arrived, before any event says so', async () => {
     const { hold, device, track } = rig();
     const open = device.open;

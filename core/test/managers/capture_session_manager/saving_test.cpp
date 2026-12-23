@@ -24,6 +24,12 @@ std::vector<FrameRef> FramesOnDisk(FakeProjectStoreAccess& projects) {
   return named;
 }
 
+size_t UnsavedOnDisk(FakeProjectStoreAccess& projects) {
+  SessionDocument document;
+  EXPECT_TRUE(DecodeSessionDocument(projects.ReadDocument(kProject, kSessionDocumentKey).value, document));
+  return document.unsaved.size();
+}
+
 // The fixture's document store, checking each session document as it lands.
 class WatchedProjects final : public IProjectStoreAccess {
  public:
@@ -65,8 +71,9 @@ class WatchedStore final : public IFrameStoreAccess {
   Result<bool> Has(const FrameRef& f) override { return inner_.Has(f); }
   Status Demote(const FrameRef& f, Residency t) override { return inner_.Demote(f, t); }
   Status Adopt(const FrameRef& f) override { return inner_.Adopt(f); }
-  Status Clear() override { return inner_.Clear(); }
-  Result<uint64_t> TierGeneration() override { return inner_.TierGeneration(); }
+  Status Open(ProjectId project) override { return inner_.Open(project); }
+  Status Remove(ProjectId project) override { return inner_.Remove(project); }
+  Result<bool> HasPhotosOf(ProjectId project) override { return inner_.HasPhotosOf(project); }
   Status Forget(const FrameRef& frame) override {
     for (const FrameRef& named : FramesOnDisk(projects_)) {
       EXPECT_NE(named.id, frame.id) << "forgotten while the document on disk still names it";
@@ -250,6 +257,7 @@ TEST_F(SavingCapture, AFullDiskIsSaidAndSavingResumesOnceThereIsRoom) {
   // Captured all the same, and named, so that a build in this tab has the photos.
   EXPECT_EQ(capture.Candidates(node).value.size(), 5u);
   EXPECT_EQ(FramesOnDisk(*projects).size(), 5u);
+  EXPECT_EQ(UnsavedOnDisk(*projects), 5u);
   EXPECT_EQ(sink.HeldCount(), 0u);
 
   // Not offered megabytes on every tick meanwhile.
@@ -264,8 +272,15 @@ TEST_F(SavingCapture, AFullDiskIsSaidAndSavingResumesOnceThereIsRoom) {
 
   sink.FailWrites(false);
   clock.AdvanceMs(10'000);
-  EXPECT_EQ(Idle(capture, 6).saveState, SaveState::Saved);
+  // A tick for each photo, and the document with it, since the tab may be killed before the next.
+  for (size_t saved = 1; saved < 5; ++saved) {
+    EXPECT_EQ(Idle(capture, 1).saveState, SaveState::NotSaving);
+    EXPECT_EQ(sink.HeldCount(), saved);
+    EXPECT_EQ(UnsavedOnDisk(*projects), 5u - saved);
+  }
+  EXPECT_EQ(Idle(capture, 1).saveState, SaveState::Saved);
   EXPECT_EQ(sink.HeldCount(), 5u);
+  EXPECT_EQ(UnsavedOnDisk(*projects), 0u);
 }
 
 TEST_F(SavingCapture, ADocumentTheStoreWillNotTakeIsSaidAndTriedAgain) {
@@ -279,6 +294,28 @@ TEST_F(SavingCapture, ADocumentTheStoreWillNotTakeIsSaidAndTriedAgain) {
   clock.AdvanceMs(10'000);
   EXPECT_EQ(Idle(*saving).saveState, SaveState::Saved);
   EXPECT_EQ(FramesOnDisk(*projects).size(), 5u);
+}
+
+// `Delete` of a capture that was not ended first: the photos go at once, and nothing this session does
+// afterwards brings any of the project back.
+TEST_F(SavingCapture, AProjectDeletedWhileItIsCapturedStaysDeleted) {
+  ASSERT_TRUE(saving->Begin(kProject, Spec()).ok());
+  const NodeId node = AimedNode(*saving);
+  ASSERT_TRUE(FireBurstOn(*saving, clock, node, BurstSpec{}).ok());
+  ASSERT_EQ(sink.HeldCount(kProject), 5u);
+  FakeImageCodecAccess codec(tiered);
+  FakeExportAccess exporter;
+  ASSERT_TRUE(ProjectManager(*projects, *tiered, codec, exporter).Delete(kProject).ok());
+
+  ASSERT_TRUE(FireBurstOn(*saving, clock, node, BurstSpec{}).ok());
+  EXPECT_EQ(Idle(*saving, 10).saveState, SaveState::NotSaving);
+  EXPECT_EQ(saving->RequestRetake(node, /*replace=*/true).code, StatusCode::NotFound);
+  EXPECT_EQ(saving->End().code, StatusCode::NotFound) << "what was shot since is lost, and it says so";
+  EXPECT_FALSE(lens->IsOpen());
+
+  EXPECT_EQ(sink.HeldCount(kProject), 0u);
+  EXPECT_EQ(projects->ReadDocument(kProject, kSessionDocumentKey).status.code, StatusCode::NotFound);
+  EXPECT_TRUE(projects->ListProjects().value.empty());
 }
 
 TEST_F(CaptureSession, ADeviceWithNoTierIsNotReportedAsFailingToSave) {

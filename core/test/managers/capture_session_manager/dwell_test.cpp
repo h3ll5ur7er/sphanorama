@@ -682,5 +682,33 @@ TEST_F(CaptureSession, ACameraThatStopsProducingFramesAbandonsTheBurstRatherThan
   EXPECT_TRUE(manager->ArmBurst(node, burst).ok());
 }
 
+TEST_F(CaptureSession, ARetakeLeadsBackToItsCellUntilTheNewPhotosJoinTheOld) {
+  Begin();
+  const NodeId node = FirstNode();
+  BurstSpec burst;
+  burst.frameCount = 2;
+  ASSERT_TRUE(FireBurst(node, burst).ok());
+  ASSERT_EQ(Tick(*manager, *sensor).action, GuidanceAction::SphereDone);
+
+  ASSERT_TRUE(manager->RequestRetake(node, /*replace=*/false).ok());
+  EXPECT_EQ(manager->Coverage().value.nodesSatisfied, 0);
+  EXPECT_EQ(Hold(*manager, *sensor, clock, 2'500).action, GuidanceAction::Fire);
+
+  // A burst that came to nothing has not retaken it.
+  ASSERT_TRUE(manager->ArmBurst(node, burst).ok());
+  pose.LookAt(FromAzimuthElevation(90.0, 0.0));
+  clock.AdvanceMs(burst.settleMs);
+  ASSERT_EQ(Tick(*manager, *sensor).action, GuidanceAction::TooFast);
+  EXPECT_EQ(manager->Coverage().value.nodesSatisfied, 0);
+  EXPECT_EQ(manager->Candidates(node).value.size(), 2u);
+
+  pose.LookAt(manager->GetPlan().value.nodes.front().targetOrientation);
+  ASSERT_EQ(Tick(*manager, *sensor).action, GuidanceAction::HoldStill);
+  ASSERT_TRUE(FireBurst(node, burst).ok());
+  EXPECT_EQ(manager->Candidates(node).value.size(), 4u);
+  EXPECT_EQ(manager->Coverage().value.nodesSatisfied, 1);
+  EXPECT_EQ(Tick(*manager, *sensor).action, GuidanceAction::SphereDone);
+}
+
 }  // namespace
 }  // namespace sphanorama

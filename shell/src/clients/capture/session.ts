@@ -6,26 +6,26 @@
  * to press never keeps the camera running behind it.
  */
 import type {
-  CapturePlan, CapturePlanSpec, ProjectId, Result, SessionId, Status,
+  CapturePlan, CapturePlanSpec, NodeId, ProjectId, Result, SessionId, Status,
 } from '../../../../contracts/ts/contracts';
+import type { Asking, Question } from '../question';
 import type { CameraHold } from './camera-hold';
 import type { CaptureLoop, Ending } from './capture-loop';
-import { askWhileNotSaving, describeResumeRefusal, type StartQuestion } from './resume';
-import { describeFailure, SENSOR_SILENT } from './status';
+import { askWhileNotSaving, describeResumeRefusal, type PhotoStorage } from './resume';
+import {
+  describeCameraRefusal, describeFailure, describeMotionRefusal, NO_MOTION_SENSOR,
+} from './status';
 
 export interface SessionElements {
   stage: Element;
   motion: Element;
-  /** The buttons below, which the question takes the place of. */
-  offers: HTMLElement;
   start: HTMLButtonElement;
   /** Also the way on in a capture that had to stop. */
   resume: HTMLButtonElement;
-  ask: HTMLElement;
-  askText: HTMLElement;
-  askGo: HTMLButtonElement;
-  askStay: HTMLButtonElement;
 }
+
+/** To files, or nowhere but this page's memory, or to files that a full disk refuses for now. */
+type Photos = PhotoStorage | 'refused';
 
 export interface SessionPorts {
   core: {
@@ -33,6 +33,8 @@ export interface SessionPorts {
     begin(project: ProjectId, spec: CapturePlanSpec): Promise<Result<SessionId>>;
     resume(project: ProjectId): Promise<Result<SessionId>>;
     getPlan(): Promise<Result<CapturePlan>>;
+    end(): Promise<Result<void>>;
+    deleteProject(project: ProjectId): Promise<Result<void>>;
   };
   motion: {
     capabilities(): Promise<Result<string>>;
@@ -44,15 +46,31 @@ export interface SessionPorts {
   /** Shows which sensor is running, and what the browser calls it. */
   showSensor(capability: string): void;
   camera: Pick<CameraHold, 'open' | 'held' | 'close'>;
-  loop: Pick<CaptureLoop, 'start' | 'goOn' | 'stop' | 'replan'>;
+  loop: Pick<CaptureLoop, 'start' | 'goOn' | 'stop' | 'replan' | 'leadTo' | 'saving'>;
   /** Whether this page's documents are being kept, which can stop at any time. */
   saving(): boolean;
-  /** Whether the photos taken so far are reaching the disk, which can fill up and be freed again. */
-  photosKept(): boolean;
+  /** Where the open capture's photos go now. */
+  photos(): Photos;
+  /** What to ask before a new capture of this plan, where there is no room for all of it. */
+  shortOfRoom(plan: CapturePlan): Promise<Question | null>;
+  /** Asks the browser not to clear what is stored. */
+  keepStorage(): void;
   /** A session is under way on this project, and its loop is about to start. */
   began(project: ProjectId): void;
+  /** The session is about to end: takes it off the page, and settles once nothing here uses it. */
+  leaving(): Promise<void>;
+  /** The session has ended, and the page has none. */
+  left(): void;
   /** The panel is folded while the picture is the interface, and open when there is something to press. */
   openPanel(open: boolean): void;
+  /** Takes away the line that says what to do with the phone. */
+  emptyGuidance(): void;
+  /** Whether a capture is starting. Whatever else would start one does nothing until that is over. */
+  starting(now: boolean): void;
+  /** Asks in place of the two buttons. */
+  question: Asking;
+  /** Resolves a moment later. */
+  pause(): Promise<void>;
   ui: SessionElements;
 }
 
@@ -60,12 +78,26 @@ export interface Waiting {
   /** The capture that can be picked back up. */
   resume: ProjectId | null;
   /** What a new one has to be asked first. */
-  question: StartQuestion | null;
+  question: Question | null;
+  /** Says which presses these are. */
+  message: string;
 }
 
 export interface Session {
-  /** Puts up what can be started. The buttons do nothing before this. */
-  offer(waiting: Waiting): void;
+  /**
+   * Puts up what can be started, where nothing is. The buttons do nothing before the first of these.
+   * `say` is to put its message on the stage line too, whatever is there, or what the open capture waits
+   * for.
+   */
+  offer(waiting: Waiting, say?: boolean): void;
+  /** Says what came of something that was asked of another capture. */
+  tell(line: string): void;
+  /** Goes on with this capture, in place of the one that is open. Called in a press, of `from`. */
+  open(project: ProjectId, from?: HTMLElement): void;
+  /** The project whose session is open. */
+  current(): ProjectId | null;
+  /** Ends the session if it is this project's, and says whether the project is free of it. */
+  release(project: ProjectId): Promise<boolean>;
   /** The loop ended by itself. */
   ended(why: Ending): void;
   /** The photos or the documents began to reach the disk, or stopped. */
@@ -74,6 +106,8 @@ export interface Session {
   seen(visible: boolean): void;
   /** The plan has new cells, so there is something to capture again. */
   grew(plan: CapturePlan): void;
+  /** This cell of the plan is to be captured once more. */
+  retake(node: NodeId): void;
 }
 
 type Button = 'start' | 'resume';
@@ -84,15 +118,29 @@ const PLAN_SPEC: CapturePlanSpec = {
   acceptanceConeDeg: 4, coverPoles: true, motion: 'None',
 };
 
-/** The buttons change places under the finger, and the second tap of a double one must not erase. */
-const ASK_WAIT_MS = 600;
+/** Asked before the session is left whose photos are in this page's memory and nowhere else. */
+const leaveUnsaved = (text: string): Question =>
+  ({ text, go: 'Leave it anyway', stay: 'Stay with it' });
+const LEAVE_UNSAVED: Partial<Record<Photos, Question>> = {
+  refused: leaveUnsaved('Not all photos of the open capture are saved, and the rest are lost if you '
+    + 'leave it. Make room on the phone first.'),
+  none: leaveUnsaved('This browser cannot keep photos, so those of the open capture are lost if you '
+    + 'leave it.'),
+};
+
+/** Said beside whatever came of leaving a session that could not write everything down. */
+const LOST_SOME = 'Some photos of the last capture could not be saved.';
 
 const TRY_AGAIN = 'Try again';
 const GO_ON = 'Go on';
 const KEPT = 'What you captured is kept.';
-/** The page has to stay, because the photos that found no room are in its memory and nowhere else. */
-const NOT_KEPT = 'Not all of your photos are saved: make room on the phone, and leave this page open '
-  + 'until they are.';
+/** The page has to stay, because these photos are in its memory and nowhere else. */
+const NOT_KEPT: Partial<Record<Photos, string>> = {
+  refused: 'Not all of your photos are saved: make room on the phone, and leave this page open until '
+    + 'they are.',
+  none: 'This browser cannot keep your photos: leave this page open until you have built a preview and '
+    + 'saved it.',
+};
 /** What names the photos is not being written down, and a photo that nothing names is not found again. */
 const NOT_SAVING = 'The page is not saving right now: what you captured last may be lost when you '
   + 'close it.';
@@ -108,12 +156,20 @@ interface Missing {
 export function createSession(ports: SessionPorts): Session {
   const { core, motion, camera, loop, ui } = ports;
   const labels = { start: ui.start.textContent ?? '', resume: ui.resume.textContent ?? '' };
-  let waiting: Waiting = { resume: null, question: null };
-  /** The running session's, or null before there is one. */
+  let waiting: Waiting = { resume: null, question: null, message: '' };
+  /** Whose session the core has open. */
+  let project: ProjectId | null = null;
+  /** That session's, or null where it could not be read. */
   let plan: CapturePlan | null = null;
+  /** The same as it was laid, so without the cells that a fill adds. A new capture gets one like it. */
+  let laid: CapturePlan | null = null;
   /** Why a session is not capturing at the moment. */
   let resting: Ending | 'hidden' | null = null;
   let starting = false;
+  /** Settles when what is starting has started, or has not. */
+  let underWay: Promise<void> = Promise.resolve();
+  /** Why nothing can start before a reload, or null where something can. */
+  let stuck: string | null = null;
   let sensing = false;
   let hidden = false;
   /** The page went out of sight during a start, which stops the sensor that start is waiting for. */
@@ -128,8 +184,8 @@ export function createSession(ports: SessionPorts): Session {
   /** Says why nothing is being captured, and then `kept`, or that not everything is. */
   const stageAtRest = (line: string, kept: string) => {
     atRest = () => {
-      const saved = ports.saving() ? kept : NOT_SAVING;
-      ui.stage.textContent = `${line} ${ports.photosKept() ? saved : NOT_KEPT}`;
+      ui.stage.textContent =
+        `${line} ${NOT_KEPT[ports.photos()] ?? (ports.saving() ? kept : NOT_SAVING)}`;
     };
     atRest();
   };
@@ -144,14 +200,28 @@ export function createSession(ports: SessionPorts): Session {
     }
   };
 
-  /** What was offered at load, after a start that came to nothing. */
-  const offerAgain = (pressed?: Button) => {
+  /** The ways on from a capture that had to stop. */
+  const offerToGoOn = () => put({ resume: GO_ON, start: labels.start });
+
+  /** What can be started where nothing is, after `pressed` came to nothing. */
+  const offerAgain = (pressed: Button | null = null) => {
+    if (stuck !== null) {
+      put({});
+      return;
+    }
     put({
       start: pressed === 'start' ? TRY_AGAIN : labels.start,
       ...(waiting.resume !== null && {
         resume: pressed === 'resume' ? TRY_AGAIN : labels.resume,
       }),
     });
+  };
+
+  /** Says what is offered, or why nothing is. */
+  const sayOffer = () => {
+    const line = stuck ?? waiting.message;
+    // Written again, a line is read out again.
+    if (ui.stage.textContent !== line) stage(line);
   };
 
   const switchOff = () => {
@@ -164,6 +234,7 @@ export function createSession(ports: SessionPorts): Session {
 
   /** Ends a start that no press can mend. */
   const giveUp = (line: string) => {
+    stuck = line;
     switchOff();
     stage(line);
     put({});
@@ -175,14 +246,10 @@ export function createSession(ports: SessionPorts): Session {
     switchOff();
   };
 
-  /** `slow` is a sensor that has not answered, which a laptop's and one that is waking up look like. */
-  const noSensor = (detail: string, slow = false): Missing => {
-    ui.motion.textContent = `unavailable · ${detail}`;
-    return {
-      line: slow ? SENSOR_SILENT
-        : describeFailure({ code: 'SensorUnavailable', component: 'MotionSensorAccess', detail }),
-      again: slow,
-    };
+  /** `why` is for Diagnostics, `line` for the person. */
+  const noSensor = (why: string, line: string, again = false): Missing => {
+    ui.motion.textContent = `unavailable · ${why}`;
+    return { line, again };
   };
 
   /**
@@ -195,12 +262,15 @@ export function createSession(ports: SessionPorts): Session {
     const startingMotion = motion.start();
     const found = await motion.capabilities();
     const capability = found.ok ? found.value : 'unknown';
-    if (capability === 'None') return noSensor('no motion sensors on this device');
+    if (capability === 'None') {
+      return noSensor('no motion sensors on this device', NO_MOTION_SENSOR);
+    }
     const started = await startingMotion;
     if (!started.ok) {
       const { code, detail } = started.status;
-      return code === 'Cancelled' ? { line: null, again: true }
-        : noSensor(detail || code, code === 'SensorUnavailable');
+      if (code === 'Cancelled') return { line: null, again: true };
+      return noSensor(detail || code, describeMotionRefusal(started.status),
+                      code === 'SensorUnavailable');
     }
     ports.tellMotion(capability);
     ports.showSensor(capability);
@@ -211,7 +281,7 @@ export function createSession(ports: SessionPorts): Session {
     switchOff();
     return {
       line: opened.ok ? 'The camera was taken away before the capture could start.'
-        : describeFailure(opened.status),
+        : describeCameraRefusal(opened.status),
       again: true,
     };
   };
@@ -229,56 +299,90 @@ export function createSession(ports: SessionPorts): Session {
 
   /** A new project with a session on it. */
   const startFresh = async (): Promise<ProjectId | null> => {
-    const created = await core.createProject(`sphere ${new Date().toISOString().slice(0, 16)}`);
+    // Named by when it was made, as whoever holds the phone would say it: the list shows nothing else.
+    const created = await core.createProject(
+      new Date().toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }));
     if (!created.ok) return refused(created);
-    const begun = await core.begin(created.value, PLAN_SPEC);
-    return begun.ok ? created.value : refused(begun);
+    const made = created.value;
+    let begun: Result<SessionId> | null = null;
+    try {
+      begun = await core.begin(made, PLAN_SPEC);
+    } finally {
+      // Nobody waits: a project that stays is listed, and can be deleted there.
+      if (begun === null || !begun.ok) core.deleteProject(made).catch(() => {});
+    }
+    return begun.ok ? made : refused(begun);
   };
 
   /** Picks a capture back up, or says why it could not and leaves a way on. */
-  const pickUp = async (project: ProjectId): Promise<ProjectId | null> => {
-    const resumed = await core.resume(project);
-    if (resumed.ok) return project;
+  const pickUp = async (stored: ProjectId, pressed: Button | null): Promise<ProjectId | null> => {
+    const resumed = await core.resume(stored);
+    if (resumed.ok) return stored;
     const refusal = describeResumeRefusal(resumed.status);
-    if (!refusal.offerAgain) waiting.resume = null;
+    if (!refusal.offerAgain && stored === waiting.resume) waiting.resume = null;
     if (!refusal.offerFresh) giveUp(refusal.message);
     else {
       stage(refusal.message);
-      offerAgain(refusal.offerAgain ? 'resume' : undefined);
+      offerAgain(refusal.offerAgain ? pressed : null);
     }
     return null;
   };
 
   const capturing = (how: string, over: CapturePlan) => {
     resting = null;
+    stuck = null;
     stage(`${how} — ${over.nodes.length} cells planned`);
     put({});
   };
 
-  /** A session, and the loop over its plan. */
-  const begin = async (pressed: Button, resume: ProjectId | null) => {
+  // The disk can have filled up before the answer, and an open capture then has photos to lose.
+  const askAboutRoom = (short: Question) => ports.question.ask(short,
+    () => askFirst(null, ui.start, () => change('start', null, true)), () => ui.start.focus());
+
+  /**
+   * A session, and the loop over its plan. No `pressed` is a press in the list of captures, and `anyway`
+   * a new capture that has been told that there is little room.
+   */
+  const begin = async (pressed: Button | null, resume: ProjectId | null, anyway: boolean) => {
     // Already on after a resume that the core refused.
     const missing = camera.held() ? null : await switchOn();
     if (missing !== null) {
-      if (missing.line === null) offerAgain();
-      else if (!missing.again) giveUp(missing.line);
+      if (missing.line === null) {
+        offerAgain();
+        sayOffer();
+      } else if (!missing.again) giveUp(missing.line);
       else {
         stage(missing.line);
         offerAgain(pressed);
       }
       return;
     }
-    const project = resume === null ? await startFresh() : await pickUp(resume);
-    if (project === null) return;
+    const begun = resume === null ? await startFresh() : await pickUp(resume, pressed);
+    if (begun === null) return;
+    project = begun;
     const planned = await core.getPlan();
     if (!planned.ok) {
       giveUp(`${describeFailure(planned.status)} Reload to start again.`);
       return;
     }
+    // Only the core lays a plan, and only for a session, so this cannot be asked before one begins.
+    const short = resume !== null || anyway ? null : await ports.shortOfRoom(planned.value);
+    if (short !== null) {
+      // Nothing is open and nothing is switched on until the answer, which may never come.
+      switchOff();
+      await core.end();
+      project = null;
+      await core.deleteProject(begun);
+      offerAgain();
+      sayOffer();
+      askAboutRoom(short);
+      return;
+    }
     plan = planned.value;
+    laid = plan;
     capturing(resume === null ? 'capturing' : 'resumed', plan);
     ports.openPanel(false);
-    ports.began(project);
+    ports.began(begun);
     loop.start(plan);
   };
 
@@ -293,29 +397,55 @@ export function createSession(ports: SessionPorts): Session {
       // Goes on when the page is back, whatever stopped it before.
       resting = 'hidden';
     } else {
+      ports.emptyGuidance();
       stageAtRest(missing.line, KEPT);
-      put({ resume: GO_ON });
+      offerToGoOn();
       ports.openPanel(true);
     }
   };
 
+  /**
+   * Ends the session, once its last photos are on the disk or the disk has refused them. Whatever the
+   * core answers, the session is over. Answers whether all of it is kept.
+   */
+  const leave = async (): Promise<boolean> => {
+    rest('hidden');
+    while (loop.saving()) await ports.pause();
+    await ports.leaving();
+    const ended = await core.end();
+    project = null;
+    plan = null;
+    resting = null;
+    atRest = () => {};
+    ports.left();
+    return ended.ok;
+  };
+
   /** One start at a time, however many buttons are up. */
-  const attempt = (pressed: Button, start: () => Promise<void>) => {
+  const attempt = (pressed: Button | null, start: () => Promise<void>) => {
     if (starting) return;
     starting = true;
+    // Asked before this, it is about how things were.
+    ports.question.drop();
+    const focused = document.activeElement;
     ui.start.disabled = true;
     ui.resume.disabled = true;
-    void start()
+    ports.starting(true);
+    underWay = start()
       .catch((cause: unknown) => {
         stage(`could not start: ${cause instanceof Error ? cause.message : String(cause)}`);
         if (plan === null) offerAgain(pressed);
         else {
+          ports.emptyGuidance();
           switchOff();
-          put({ resume: GO_ON });
+          offerToGoOn();
         }
       })
       .finally(() => {
         starting = false;
+        ports.starting(false);
+        // A browser takes the focus from a button that is disabled.
+        if (focused instanceof HTMLElement && document.activeElement === document.body) focused.focus();
         if (!leftWhileStarting) return;
         leftWhileStarting = false;
         // A start that was refused has left the camera on for another try, and its sensor is off.
@@ -329,48 +459,99 @@ export function createSession(ports: SessionPorts): Session {
     if (resting === 'hidden') attempt('resume', goOn);
   };
 
-  let askTimer: ReturnType<typeof setTimeout> | undefined;
-  /** Says what a new capture would cost before it starts one, inside the press that answers. */
-  const askThenStart = (start: () => void) => {
+  /** Starts a new capture, or goes on with `resume`, in place of the one that is open. */
+  const change = (pressed: Button | null, resume: ProjectId | null, anyway = false) => {
+    attempt(pressed, async () => {
+      const replaces = project !== null;
+      if (replaces && laid !== null && resume === null && !anyway) {
+        // Before the open one is touched, so that the answer can be no.
+        const short = await ports.shortOfRoom(laid);
+        if (short !== null) {
+          ui.start.disabled = false;
+          ui.resume.disabled = false;
+          askAboutRoom(short);
+          return;
+        }
+      }
+      // Without a wait where there is nothing to leave: `begin` asks for the sensor inside the press.
+      const kept = !replaces || await leave();
+      await begin(pressed, resume, anyway || replaces);
+      if (!kept) stage(`${ui.stage.textContent?.replace(/\.$/, '')}. ${LOST_SOME}`);
+    });
+    ports.keepStorage();
+  };
+
+  /** Says what a press would cost before it does it, and first what it would cost the open capture. */
+  const askFirst = (question: Question | null, from: HTMLElement | undefined, go: () => void) => {
     if (starting) return;
-    const question = ports.saving() ? waiting.question : askWhileNotSaving(waiting.question);
-    if (question === null) {
-      start();
-      return;
-    }
-    const answered = () => { ui.ask.hidden = true; ui.offers.hidden = false; };
-    ui.askText.textContent = question.text;
-    ui.askGo.textContent = question.go;
-    ui.askStay.textContent = question.stay;
-    ui.askGo.onclick = () => { answered(); start(); };
-    ui.askStay.onclick = () => { answered(); ui.start.focus(); };
-    ui.offers.hidden = true;
-    ui.ask.hidden = false;
-    ui.askStay.focus();
-    ui.askGo.disabled = true;
-    clearTimeout(askTimer);
-    askTimer = setTimeout(() => { ui.askGo.disabled = false; }, ASK_WAIT_MS);
+    const asked = (project !== null && LEAVE_UNSAVED[ports.photos()]) || question;
+    if (asked === null) go();
+    else ports.question.ask(asked, go, () => from?.focus());
+  };
+
+  /** Captures over a plan that has cells to shoot again, which a session at rest wakes up for. */
+  const captureMore = (over: CapturePlan, start: () => Promise<void>) => {
+    plan = over;
+    loop.replan(over);
+    if (resting === null || resting === 'core') return;
+    if (hidden) resting = 'hidden';
+    else attempt('resume', start);
+  };
+
+  /** Goes on, and folds the panel where that worked. */
+  const goOnAndFold = async () => {
+    await goOn();
+    if (resting === null) ports.openPanel(false);
   };
 
   return {
-    offer(offered) {
+    offer(offered, say = false) {
+      const shown = ui.stage.textContent === waiting.message;
       waiting = { ...offered };
-      ui.start.onclick = () => askThenStart(() => attempt('start', () => begin('start', null)));
-      ui.resume.onclick = () => attempt('resume', async () => {
-        if (plan === null) return begin('resume', waiting.resume);
-        await goOn();
-        if (resting === null) ports.openPanel(false);
-      });
+      ui.start.onclick = () => askFirst(
+        ports.saving() ? waiting.question
+          : askWhileNotSaving(waiting.question, project !== null), ui.start,
+        () => change('start', null));
+      ui.resume.onclick = () => {
+        if (project === null) {
+          change('resume', waiting.resume);
+          return;
+        }
+        attempt('resume', goOnAndFold);
+      };
+      if (starting) return;
+      if (project !== null) {
+        if (say) atRest();
+        return;
+      }
       offerAgain();
+      if (say || shown) sayOffer();
+    },
+
+    tell: (line) => { ui.stage.textContent = stuck === null ? line : `${line} ${stuck}`; },
+
+    open: (stored, from) => askFirst(null, from, () => change(null, stored)),
+
+    current: () => project,
+
+    async release(stored) {
+      while (starting) await underWay;
+      if (project === stored) {
+        attempt(null, async () => { await leave(); });
+        await underWay;
+        if (project === null) offerAgain();
+      }
+      return project !== stored;
     },
 
     ended(why) {
       rest(why);
       if (why === 'done') {
         stageAtRest('The sphere is complete.', 'You can build a preview of it now.');
+        put({ start: labels.start });
       } else if (why === 'camera') {
         stageAtRest('The camera was taken away.', KEPT);
-        put({ resume: GO_ON });
+        offerToGoOn();
       } else {
         stage('The app stopped working. Reload the page to go on.');
       }
@@ -392,12 +573,13 @@ export function createSession(ports: SessionPorts): Session {
       else switchOff();
     },
 
-    grew(grown) {
-      plan = grown;
-      loop.replan(grown);
-      if (resting === null || resting === 'core') return;
-      if (hidden) resting = 'hidden';
-      else attempt('resume', goOn);
+    grew: (grown) => captureMore(grown, goOn),
+
+    retake(node) {
+      if (plan === null) return;
+      loop.leadTo(node);
+      captureMore(plan, goOnAndFold);
+      if (resting === null) ports.openPanel(false);
     },
   };
 }

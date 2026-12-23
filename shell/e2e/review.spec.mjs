@@ -2,17 +2,20 @@ import { test, expect } from './phone.mjs';
 import { existsSync } from 'node:fs';
 
 import { PREVIEW_MAX_EDGE } from '../src/clients/review/panel.ts';
-import { aimAtACell, dist, serve, shoot, untilSaved, viewfinderIsLive } from './support.mjs';
+import {
+  aimAtACell, captureOneCell, countCandidates, dist, openPage, serve, shoot, untilSaved,
+  viewfinderIsLive,
+} from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
 
 test('a pick survives the tab that made it', async ({ page }) => {
-  // A fallback from the resident spill tier is what refuses the resume below, so a failure carries
-  // the worker's own account of the tier it got (ADR 0063). Listened for on the page, which is
-  // where Playwright delivers a dedicated worker's console.
-  const spillNotes = [];
+  // Files that will not open are what refuses the resume below, so a failure carries the worker's own
+  // account of them (ADR 0097). Listened for on the page, which is where Playwright delivers a
+  // dedicated worker's console.
+  const fileNotes = [];
   page.on('console', (message) => {
-    if (message.text().includes('spill')) spillNotes.push(message.text());
+    if (message.text().startsWith('sphanorama files:')) fileNotes.push(message.text());
   });
   // The only place a real document, a real reload and a real strip meet: a pick kept in the page
   // alone would be lost on a reload, and the strip would then disagree with the build.
@@ -53,7 +56,7 @@ test('a pick survives the tab that made it', async ({ page }) => {
     await page.reload();
     await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
     await page.locator('#resume').click();
-    await expect(page.locator('#stage'), `spill notes: ${spillNotes.join(' | ') || 'none'}`)
+    await expect(page.locator('#stage'), `file notes: ${fileNotes.join(' | ') || 'none'}`)
       .toContainText('resumed', { timeout: 15000 });
 
     await openTheStrip();
@@ -63,7 +66,7 @@ test('a pick survives the tab that made it', async ({ page }) => {
   }
 });
 
-test('the review strip shows the frames, not just their scores', async ({ page }) => {
+test('the review strip shows the photos themselves', async ({ page }) => {
   // The pixel path outward, end to end (ADR 0038): the store's bytes reduced by the preview engine,
   // encoded, carried back across the worker, and drawn onto a canvas by the review client.
   const server = await serve();
@@ -183,6 +186,29 @@ test('the keyboard keeps its place through a pick and a cell completing', async 
     await page.locator('#coverage-map .cell[aria-pressed="true"]').focus();
     await shootACell(2);
     expect(await focused()).toMatchObject({ cell, pressed: 'true' });
+  } finally {
+    await server.close();
+  }
+});
+
+test('a cell can be retaken, beside the photos it has', async ({ page }) => {
+  const server = await serve();
+  try {
+    await openPage(page, server);
+    // Still pointing there afterwards.
+    await captureOneCell(page);
+    await page.locator('#panel-toggle').click();
+    await page.locator('#coverage-map .cell[data-state="covered"]').click();
+    await page.getByRole('button', { name: 'Retake this cell' }).click();
+
+    await expect(page.locator('#panel')).toHaveAttribute('data-open', 'false');
+    await expect(page.locator('#panel-toggle')).toBeFocused();
+    expect(await countCandidates(page)).toBe(5);
+    // Guidance is back on the cell and fires by itself. A cell keeps the best eight.
+    await expect.poll(() => countCandidates(page), { timeout: 20000 }).toBe(8);
+    await expect(page.locator('#guidance')).toContainText('captured', { timeout: 15000 });
+    await page.locator('#panel-toggle').click();
+    await expect(page.locator('#strip-heading')).toHaveText(/^Cell \d+: 8 photos/, { timeout: 15000 });
   } finally {
     await server.close();
   }

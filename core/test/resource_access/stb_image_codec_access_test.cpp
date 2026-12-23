@@ -233,7 +233,7 @@ TEST_F(StbImageCodec, AHandleTheStoreCannotBackIsRefused) {
   FrameRef wider = frame;
   wider.width = 4096;
   wider.height = 1;
-  wider.stride = 0;
+  wider.stride = 4096 * 4;
   EXPECT_EQ(codec.Encode(wider, Jpeg()).status.code, StatusCode::InvalidArgument);
   FrameRef sheared = frame;
   sheared.stride = 16;
@@ -258,7 +258,7 @@ TEST_F(StbImageCodec, ASideAJpegCannotHoldIsRefused) {
   FrameRef wide = frame;
   wide.width = 65536;
   wide.height = 1;
-  wide.stride = 0;
+  wide.stride = 65536 * 4;
   EXPECT_EQ(codec.Encode(wide, Jpeg()).status.code, StatusCode::InvalidArgument)
       << "the bytes are there; the format cannot say the width";
   FrameRef tall = frame;
@@ -267,7 +267,7 @@ TEST_F(StbImageCodec, ASideAJpegCannotHoldIsRefused) {
   tall.stride = 4;
   EXPECT_EQ(codec.Encode(tall, Jpeg()).status.code, StatusCode::InvalidArgument);
   // And 65535 is written, at the size it says: the limit is the format's, not a margin under it.
-  for (const auto& [width, height, stride] : {std::tuple{65535, 1, 0}, std::tuple{1, 65535, 4}}) {
+  for (const auto& [width, height, stride] : {std::tuple{65535, 1, 65535 * 4}, std::tuple{1, 65535, 4}}) {
     FrameRef longest = frame;
     longest.width = width;
     longest.height = height;
@@ -318,8 +318,9 @@ class VastFrameStore final : public IFrameStoreAccess {
   Status Demote(const FrameRef&, Residency) override { return Status::Ok(); }
   Status Adopt(const FrameRef&) override { return Status::Ok(); }
   Status Forget(const FrameRef&) override { return Status::Ok(); }
-  Status Clear() override { return Status::Ok(); }
-  Result<uint64_t> TierGeneration() override { return Ok(uint64_t{1}); }
+  Status Open(ProjectId) override { return Status::Ok(); }
+  Status Remove(ProjectId) override { return Status::Ok(); }
+  Result<bool> HasPhotosOf(ProjectId) override { return Ok(false); }
   Result<bool> Has(const FrameRef&) override { return Ok(true); }
 
  private:

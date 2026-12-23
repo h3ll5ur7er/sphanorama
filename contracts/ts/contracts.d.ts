@@ -11,9 +11,8 @@
  * cross into JavaScript.
  *
  * Identifiers are branded numbers rather than bigints; they are minted by the core and stay well
- * below 2^53. Content hashes are bigint, because the bits a double drops are the ones that decide
- * whether a build stage is reused; so is a capture's counter in `CaptureRevision`, kept exact so
- * that comparing it for equality needs no argument about its range.
+ * below 2^53. A capture's counter in `CaptureRevision` is a bigint, kept exact so that comparing it
+ * for equality needs no argument about its range.
  */
 
 export type Result<T> = { ok: true; value: T } | { ok: false; status: Status };
@@ -141,8 +140,6 @@ export interface FrameRef {
   height: number;
   stride: number;
   timestampNs: number;
-  /** Nothing fills this in: every frame, and every saved capture, carries zero. */
-  contentHash: bigint;
 }
 
 /**
@@ -241,16 +238,6 @@ export interface FoundGaps {
 export interface QualityScore {
   /** higher is better at one exposure; grows with the brightness */
   sharpness: number;
-  /** px of smear. Not measured, and 0 */
-  motionBlur: number;
-  /** with the cell's frames before this one, up to 1 */
-  exposureAgreement: number;
-  /** px, vs the cell's other candidates. Not measured, and 0 */
-  alignmentResidual: number;
-  /** from intra-cell disagreement. Not measured, and 0 */
-  moverPenalty: number;
-  /** not filled, and 0 */
-  aggregate: number;
   /** mean brightness, 0 to 255. 0 is also "not measured" */
   meanLuma: number;
 }
@@ -305,7 +292,9 @@ export type GuidanceAction = 'Seek' | 'HoldStill' | 'Firing' | 'CellDone' | 'Sph
  * `Saving` lasts for a few ticks after a cell: its photos go out one a tick and the session document
  * after them, so a client goes on ticking until it is over, also when it has stopped capturing.
  * `NotSaving` is a refusal, by a full disk for one, that later ticks go on trying to undo. A device
- * with no spill tier at all reads `Saved`, since the page knows that before a capture starts.
+ * with no spill tier at all reads `Saved`, since the page knows that before a capture starts. A
+ * session document that the disk refuses reads `Saved` too, since only the page hears of that
+ * (`IProjectStoreAccess::WriteDocument`).
  */
 export type SaveState = 'Saved' | 'Saving' | 'NotSaving';
 
@@ -497,14 +486,6 @@ export interface SelectionPolicy {
   weightExposure: number;
   /** for how slowly the phone was turning */
   weightStillness: number;
-}
-
-export interface NodeContext {
-  targetOrientation: Quat;
-  /** the rest of this cell's burst */
-  siblings: Candidate[];
-  /** selected candidates of adjacent cells */
-  neighbours: Candidate[];
 }
 
 /**
@@ -796,13 +777,15 @@ export interface ProjectSummary {
   id: ProjectId;
   title: string;
   /**
-   * The cells of its capture's plan, and how many of them hold a photo. A total of zero is "not
+   * The cells of its capture's plan, and how many of them hold a photo. One that the device had no room
+   * for is not counted, since it goes with the tab that has it in memory. A total of zero is "not
    * known", never "empty": there is no capture, this build cannot read it, or it was saved before
    * the cells were.
    */
   nodesTotal: number;
   /**
-   * The cells of its capture's plan, and how many of them hold a photo. A total of zero is "not
+   * The cells of its capture's plan, and how many of them hold a photo. One that the device had no room
+   * for is not counted, since it goes with the tab that has it in memory. A total of zero is "not
    * known", never "empty": there is no capture, this build cannot read it, or it was saved before
    * the cells were.
    */
@@ -814,11 +797,11 @@ export interface ProjectSummary {
    */
   hasSession: boolean;
   /**
-   * Whether its photos are in a tier other than the one this store holds, or were in none, so that
-   * `Resume` would refuse it: a second tab captures into a tier of its own (ADR 0063, ADR 0083).
-   * False where there is no session, and where this build cannot read which tier it names.
+   * Whether it names photos and this device has none of them, so that `Resume` would refuse it: they
+   * were deleted, or taken where the browser stores no files (ADR 0083, ADR 0097). False where there is
+   * no session, where this build cannot read it, and where the device cannot say.
    */
-  sessionInAnotherTier: boolean;
+  photosMissing: boolean;
   /**
    * Whether this build cannot read it. The page offers one only where there is no other, to say
    * that it is kept for a version that can (ADR 0039).
@@ -846,21 +829,24 @@ export interface ExportSpec {
  * where a reticle sits (V4), or how bytes are stored (V11).
  * What each code means here. A refusal by a port or a store keeps its own code.
  *   FailedPrecondition   no session is open; for `Begin` and `Resume`, one is
- *                        `Resume`: the photos on disk are another capture's by now
+ *                        `Resume`: none of the capture's photos are on this device
  *                        `FillGaps`: a cell is still to shoot, or the capture has changed since the
  *                        build that found the gaps
  *   NotFound             no such project, no capture to resume, no such cell, no such candidate
  *   SensorUnavailable    `Begin`, `Resume`: nothing here says which way the phone points (ADR 0044)
  *   NotAimed             `ArmBurst`: the camera is off the cell, or no recent reading says where it is
  *   Busy                 `ArmBurst`, `FillGaps`: a burst is under way
+ *                        `Begin`, `Resume`: another tab has this capture open
  *   InvalidArgument      a plan spec, burst spec or gap that means nothing
  *   Unsupported          `Resume`: a document no capture could have written, which is kept
  *   Internal             an engine answered a plan or a pose that nothing could use
  */
 export interface CaptureSessionManager {
   /**
-   * Opens a session on a project that already exists, and turns on the camera and the sensor. A
-   * refusal turns them off again and leaves the last capture as it was; success ends it.
+   * Opens a session on a project that already exists, and turns on the camera and the sensor. Success
+   * replaces the capture the project held, and no other project's (ADR 0097). A refusal turns them off
+   * again and leaves the project as it was, but for one: where the old photos were deleted and the phone
+   * then gave no files for new ones, the capture is gone.
    * It never issues a candidate identity that a recorded pick of this plan names (ADR 0070).
    */
   begin(project: ProjectId, spec: CapturePlanSpec): Promise<Result<SessionId>>;
@@ -906,9 +892,13 @@ export interface CaptureSessionManager {
   candidatePreview(node: NodeId, candidate: CandidateId, maxEdge: number): Promise<Result<FramePreview>>;
   /**
    * Makes a cell ready to be shot again, dropping a burst in flight on it.
-   * With `replace`, its photos are deleted and it is a hole that guidance leads back to. That is
-   * written down first, so a store that will not write it keeps the photos. Without `replace` they
-   * stay: the cell still reads as captured, and nothing asks for the new burst by itself.
+   * The cell is a hole that guidance leads back to, until a burst fills it. With `replace` its photos
+   * are deleted, which is written down first, so a store that will not write it keeps them. Without
+   * `replace` they stay until that burst, which is then kept whole: a cell holds eight photos, so the
+   * worst of the old ones go, but never the one that was picked. The session forgets such a request when
+   * it ends.
+   * A camera that would not give its locks back is reported in place of all that. The burst is gone, and
+   * asking again does the rest.
    */
   requestRetake(node: NodeId, replace: boolean): Promise<Result<void>>;
   /**
@@ -943,12 +933,13 @@ export interface PanoramaBuildManager {
    *   Unsupported         a document this build cannot read; a cubemap, a tier above `Preview` or a
    *                       `ghostAware` build, which are not built yet
    *   InvalidArgument     an output narrower than two pixels
-   *   FailedPrecondition  a capture with nothing in it, none of whose poses was measured, whose photos
-   *                       this page does not hold, or whose frames are not one size either way round;
-   *                       a field of view that is not a lens; a pick newer than the document
+   *   InsufficientCoverage  a capture with nothing in it
+   *   FailedPrecondition  a capture none of whose poses was measured, whose photos this page does not
+   *                       hold, or whose frames are not one size either way round; a field of view that
+   *                       is not a lens; a pick newer than the document
    *   Internal            a recorded pick that is not a candidate at all
-   * Otherwise the store's own status, whole, where it could not read a document, say which tier it
-   * holds or say where a frame is: none of those says that the thing is absent.
+   * Otherwise the store's own status, whole, where it could not read a document or say where a frame
+   * is: neither says that the thing is absent.
    */
   start(project: ProjectId, spec: BuildSpec): Promise<Result<BuildId>>;
   /**
@@ -965,8 +956,8 @@ export interface PanoramaBuildManager {
    * A complete build's panorama: today only its preview, an equirectangular `RGBA8` frame no wider
    * than the spec's `outputWidth` or 2048, and no tiles. **The core holds it** until the build is
    * cancelled or another is started, so a caller does not `Forget` it. `FailedPrecondition` for a
-   * build that has not completed, and for a preview the store no longer holds, since a new capture
-   * empties it.
+   * build that has not completed, and for a preview the store no longer holds, since opening
+   * another capture lets it go.
    */
   panorama(build: BuildId): Promise<Result<PanoramaRef>>;
   /**
@@ -1004,16 +995,18 @@ export interface ProjectManager {
    * manager can hand out a live session (ADR 0029); this lets a page offer it without trying it
    * (ADR 0036).
    * It reads each capture's whole document, to say whether this build can read it and whether its
-   * photos are in this tier. Where the store cannot read one, or cannot say which tier it holds,
-   * the listing fails with the store's status: a capture listed as absent is one the page's next
-   * press erases (ADR 0078, ADR 0083).
+   * photos are here. Where the project store cannot say, the listing fails with its status, rather than
+   * showing a capture as absent (ADR 0078). Where it is only the photos of one that cannot be looked for,
+   * that one is listed as if they were here, and `Resume` answers what is wrong (ADR 0097).
    */
   list(): Promise<Result<ProjectSummary[]>>;
   /** `InvalidArgument` for a title that is empty, is not UTF-8, or holds an ASCII control character. */
   create(title: string): Promise<Result<ProjectId>>;
   /**
-   * Removes the project's documents. End a live capture of it first: its next checkpoint writes
-   * them again, under an id that no longer has a title.
+   * Deletes the project for good: its photos, then its documents. A refusal leaves something to delete
+   * again, and `Busy` means that the capture is open in another tab.
+   * End a live capture of it first. One that is not ended loses its photos at once, and every save it
+   * tries from then on is refused, so nothing of the project comes back.
    */
   delete(project: ProjectId): Promise<Result<void>>;
   /**
@@ -1045,7 +1038,7 @@ export interface ProjectManager {
    * the file is named after is the client's to get right.
    * `InvalidArgument` for a panorama with no preview and for a filename `ExportSpec::filename` does
    * not allow, since once saved a file's name is all that says what it holds; `FailedPrecondition`
-   * for a preview the store no longer holds, since a new capture empties it; `Unsupported` for a
+   * for a preview the store no longer holds, since opening another capture lets it go; `Unsupported` for a
    * projection other than equirectangular, a format the codec does not write, and a device with no
    * way to take a file. Otherwise the codec's own status, or the device's. Nothing is handed over
    * unless the whole file is.
@@ -1105,6 +1098,12 @@ export interface CameraAccess {
    * exception rather than each camera being one.
    */
   peekPreviewFrame(): Promise<Result<FrameRef>>;
+  /**
+   * Takes these locks, or is `FailedPrecondition` where the camera does not hold every one of them
+   * already: the page sets them first and reads them back, because a burst must not believe in an
+   * exposure that is still moving. With none named it gives them all back, which is asked for and
+   * not waited for, so there `Ok` does not say that the camera let go (ADR 0022).
+   */
   setLocks(exposure: boolean, whiteBalance: boolean, focus: boolean): Promise<Result<void>>;
   close(): Promise<Result<void>>;
 }
@@ -1133,6 +1132,12 @@ export interface ProjectStoreAccess {
   /**
    * A document is UTF-8 text, and anything else is `InvalidArgument`: the browser keeps it as a
    * JavaScript string, which cannot hold other bytes (ADR 0091).
+   * `Ok` says that the document was accepted, and every read here answers it from now on. It does
+   * not say that it was saved: the browser saves behind the call, so a full disk, or a tab killed
+   * first, loses an accepted write and nothing here ever answers for it (ADR 0014). The page hears
+   * of it and tells the user (ADR 0079). So a manager may rely on what this page reads back, and
+   * has to make do with an earlier version of any document, or none, on the next. A removal is
+   * accepted the same way.
    */
   writeDocument(project: ProjectId, key: string, value: string): Promise<Result<void>>;
   deleteProject(project: ProjectId): Promise<Result<void>>;

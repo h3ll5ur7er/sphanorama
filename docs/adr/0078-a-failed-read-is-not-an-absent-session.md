@@ -2,7 +2,8 @@
 
 **Status:** accepted; amends [0036](0036-a-resumable-capture-is-visible-in-the-project-listing.md);
 amended by [0079](0079-the-page-says-whether-it-is-saving-now.md), which says whether it is
-saving now; the second tab's overwrite it left open is closed by
+saving now, and by [0104](0104-a-new-capture-asks-about-room-and-the-list-makes-it.md), under which a new
+capture erases nothing and the line no longer says so; the second tab's overwrite it left open is closed by
 [0081](0081-the-store-issues-project-ids.md)
 
 ## Context

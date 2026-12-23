@@ -15,13 +15,16 @@ import type {
  */
 function elements(): ReviewElements {
   const make = () => document.createElement('div');
-  return { panel: make(), map: make(), stripHeading: make(), strip: make() };
+  return {
+    panel: make(), map: make(), stripHeading: make(), strip: make(),
+    retake: document.createElement('button'),
+  };
 }
 
 function candidate(id: number, node: number): Candidate {
   return {
     id, node, frame: { id }, pose: { confidence: 1 },
-    quality: { sharpness: id / 10, exposureAgreement: 1, motionBlur: 0, aggregate: id / 10 },
+    quality: { sharpness: id / 10, meanLuma: 128 },
   } as unknown as Candidate;
 }
 
@@ -117,6 +120,7 @@ function deferredCore() {
         selectionReadable
           ? { ok: true as const, value: (recorded.get(node as number) ?? 0) as CandidateId }
           : { ok: false as const })),
+    retake: async () => ({ ok: true }),
   };
   async function releaseWrite(index: number): Promise<void> {
     const [release] = writes.splice(index, 1);
@@ -309,8 +313,9 @@ describe('opening a cell', () => {
                       (c) => (c as HTMLElement).dataset.preview)).toEqual(['ready', 'ready']);
     // Asked for at the size the strip draws, not at whatever the frame happens to be.
     expect(previewCalls.map((call) => call.maxEdge)).toEqual([PREVIEW_MAX_EDGE, PREVIEW_MAX_EDGE]);
-    // And the numbers are still there: the picture is beside the scores, not instead of them.
-    expect(ui.strip.querySelector('button')!.textContent).toContain('sharpness');
+    // Which one the build takes, and not how the core came to it.
+    expect(Array.from(ui.strip.querySelectorAll('button'), (button) => button.textContent))
+      .toEqual(['#10 · best', '#11']);
   });
 
   it('leaves a row readable when its frame has gone', async () => {
@@ -863,7 +868,101 @@ describe('paintPreviewOnCanvas', () => {
   });
 });
 
+describe('asking for a cell again', () => {
+  async function opened(photos: number, retake: ReviewCore['retake']) {
+    const { core, answer } = deferredCore();
+    const ui = elements();
+    const panel = createReviewPanel(ui, { ...core, retake }, recordingPainter().paint);
+    panel.show(plan, coverage);
+    const opening = panel.open(1 as NodeId);
+    answer(1, Array.from({ length: photos }, (_, i) => candidate(10 + i, 1)));
+    await opening;
+    return { ui, panel, answer };
+  }
+  const agreed = async () => ({ ok: true });
+
+  it('is offered for a cell with photos, and for no other', async () => {
+    const { core } = deferredCore();
+    const fresh = elements();
+    createReviewPanel(fresh, core, recordingPainter().paint);
+    expect(fresh.retake.hidden).toBe(true);
+    // Guidance leads to a cell without photos by itself.
+    expect((await opened(0, agreed)).ui.retake.hidden).toBe(true);
+    const { ui, panel } = await opened(2, agreed);
+    expect(ui.retake.hidden).toBe(false);
+    panel.close();
+    expect(ui.retake.hidden).toBe(true);
+  });
+
+  it('asks for the cell whose photos are shown', async () => {
+    const asked: NodeId[] = [];
+    const { ui, panel, answer } = await opened(2, async (node) => { asked.push(node); return { ok: true }; });
+    ui.retake.click();
+    const opening = panel.open(2 as NodeId);
+    ui.retake.click();
+    await settle();
+    answer(2, [candidate(20, 2)]);
+    await opening;
+    ui.retake.click();
+    await settle();
+    // The second press came while the first was out.
+    expect(asked).toEqual([1, 2]);
+  });
+
+  it('says so when the core will not, and can be pressed again', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    for (const no of [async () => ({ ok: false }), async () => { throw new Error('gone'); }]) {
+      const { ui } = await opened(2, no);
+      ui.retake.click();
+      expect(ui.retake.disabled).toBe(true);
+      await settle();
+      expect(ui.stripHeading.textContent).toMatch(/^Cell 1 cannot be retaken now/);
+      expect(ui.retake.disabled).toBe(false);
+    }
+  });
+
+  it('does not say it over another cell', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    let refuse = () => {};
+    const { ui, panel, answer } = await opened(2, () => new Promise((resolve) => {
+      refuse = () => resolve({ ok: false });
+    }));
+    ui.retake.click();
+    const opening = panel.open(2 as NodeId);
+    answer(2, [candidate(20, 2)]);
+    await opening;
+    refuse();
+    await settle();
+    expect(ui.stripHeading.textContent).toMatch(/^Cell 2: 1 photo/);
+  });
+});
+
 describe('keeping the keyboard where it was', () => {
+  it('goes back to the button for a retake that was refused, unless it went elsewhere', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const elsewhere = document.createElement('button');
+    for (const goes of [false, true]) {
+      let refuse = () => {};
+      const { core, answer } = deferredCore();
+      const ui = elements();
+      const panel = createReviewPanel(ui, {
+        ...core, retake: () => new Promise((resolve) => { refuse = () => resolve({ ok: false }); }),
+      }, recordingPainter().paint);
+      document.body.replaceChildren(ui.retake, elsewhere);
+      panel.show(plan, coverage);
+      const opening = panel.open(1 as NodeId);
+      answer(1, [candidate(10, 1)]);
+      await opening;
+      ui.retake.click();
+      // A browser takes the focus from a button that is disabled. This DOM does not.
+      elsewhere.focus();
+      if (!goes) elsewhere.blur();
+      refuse();
+      await settle();
+      expect(document.activeElement).toBe(goes ? elsewhere : ui.retake);
+    }
+  });
+
   /** On the page, because focus is the document's: a detached button cannot hold it. */
   function mounted(): ReviewElements {
     const ui = elements();
@@ -921,13 +1020,32 @@ describe('keeping the keyboard where it was', () => {
     expect(ui.map.querySelectorAll('.cell')).toHaveLength(3);
   });
 
-  it('starts from an empty map, since the last session drew on the same one', () => {
-    const { core } = deferredCore();
-    const { paint } = recordingPainter();
+  it('leaves nothing for the next session, whatever answers after it is over', async () => {
+    const {
+      core, answer, recorded, holdPreviews, releasePreview, candidateCalls,
+    } = deferredCore();
+    const { paint, painted } = recordingPainter();
     const ui = mounted();
-    createReviewPanel(ui, core, paint).show(plan, coverage);
-    createReviewPanel(ui, core, paint).show(plan, coverage);
-    expect(ui.map.querySelectorAll('.cell')).toHaveLength(2);
+    const panel = createReviewPanel(ui, core, paint);
+    panel.show(plan, coverage);
+    const asked = ui.stripHeading.textContent;
+    expect(asked).toMatch(/pick a cell/i);
+    holdPreviews();
+    const opening = panel.open(1 as NodeId);
+    answer(1, twoOf(10));
+    await settle();
+    ui.strip.querySelector('button')!.click();
+
+    panel.close();
+    releasePreview(10);
+    await recorded();
+    await opening;
+    await settle();
+    expect(ui.panel.dataset.active).toBe('false');
+    expect(ui.map.childElementCount + ui.strip.childElementCount).toBe(0);
+    expect(ui.stripHeading.textContent).toBe(asked);
+    expect(painted).toEqual([]);
+    expect(candidateCalls).toEqual([1]);
   });
 
   it('stays on the photo that was picked', async () => {

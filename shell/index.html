@@ -13,6 +13,7 @@
   <link rel="stylesheet" href="./src/clients/capture/capture.css">
   <link rel="stylesheet" href="./src/clients/review/review.css">
   <link rel="stylesheet" href="./src/clients/panorama/build.css">
+  <link rel="stylesheet" href="./src/clients/library/library.css">
 </head>
 <body>
   <main id="app">
@@ -79,7 +80,8 @@
         <h2 id="review-heading">Coverage</h2>
         <div id="coverage-map" role="group" aria-label="Planned cells; filled means captured">
         </div>
-        <p id="strip-heading" aria-live="polite">Pick a cell to see its photos.</p>
+        <p id="strip-heading" aria-live="polite"></p>
+        <button id="retake" type="button" hidden>Retake this cell</button>
         <ul id="strip" aria-labelledby="strip-heading"></ul>
         <section id="build-preview" aria-labelledby="build-heading">
           <h2 id="build-heading">Preview</h2>
@@ -93,6 +95,10 @@
             <p id="build-save-note">This is a small preview, not the full-size picture.</p>
           </div>
         </section>
+      </section>
+      <section id="library" aria-labelledby="library-heading" hidden>
+        <h2 id="library-heading" tabindex="-1">Your captures</h2>
+        <ul id="library-list"></ul>
       </section>
       <details id="diagnostics">
         <summary>Diagnostics</summary>

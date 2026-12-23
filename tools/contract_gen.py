@@ -35,8 +35,7 @@ SCALARS = {
     "int8_t": "number", "int16_t": "number", "int32_t": "number",
     "uint8_t": "number", "uint16_t": "number", "uint32_t": "number",
     # int64_t is a count or a timestamp in these contracts and stays a JS number; uint64_t is a
-    # content hash, where the low 11 bits a double drops are the ones that matter, or a counter
-    # compared only for equality (`CaptureRevision`, ADR 0086), kept exact so that needs no range.
+    # counter compared only for equality (`CaptureRevision`, ADR 0086), kept exact so that needs no range.
     "int64_t": "number",
     "uint64_t": "bigint",
     "std::string": "string",
@@ -681,9 +680,8 @@ PREAMBLE = """/**
  * cross into JavaScript.
  *
  * Identifiers are branded numbers rather than bigints; they are minted by the core and stay well
- * below 2^53. Content hashes are bigint, because the bits a double drops are the ones that decide
- * whether a build stage is reused; so is a capture's counter in `CaptureRevision`, kept exact so
- * that comparing it for equality needs no argument about its range.
+ * below 2^53. A capture's counter in `CaptureRevision` is a bigint, kept exact so that comparing it
+ * for equality needs no argument about its range.
  */
 
 export type Result<T> = { ok: true; value: T } | { ok: false; status: Status };

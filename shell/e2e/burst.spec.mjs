@@ -24,6 +24,7 @@ test('holding a cell shoots it once, with nobody pressing anything', async ({ pa
   // Held through the burst and past its end, because the dwell counts only ticks that a reading
   // arrived on, and a second burst could start for as long as it counts.
   const dwells = [];
+  const lines = new Set();
   let captured = false;
   for (let i = 0; i < 200 && !captured; i += 1) {
     await hold(page, aim);
@@ -37,12 +38,17 @@ test('holding a cell shoots it once, with nobody pressing anything', async ({ pa
       };
     });
     dwells.push(seen.dwell);
+    lines.add(seen.line);
     captured = /already captured/i.test(seen.line);
   }
   expect(captured).toBe(true);
   // The ring told whoever holds the phone that it was coming: neither empty nor full.
   expect(dwells.filter((dwell) => dwell > 0.5 && dwell < 56).length,
     `dwells seen: ${dwells.join(', ')}`).toBeGreaterThan(0);
+
+  // The line that says the cell is captured counts it.
+  expect([...lines].filter((line) => / captured/.test(line)).map((line) => line.replace(/\/\d+/, '')))
+    .toEqual([`cell ${aim.id} · captured · 1 done`, `cell ${aim.id} · already captured · 1 done`]);
 
   // One burst of five, all of it in the cell that was held.
   const candidates = await candidatesIn(page, aim.id);

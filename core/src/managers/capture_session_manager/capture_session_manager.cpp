@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "utilities/quaternion.h"
+#include "utilities/saved_capture.h"
 #include "utilities/session_document.h"
 
 namespace sphanorama {
@@ -61,8 +62,8 @@ constexpr int64_t kLongestSilenceNs = 250'000'000;
 constexpr double kRadToDeg = 180.0 / std::numbers::pi;
 
 // How many candidates a cell keeps, which bounds what it takes on disk and shows in the strip, and
-// would otherwise grow with every retake. With eight, a retake of five competes with what is there
-// rather than replacing it (ADR 0037, ADR 0096).
+// would otherwise grow with every retake. With eight, a retake of five leaves the best three of what was
+// there (ADR 0037, ADR 0106).
 constexpr size_t kMostCandidatesPerCell = 8;
 
 // Puts a cell best first, and answers how many of its candidates the ranking named. Those it left
@@ -101,6 +102,12 @@ constexpr size_t kDrainBatch = 64;
 // Twice what the page keeps for a core that is busy, so only a port that never runs dry gets this far.
 constexpr size_t kMostReadingsATick = 1024;
 
+// A camera that is gone took its locks with it, and says that there is none to unlock.
+Status Unlock(ICameraAccess& camera) {
+  Status unlocked = camera.SetLocks(false, false, false);
+  return unlocked.code == StatusCode::FailedPrecondition ? Status::Ok() : unlocked;
+}
+
 // Two failures in one status. The cause keeps its code, since that is what a caller acts on.
 Status Also(Status cause, const Status& unlock) {
   if (unlock.ok()) return cause;
@@ -118,6 +125,10 @@ CaptureSessionManager::CaptureSessionManager(ICoveragePlannerEngine& planner, IP
                                              IProjectStoreAccess& projects, IClock& clock)
     : planner_(planner), pose_(pose), quality_(quality), preview_(preview), camera_(camera),
       sensor_(sensor), frames_(frames), projects_(projects), clock_(clock) {}
+
+Status CaptureSessionManager::Exists(ProjectId project) const {
+  return ProjectExists(project, projects_.ReadDocument(project, kTitleKey), kComponent);
+}
 
 Status CaptureSessionManager::RequireSession() const {
   return session_ ? Status::Ok()
@@ -151,14 +162,7 @@ Result<SessionId> CaptureSessionManager::Begin(ProjectId project, const CaptureP
 
   // Before the camera, and because a write creates storage on demand: a session on an id nobody
   // created would leave an untitled project in the user's list.
-  // A read that failed has not said the project is missing (ADR 0078).
-  if (const auto title = projects_.ReadDocument(project, "title"); !title.ok()) {
-    if (title.status.code != StatusCode::NotFound) {
-      return Err<SessionId>(title.status.code, kComponent,
-                            "this project could not be read: " + title.status.detail);
-    }
-    return Err<SessionId>(StatusCode::NotFound, kComponent, "no such project");
-  }
+  if (Status exists = Exists(project); !exists.ok()) return exists;
 
   // Before the camera, which only a session that can be had should turn on (ADR 0044).
   SPH_TRY(const MotionCapability motion, RequireMotion());
@@ -204,11 +208,13 @@ Result<SessionId> CaptureSessionManager::Begin(ProjectId project, const CaptureP
   auto initialPose = StartTracking(resolved.motion);
   if (!initialPose.ok()) return initialPose.status;
 
-  // Last, once nothing left can refuse, since this destroys the last capture. It has to happen:
-  // frame identities restart at 1 in every process and the tier outlives one (ADR 0034).
-  if (auto cleared = frames_.Clear(); !cleared.ok()) {
+  // Last, once nothing left can refuse, since a capture begun again on a project replaces the one it
+  // had. No other project's photos are touched (ADR 0097).
+  Status ready = frames_.Remove(project);
+  if (ready.ok()) ready = frames_.Open(project);
+  if (!ready.ok()) {
     (void)StopDevices();
-    return cleared;
+    return ready;
   }
 
   // The spec asked for, since a planner may hand back another with its cells (ADR 0077).
@@ -266,28 +272,15 @@ Status CaptureSessionManager::StopDevices() {
 
 Result<SessionId> CaptureSessionManager::Resume(ProjectId project) {
   if (session_) {
-    // The document stays. The frames may still be on disk, in a tier this tab could not take.
     return Err<SessionId>(StatusCode::FailedPrecondition, kComponent,
                           "a session is already in progress; end it first");
   }
 
-  // Everything that can refuse does so before the camera opens. A read that failed has not said
-  // there is nothing to resume (ADR 0078).
-  auto document = projects_.ReadDocument(project, kSessionDocumentKey);
-  if (!document.ok()) {
-    if (document.status.code != StatusCode::NotFound) {
-      return Err<SessionId>(document.status.code, kComponent,
-                            "this project's session could not be read: " + document.status.detail);
-    }
-    return Err<SessionId>(StatusCode::NotFound, kComponent,
-                          "this project has no session to resume");
-  }
-  SessionDocument stored;
-  if (!DecodeSessionDocument(document.value, stored)) {
-    // Kept, not deleted: a later build may read it, and it is the only record of the capture.
-    return Err<SessionId>(StatusCode::Unsupported, kComponent,
-                          "this project's session document is from a shape this build cannot read");
-  }
+  // Everything that can refuse does so before the camera opens. A document this build cannot read is
+  // kept: a later one may read it, and it is the only record of the capture.
+  if (Status exists = Exists(project); !exists.ok()) return exists;
+  SPH_TRY(const SessionDocument stored,
+          ReadCapture(project, projects_.ReadDocument(project, kSessionDocumentKey), kComponent));
   // Each identity steps a counter, and one stepped past the bound would write a document this
   // decoder refuses. Only an edited document carries one.
   if (!LeavesHeadroom(stored)) {
@@ -299,18 +292,13 @@ Result<SessionId> CaptureSessionManager::Resume(ProjectId project) {
   // The live capability: the document does not say what this device can sense today.
   SPH_TRY(const MotionCapability motion, RequireMotion());
 
-  // Another capture's frames have the same identities, so a `Pin` would succeed with the wrong
-  // pixels. Only the tier can tell whose they are (ADR 0035).
-  auto generation = frames_.TierGeneration();
-  if (!generation.ok()) {
-    return Err<SessionId>(generation.status.code, kComponent,
-                          "the spill tier cannot say which capture it holds: "
-                              + generation.status.detail);
-  }
-  if (stored.generation != generation.value) {
-    return Err<SessionId>(StatusCode::FailedPrecondition, kComponent,
-                          "this project's session was captured into a spill tier this device no "
-                          "longer holds");
+  // With every photo gone there is nothing to come back to, which is the listing's answer too.
+  if (!stored.candidates.empty()) {
+    SPH_TRY(const bool has, frames_.HasPhotosOf(project));
+    if (!has) {
+      return Err<SessionId>(StatusCode::FailedPrecondition, kComponent,
+                            "the photos of this capture are no longer on this device");
+    }
   }
 
   // Every refusal of the document's own bytes is `Unsupported`, since a resume pressed again would
@@ -347,6 +335,8 @@ Result<SessionId> CaptureSessionManager::Resume(ProjectId project) {
   }
 
   SPH_TRY(const uint64_t next, PastEveryPick(projects_, project, plan.value, stored.nextCandidate));
+
+  if (Status opened = frames_.Open(project); !opened.ok()) return opened;
 
   // Before the session, since a store that will not take a frame leaves a coverage map naming
   // pixels nothing can reach. A failure partway leaves the frames it took: forgetting one would
@@ -405,13 +395,10 @@ Result<SessionId> CaptureSessionManager::Resume(ProjectId project) {
 }
 
 Status CaptureSessionManager::WriteSessionDocument() const {
-  // Asked now rather than remembered, since the answer is the tier's. A document with an invented
-  // one could be matched to another capture later, so without an answer nothing is written.
-  auto generation = frames_.TierGeneration();
-  if (!generation.ok()) return generation.status;
+  // Asked at every write: a project deleted while it is captured stays deleted.
+  if (Status exists = Exists(session_->project); !exists.ok()) return exists;
 
   SessionDocument stored;
-  stored.generation = generation.value;
   stored.session = session_->id.value;
   stored.nextCandidate = next_candidate_;
   stored.spec = session_->plan.spec;
@@ -422,6 +409,7 @@ Status CaptureSessionManager::WriteSessionDocument() const {
     stored.candidates.insert(stored.candidates.end(), backlog.displaced.begin(),
                              backlog.displaced.end());
   }
+  for (const FrameRef& frame : backlog.refused) stored.unsaved.insert(frame.id.value);
   return projects_.WriteDocument(session_->project, kSessionDocumentKey,
                                  EncodeSessionDocument(stored));
 }
@@ -452,10 +440,11 @@ void CaptureSessionManager::SaveSome() {
   if (backlog.document && (retry || !backlog.documentRefused)) {
     (void)Save();
   } else if (retry && !backlog.refused.empty()) {
-    // The next one follows on the next tick for as long as the tier takes them.
+    // The next one follows on the next tick for as long as the tier takes them. The document goes with each:
+    // it says which photos a later tab will find.
     if (Spill(backlog.refused.front()).ok()) {
       backlog.refused.pop_front();
-      if (backlog.refused.empty() && !backlog.displaced.empty()) backlog.document = true;
+      (void)Save();
     } else {
       backlog.retryNs = clock_.MonotonicNs() + kSaveRetryNs;
     }
@@ -538,7 +527,7 @@ Result<CaptureGuidance> CaptureSessionManager::OnMotion() {
 
   SaveSome();
   if (session_->cameraStillLocked) {
-    session_->cameraStillLocked = !camera_.SetLocks(false, false, false).ok();
+    session_->cameraStillLocked = !Unlock(camera_).ok();
   }
 
   // To the last one waiting: a tick after a stall finds hundreds, and with newer ones left behind the
@@ -576,7 +565,7 @@ Result<CaptureGuidance> CaptureSessionManager::OnMotion() {
 
   // Asked every tick rather than cached, so guidance cannot aim at a cell a burst has just
   // finished.
-  auto covered = planner_.Evaluate(session_->plan, AllCandidates());
+  auto covered = Coverage();
   if (!covered.ok()) return Abandon(covered.status);
 
   // A pose the solve would refuse is no measurement, whatever its confidence says. Left as it
@@ -584,6 +573,12 @@ Result<CaptureGuidance> CaptureSessionManager::OnMotion() {
   PoseSample aim = session_->pose.pose;
   if (PoseSampleDefect(aim)) aim.confidence = 0.0;
   auto located = planner_.Locate(aim, session_->plan, covered.value);
+  if (located.ok() && located.value.action == GuidanceAction::Seek && !session_->retakes.empty()) {
+    // Outside every cell, a cell asked for again comes before the ones that are merely open (ADR 0106).
+    covered.value.holes.clear();
+    for (const uint64_t asked : session_->retakes) covered.value.holes.push_back(NodeId{asked});
+    located = planner_.Locate(aim, session_->plan, covered.value);
+  }
   if (!located.ok()) return Abandon(located.status);
   CaptureGuidance guidance = located.value;
 
@@ -778,7 +773,7 @@ Status CaptureSessionManager::Disarm(bool rollBack) {
   session_->backlog.document = true;
 
   // Reported, since a viewfinder left locked is one the user cannot fix by pointing elsewhere.
-  const Status unlocked = camera_.SetLocks(false, false, false);
+  const Status unlocked = Unlock(camera_);
   session_->cameraStillLocked = !unlocked.ok();
   return unlocked;
 }
@@ -807,15 +802,34 @@ void CaptureSessionManager::Cool(const std::vector<Candidate>& candidates) {
 }
 
 void CaptureSessionManager::Trim(std::vector<Candidate>& cell, size_t judged) {
-  if (cell.size() <= kMostCandidatesPerCell) return;
+  // Only inside `judged` is a candidate this manager's to end: nobody called the ones behind it worst.
+  if (judged <= kMostCandidatesPerCell) return;
 
-  // The surplus is the tail, but a candidate the ranking never named is there too, and nobody
-  // called it worst. Only inside `judged` is one this manager's to end.
+  // One that cannot be read may name any of them, so nothing goes until it can.
+  const auto pick = projects_.ReadDocument(session_->project, SelectionDocumentKey(session_->burst->node));
+  if (!pick.ok() && pick.status.code != StatusCode::NotFound) return;
+  const CandidateId picked =
+      pick.ok() ? ParseSelectionDocument(pick.value).value_or(CandidateId{}) : CandidateId{};
+
+  const std::vector<Candidate>& pending = session_->burst->pending;
+  const auto isNew = [&](const Candidate& candidate) {
+    return std::any_of(pending.begin(), pending.end(),
+                       [&](const Candidate& taken) { return taken.id == candidate.id; });
+  };
+
+  // The worst go first, and none of the burst's own while an older one is left to go: whoever asked for
+  // the cell again was not content with those, and the ranking cannot know why (ADR 0106).
+  std::set<uint64_t> surplus;
+  for (const bool own : {false, true}) {
+    for (size_t at = judged; at-- > 0 && surplus.size() < judged - kMostCandidatesPerCell;) {
+      if (isNew(cell[at]) == own && cell[at].id != picked) surplus.insert(cell[at].id.value);
+    }
+  }
+
   std::vector<Candidate> kept;
   kept.reserve(cell.size());
-  for (size_t position = 0; position < cell.size(); ++position) {
-    Candidate& candidate = cell[position];
-    if (kept.size() < kMostCandidatesPerCell || position >= judged) {
+  for (const Candidate& candidate : cell) {
+    if (!surplus.contains(candidate.id.value)) {
       kept.push_back(candidate);
       continue;
     }
@@ -823,10 +837,8 @@ void CaptureSessionManager::Trim(std::vector<Candidate>& cell, size_t judged) {
     // earlier burst is named by the document on disk, so it waits for the next, and one that is safe
     // there waits for what displaced it to be safe too.
     const auto same = [&](const FrameRef& frame) { return frame.id == candidate.frame.id; };
-    const std::vector<Candidate>& pending = session_->burst->pending;
     Backlog& backlog = session_->backlog;
-    if (std::any_of(pending.begin(), pending.end(),
-                    [&](const Candidate& taken) { return taken.id == candidate.id; })) {
+    if (isNew(candidate)) {
       Forget(candidate.frame);
     } else if (std::any_of(backlog.frames.begin(), backlog.frames.end(), same)
                || std::any_of(backlog.refused.begin(), backlog.refused.end(), same)) {
@@ -877,12 +889,7 @@ Result<CaptureSessionManager::BurstTick> CaptureSessionManager::AdvanceBurst(boo
   candidate.frame = frame.value;
   candidate.pose = session_->pose.pose;
 
-  // The cell as it stands and what this burst has taken so far.
-  std::vector<Candidate> siblings = session_->candidates[burst.node.value];
-  siblings.insert(siblings.end(), burst.pending.begin(), burst.pending.end());
-  NodeContext context;
-  context.siblings = siblings;
-  auto scored = quality_.Score(frame.value, session_->pose.pose, context);
+  auto scored = quality_.Score(frame.value);
   if (!scored.ok()) {
     // Not a default score: that is what a terrible frame gets, and the cell would then count as
     // covered by frames nothing judged.
@@ -911,6 +918,7 @@ Result<CaptureSessionManager::BurstTick> CaptureSessionManager::AdvanceBurst(boo
 
   Trim(cell, judged);
 
+  session_->retakes.erase(burst.node.value);
   // The cell is captured whether or not the camera unlocks, which guidance says beside it.
   (void)Disarm(false);
   return Ok(BurstTick::Filled);
@@ -934,8 +942,12 @@ Result<CameraCapabilities> CaptureSessionManager::CameraInUse() const {
 
 Result<CoverageState> CaptureSessionManager::Coverage() const {
   if (auto status = RequireSession(); !status.ok()) return status;
-  const std::vector<Candidate> all = AllCandidates();
-  return planner_.Evaluate(session_->plan, all);
+  std::vector<Candidate> counted = AllCandidates();
+  // A cell to be retaken is open, whatever it holds, or guidance would never lead back to it.
+  std::erase_if(counted, [&](const Candidate& candidate) {
+    return session_->retakes.contains(candidate.node.value);
+  });
+  return planner_.Evaluate(session_->plan, counted);
 }
 
 Result<std::vector<Candidate>> CaptureSessionManager::Candidates(NodeId node) const {
@@ -994,7 +1006,10 @@ Status CaptureSessionManager::RequestRetake(NodeId node, bool replace) {
     if (auto disarmed = Disarm(true); !disarmed.ok()) return disarmed;
   }
 
-  if (!replace) return Status::Ok();
+  if (!replace) {
+    session_->retakes.insert(node.value);
+    return Status::Ok();
+  }
   // The document first: one that still named these frames after they were forgotten would bring the
   // cell back as captured, with nothing to build it from.
   auto cell = session_->candidates.extract(node.value);
@@ -1034,7 +1049,7 @@ Result<CapturePlan> CaptureSessionManager::FillGaps(const FoundGaps& found) {
   }
   // Cells still to shoot are open in the build too, so filled now each would get a second cell
   // beside it. The fill's own cells count, which is what refuses a second press.
-  SPH_TRY(const CoverageState coverage, planner_.Evaluate(session_->plan, AllCandidates()));
+  SPH_TRY(const CoverageState coverage, Coverage());
   if (const int32_t unshot = coverage.nodesTotal - coverage.nodesSatisfied; unshot > 0) {
     return Err<CapturePlan>(StatusCode::FailedPrecondition, kComponent,
                             unshot == 1 ? "1 cell of the plan is still to shoot; fill once it is"

@@ -43,7 +43,7 @@ each push to `main`, where the last job publishes the site if all the others pas
 | `rules` | **Layers:** `tools/layer_check.py` reads the C++ includes and the TypeScript imports and refuses an edge that [03 §3.3](03-architecture.md) forbids, or browser code in `core/`. **Generated files:** `tools/contract_gen.py --check` writes them again and compares. The tests of the tools themselves, because a checker that passes everything looks like a green light. The type check and the unit tests of the page |
 | `native` | Builds the core and runs all its tests, with the accuracy tests |
 | `asan` | The same tests under the address and undefined behaviour sanitizers |
-| `web` | Builds the core for WebAssembly and checks its size. Measures accuracy again in that build, under Node. Builds the app and runs the browser tests against it |
+| `web` | Builds the core for WebAssembly and checks its size. Runs the contract suites over the browser's ports and measures accuracy again in that build, under Node. Builds the app and runs the browser tests against it |
 
 The accuracy tests need `uv` to make their pictures. Where it is missing they skip, except in the gate,
 where they fail. The gate uses `ccache` if you have it, so that OpenCV is compiled only once.
@@ -55,7 +55,7 @@ where they fail. The gate uses `ccache` if you have it, so that OpenCV is compil
 | Engines and utilities | GoogleTest, natively, with the input in the test and an invariant or a value to check |
 | Accuracy | See 5.5 |
 | Managers | GoogleTest, with the real manager and fake resource access from `core/test/support/` |
-| Resource access | `core/test/resource_access/`. The project store, the frame store, the camera and the motion sensor have a suite for the contract (ADR 0010), and each suite lists what it runs over: for the camera and the sensor, that is the fake only. The codec and the export have tests of their own. The browser's ports are covered by the browser tests only |
+| Resource access | `core/test/resource_access/`. The project store, the frame store, the camera and the motion sensor have a suite for the contract (ADR 0010), and each suite lists what it runs over. Natively that is the fakes and what needs no browser. The browser's camera, sensor, project store and photo files only exist in the WebAssembly build, so `bridge/test/ports.mjs` runs the suites there, under Node, over the page's own hosts and a made-up browser. The codec and the export have tests of their own |
 | The boundary | The same bytes are checked in C++ and in TypeScript. The calls are tested natively, and with the real module in a browser (`bridge/test/`) |
 | The page's logic | Vitest: what is shown, what is said, what happens when a call fails. Never pixels |
 | The app | Playwright, against the built bundle in headless Chromium, with Chromium's fake camera and a phone held still (`shell/e2e/phone.mjs`), which the test turns with motion events |
@@ -92,3 +92,23 @@ and can see a tenth of a degree (ADR 0068).
 **What the photograph ring does not have:** noise, motion blur, a rolling shutter, changes of exposure, things that
 move. The renderer can bend the picture as a real lens does (`--k1` to `--p2`), but the published numbers
 are for a perfect lens. A recorded capture from a real phone would have all of it, and there is none yet.
+
+## 5.6 A recording of a real capture
+
+Open the app with `?record` after its address. Each capture in the list that is not open then has a button,
+"Save this session", which saves the capture as `sphanorama-<project>.tar` in the browser's downloads. It
+goes nowhere else. The file is about as large as the photos are, so about 350 MB for a whole sphere.
+
+It is a plain `ustar` archive, which `tar -xf` and Python's `tarfile` read:
+
+| Name | What is in it |
+| --- | --- |
+| `documents/title` | The title, as text |
+| `documents/session` | The session document, byte for byte as the core wrote it ([04 §4.3](04-runtime-topology.md)). `core/src/utilities/session_document.cpp` reads it |
+| `documents/selection/<cell>` | The photo that the user picked for a cell, where there is one |
+| `photos/<frame>` | One photo as it is stored, without a header: the brightness of each pixel, a byte each from the top row down, then a blue and a red difference for every two by two pixels. That is NV12 with JPEG's levels (ADR 0103). A photo from an earlier version is plain RGBA, four bytes a pixel |
+
+A `candidate` line of the session says what a photo is: its third number is the `<frame>` above, its fifth
+the pixel format in memory, where 1 is RGBA8, and the three after that are the width, the height and the bytes
+of a row there.
+A frame that the session names and the archive lacks is one that the disk had no room for.

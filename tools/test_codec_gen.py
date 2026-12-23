@@ -32,7 +32,7 @@ class WireTypeTest(unittest.TestCase):
 
     def test_every_scalar_crosses_as_the_kind_both_sides_name(self):
         # An int32_t is a double on the wire, as every number JavaScript has is. A uint64_t is not:
-        # a double drops the low bits of a content hash, which decide whether a build stage is reused.
+        # a double drops its low bits, and two counters that differ would compare equal.
         for cpp_type, put, get, written, read in (
                 ("bool", "PutBool", "GetBool()", "bool", "bool"),
                 ("double", "PutF64", "GetF64()", "f64", "f64"),

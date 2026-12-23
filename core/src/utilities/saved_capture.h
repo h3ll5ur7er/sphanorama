@@ -25,10 +25,4 @@ Status ProjectExists(ProjectId project, const Result<std::string>& title, const 
 Result<SessionDocument> ReadCapture(ProjectId project, const Result<std::string>& document,
                                     const char* component);
 
-// Whether the tier the store holds is the one this capture's frames went into. To be asked before
-// any frame is looked up: identities start again at 1 with every page, so a frame found by its
-// identity in another tier is another capture's photo (ADR 0035). A store with no tier, which
-// answers zero, holds the frames of no document.
-bool TierHolds(uint64_t tier, const SessionDocument& capture);
-
 }  // namespace sphanorama
