@@ -34,12 +34,7 @@ constexpr int32_t ExtractorIdentity(FeatureDetector detector) {
   return static_cast<int32_t>(detector) + 1;
 }
 
-// **Checked rather than relied on.** `types.h` promises that zero means unstamped, and the whole of
-// what keeps that promise is the offset above — over enumerators that live in another header, where
-// nothing says they start at zero. A `FeatureDetector` renumbered to include zero's preimage would
-// make an engine stamp 0, and then two sets nobody stamped would match each other under whatever
-// metric that engine happened to have. At compile time, so it costs nothing to run and cannot be
-// forgotten.
+// Zero means unstamped, and nothing where the enumerators are declared says they start at zero.
 static_assert([] {
   for (const FeatureDetector detector : kAllFeatureDetectors) {
     if (ExtractorIdentity(detector) == 0) return false;
@@ -53,30 +48,7 @@ constexpr const char* kComponent = "FeatureRegistrationEngine";
 // exists separately from the descriptor frame: their row widths differ per detector.
 constexpr int32_t kKeypointBytes = 8;
 
-// `kMaxFeaturesPerFrame` is in the header, because a test has to build the same detector with the
-// same cap to check this engine against. Measured on this repository's own test texture at
-// 2048x2048, uncapped: SIFT returns 7,567 (3.87 MB of descriptors for one frame, 232 MB over the
-// sixty a sphere plans) and AKAZE returns 14,656 — decimal megabytes, as ADR 0051 counts them. A
-// capture frame is several times that again in pixels.
-//
-// ORB used to be listed beside them as "flatlines at 500", which was its own default being reported
-// back as though it were a measurement: there is no uncapped ORB to take. `cv::ORB::create()`
-// defaults `nfeatures` to 500 and `create(0)` means *zero* rather than unlimited, so the only way to
-// ask is to name a big number — and the number you get back depends on how big. Asked for a million
-// it answers 622,433 on that texture; the count is still climbing there, and saturates at 693,641
-// from two million upward. The first version of this line quoted the 622,433 alone as though it
-// were the ceiling, which is the same mistake one step out from the one this paragraph exists to
-// correct: a figure that is an artefact of what was asked, reported as a property of the detector.
-
-/**
- * How a format carries its luma, and the one place that is decided.
- *
- * There were three copies of this fact: this list, `LumaOf`'s switch over the same five formats,
- * and a `luma.empty()` check after the call. A reviewer showed the third could never fire — the
- * only way `LumaOf` answers empty is a format this function has already refused — which is what a
- * fact held in three places looks like just before one of them drifts. Deriving the other two from
- * this leaves one list to get wrong.
- */
+// How a format carries its luma, and the one place that is decided.
 enum class LumaKind { None, Planar, FourChannel };
 
 LumaKind LumaKindOf(PixelFormat format) {
@@ -126,17 +98,8 @@ cv::Ptr<cv::Feature2D> Make(FeatureDetector detector) {
   return {};
 }
 
-/**
- * Bytes one pixel occupies in the row this engine reads.
- *
- * Derived from `LumaKindOf` rather than from `BytesPerPixel`, so the width the bounds below are
- * computed from and the width the read actually steps come from **one** authority. They agreed
- * before — 4 for the two four-channel formats, and 1 for the three planar ones, where
- * `BytesPerPixel` answers 0 and a `std::max(..., 1)` floor rescued it — but nothing made them, and
- * a reviewer named the shape that breaks it: a packed 4:2:2 format handled here as a new kind
- * stepping two bytes, while `BytesPerPixel` goes on answering 0 and the floor makes it 1. Every
- * guard would then pass on a span half the size the read needs.
- */
+// Bytes one pixel takes in the row this engine reads: from `LumaKindOf`, so that the bounds are checked
+// at the width the read steps by.
 int64_t LumaRowBytesPerPixel(PixelFormat format) {
   switch (LumaKindOf(format)) {
     case LumaKind::FourChannel:
@@ -162,22 +125,14 @@ cv::Mat LumaOf(const FrameRef& frame, std::span<uint8_t> bytes, size_t stride) {
       return grey;
     }
     case LumaKind::None:
-      // `Extract` refuses this format before pinning, so this arm is how the switch stays total
-      // rather than a state anything reaches.
+      // Refused by `Extract` before the frame is pinned.
       break;
   }
   return {};
 }
 
-/**
- * A frame this engine allocated, forgotten again unless the extraction commits it.
- *
- * The manual rollback this replaces was correct for the two failures it was written for and could
- * not be correct for a third: a `cv::Exception` unwinds past every `return` an error path is made
- * of. Ownership of a half-built answer is what a destructor is for, and the distinction that makes
- * it safe is unchanged — these frames are *this call's*, created here and seen by nobody, so
- * forgetting them drops nothing a caller could still want. A frame handed *in* is never forgotten.
- */
+// A frame this engine allocated, forgotten again unless the extraction commits it. A destructor, because
+// OpenCV throws past every `return` an error path is made of.
 class OwnedFrame {
  public:
   OwnedFrame(IFrameStoreAccess& frames, const FrameRef& frame) : frames_(frames), frame_(frame) {}
@@ -281,85 +236,35 @@ Result<FeatureSet> FeatureRegistrationEngine::Extract(const FrameRef& frame) {
     ~Unpin() { (void)frames.Release(frame); }
   } unpin{frames_, frame};
 
-  // **What the handle claims, against what the store actually handed over.** A `FrameRef` is a
-  // plain value the caller passes in and `Find` keys on `id` alone, so nothing upstream makes its
-  // geometry describe the allocation: the width, height and stride are the *caller's* account of a
-  // frame, and `Pin` returns the entry's real span regardless. Without this, every read below
-  // indexed that span with that account — a frame allocated honestly at 128x128 and then extracted
-  // under a handle claiming one row more gives `heap-buffer-overflow READ of size 128` inside
-  // `detectAndCompute`, which a reviewer reproduced here under AddressSanitizer.
-  //
-  // `SharpnessFrameQualityEngine::Measure` carries the same two checks, added after the same
-  // overflow was reproduced there. This engine was written from that one — its `HasReadableLuma`,
-  // its `Unpin`, its width and height line — and stopped one guard short, which is how a copied
-  // function loses the part that is not about what it obviously does.
-  //
-  // In int64 and narrowed once: the obvious form is int32 * int32, and a width near the top of the
-  // range times four bytes a pixel overflows before the comparison that would have refused it.
-  // One byte per pixel for the planar formats, which is all `LumaOf` reads of them.
+  // A `FrameRef` is the caller's account of a frame, and the store finds the frame by its id alone. So
+  // what the handle claims is checked against what the store handed over, in int64, since an int32
+  // width times four can overflow.
   const int64_t bytesPerPixel = LumaRowBytesPerPixel(frame.format);
   const int64_t rowBytes = static_cast<int64_t>(frame.width) * bytesPerPixel;
   const int64_t stride = frame.stride > 0 ? frame.stride : rowBytes;
   if (stride < rowBytes) {
-    // Not because it reads out of bounds — it does not. Rows that overlap are not a frame anybody
-    // allocated. Refusing it here rather than letting `cv::Mat` assert also keeps the answer a
-    // refusal a caller can branch on, instead of an `Internal` carrying OpenCV's text.
+    // In bounds, but rows that overlap are not a frame anybody allocated.
     return Err<FeatureSet>(StatusCode::InvalidArgument, kComponent,
                            "this frame's stride is narrower than one row of it");
   }
   const int64_t held = static_cast<int64_t>(pinned.value.size());
-  // **Asked by division, because the multiply is the thing that overflows.** An earlier version of
-  // this guard widened `width * bytesPerPixel` into int64 and then multiplied again without asking
-  // the same question of the second product: with `stride <= 0` the fallback is `rowBytes`, which is
-  // bounded by 2^33 rather than by `int32_t`, so `INT32_MAX` rows of it reached ~1.8e19 and wrapped
-  // negative — and a negative total is smaller than any size, so the guard passed exactly the handle
-  // it exists to refuse.
-  //
-  // Which of the two checks actually refuses that handle is worth being exact about, because the
-  // test above passes either way and it would be easy to credit the wrong one. It is the row-bytes
-  // check: a width big enough to overflow the product is a width whose single row already exceeds
-  // anything the store is holding. That in turn bounds the fallback stride, so with both checks
-  // present the product below cannot reach the top of `int64_t` from any allocation that fits in
-  // memory. The division form is kept anyway — not as a second guard, but because it is how this
-  // one is written so that nobody has to redo that argument when a caller or a format changes.
+  // Asked by division, because it is the product that can overflow.
   const int64_t rows = static_cast<int64_t>(frame.height) - 1;
   if (rows > 0) {
-    // Exact, and the only check for a frame of more than one row: `stride <= (held - rowBytes) /
-    // rows` is `rows * stride + rowBytes <= held` for positive `rows`, without ever forming the
-    // product. A claim wider than the whole allocation makes the numerator negative, and every
-    // stride is greater than a negative, so it is refused by the same line rather than a second one.
+    // `rows * stride + rowBytes <= held`, without forming the product. A row wider than the whole frame
+    // makes the right side negative, and is refused by it too.
     if (stride > (held - rowBytes) / rows) {
       return Err<FeatureSet>(StatusCode::InvalidArgument, kComponent,
                              "this frame claims more pixels than the store is holding for it");
     }
   } else if (rowBytes > held) {
-    // One row, so there is no product to bound and the division above is skipped. This is the only
-    // thing standing between a single enormous row and the span it would be read from.
     return Err<FeatureSet>(StatusCode::InvalidArgument, kComponent,
                            "this frame claims more pixels than the store is holding for it");
   }
-  // A planar frame's buffer holds chroma after the luma plane, so the rows above bound the *bytes*
-  // and not the *picture*: a real I420 128x128 is 24,576 bytes, and a handle claiming 192 rows needs
-  // exactly that by luma arithmetic alone. The whole-frame size is what says how much of it is
-  // picture, and it is in bounds either way — so ASan never had anything to say about it.
+  // A planar frame holds chroma after its luma, so rows that fit the bytes can still run past the picture.
   if (BytesPerPixel(frame.format) <= 0) {
-    // `FrameByteSize` counts *packed* bytes while the rows above are counted in *strided* ones, so
-    // a claim whose stride exceeds its width satisfies both at once: narrowing the claimed width
-    // buys packed budget to pay for extra rows. On a real packed I420 640x480, the handle
-    // {width 400, height 720, stride 640} passes every other check here and hands a detector 240
-    // rows of chroma as picture. Requiring the rows to be packed is what closes it, and it refuses
-    // nothing real: `MemoryFrameStoreAccess::Allocate` packs planar rows.
-    //
-    // Besides `Allocate`, a stride is written by the generated wire decoder — in both halves,
-    // `codec.h` and `shell/src/bridge/codec.generated.ts` — and by `utilities/session_document`'s
-    // `DecodeSessionDocument`, which reads one out of a persisted project document with
-    // `operator>>` and hands the result to an engine. That last one is why this is a guard and not an assertion: a
-    // stride can arrive from a file written by an older build.
-    //
-    // The count has been wrong in four successive drafts of this comment — one writer, then two,
-    // then three, now four — each corrected by someone who read further than the last. It is left
-    // unstated on purpose now: an exhaustive count in a comment is a claim that rots the next time
-    // anyone adds a decoder, and the reason for the guard does not depend on the total.
+    // `FrameByteSize` counts packed bytes, so a stride wider than the width would buy room for rows of
+    // chroma. No store pads planar rows, but a stride can be read from a saved session.
     if (stride != rowBytes) {
       return Err<FeatureSet>(StatusCode::InvalidArgument, kComponent,
                              "a planar frame's rows must be packed; this one claims a stride wider "
@@ -373,8 +278,6 @@ Result<FeatureSet> FeatureRegistrationEngine::Extract(const FrameRef& frame) {
     }
   }
 
-  // No `empty()` check: `HasReadableLuma` above and this call now read the same list, so the only
-  // format that could produce an empty `Mat` is one that was refused before the frame was pinned.
   const cv::Mat luma = LumaOf(frame, pinned.value, static_cast<size_t>(stride));
 
   cv::Ptr<cv::Feature2D> detector = Make(detector_);
@@ -407,16 +310,10 @@ Result<FeatureSet> FeatureRegistrationEngine::Extract(const FrameRef& frame) {
   features.count = static_cast<int32_t>(order.size());
   features.extractor = ExtractorIdentity(detector_);
 
-  // A frame with nothing in it is answered with nothing, rather than with two empty allocations
-  // the caller would then have to remember to forget. `count == 0` is the whole answer.
+  // Nothing is allocated for nothing, so there is nothing for the caller to forget.
   if (features.count == 0) return Ok(features);
 
-  // The detector's two outputs against each other, before `count` is used to index either. The
-  // loop below reads `descriptors.ptr(row)` for every row it copies, and `cv::Mat::ptr(int)` only
-  // `CV_DbgAssert`s its argument — so a detector returning fewer descriptor rows than keypoints
-  // would read past the Mat with no diagnostic in a release build. No detector here disagrees
-  // today; this is the same assumption the code below explicitly refuses to make about the store,
-  // and it costs one comparison to stop making it here too.
+  // `cv::Mat::ptr` checks its row in a debug build only, and the loop below asks for one a keypoint.
   if (descriptors.rows < static_cast<int>(keypoints.size())) {
     return Err<FeatureSet>(StatusCode::Internal, kComponent,
                            "the detector returned fewer descriptors than keypoints");
@@ -440,18 +337,7 @@ Result<FeatureSet> FeatureRegistrationEngine::Extract(const FrameRef& frame) {
   Result<std::span<uint8_t>> keypointSpan = keypointFrame.Pin();
   if (!keypointSpan.ok()) return keypointSpan.status;
 
-  // The store returned frames of the shape asked for, and this checks rather than assumes it. A
-  // `memcpy` loop sized by `count` into a span sized by whatever came back is the shape that
-  // overflows silently — found by a sabotage that shrank the allocation by one row and killed the
-  // test binary outright, which under a harness reading gtest's summary looks exactly like a
-  // sabotage that changed nothing.
-  //
-  // Both dimensions, not just the total. `IFrameStoreAccess::Allocate` promises nothing about
-  // stride and the shared contract suite asserts nothing about packing — tight rows are
-  // `MemoryFrameStoreAccess`'s arithmetic, not the contract's. The loop below uses `descriptorBytes`
-  // as its row pitch, so a store that padded rows would write every row at the wrong offset while
-  // the total size still fit, which a size check alone cannot see. `FeatureSet` promises its
-  // callers `stride == width`; this is where that promise is kept rather than hoped for.
+  // The store promises neither the size nor the packing asked for, and the loop below writes by both.
   const size_t descriptorNeeded =
       static_cast<size_t>(features.count) * static_cast<size_t>(descriptorBytes);
   const size_t keypointNeeded = static_cast<size_t>(features.count) * kKeypointBytes;
@@ -468,8 +354,7 @@ Result<FeatureSet> FeatureRegistrationEngine::Extract(const FrameRef& frame) {
   }
 
   for (int32_t row = 0; row < features.count; ++row) {
-    // Through `order`, so a descriptor stays with its keypoint. The two are row-aligned as the
-    // detector produced them, and selecting the best `n` reorders both or neither.
+    // Through `order`, so a descriptor stays with its keypoint.
     const size_t from = order[static_cast<size_t>(row)];
     const size_t descriptorRowBytes = static_cast<size_t>(descriptorBytes);
     std::memcpy(descriptorSpan.value.data() + static_cast<size_t>(row) * descriptorRowBytes,
@@ -487,23 +372,10 @@ Result<FeatureSet> FeatureRegistrationEngine::Extract(const FrameRef& frame) {
 }
 
 Result<FeatureSet> FeatureRegistrationEngine::ExtractFeatures(const FrameRef& frame) {
-  // **The exception boundary ADR 0047 named and left for the ADR introducing the first such engine
-  // to build.** OpenCV reports ordinary failure by throwing `cv::Exception` — `cv::Mat` asserts its
-  // step against the row, and every `CV_Assert` in `features2d` behaves the same way — while the
-  // core is compiled `-fno-exceptions` and every contract here promises a `Result`. This one
-  // translation unit takes `-fexceptions` back (see `core/CMakeLists.txt`) and converts at its own
-  // edge, which is what the layer rules already ask of a component adapting something foreign.
-  //
-  // The guards in `Extract` are not made redundant by this and are not a duplicate of it. They
-  // answer the cases we know about with `InvalidArgument` and a sentence naming what was wrong; this
-  // answers OpenCV's own refusals, and can only say `Internal` and repeat its text. A refusal a
-  // caller can branch on is worth more than a catch-all — and the catch-all is worth having because
-  // the list of things OpenCV asserts is not ours to know.
-  //
-  // "The ones we do not know about" would be claiming more than these handlers do. They catch what
-  // derives from `std::exception`, which is what OpenCV throws; a `catch (...)` would cover the rest
-  // and is deliberately absent, because there is nothing useful to say about a throw of unknown type
-  // and swallowing it would hide a fault this engine cannot describe.
+  // OpenCV reports what it will not do by throwing, and this is the one file of the core built to catch
+  // it (ADR 0047). `Extract` refuses what is known with a reason. This is for the rest, which can only
+  // be `Internal`. A throw that is not a `std::exception` is left to crash, since nothing can be said of
+  // it.
   try {
     return Extract(frame);
   } catch (const cv::Exception& e) {
@@ -517,18 +389,8 @@ Result<FeatureSet> FeatureRegistrationEngine::ExtractFeatures(const FrameRef& fr
 
 namespace {
 
-/**
- * A frame this call was *handed*, pinned for the length of the call and given back — never
- * forgotten.
- *
- * `OwnedFrame` above is the wrong shape here and the difference is the whole reason this exists:
- * that one forgets unless committed, which is right for a frame the engine allocated and is about
- * to hand over. The four frames reaching `EstimatePairwise` belong to the caller, who may estimate
- * the same pair twice or one set against several others, so an implementation that tidied up after
- * itself would destroy the second call's input. The contract says so in as many words, and it says
- * so because a reviewer noticed the ownership rule had been written for the frames coming *out* of
- * `ExtractFeatures` with nothing said about the four going in.
- */
+// A frame this call was handed, pinned for the length of it and given back, and never forgotten: it is
+// the caller's, who may estimate the same pair again.
 class BorrowedFrame {
  public:
   BorrowedFrame(IFrameStoreAccess& frames, const FrameRef& frame) : frames_(frames), frame_(frame) {}
@@ -551,87 +413,15 @@ class BorrowedFrame {
 };
 
 /**
- * The bearing a keypoint names, or nothing — `Unproject` refuses rather than guessing (ADR 0046).
+ * The direction a keypoint names, or none: `Unproject` refuses rather than guessing (ADR 0046).
  *
- * **`usable` rather than omitting the row, and this is a correctness fix rather than a style.** The
- * first version of `ReadBearings` skipped a refused row with `continue`, so the k-th element was the
- * k-th *accepted* keypoint while the matcher indexes this vector with *descriptor row* numbers. One
- * refused row at the top silently shifted every correspondence after it. A reviewer measured what
- * that costs: a perfect registration of sixty exact correspondences went from 0.0000 to 8.2257
- * degrees, reported with 43 inliers, a 1.62-pixel median, and `accepted` true.
+ * A refused row is marked and not left out, because the matcher indexes these by descriptor row. One left
+ * out moves every match after it onto another feature. It happens under a real lens: one of 78 degrees
+ * with `k1 = -0.20` refuses 4.5% of its own frame's pixels, and one of 100 degrees with `k1 = -0.35`
+ * refuses 66.8%.
  *
- * It was invisible here because every lens in these tests is distortion-free, so `Unproject` never
- * refuses. It is reachable in life: a 78-degree lens with `k1 = -0.20` refuses **4.5%** of its own
- * frame's pixels, and a 100-degree one with `k1 = -0.35` refuses **66.8%**. Both are asserted by
- * `Unproject.TheTwoLensesTheEngineCitesRefuseTheFractionsItCites`, to within half a percentage
- * point — so a rewrite of the solver that moved either of them a whole point would be caught, and
- * a rounding of the prose would not. The second figure was published here as 38.8% and is
- * retracted by ADR 0060, which records that producing that retraction generated three more
- * uncomputed figures of its own; a test is a bound on drift, not an end to it.
- *
- * It is *not* reachable from a rendered dataset as things stand: `tools/synth_dataset.py` refuses
- * to render a frame with a rayless pixel in it, so the lens of every dataset this repository
- * produces answers every pixel *centre* of its own frame. That is the second half of the same test.
- *
- * Centres, not keypoints, and the gap is real rather than rhetorical. `ReadBearings` passes
- * OpenCV keypoint coordinates through unchanged, and the two conventions differ by half a pixel in
- * each axis — `camera_model.h` states it exactly, as the `cx`/`cy` shift it is. So every bearing
- * this engine computes is the bearing of a point **translated by (-0.5, -0.5) pixels**: a constant
- * offset, absorbed by the optical centre rather than by the focal length, and not a radial one —
- * while every frame is held one way round. A frame held a quarter turn from another reads it in
- * another direction of the lens's axes, and nothing absorbs that (ADR 0082). It reads outward from
- * the axis across the top-left of the frame and *inward* across the bottom-right — measured on a
- * 66x50 lens, 0.700 px outward at keypoint (0, 0) and 0.700 px inward at (319, 239).
- *
- * That is a systematic error in the measurement rather than a reachability question, and it is the
- * larger half of what this paragraph found. It is not corrected here: doing so moves every
- * published accuracy figure. **ADR 0061 is that measurement and that decision** — including the
- * list of what a correction has to move in one commit, since any subset of it is a tree that
- * contradicts itself.
- *
- * **Which direction it moves them is the part worth knowing before anyone tries, because it is the
- * opposite of the obvious one.** The correction is geometrically exact: on the lens the accuracy
- * dataset is rendered through, a Kabsch fit over every pixel centre of the frame recovers the
- * rotation exactly at `+ 0.5`, and the error is linear in the shift between there and here.
- *
- * **The size of it is ADR 0061's and is deliberately not repeated here**, which is that ADR's own
- * rule about where its shift table lives, and which two earlier versions of this sentence broke in
- * different ways — one quoted a rig that recorded no correspondence set, the next measured it on a
- * square lens no generator in this repository builds, and a third wrote the figure into this
- * docblock after the ADR had said it would not.
- * `CameraModelAgainstOpenCV.TheHalfPixelShiftCostsTheAngleADR0061Publishes` asserts the table, so
- * the number has somewhere to live that cannot drift.
- *
- * And yet applying `+ 0.5` to the line
- * below turns this suite **red** — measured, by patching that one line and re-running:
- *
- *     detector   median today -> with + 0.5    max today -> with + 0.5
- *     ORB        0.1009 -> 0.2929              0.1551 -> 0.4713
- *     AKAZE      0.0612 -> 0.0562              0.1330 -> 0.2566
- *     SIFT       0.0239 -> 0.0626              0.0435 -> 0.1062
- *
- * ORB fails both bounds — `EXPECT_LT(medianDeg, 0.2)` and `EXPECT_LT(maxDeg, 0.4)`, on 0.2929 and
- * 0.4713. Note AKAZE's median, which *improves* by 0.005
- * while its worst frame nearly doubles — so "every figure gets worse" would be the wrong summary
- * and five of the six is the right one. The one that moves against the trend is the reason to read
- * the max column as well as the median, which is what that column is there for.
- *
- * So the table is green partly by **cancellation**: this model error runs against the detectors'
- * own localisation bias, and removing one of the two leaves the other. OpenCV says as much in
- * passing while the suite runs — "SIFT_Impl precise upscale disabled, this is now deprecated as it
- * was found to induce a location bias".
- *
- * The consequence for whoever picks this up: a red ORB after the correction is **not** an estimator
- * regression, and must not be read as one. It is this engine becoming honest about its own geometry
- * while the bound above it still encodes the cancelled number. The bound and the figures move
- * together with the fix, or not at all, which is the ADR that owes this its own measurement.
- *
- * The reachability curiosity is that the two conventions also disagree at the fold. On that lens
- * the last k1 every pixel centre survives is -0.23340 and the last the frame corner survives is
- * -0.23178, so a narrow band of lenses exists that the renderer accepts and this refuses a corner
- * keypoint on — at `k1 = -0.2325`, measured, no centre is refused and the corner is.
- *
- * No dataset is in the band today and none is distorted at all.
+ * OpenCV's keypoints and this camera model differ by half a pixel in each axis, which is left as it is.
+ * ADR 0061 has what correcting it does to every accuracy figure.
  */
 struct Bearing {
   Vec3 direction;
@@ -728,8 +518,7 @@ Vec3 Rotate(const cv::Matx33d& r, const Vec3& v) {
               r(2, 0) * v.x + r(2, 1) * v.y + r(2, 2) * v.z};
 }
 
-// Lowe's 0.75. The value is his and the reason it is not tuned here is that tuning it against one
-// synthetic dataset would fit it to a checkerboard.
+// Lowe's own. Tuned here, it would be fitted to a few synthetic scenes.
 constexpr double kLoweRatio = 0.75;
 // Two matches determine a rotation, and any two agree with the one they determine. This is how many have
 // to agree before that says anything, and so also the fewest worth searching.
@@ -765,35 +554,16 @@ constexpr double kRansacConfidence = 0.99;
 // of it at once can lose a pair, which leaves a seam where a wrong pair bends the sphere.
 constexpr double kPriorBoundDeg = 15.0;
 
-/**
- * The keypoint rows of a set, as directions.
- *
- * Eight bytes a row, two little-endian `float32`s, x then y — the contract spells that out because
- * it used to be a constant in this file's anonymous namespace and nowhere a caller could read it.
- * **A row `Unproject` refuses is marked, not dropped — and this sentence used to say the opposite.**
- * The refusals it can answer are a direction past the fold or one that does not land back where it
- * started, and skipping such a row shortens this vector while the descriptor rows the matcher
- * indexes it with stay where they are, so every bearing above the gap names a different feature —
- * and that feature's `pixel` too, which keeps the residual small and the wrong answer plausible.
- * Measured at 8.2257 degrees, reported with 43 inliers and `accepted` set. So the row stays in
- * place with `usable` false and the matcher skips the correspondence instead.
- *
- * The comment outlived the fix by a commit, which is its own lesson: a paragraph arguing for the
- * behaviour that was just removed is worse than no paragraph, because the next reader takes it as
- * the design and restores the bug.
- */
+// The keypoint rows of a set as directions, one for every row.
 Result<std::vector<Bearing>> ReadBearings(const FeatureSet& set, std::span<uint8_t> rows,
                                           const Intrinsics& lens) {
-  // **The frame's own stride, not the row size.** `Allocate` promises nothing about stride, which
-  // is the argument `Extract` already makes when it refuses a padded keypoint frame — this read
-  // assumed 8 and would have walked a padded frame diagonally.
+  // The frame's own stride, since a store may pad its rows.
   const int64_t pitch = set.keypoints.stride > 0 ? set.keypoints.stride : kKeypointBytes;
   if (pitch < kKeypointBytes) {
     return Err<std::vector<Bearing>>(StatusCode::InvalidArgument, kComponent,
                                      "the keypoint frame's stride is narrower than one row");
   }
-  // Asked by division so the product cannot wrap before the check that would have refused it —
-  // `size_t` is 32 bits on wasm32, where `count * pitch` overflows at a plausible count.
+  // By division, because the product can wrap where `size_t` is 32 bits.
   if (set.count > 0 && static_cast<int64_t>(rows.size()) / pitch < set.count) {
     return Err<std::vector<Bearing>>(StatusCode::InvalidArgument, kComponent,
                                      "the keypoint frame holds fewer bytes than its own row count "
@@ -812,30 +582,15 @@ Result<std::vector<Bearing>> ReadBearings(const FeatureSet& set, std::span<uint8
                                        "a keypoint lies outside the frame its set names");
     }
     const UnprojectedDirection unprojected = Unproject(lens, pixel);
-    // Kept in place whether or not it is usable, so this vector stays parallel to the descriptor
-    // rows the matcher will index it with. See `Bearing`.
     bearings[static_cast<size_t>(row)] =
         Bearing{unprojected.direction, pixel, unprojected.valid};
   }
   return Ok(std::move(bearings));
 }
 
-/**
- * What one descriptor element is, for the detector that wrote it.
- *
- * **Asked of the detector rather than guessed from the width**, which is what the first version did:
- * `width % 4 == 0 && width >= 512` reads a 512-byte row as 128 floats. A reviewer pointed out that
- * `AKAZE::DESCRIPTOR_KAZE` and `KAZE` write 256-byte `CV_32F` rows, which that heuristic calls
- * Hamming bytes — and that `ExtractFeatures` had the real `type()` in hand and threw it away.
- *
- * This engine only ever builds the three defaults, so keying off the detector is exact for anything
- * it produced. It is still a second copy of a fact: the type is decided where the descriptors are
- * written and re-derived here, and it stays one. `FeatureSet::extractor` was the field this comment
- * once expected to remove the copy, and ADR 0058 deliberately made it an opaque producer identity
- * instead — a contract that named a descriptor type would be naming OpenCV's taxonomy, and two
- * detectors sharing a type would still be indistinguishable. The copy is a cost that decision
- * accepted; it is safe only because `extractor` refuses any set this engine did not write.
- */
+// What one descriptor element is. Said of the detector and not read off the row's width, which does not
+// tell: KAZE writes 256 bytes of floats. Right only for sets this engine wrote, and `extractor` refuses
+// the rest (ADR 0058).
 int DescriptorType(FeatureDetector detector) {
   switch (detector) {
     case FeatureDetector::Sift:
@@ -866,26 +621,17 @@ Result<cv::Mat> ReadDescriptors(const FeatureSet& set, std::span<uint8_t> rows, 
     return Err<cv::Mat>(StatusCode::InvalidArgument, kComponent,
                         "the descriptor frame's stride is narrower than one row");
   }
-  // By division, so the product cannot wrap before the check that would have refused it — `size_t`
-  // is 32 bits on wasm32, where `count * pitch` overflows at a plausible count and a wrapped
-  // product would pass a comparison against the span it has already run past.
+  // By division, because the product can wrap where `size_t` is 32 bits.
   if (static_cast<int64_t>(rows.size()) / pitch < set.count) {
     return Err<cv::Mat>(StatusCode::InvalidArgument, kComponent,
                         "the descriptor frame holds fewer bytes than its own row count needs");
   }
-  // `CV_ELEM_SIZE` rather than a second table of our own: a `switch` here would be a copy of what
-  // OpenCV already knows about its own type constants, and the two would drift the first time a
-  // detector with a different element type arrived — which is the coupling `LumaRowBytesPerPixel`
-  // exists in this file to remove, met again.
   const int64_t element = static_cast<int64_t>(CV_ELEM_SIZE(type));
   if (pitch % element != 0) {
     return Err<cv::Mat>(StatusCode::InvalidArgument, kComponent,
                         "the descriptor rows are not a whole number of elements wide for the "
                         "detector that wrote them");
   }
-  // `cv::Mat` takes its dimensions as `int`. A row wider than that cannot be described to OpenCV,
-  // and narrowing it would be undefined rather than wrong — so it is refused here, where the number
-  // is still 64 bits wide.
   const int64_t columns = pitch / element;
   if (columns > std::numeric_limits<int>::max()) {
     return Err<cv::Mat>(StatusCode::InvalidArgument, kComponent,
@@ -898,10 +644,8 @@ Result<cv::Mat> ReadDescriptors(const FeatureSet& set, std::span<uint8_t> rows, 
 /**
  * The rotation most of the correspondences agree on, found by RANSAC and refitted on its inliers.
  *
- * The prior is a hypothesis rather than a starting point to descend from: it is scored alongside the
- * sampled ones, so a sensor that is right wins immediately and a sensor that is wrong loses to the
- * pixels. That is what "seeds and bounds, never truth" has to mean for the estimate to be able to
- * disagree with the sensor.
+ * The prior is scored as one hypothesis among the sampled ones, and not descended from. So a sensor that
+ * is right wins at once, and one that is wrong loses to the pixels.
  */
 Result<PairwiseResult> FitRotation(const std::vector<Vec3>& from, const std::vector<Vec3>& to,
                                    const std::vector<Pixel>& source,
@@ -965,13 +709,6 @@ Result<PairwiseResult> FitRotation(const std::vector<Vec3>& from, const std::vec
   }
 
   if (bestInliers.size() < kMinimumCorrespondences) {
-    // **`RegistrationFailed`, not `NotFound`.** The closed enum has carried this code since the
-    // architecture was written and nothing had ever returned it; meanwhile both of this method's
-    // registration failures returned `NotFound`, which `IFrameStoreAccess` uses for a handle naming
-    // no frame. One code meaning "the pixels did not agree" and "that frame does not exist" is a
-    // code a caller cannot branch on, which is the whole reason the enum is closed. It also let a
-    // test assert the refusal by substring-matching `status.detail`, which the contract says is
-    // never parsed.
     return Err<PairwiseResult>(StatusCode::RegistrationFailed, kComponent,
                                "no rotation was agreed on by enough correspondences: the best had " +
                                    std::to_string(bestInliers.size()));
@@ -1009,19 +746,9 @@ Result<PairwiseResult> FitRotation(const std::vector<Vec3>& from, const std::vec
   answer.inliers = static_cast<int32_t>(bestInliers.size());
   answer.correspondences = static_cast<int32_t>(from.size());
   answer.medianResidualPx = median;
-  // **A fraction, because that is the conjunct that can be false.** A reviewer showed the previous
-  // gate could not be: the count was guaranteed by the early return above, and the median was
-  // guaranteed by being taken over the rows that gate selected. Injected noise from zero to four
-  // pixels produced `accepted = true` at every level. What varies with the quality of the answer is
-  // how much of the evidence stands behind it.
   const double agreeing =
       from.empty() ? 0.0 : static_cast<double>(bestInliers.size()) / static_cast<double>(from.size());
-  // **One conjunct, because only one can be false.** ADR 0056 defines `accepted` as the count *and*
-  // the fraction, and the count is already guaranteed here: the early return above refused anything
-  // below `kMinimumCorrespondences`, and the refit replaces `bestInliers` only when the new set is
-  // at least as large, so it never shrinks. Writing it out again would put an unfalsifiable
-  // conjunct in the very line that exists because the previous gate was two unfalsifiable
-  // conjuncts — which is what a reviewer pointed out when the first fix carried it across.
+  // The share and not the count, which the refusals above have already seen to (ADR 0056).
   answer.accepted = agreeing >= kInlierFraction;
   // The same rows `inliers` counts, so the two cannot disagree on an engine's answer (ADR 0066).
   answer.inlierMatches.reserve(bestInliers.size());
@@ -1033,23 +760,11 @@ Result<PairwiseResult> FitRotation(const std::vector<Vec3>& from, const std::vec
   return Ok(answer);
 }
 
-
 }  // namespace
 
 bool BearingsSpanAPlane(double largest, double second) {
-  // **There is no zero guard, and that is deliberate.** One stood here saying it was what "lets the
-  // ratio below be a division that cannot be by zero" — describing a division this body has not
-  // contained since it became a comparison against `1e-9 * largest`. A reviewer then showed the
-  // guard was unreachable as well as misdescribed: deleting it left every test green, including the
-  // one that names it. `cv::SVD` orders the singular values, so `second <= largest`; an all-zero
-  // covariance gives `0 > 0`, false, and a NaN gives false through the same comparison. Keeping an
-  // untested branch because it feels safer is the thing this repository has a rule against.
-  // **Relative, and deliberately still permissive.** This is the degeneracy that makes the fit
-  // *unconstrained* — bearings all on one line, where the rotation about that line is free — and
-  // not a general conditioning test. Bearings a ten-thousandth of a radian apart are badly
-  // conditioned and this will pass them; what rejects those is that the rotation they produce wins
-  // no inliers and loses the sample. Tightening this would be choosing a number with no measurement
-  // behind it, and the search already has a gate that is measured.
+  // Relative, because both are sums over the matches. Only bearings on one line are refused. A fit to a
+  // set that is merely narrow wins few inliers, and loses to a better one.
   return second > 1e-9 * largest;
 }
 
@@ -1086,9 +801,7 @@ Result<PairwiseResult> FeatureRegistrationEngine::EstimatePairwise(const Feature
         "carry no record of the metric they want: matching them here would answer confidently "
         "under the wrong one");
   }
-  // The prior seeds and bounds the search, so an unusable one is a refusal rather than a silent
-  // fall back to identity — identity *is* a rotation, and a caller handed one would read a failed
-  // seeding as a frame that had not moved.
+  // Refused and not read as the identity, which is a rotation: it says the phone did not turn.
   if (!IsUsableRotation(prior)) {
     return Err<PairwiseResult>(StatusCode::InvalidArgument, kComponent,
                                "the sensor prior is not a usable rotation");
@@ -1109,8 +822,6 @@ Result<PairwiseResult> FeatureRegistrationEngine::EstimatePairwise(const Feature
   }
 
   try {
-    // Borrowed, not owned: pinned for the call and released by these destructors on every path out,
-    // and never forgotten. See `BorrowedFrame`.
     BorrowedFrame keypointsA(frames_, a.keypoints);
     BorrowedFrame descriptorsA(frames_, a.descriptors);
     BorrowedFrame keypointsB(frames_, b.keypoints);
@@ -1121,19 +832,7 @@ Result<PairwiseResult> FeatureRegistrationEngine::EstimatePairwise(const Feature
     const Result<std::span<uint8_t>> kbSpan = keypointsB.Pin();
     const Result<std::span<uint8_t>> dbSpan = descriptorsB.Pin();
     for (const Result<std::span<uint8_t>>* pinned : {&kaSpan, &daSpan, &kbSpan, &dbSpan}) {
-      // The store's `Status` whole, component included, as `Extract` already does — `Extract`
-      // being the pinning helper, not `ExtractFeatures`, which is the exception wrapper around it.
-      // The previous version of this line said `ExtractFeatures`: a stale distance was traded for a
-      // wrong name, which is the worse of the two, and it split a second copy that
-      // `registration_engine_test.cpp` still spells correctly. The reason given for the restore was
-      // an overstatement and is corrected here too — `ExtractFeatures` rebuilds with `kComponent`
-      // only in its `catch` arms, so a failed `Pin` passes through it untouched. It is the wrong
-      // name because it does no pinning, not because it mangles the status.
-      //
-      // Rebuilding it with `kComponent` kept the code and the detail and overwrote the field
-      // that says *who reported it*, so a caller diagnosing a failed pin was told this engine did
-      // when the store did. Two methods of one class disagreeing about that is the second-copies
-      // failure in miniature.
+      // The store's own status, which says that it was the store that refused.
       if (!pinned->ok()) return pinned->status;
     }
 
@@ -1151,16 +850,14 @@ Result<PairwiseResult> FeatureRegistrationEngine::EstimatePairwise(const Feature
     if (!matA.ok()) return Err<PairwiseResult>(matA.status.code, kComponent, matA.status.detail);
     const Result<cv::Mat> matB = ReadDescriptors(b, dbSpan.value, type);
     if (!matB.ok()) return Err<PairwiseResult>(matB.status.code, kComponent, matB.status.detail);
-    // Provenance is `extractor`'s job, checked before the pins. What is left here is a caller that
-    // set a stride itself, which the two sets' own widths can still disagree about.
+    // A caller that set a stride itself can still make them differ.
     if (matA.value.cols != matB.value.cols) {
       return Err<PairwiseResult>(StatusCode::InvalidArgument, kComponent,
                                  "the two feature sets have different descriptor widths");
     }
 
-    // **Lowe's ratio test, two nearest neighbours.** A single nearest neighbour always exists, so
-    // matching without the ratio produces a full set of correspondences for two frames of unrelated
-    // scenery — the shape that makes a registration look successful and be nonsense.
+    // The two nearest, for Lowe's ratio test. There is always a nearest one, so without the test two
+    // frames of different things would match in full.
     const int norm = type == CV_8U ? cv::NORM_HAMMING : cv::NORM_L2;
     cv::BFMatcher matcher(norm);
     std::vector<std::vector<cv::DMatch>> knn;
@@ -1173,30 +870,10 @@ Result<PairwiseResult> FeatureRegistrationEngine::EstimatePairwise(const Feature
     for (const std::vector<cv::DMatch>& pair : knn) {
       if (pair.size() < 2) continue;
       if (pair[0].distance > kLoweRatio * pair[1].distance) continue;
-      // **No guard on these indices, and that is a decision rather than an omission.** Three
-      // versions of one have now been tried here and each was unreachable: a length comparison
-      // between the two readers, a per-row bound, and a sign check. `ReadDescriptors` builds
-      // `cv::Mat(set.count, …)` and `ReadBearings` a `vector(set.count)` from the same `count`, and
-      // `knnMatch` bounds `queryIdx` by `matA.rows` and `trainIdx` by `matB.rows` — so nothing a
-      // caller owns can separate the two, and no `FeatureSet`, stride or store gets there.
-      // Instrumenting all three with `abort()` leaves 808 tests green and none of them printing; the
-      // same instrumentation as `ia >= 1` aborts at exit 134, so the line is reached and the
-      // condition is simply never true.
-      //
-      // The reason not to keep one anyway is sharper than the rule against untested guards. A
-      // `continue` here would convert a would-be out-of-range read into "too few correspondences",
-      // which is a *quieter* failure than the heap-buffer-overflow the sanitizer build would report
-      // — and the sanitizer is how the seven bounds guards above were found in the first place. A
-      // guard that cannot fire but can blunt the instrument that would have caught the thing it
-      // guards against is worse than no guard.
-      //
-      // What the deleted length check was written against is real and stays here as prose: a reader
-      // that dropped an unusable row instead of marking it would shift every index after it, which
-      // is what `Bearing::usable` exists to prevent.
+      // Both in range, since `knnMatch` answers with rows of the two matrices, and the bearings are as
+      // many. A guard here would only hide a fault from the sanitizer.
       const size_t ia = static_cast<size_t>(pair[0].queryIdx);
       const size_t ib = static_cast<size_t>(pair[0].trainIdx);
-      // A row the lens could not turn into a direction is dropped *here*, where dropping it costs
-      // one correspondence, rather than in `ReadBearings`, where it shifted every index after it.
       if (!bearingsA.value[ia].usable || !bearingsB.value[ib].usable) continue;
       fromAll.push_back(bearingsA.value[ia].direction);
       toAll.push_back(bearingsB.value[ib].direction);
@@ -1205,9 +882,6 @@ Result<PairwiseResult> FeatureRegistrationEngine::EstimatePairwise(const Feature
     }
 
     if (fromAll.size() < kMinimumCorrespondences) {
-      // Registration failed for want of correspondences rather than for want of agreement among
-      // them. Same code as the consensus failure above — both mean "these two frames did not
-      // register" — and the detail says which, for a human rather than for a branch.
       return Err<PairwiseResult>(StatusCode::RegistrationFailed, kComponent,
                                  "too few correspondences survived the ratio test to fit a "
                                  "rotation: " + std::to_string(fromAll.size()));
@@ -1806,9 +1480,7 @@ GlobalSolution NameFrames(const AveragedRotations& averaged, std::span<const Fra
 Result<GlobalSolution> FeatureRegistrationEngine::Refine(std::span<const PairwiseResult> pairs,
                                                         std::span<const FramePrior> priors,
                                                         const Intrinsics& initial) {
-  // The same boundary as `ExtractFeatures`', for the same reason: the focal search's Kabsch is
-  // `cv::SVD`. Nothing here is known to make it throw — a 3x3 of finite doubles meets everything it
-  // asserts — which is exactly the case the catch-all exists for.
+  // As in `ExtractFeatures`: the focal search's Kabsch is `cv::SVD`.
   try {
     return Solve(pairs, priors, initial);
   } catch (const cv::Exception& thrown) {
