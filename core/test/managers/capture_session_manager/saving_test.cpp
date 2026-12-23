@@ -272,11 +272,13 @@ TEST_F(SavingCapture, AFullDiskIsSaidAndSavingResumesOnceThereIsRoom) {
 
   sink.FailWrites(false);
   clock.AdvanceMs(10'000);
-  // The document follows each photo, since the tab may be killed before the next.
-  EXPECT_EQ(Idle(capture, 2).saveState, SaveState::NotSaving);
-  EXPECT_EQ(sink.HeldCount() + UnsavedOnDisk(*projects), 5u);
-  EXPECT_EQ(sink.HeldCount(), 1u);
-  EXPECT_EQ(Idle(capture, 8).saveState, SaveState::Saved);
+  // A tick for each photo, and the document with it, since the tab may be killed before the next.
+  for (size_t saved = 1; saved < 5; ++saved) {
+    EXPECT_EQ(Idle(capture, 1).saveState, SaveState::NotSaving);
+    EXPECT_EQ(sink.HeldCount(), saved);
+    EXPECT_EQ(UnsavedOnDisk(*projects), 5u - saved);
+  }
+  EXPECT_EQ(Idle(capture, 1).saveState, SaveState::Saved);
   EXPECT_EQ(sink.HeldCount(), 5u);
   EXPECT_EQ(UnsavedOnDisk(*projects), 0u);
 }
