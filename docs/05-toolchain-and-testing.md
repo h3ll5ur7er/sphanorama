@@ -30,8 +30,8 @@ and Pillow are in a group of their own. The checkers use the standard library on
 - **Vite** builds the page. `tools/build_sw.mjs` then writes the list of files into the service worker,
   which is written by hand (`shell/public/sw.js`). The build also joins the notices in
   `third_party/notices/` into `licences.txt`, and fails if a library that ships has none for its version.
-- **Size:** the core must stay under the limit in `tools/size_budgets.toml`, compressed. People load it over
-  mobile data.
+- **Size:** the core must stay under the limit in `tools/size_budgets.toml`, compressed, because people load it
+  over mobile data. The limit is what the core took when it was set, and a tenth more.
 
 ## 5.3 What is checked
 

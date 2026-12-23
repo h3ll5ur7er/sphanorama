@@ -82,12 +82,6 @@ class CheckTest(unittest.TestCase):
             self.assertGreater(r.budget - r.measured, 0)
 
 
-class BudgetFileTest(unittest.TestCase):
-    def test_the_core_budget_matches_the_documented_eight_megabytes(self):
-        budgets = size_budget.load_budgets(Path(__file__).parent.parent)
-        self.assertEqual(budgets["wasm-release"]["sphanorama-core.wasm"], 8 * 1024 * 1024)
-
-
 class CommandLineTest(unittest.TestCase):
     def script(self):
         return Path(__file__).parent / "size_budget.py"
@@ -123,7 +117,10 @@ class CommandLineTest(unittest.TestCase):
             make_artifact(Path(tmp), "core.wasm", 5000)
             command = [sys.executable, str(self.script()), "--root", tmp,
                        "--profile", "small", "--build-dir", tmp]
-            self.assertEqual(subprocess.run(command, capture_output=True).returncode, 1)
+            over = subprocess.run(command, capture_output=True, text=True)
+            self.assertEqual(over.returncode, 1)
+            # Whoever reads this in CI has to learn what to do about it.
+            self.assertIn("raise its budget in tools/size_budgets.toml in the same commit", over.stderr)
             make_artifact(Path(tmp), "core.wasm", 500)
             self.assertEqual(subprocess.run(command, capture_output=True).returncode, 0)
 
