@@ -1396,26 +1396,10 @@ TEST_P(Extraction, APinRefusalKeepsTheStoresOwnComponent) {
 }
 
 /**
- * Every bounds guard on the way into `EstimatePairwise`, driven.
- *
- * **Seven, and none was tested.** The docblock said five for two rounds and the footer below now
- * enumerates seven; all seven existed when this test was written, so five was a miscount rather
- * than a change. A reviewer deleted the lot — both keypoint guards
- * and all three descriptor ones — and 106 tests stayed green, the accuracy measurement included;
- * the same input then gave ASan `heap-buffer-overflow READ of size 8, 0 bytes after a 3768-byte
- * region` inside `ReadBearings`. Correct code with nothing defending it is one careless edit away
- * from being incorrect code, and on this branch that edit has happened twice.
- *
- * A `FeatureSet` is a value its caller fills in, so every case here is reachable without a
- * conspiring store: a caller that mislays a stride, or doubles a count. **A third route used to be
- * listed here — handing on a set built for a different detector — and it is closed**, since
- * `EstimatePairwise` refuses a foreign `extractor` before a single `Pin`, which
- * `TwoSetsFromAForeignExtractorAreRefused` asserts. The conclusion stands and the justification
- * lost a third of itself; that matters here more than elsewhere, because this docblock is the
- * argument for keeping seven guards no test drives directly, and the same branch deleted an index
- * guard on exactly this reasoning. What is asserted is a refusal rather than a message — a guard's job is to not
- * read past the frame — and the detail is checked only where two guards would otherwise be
- * indistinguishable.
+ * Every bounds guard on the way into `EstimatePairwise`, driven. A `FeatureSet` is a value its caller
+ * fills in, so a caller that mislays a stride or doubles a count reaches each of them. Without its guard
+ * most of these are refused all the same, after reading past the frame, so each case asks for the
+ * sentence of the guard it is for.
  */
 TEST_P(Extraction, EveryBoundsGuardRefusesRatherThanReadingPastTheFrame) {
   FeatureRegistrationEngine engine = Engine();
@@ -1474,34 +1458,15 @@ TEST_P(Extraction, EveryBoundsGuardRefusesRatherThanReadingPastTheFrame) {
     narrow.keypoints.stride = 7;
     EXPECT_NE(refuses(narrow, "a keypoint stride under one row").find("stride"), std::string::npos);
   }
-  // **More keypoint rows than the frame holds.** This is the one whose absence ASan caught: without
-  // it the read walks `count * stride` bytes into a frame that has fewer, and the report was
-  // `heap-buffer-overflow READ of size 8, 0 bytes after a 3768-byte region`.
+  // More keypoint rows than the frame holds.
   {
     FeatureSet tooMany = a.value;
     tooMany.count = a.value.count * 4;
-    // **And it has to be the *keypoint* frame's guard that refuses.** Without this line the case was
-    // green with its own guard deleted: `ReadDescriptors` refuses a few lines later, about the
-    // descriptor frame, *after* `ReadBearings` has already walked `4 * count * 8` bytes of a frame
-    // holding `count * 8`. The refusal arrives, the read has already happened, and the only thing
-    // that can tell the two apart is which frame the message names. Two sibling cases in this test
-    // got this assertion when they were written and this one did not, which is the enumeration
-    // failure this repository keeps having: the copy in front of me was fixed and its neighbour
-    // was not.
     EXPECT_NE(refuses(tooMany, "four times as many keypoint rows as the frame holds")
                   .find("keypoint frame holds fewer bytes"),
               std::string::npos);
   }
-  // **One side at a time, which is what the three propagation checks need to be driven at all.**
-  // Every doctored input here used to go into `a` or into both sets at once, so `!bearingsB.ok()`,
-  // `!matA.ok()` and `!matB.ok()` could each be deleted with all 808 tests green: the `b` side was
-  // never doctored alone, and the two descriptor checks shadowed each other whenever both were.
-  //
-  // The comment that justified doctoring both sides said a one-sided pitch "never reaches these
-  // guards: the width comparison refuses the pair first". Measured, that is false — `ReadDescriptors`
-  // checks each set against *its own* frame before the two are compared to each other — and the
-  // wrong justification is what left the hole. Each case below asserts the sentence, because
-  // "refused" is satisfied by the width comparison too.
+  // One side at a time, because either set's refusal has to reach the caller without the other's.
   {
     FeatureSet narrowB = b.value;
     narrowB.keypoints.stride = 7;
@@ -1545,21 +1510,10 @@ TEST_P(Extraction, EveryBoundsGuardRefusesRatherThanReadingPastTheFrame) {
         engine.EstimatePairwise(wideA, wideB, Quat{1, 0, 0, 0}, Lens());
     ASSERT_FALSE(pair.ok()) << "a doubled descriptor pitch on both sides answered instead of "
                                "refusing, with " << pair.value.inliers << " inliers";
-    // **And the refusal has to be *this* one.** Removing the guard does not make the call answer:
-    // it makes it read past the frame and refuse anyway, because descriptors assembled from
-    // whatever follows the allocation match nothing. `EXPECT_FALSE(ok())` is therefore satisfied
-    // with the guard and without it, and proves nothing either way — the guard's own sentence is
-    // what separates a bounds check from a coincidence. Found by running the sabotage: with all
-    // four guards removed this case still "passed".
     EXPECT_NE(pair.status.detail.find("its own row count"), std::string::npos)
         << "refused, but not by the bounds check this case exists for: " << pair.status.detail;
   }
-  // **A descriptor pitch one byte over, on both sides.** An earlier comment here claimed SIFT would
-  // reach the divisibility guard — 513 bytes where an element is four — and it does not: the
-  // row-count division is checked *first*, and a 513-byte pitch over a frame of 512-byte rows fails
-  // it, on all three detectors. So this case drives one guard, not two. The assertion below still
-  // accepts either sentence, because naming the wrong one is exactly how the previous comment went
-  // stale.
+  // A descriptor pitch one byte over, on both sides.
   {
     FeatureSet raggedA = a.value;
     FeatureSet raggedB = b.value;
@@ -1570,10 +1524,7 @@ TEST_P(Extraction, EveryBoundsGuardRefusesRatherThanReadingPastTheFrame) {
     ASSERT_FALSE(pair.ok())
         << "a descriptor pitch one byte over answered instead of refusing, with "
         << pair.value.inliers << " inliers";
-    const bool byAGuard = pair.status.detail.find("whole number of elements") != std::string::npos ||
-                          pair.status.detail.find("its own row count") != std::string::npos;
-    EXPECT_TRUE(byAGuard) << "refused, but not by either bounds check this case can reach: "
-                          << pair.status.detail;
+    EXPECT_NE(pair.status.detail.find("its own row count"), std::string::npos) << pair.status.detail;
   }
 
   // A descriptor pitch narrower than a descriptor, which fits the frame however short it is: rows that
@@ -1608,25 +1559,9 @@ TEST_P(Extraction, EveryBoundsGuardRefusesRatherThanReadingPastTheFrame) {
         << pair.status.detail;
   }
 
-  // The guards on this path, written out so that one added later is added here:
-  //
-  // Driven: the keypoint stride floor, the keypoint row count, the descriptor stride floor, the
-  // descriptor row count, and element divisibility. Removing any one of them fails a case above.
-  //
-  // Not driven, each because something earlier refuses first — not because the guard is redundant:
-  //   - `count <= 0 || rows.empty()` in `ReadDescriptors`: `EstimatePairwise` refuses a set with no
-  //     rows before either reader runs.
-  //   - a descriptor pitch of zero: needs `count` to exceed the pinned bytes, and `ReadBearings`
-  //     runs first on the same `count`.
-  //   - a column count past `INT_MAX`: `FrameRef::stride` is an `int32_t`, so a declared pitch
-  //     cannot reach it; the only route is the unset-stride fallback on a descriptor frame over two
-  //     gibibytes, which a test has no business allocating.
-  //
-  // All three are kept — the three shadowed ones this list names; the four driven above are kept by
-  // the cases that drive them. The closing line said "all four" under a list of three for as long as
-  // this census has existed, in a paragraph whose whole subject is having counted wrong twice.
-  // The call order is not a promise, and a future reader of these frames may not
-  // have a keypoint guard in front of it.
+  // Three guards are not driven, because something refuses before them: no rows at all in
+  // `ReadDescriptors`, a descriptor pitch of zero, and more columns than an `int`, which would take a
+  // frame of two gibibytes. They stay, since the order of the calls is not a promise.
 
   ForgetOutputs(a.value);
   ForgetOutputs(b.value);
@@ -2022,43 +1957,21 @@ TEST_P(Extraction, TheTexturedFrameHasNoTwoTilesAlike) {
   EXPECT_TRUE(store.Release(frame).ok());
 }
 
-/**
- * The degeneracy test says the same thing about the same bearings however many there are.
- *
- * **The point is the invariance, so the test is written as one.** The covariance the Kabsch fit
- * builds is a sum over correspondences, so doubling the number of bearings roughly doubles every
- * singular value while the *shape* they describe is unchanged. An absolute threshold — which is
- * what this was — therefore answers a different question at a three-point minimal sample than at a
- * sixty-inlier refit, and both are shapes this engine fits on the same call.
- */
+// The covariance is a sum over the matches, so its singular values grow with their number and the shape
+// they describe does not. The search fits both a drawn pair and a refit of many.
 TEST(Degeneracy, ScalingEveryBearingSetTheSameWayDoesNotChangeTheAnswer) {
-  // A plausible minimal sample: three unit bearings a few degrees apart, so the second axis is
-  // resolved at a few percent of the first.
+  // A few bearings a few degrees apart, and then twenty times as many.
   const double largest = 2.9;
   const double second = 0.04;
   EXPECT_TRUE(BearingsSpanAPlane(largest, second));
-  // The same shape, sixty inliers instead of three. Under the old absolute bound this was the case
-  // that drifted: everything got twenty times larger and the fixed 1e-9 floor twenty times easier
-  // to clear.
   EXPECT_TRUE(BearingsSpanAPlane(largest * 20.0, second * 20.0));
 
-  // Bearings on one line: the second axis is a rounding error rather than a direction, and the
-  // rotation about that line is unconstrained.
+  // Bearings on one line, where the second axis is a rounding error and the turn about it is free.
   EXPECT_FALSE(BearingsSpanAPlane(3.0, 3.0 * 1e-12));
-  // **The same degenerate shape at twenty times the count, which the absolute bound accepted.**
-  // 60 * 1e-12 is 6e-11 — under 1e-9, so the old predicate refused this one too. Scale it the other
-  // way and the old one breaks: see the next assertion.
   EXPECT_FALSE(BearingsSpanAPlane(60.0, 60.0 * 1e-12));
-  // Sixty bearings on one line, with the second axis at 1e-10 of the first — which is 6e-9,
-  // *above* the old absolute floor, so the old predicate called this a plane and handed the fit a
-  // rotation with a free axis. This assertion is the whole of the finding.
   EXPECT_FALSE(BearingsSpanAPlane(60.0, 6e-9));
 
-  // Nothing to fit: no bearings, or every one of them the zero vector. There is no zero guard any
-  // more — a reviewer showed the one that was here could be deleted with every test still green,
-  // because `cv::SVD` orders the singular values so `second <= largest`, and `0 > 1e-9 * 0` is
-  // false on its own. This assertion stays as the statement that the comparison is total at the
-  // bottom of its range, which is a different claim from "a guard runs".
+  // Nothing to fit.
   EXPECT_FALSE(BearingsSpanAPlane(0.0, 0.0));
 }
 
