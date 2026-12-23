@@ -27,6 +27,7 @@
 #include "support/rendered_dataset.h"
 #include "support/rotation_scoring.h"
 #include "support/synthetic_dataset.h"
+#include "support/whole_preview.h"
 #include "support/wrong_priors.h"
 #include "utilities/quaternion.h"
 
@@ -129,7 +130,7 @@ class CompositionAccuracy : public ::testing::Test {
 
   Comparison Compose(const GlobalSolution& solution) {
     Comparison result;
-    Result<FrameRef> preview = engine_.RenderPreview(solution, frames_, kPreviewWidth);
+    Result<FrameRef> preview = WholePreview(engine_, store_, solution, frames_, kPreviewWidth);
     EXPECT_TRUE(preview.ok()) << preview.status.detail;
     if (!preview.ok()) return result;
     owned_.push_back(preview.value);

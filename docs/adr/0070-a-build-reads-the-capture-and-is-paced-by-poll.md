@@ -8,8 +8,10 @@ judges the capture's gaps; the browser's null engines replaced by
 amended by [0089](0089-contracts-declare-only-what-is-called.md), which removed the frames a client
 could offer: every candidate comes from a burst; amended by
 [0094](0094-a-capture-is-read-in-one-place.md), under which one utility reads the document; amended by
-[0097](0097-each-capture-has-its-own-files.md), under which a page with no files can build. There is no
-kept lens any more ([0095](0095-spread-features-a-tight-prior-and-a-solver-that-drops-a-wrong-pair.md))
+[0097](0097-each-capture-has-its-own-files.md), under which a page with no files can build; amended by
+[0098](0098-a-preview-is-painted-in-pieces-each-photo-read-once.md), under which the preview is many steps.
+There is no kept lens any more
+([0095](0095-spread-features-a-tight-prior-and-a-solver-that-drops-a-wrong-pair.md))
 
 ## Context
 

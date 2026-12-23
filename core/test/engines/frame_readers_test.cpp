@@ -15,6 +15,7 @@
 #include "engines/frame_quality_engine/sharpness_frame_quality_engine.h"
 #include "engines/registration_engine/feature_registration_engine.h"
 #include "resource_access/frame_store_access/memory_frame_store_access.h"
+#include "support/whole_preview.h"
 #include "utilities/camera_model.h"
 
 namespace sphanorama {
@@ -156,8 +157,8 @@ class Composing final : public Reader {
     // The lens of the frame the handle describes, so that the shape is not refused as the lens's.
     solution.intrinsics = LensFromFieldOfView(66.0, 66.0, std::max(handle.width, 1),
                                               std::max(handle.height, 1));
-    const Result<FrameRef> preview =
-        NearestCentreCompositionEngine{store}.RenderPreview(solution, std::vector{handle}, 64);
+    NearestCentreCompositionEngine engine{store};
+    const Result<FrameRef> preview = WholePreview(engine, store, solution, std::vector{handle}, 64);
     if (preview.ok()) {
       EXPECT_TRUE(store.Forget(preview.value).ok());
     }

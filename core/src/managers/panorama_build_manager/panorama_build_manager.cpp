@@ -19,6 +19,10 @@ constexpr const char* kComponent = "PanoramaBuildManager";
 // a phone's store holds beside a frame being read, and wider than a phone's screen.
 constexpr int32_t kWidestPreview = 2048;
 
+// How many steps it takes to settle which frame colours each pixel of it. One of them is then no longer
+// than painting from a frame that fills its share of the sphere.
+constexpr int32_t kSettlingSteps = 8;
+
 std::string Named(const char* what, uint64_t id) {
   return std::string(what) + " " + std::to_string(id);
 }
@@ -195,7 +199,7 @@ std::vector<PanoramaBuildManager::Step> PanoramaBuildManager::StepsFor(const Bui
       {BuildStage::PairwiseMatching, &Self::EstimatePair, build.pairs.size()},
       {BuildStage::GlobalSolve, &Self::Solve, 1},
       {BuildStage::CoverageCheck, &Self::JudgeGaps, 1},
-      {BuildStage::Projecting, &Self::Compose, 1},
+      {BuildStage::Projecting, &Self::Paint, kSettlingSteps + build.frames.size()},
   };
   std::vector<Step> steps;
   for (const auto& [stage, run, count] : stages) {
@@ -241,7 +245,7 @@ Status PanoramaBuildManager::PutBack(Misplaced& misplaced) {
   if (now.status.code == StatusCode::NotFound) return Status::Ok();
   if (!now.ok()) return now.status;
   if (misplaced.pinOwed && now.value == Residency::HeapPinned) {
-    // Pinned now and not when found: a call that could not release it left it so (`RenderPreview`
+    // Pinned now and not when found: a call that could not release it left it so (`PaintPreview`
     // says as much). Nothing in the tree holds a pin across calls, so the pin is the engine's.
     if (Status released = frames_.Release(misplaced.frame); !released.ok()) return released;
     misplaced.pinOwed = false;
@@ -324,7 +328,7 @@ Result<std::vector<FrameRef>> PanoramaBuildManager::Placed(const Build& build) c
     }
     frames.push_back(*found);
   }
-  // Read in step with `frames` by every caller, and `RenderPreview`'s refusal of a mismatch is too
+  // Read in step with `frames` by every caller, and `PaintPreview`'s refusal of a mismatch is too
   // late for the gaps, which are asked first.
   if (build.solution.rotations.size() != frames.size()) {
     return Err<std::vector<FrameRef>>(StatusCode::Internal, kComponent,
@@ -382,10 +386,10 @@ Status PanoramaBuildManager::JudgeGaps(Build& build, size_t) {
   return Status::Ok();
 }
 
-Status PanoramaBuildManager::Compose(Build& build, size_t) {
+Status PanoramaBuildManager::Paint(Build& build, size_t) {
   SPH_TRY(const std::vector<FrameRef> frames, Placed(build));
   // Asked before the call, so a refusal that leaves a frame out of place can be put right
-  // (`RenderPreview`): the frames are the capture's, not the build's. A tier that cannot be asked
+  // (`PaintPreview`): the frames are the capture's, not the build's. A tier that cannot be asked
   // is a frame that could not be, so the call is not made.
   std::vector<Residency> tiers;
   tiers.reserve(frames.size());
@@ -393,23 +397,22 @@ Status PanoramaBuildManager::Compose(Build& build, size_t) {
     SPH_TRY(const Residency tier, frames_.ResidencyOf(frame));
     tiers.push_back(tier);
   }
-  auto preview = composition_.RenderPreview(build.solution, frames, build.previewWidth);
-  if (!preview.ok()) {
+  const int32_t rows = (build.previewWidth / 2 + kSettlingSteps - 1) / kSettlingSteps;
+  Status painted =
+      composition_.PaintPreview(build.solution, frames, build.previewWidth, rows, build.draft);
+  if (!painted.ok()) {
     for (size_t i = 0; i < frames.size(); ++i) {
       if (Status restored = PutBackOrKeep(build, frames[i], tiers[i]); !restored.ok()) {
-        preview.status.detail += "; and " + restored.detail;
+        painted.detail += "; and " + restored.detail;
       }
     }
-    // A refusal that could not give the answer back hands it over instead, and it is this build's
-    // to release and forget (`RenderPreview`) — held as the preview, so a refused release is
-    // retried by `Cancel` like any other.
-    if (preview.value.id.valid()) {
-      build.preview = preview.value;
-      (void)GiveBackPreview(build);
-    }
-    return preview.status;
+    return painted;
   }
-  build.preview = preview.value;
+  // A frame that the solve dropped, or that colours nothing, is a step the picture did not need.
+  if (build.draft.finished) build.steps.resize(build.done + 1);
+  if (build.done + 1 == build.steps.size() && !build.draft.finished) {
+    return Fail(StatusCode::Internal, kComponent, "the preview took more steps than it was given");
+  }
   return Status::Ok();
 }
 
@@ -438,9 +441,9 @@ Status PanoramaBuildManager::ForgetFeatures(Build& build) {
 }
 
 Status PanoramaBuildManager::GiveBackPreview(Build& build) {
-  if (!build.preview) return Status::Ok();
-  if (Status discarded = Discard(*build.preview); !discarded.ok()) return discarded;
-  build.preview.reset();
+  if (!build.draft.preview.id.valid()) return Status::Ok();
+  if (Status discarded = Discard(build.draft.preview); !discarded.ok()) return discarded;
+  build.draft = PreviewDraft{};
   return Status::Ok();
 }
 
@@ -452,7 +455,7 @@ Status PanoramaBuildManager::Discard(const FrameRef& frame) {
   if (residency.status.code == StatusCode::NotFound) return Status::Ok();
   if (!residency.ok()) return residency.status;
   // The build's frames have handles nothing else was given, so every pin on one was taken for the
-  // build and could not be let go — a preview handed back unreleased, a feature frame behind a
+  // build and could not be let go — a preview a refused step left pinned, a feature frame behind a
   // refused `Release` the engine discarded, or the preview `PanoramaPreview` read for the page —
   // and the build is the only thing left that can name it.
   // One pin per call that borrowed it: a feature frame is borrowed by every pair it is in. Each
@@ -482,6 +485,7 @@ void PanoramaBuildManager::Abandon(Build& build, Status why) {
   // Given back on the way out, so a failed build holds nothing a caller has to cancel to recover.
   // What the store refused stays named here, and a `Cancel` retries it.
   (void)ForgetFeatures(build);
+  (void)GiveBackPreview(build);
   build.progress.stage = BuildStage::Failed;
   build.progress.failure = std::move(why);
 }
@@ -502,13 +506,13 @@ Result<PanoramaBuildManager::Build*> PanoramaBuildManager::Find(BuildId id) {
 
 Result<PanoramaRef> PanoramaBuildManager::Panorama(BuildId id) {
   SPH_TRY(Build* const build, Find(id));
-  if (build->progress.stage != BuildStage::Complete || !build->preview) {
+  if (build->progress.stage != BuildStage::Complete) {
     return Err<PanoramaRef>(StatusCode::FailedPrecondition, kComponent,
                             "this build has not completed");
   }
   // Asked rather than assumed: opening another capture empties the store, and a handle it no longer
   // holds is not a panorama. Only `NotFound` says so; a store that could not answer has not said it is gone.
-  if (auto residency = frames_.ResidencyOf(*build->preview); !residency.ok()) {
+  if (auto residency = frames_.ResidencyOf(build->draft.preview); !residency.ok()) {
     if (residency.status.code != StatusCode::NotFound) return residency.status;
     return Err<PanoramaRef>(StatusCode::FailedPrecondition, kComponent,
                             "the store no longer holds this build's panorama; build again");
@@ -516,9 +520,9 @@ Result<PanoramaRef> PanoramaBuildManager::Panorama(BuildId id) {
   PanoramaRef panorama;
   panorama.build = id;
   panorama.projection = Projection::Equirectangular;
-  panorama.width = build->preview->width;
-  panorama.height = build->preview->height;
-  panorama.preview = *build->preview;
+  panorama.width = build->draft.preview.width;
+  panorama.height = build->draft.preview.height;
+  panorama.preview = build->draft.preview;
   return Ok(panorama);
 }
 

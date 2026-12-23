@@ -70,8 +70,8 @@ one, so a document never finds somebody else's photo under a name it holds (ADR 
 ## 4.4 A build
 
 A build runs from start to end, one step per `Poll`: features for each frame, one pair of neighbours at
-a time, the solve, the gaps, the preview ([03 §3.4](03-architecture.md)). Nothing is kept from one build
-to the next, so a changed pick or a retake means building again.
+a time, the solve, the gaps, the preview in pieces ([03 §3.4](03-architecture.md)). Nothing is kept from
+one build to the next, so a changed pick or a retake means building again.
 
 ## 4.5 Why a cell keeps several photos
 

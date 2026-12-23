@@ -75,7 +75,8 @@ class PanoramaBuildManager final : public IPanoramaBuildManager {
     // The capture those gaps describe: the project, and the session and counter of the document
     // `Start` read.
     CaptureRevision judged;
-    std::optional<FrameRef> preview;
+    // The picture, begun by the first of its steps and the build's to forget from then on.
+    PreviewDraft draft;
     // Capture frames a refusal left out of their tier that the store would not put back yet.
     std::vector<Misplaced> misplaced;
     size_t done = 0;
@@ -92,7 +93,7 @@ class PanoramaBuildManager final : public IPanoramaBuildManager {
   // read, or a solve whose rotations are not one a frame.
   Result<std::vector<FrameRef>> Placed(const Build& build) const;
   Status JudgeGaps(Build& build, size_t);
-  Status Compose(Build& build, size_t);
+  Status Paint(Build& build, size_t);
   // Everything the build holds, given back. Answers the first refusal and keeps what was refused.
   Status Release(Build& build);
   Status ForgetFeatures(Build& build);
