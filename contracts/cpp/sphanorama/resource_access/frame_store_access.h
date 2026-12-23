@@ -37,10 +37,11 @@ class IFrameStoreAccess {
   // document. The frame arrives `Spilled` and a later `Pin` faults it in exactly as it would one
   // this store had demoted itself.
   //
-  // It cannot check that the bytes are down there. A sink answers for frames it was given and
-  // offers no listing — deliberately, so that the store stays the only thing that knows what it
-  // put where — so a frame adopted against a sink that lost it fails at the `Pin`, with the
-  // sink's own reason, rather than here.
+  // The handle comes from a document, which can be damaged. Refused are a shape `Allocate` would not
+  // make, a frame larger than the whole heap, and an identity too high for the store to count past.
+  //
+  // It does not check that the bytes are down there: `Has` does, so that a caller can give up one lost
+  // frame rather than the capture.
   virtual Status Adopt(const FrameRef& frame) = 0;
 
   // Whether this frame's bytes can be read back, asked without reading them: true for a frame in

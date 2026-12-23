@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "utilities/pixel_format.h"
+#include "utilities/session_document.h"
 
 namespace sphanorama {
 namespace {
@@ -25,6 +26,32 @@ uint64_t HashBytes(const std::vector<uint8_t>& bytes) {
 }
 
 bool IsHeapTier(Residency residency) { return residency != Residency::Spilled; }
+
+struct Layout {
+  int64_t size = 0;
+  int32_t stride = 0;
+};
+
+// What a frame of this shape takes up, or why there can be none: one rule for a frame being made and
+// for one a document names.
+Result<Layout> LayoutOf(int32_t width, int32_t height, PixelFormat format) {
+  Layout layout;
+  layout.size = FrameByteSize(width, height, format);
+  if (layout.size <= 0) {
+    return Err<Layout>(StatusCode::InvalidArgument, kComponent, "frame has no representable size");
+  }
+  // In int64, because a row of the widest frame does not fit an int32. A planar format's stride is its
+  // luma row, and `BytesPerPixel` answers 0 for those.
+  const int32_t perPixel = BytesPerPixel(format);
+  const int64_t stride = perPixel > 0 ? static_cast<int64_t>(width) * perPixel
+                                      : static_cast<int64_t>(width);
+  if (stride > std::numeric_limits<int32_t>::max()) {
+    return Err<Layout>(StatusCode::InvalidArgument, kComponent,
+                       "a row of this frame does not fit a representable stride");
+  }
+  layout.stride = static_cast<int32_t>(stride);
+  return Ok(layout);
+}
 
 }  // namespace
 
@@ -61,12 +88,10 @@ Result<FrameStoreBudget> MemoryFrameStoreAccess::Budget() {
 
 Result<FrameRef> MemoryFrameStoreAccess::Allocate(int32_t width, int32_t height,
                                                   PixelFormat format) {
-  const int64_t size = FrameByteSize(width, height, format);
-  if (size <= 0) {
-    return Err<FrameRef>(StatusCode::InvalidArgument, kComponent,
-                         "frame has no representable size");
-  }
-  if (heap_used_ + size > ceiling_) {
+  const Result<Layout> layout = LayoutOf(width, height, format);
+  if (!layout.ok()) return layout.status;
+  const int64_t size = layout.value.size;
+  if (size > ceiling_ - heap_used_) {
     // Refused, never attempted: an allocation that overruns on a phone is not an exception, it is
     // a page the operating system kills. The caller is told before that happens.
     //
@@ -85,29 +110,13 @@ Result<FrameRef> MemoryFrameStoreAccess::Allocate(int32_t width, int32_t height,
     return Err<FrameRef>(StatusCode::FrameStoreExhausted, kComponent, detail);
   }
 
-  // In int64 and range-checked, because the obvious form is int32 * int32: FrameByteSize is
-  // careful to guard its own arithmetic and this line threw that away, so a width near INT32_MAX
-  // passed the size check and then overflowed here. Signed overflow is undefined behaviour, not
-  // a wrong number the caller could sanity-check.
-  //
-  // A planar format's stride is its luma row, and BytesPerPixel reports 0 for those — it is
-  // documented as being for interleaved stride arithmetic. Taking it literally would hand back a
-  // stride of zero for a frame that allocated perfectly well.
-  const int32_t perPixel = BytesPerPixel(format);
-  const int64_t stride = perPixel > 0 ? static_cast<int64_t>(width) * perPixel
-                                      : static_cast<int64_t>(width);
-  if (stride > std::numeric_limits<int32_t>::max()) {
-    return Err<FrameRef>(StatusCode::InvalidArgument, kComponent,
-                         "a row of this frame does not fit a representable stride");
-  }
-
   FrameRef frame;
   frame.id = FrameId{next_id_};
   frame.buffer = BufferId{next_id_};
   frame.format = format;
   frame.width = width;
   frame.height = height;
-  frame.stride = static_cast<int32_t>(stride);
+  frame.stride = layout.value.stride;
   ++next_id_;
 
   Entry entry;
@@ -128,7 +137,7 @@ Status MemoryFrameStoreAccess::FaultIn(Entry& entry, uint64_t id) {
   // re-checking the ceiling is how a store that exists to model memory pressure quietly stops
   // modelling it: the manager tests keep passing while the device is over its budget. Checked
   // before the read, not after, because the bytes are in hand by then and the damage is done.
-  if (heap_used_ + entry.size > ceiling_) {
+  if (entry.size > ceiling_ - heap_used_) {
     return Fail(StatusCode::FrameStoreExhausted, kComponent,
                 "faulting this frame in would exceed the heap ceiling");
   }
@@ -242,14 +251,11 @@ Status MemoryFrameStoreAccess::Demote(const FrameRef& frame, Residency target) {
 }
 
 Status MemoryFrameStoreAccess::Adopt(const FrameRef& frame) {
-  // The identity is the caller's here, which is what makes checking it this store's job. Zero is
-  // not one — `Id::valid()` is `value != 0`, and every counter in this codebase starts at 1 — so
-  // taking it would leave an entry nothing can legitimately name and step `next_id_` from a
-  // number that should never have existed, after which every later question about what this
-  // store holds has a wrong answer in it.
-  if (!frame.id.valid() || !frame.buffer.valid()) {
+  // The identity is the caller's here, out of a document, and `next_id_` is about to be stepped past
+  // it: far enough up, the counter would wrap and issue this capture's own frames again.
+  if (!IdentityWithHeadroom(frame.id.value) || !frame.buffer.valid()) {
     return Fail(StatusCode::InvalidArgument, kComponent,
-                "a frame with no identity cannot be adopted");
+                "a frame cannot be adopted without an identity, or under one too high to count past");
   }
 
   // A store with nowhere to spill has nowhere a frame could have come *from* either, and a frame
@@ -259,9 +265,12 @@ Status MemoryFrameStoreAccess::Adopt(const FrameRef& frame) {
     return Fail(StatusCode::Unsupported, kComponent,
                 "this store has no spill tier, so there is nothing to adopt a frame out of");
   }
-  const int64_t size = FrameByteSize(frame.width, frame.height, frame.format);
-  if (size <= 0) {
-    return Fail(StatusCode::InvalidArgument, kComponent, "frame has no representable size");
+  const Result<Layout> layout = LayoutOf(frame.width, frame.height, frame.format);
+  if (!layout.ok()) return layout.status;
+  const int64_t size = layout.value.size;
+  if (size > ceiling_) {
+    return Fail(StatusCode::FrameStoreExhausted, kComponent,
+                "this frame is larger than the whole heap, so it could never be pinned");
   }
   if (auto existing = entries_.find(frame.id.value); existing != entries_.end()) {
     // Idempotent for the frame it already has. A restore that failed partway leaves frames taken
