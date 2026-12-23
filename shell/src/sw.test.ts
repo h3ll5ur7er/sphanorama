@@ -1,146 +1,172 @@
 // @vitest-environment node
-// The service worker, run against fakes. It is a classic script with placeholders that
-// `tools/build_sw.mjs` fills, so it is filled the same way here and evaluated with a stand-in
-// `self` rather than imported.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+// The service worker, run against a stand-in for the browser's caches. It is a classic script with
+// placeholders that `tools/build_sw.mjs` fills, so it is filled the same way here and evaluated with a
+// stand-in `self` rather than imported.
+import { describe, expect, it } from 'vitest';
 import script from '../public/sw.js?raw';
 
-const PAGE = 'https://example.test/index.html';
-const CORE = 'https://example.test/core/0123456789abcdef/sphanorama-core.wasm';
+const HOME = 'https://example.test/app/';
+const PAGE = `${HOME}index.html`;
+const CORE = `${HOME}core/0123456789abcdef/sphanorama-core.wasm`;
+const MINE = 'sphanorama-shell-this';
+/** The SHA-256 of 'this page'. */
+const THIS_PAGE = '270e420dd35f9c27db37b181c6ed4e478216044423f94afbfe6ca4946523af2b';
 
-interface Installing {
-  // What install asked the browser for.
-  requests: Request[];
-  // What it copied from a cache that was there before.
-  copied: string[];
-  // Whether the promise install handed `waitUntil` has settled.
-  settled: () => boolean;
-  // Lets the requests finish.
-  fill: () => void;
-}
+const urlOf = (asked: string | Request) => new URL(typeof asked === 'string' ? asked : asked.url, HOME).href;
 
-/** Runs the script with one file of each kind to cache, and answers what it does at each event. */
-function handlersWith(fakeCaches: unknown, fakeFetch: unknown = undefined) {
+/**
+ * The browser: a network and caches. `network` answers a request by its address and by how the browser's
+ * own cache is to be used, and is asked for one that is `held` in no cache.
+ */
+function browser({ held = {} as Record<string, Record<string, string>>,
+  network = (_url: string, _how: RequestCache): Response => new Response('this page') } = {}) {
+  const stores = new Map(Object.entries(held).map(([name, files]) =>
+    [name, new Map(Object.entries(files))]));
+  const asked: [url: string, how: RequestCache][] = [];
+  const get = async (request: string | Request) => {
+    const how = typeof request === 'string' ? 'default' : request.cache;
+    asked.push([urlOf(request), how]);
+    return network(urlOf(request), how);
+  };
+  const inside = (store: Map<string, string>) => {
+    const put = async (request: string | Request, response: Response) => {
+      store.set(urlOf(request), await response.text());
+    };
+    const add = async (request: string | Request) => {
+      const response = await get(request);
+      if (!response.ok) throw new TypeError('Request failed');
+      await put(request, response);
+    };
+    return {
+      put, add,
+      addAll: async (all: Request[]) => { await Promise.all(all.map(add)); },
+      match: async (request: string | Request, { ignoreSearch = false } = {}) => {
+        const url = new URL(urlOf(request));
+        if (ignoreSearch) url.search = '';
+        const body = store.get(url.href);
+        return body === undefined ? undefined : new Response(body);
+      },
+    };
+  };
+  const caches = {
+    keys: async () => [...stores.keys()],
+    delete: async (name: string) => stores.delete(name),
+    open: async (name: string) => {
+      if (!stores.has(name)) stores.set(name, new Map());
+      return inside(stores.get(name)!);
+    },
+    match: async (request: string | Request) => {
+      for (const store of stores.values()) {
+        const found = await inside(store).match(request);
+        if (found) return found;
+      }
+      return undefined;
+    },
+  };
+
   const source = script
-    .replace('__BUILD_ID__', 'test')
+    .replace('__BUILD_ID__', 'this')
+    .replace('__PAGE_HASH__', THIS_PAGE)
     .replace('__NAMED_BY_CONTENT__', JSON.stringify([CORE]))
     .replace('__SAME_NAME__', JSON.stringify([PAGE]));
   const handlers = new Map<string, (event: unknown) => void>();
-  const fakeSelf = {
-    addEventListener: (type: string, handler: (event: unknown) => void) => {
-      handlers.set(type, handler);
-    },
-    skipWaiting: () => {},
-    location: new URL(PAGE),
-  };
-  new Function('self', 'caches', 'fetch', source)(fakeSelf, fakeCaches, fakeFetch);
-  return handlers;
-}
+  new Function('self', 'caches', 'fetch', source)({
+    addEventListener: (type: string, handler: (event: unknown) => void) => { handlers.set(type, handler); },
+    skipWaiting() {},
+    clients: { claim: async () => {} },
+    location: new URL(`${HOME}sw.js`),
+  }, caches, get);
 
-/** Runs install. `kept` is what an earlier deploy's cache has. */
-async function installing({ kept = [] as string[] } = {}): Promise<Installing> {
-  const requests: Request[] = [];
-  const copied: string[] = [];
-  let fill = () => {};
-  const filled = new Promise<void>((resolve) => { fill = resolve; });
-  const fakeCaches = {
-    match: async (url: string) => (kept.includes(url) ? new Response(url) : undefined),
-    open: async () => ({
-      add: (request: Request) => { requests.push(request); return filled; },
-      addAll: (all: Request[]) => { requests.push(...all); return filled; },
-      put: async (url: string) => { copied.push(url); },
-    }),
-  };
-  let settled = false;
-  handlersWith(fakeCaches).get('install')?.({
-    waitUntil: (p: Promise<unknown>) => { void p.finally(() => { settled = true; }); },
+  const during = (type: string) => new Promise<unknown>((resolve, reject) => {
+    handlers.get(type)!({ waitUntil: (work: Promise<unknown>) => { work.then(resolve, reject); } });
   });
-  // Long enough for the caches to answer and the requests to be made.
-  for (let i = 0; i < 10; i += 1) await Promise.resolve();
-  return { requests, copied, settled: () => settled, fill };
+  return {
+    asked,
+    install: () => during('install'),
+    activate: () => during('activate'),
+    /** What is answered, or null where the browser is left to it. */
+    async load(url: string, mode = 'no-cors', method = 'GET') {
+      let answer: Promise<Response> | null = null;
+      handlers.get('fetch')!({
+        request: { url, mode, method, cache: 'default' },
+        respondWith: (response: Promise<Response>) => { answer = response; },
+      });
+      return answer === null ? null : (await (answer as Promise<Response>)).text();
+    },
+    cached: () => Object.fromEntries([...stores].map(([name, store]) => [name, Object.fromEntries(store)])),
+  };
 }
 
-const asked = (install: Installing) =>
-  Object.fromEntries(install.requests.map((request) => [request.url, request.cache]));
+const LAST = 'sphanorama-shell-last';
 
 describe('the service worker install', () => {
-  it('fetches what keeps its name past the HTTP cache, which may hold the last deploy\'s', async () => {
-    expect(asked(await installing())[PAGE]).toBe('reload');
-  });
-
-  it('takes what is named by its content from the HTTP cache, however old it is there', async () => {
-    // On a first visit the page has just downloaded it, on a slow line more than ten minutes ago.
-    const install = await installing();
-    expect(asked(install)[CORE]).toBe('force-cache');
-    expect(install.copied).toEqual([]);
+  it('fetches the page past the HTTP cache, and the core from it', async () => {
+    // The page keeps its address in every deploy, so the browser may have the last one's. The core has just
+    // been downloaded by the page of a first visit, on a slow line more than ten minutes ago.
+    const at = browser();
+    await at.install();
+    expect(Object.fromEntries(at.asked)).toEqual({ [PAGE]: 'reload', [CORE]: 'force-cache' });
+    expect(Object.keys(at.cached()[MINE]).sort()).toEqual([CORE, PAGE]);
   });
 
   it('asks for nothing that an earlier deploy\'s cache has under the same content name', async () => {
-    const install = await installing({ kept: [CORE, PAGE] });
-    expect(install.copied).toEqual([CORE]);
-    expect(Object.keys(asked(install))).toEqual([PAGE]);
+    const at = browser({ held: { [LAST]: { [CORE]: 'the core', [PAGE]: 'last page' } } });
+    await at.install();
+    expect(at.asked.map(([url]) => url)).toEqual([PAGE]);
+    expect(at.cached()[MINE]).toEqual({ [CORE]: 'the core', [PAGE]: 'this page' });
   });
 
-  it('is not done until the cache is filled', async () => {
-    // A worker that activates before its cache holds the shell claims the page and then has
-    // nothing to answer it with offline.
-    const install = await installing();
-    expect(install.settled()).toBe(false);
-    install.fill();
-    for (let i = 0; i < 10; i += 1) await Promise.resolve();
-    expect(install.settled()).toBe(true);
+  it('asks the site again where the browser remembers that a file was not there', async () => {
+    // From a launch while the deploy had arrived in part.
+    const at = browser({ network: (_url, how) => (how === 'force-cache'
+      ? new Response('', { status: 404 }) : new Response('this page')) });
+    await at.install();
+    expect(Object.keys(at.cached()[MINE])).toContain(CORE);
+  });
+
+  it('fails where a file is missing, so that the last deploy stays in charge', async () => {
+    const at = browser({ network: (url) => (url === CORE
+      ? new Response('', { status: 404 }) : new Response('this page')) });
+    await expect(at.install()).rejects.toThrow();
+  });
+
+  it('fails where the site still answers with another deploy\'s page', async () => {
+    // It names files that this cache lacks, and the app would open to nothing for as long as it is kept.
+    const at = browser({ network: () => new Response('last page') });
+    await expect(at.install()).rejects.toThrow();
   });
 });
 
-describe('opening the app', () => {
-  beforeEach(() => { vi.useFakeTimers(); });
-  afterEach(() => { vi.useRealTimers(); });
-
-  /** What the app is opened with, or null while it still waits. `network` is what the network does. */
-  function opening(network: Promise<Response>, { cached = true } = {}) {
-    const answer: { page: string | null; failed: unknown } = { page: null, failed: null };
-    handlersWith(
-      { open: async () => ({ match: async () => (cached ? new Response('cached') : undefined) }) },
-      () => network,
-    ).get('fetch')?.({
-      request: { method: 'GET', url: PAGE, mode: 'navigate' },
-      respondWith: (response: Promise<Response>) => {
-        response.then(async (page) => { answer.page = await page.text(); },
-          (cause: unknown) => { answer.failed = cause; });
-      },
-    });
-    return answer;
-  }
-  const never = new Promise<Response>(() => {});
-
-  it('shows what the network has, and what is cached where it has nothing', async () => {
-    const online = opening(Promise.resolve(new Response('new')));
-    const offline = opening(Promise.reject(new Error('no network')));
-    await vi.advanceTimersByTimeAsync(0);
-    expect([online.page, offline.page]).toEqual(['new', 'cached']);
+describe('the service worker, once it is in charge', () => {
+  it('keeps the cache before its own, for a page that is still starting from it', async () => {
+    const at = browser({ held: { 'another-app': {}, 'sphanorama-shell-older': {}, [LAST]: {}, [MINE]: {} } });
+    await at.activate();
+    expect(Object.keys(at.cached())).toEqual(['another-app', LAST, MINE]);
   });
 
-  it('does not wait long for a signal too weak to answer', async () => {
-    const weak = opening(never);
-    await vi.advanceTimersByTimeAsync(2900);
-    expect(weak.page).toBeNull();
-    await vi.advanceTimersByTimeAsync(200);
-    expect(weak.page).toBe('cached');
+  const held = {
+    [LAST]: { [PAGE]: 'last page', [`${HOME}assets/last.js`]: 'last script' },
+    [MINE]: { [PAGE]: 'this page', [CORE]: 'the core' },
+  };
+
+  it.each([HOME, PAGE, `${HOME}?record`])('opens %s without the network', async (url) => {
+    const at = browser({ held, network: () => { throw new TypeError('no network'); } });
+    expect(await at.load(url, 'navigate')).toBe('this page');
+    expect(at.asked).toEqual([]);
   });
 
-  it('waits for as long as it takes where nothing is cached', async () => {
-    let answer = (_: Response) => {};
-    const weak = opening(new Promise((resolve) => { answer = resolve; }), { cached: false });
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(weak).toEqual({ page: null, failed: null });
-    answer(new Response('new'));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(weak.page).toBe('new');
+  it('answers from its own cache, then from the one before, then from the site', async () => {
+    const at = browser({ held, network: () => new Response('from the site') });
+    expect(await at.load(CORE)).toBe('the core');
+    expect(await at.load(`${HOME}assets/last.js`)).toBe('last script');
+    expect(await at.load(`${HOME}icon.png`)).toBe('from the site');
+    // A page that is not the app's is not answered with the app.
+    expect(await at.load(`${HOME}elsewhere`, 'navigate')).toBe('from the site');
   });
 
-  it('says that there is no network where nothing is cached', async () => {
-    const offline = opening(Promise.reject(new Error('no network')), { cached: false });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(String(offline.failed)).toContain('no network');
+  it('leaves everything else to the browser', async () => {
+    const at = browser({ held });
+    expect(await at.load(PAGE, 'cors', 'POST')).toBeNull();
+    expect(await at.load('https://elsewhere.test/')).toBeNull();
   });
 });

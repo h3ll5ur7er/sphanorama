@@ -58,9 +58,7 @@ test('the service worker names every file that a start without a network needs',
       /\/assets\/worker-/, /\/assets\/index-.*\.css$/m]) {
       expect(names).toMatch(part);
     }
-    // The app is launched at the scope's root (`start_url` is `./`), which is another address than
-    // `index.html`.
-    expect(listed('SAME_NAME')).toContain(new URL(server.appUrl).pathname);
+    expect(listed('SAME_NAME')).toContain(new URL('index.html', server.appUrl).pathname);
   } finally {
     await server.close();
   }

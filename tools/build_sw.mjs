@@ -45,8 +45,10 @@ if (files.length === 0) {
 
 // The build id is a hash of the bytes, not a timestamp or a counter: two builds of the same
 // source produce the same id, so a redeploy that changed nothing does not evict a warm cache,
-// and any deploy that changed something gets a new one for free.
-const digest = createHash('sha256');
+// and any deploy that changed something gets a new one for free. The worker's own script is among them, or a
+// new one would fill the cache that the one in charge answers from.
+let source = await readFile(join(dist, 'sw.js'), 'utf8');
+const digest = createHash('sha256').update(source);
 for (const name of files) {
   digest.update(name);
   digest.update(await readFile(join(dist, name)));
@@ -61,13 +63,11 @@ const url = (name) => `${base}${name}`.replace(/\/{2,}/g, '/');
 
 const filled = {
   __BUILD_ID__: buildId,
+  __PAGE_HASH__: createHash('sha256').update(await readFile(join(dist, 'index.html'))).digest('hex'),
   __NAMED_BY_CONTENT__: JSON.stringify(files.filter(namedByContent).map(url), null, 2),
-  // And the scope root, which is not a file but is where the app is launched (`start_url` is `./`).
-  __SAME_NAME__: JSON.stringify(
-    ['', ...files.filter((name) => !namedByContent(name))].map(url), null, 2),
+  __SAME_NAME__: JSON.stringify(files.filter((name) => !namedByContent(name)).map(url), null, 2),
 };
 
-let source = await readFile(join(dist, 'sw.js'), 'utf8');
 for (const [placeholder, value] of Object.entries(filled)) {
   if (!source.includes(placeholder)) {
     // A placeholder left in ships a worker that will not even start. Better to fail the build.

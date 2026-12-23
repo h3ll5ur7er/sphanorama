@@ -9,7 +9,7 @@ nobody has built. If a sentence above 4.8 is not true of the code, it is a mista
 | --- | --- | --- |
 | Page (main thread) | The screens, the camera, the motion sensor. It hands the camera's frames to the worker | Browsers give the camera and the sensors to pages only. It must never block |
 | Core worker | The WebAssembly module with all managers and engines. It reads the pixels of a camera frame. Beside it the stored documents (IndexedDB) and the spill file (OPFS) | Stitching cannot stall the picture, and the kind of file handle the core needs exists only in a worker (ADR 0019) |
-| Service worker | Caches the app, so that it opens with no network, and after a deploy fetches only what changed | The browser runs it for us |
+| Service worker | Opens the app from the phone, with a network or without. After a deploy it fetches what changed, for the next launch | The browser runs it for us |
 
 There are no threads inside the core (ADR [0088](adr/0088-one-build-ships.md)). So nothing in the core
 may take long: a build does one step per `Poll`, and a burst takes one frame per tick.

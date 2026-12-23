@@ -55,16 +55,17 @@ const test = onAPhone.extend({
 
 const caches = (page) => page.evaluate(() => window.caches.keys());
 
-/** Waits until the newest deploy's service worker has the page, and only its own cache is left. */
+/** Waits until the newest deploy's service worker is in charge of the page. The next launch opens its app. */
 async function untilUpdated(page, before = []) {
   await page.evaluate(async () => {
     await (await navigator.serviceWorker.ready).update();
   });
-  await expect.poll(async () => {
-    const names = await caches(page);
-    return names.length === 1 && !before.includes(names[0])
-      && page.evaluate(() => navigator.serviceWorker.controller?.state === 'activated');
-  }, { timeout: 15000 }).toBe(true);
+  await expect.poll(async () => !before.includes((await caches(page)).at(-1))
+    && page.evaluate(async () => {
+      const { installing, waiting, active } = await navigator.serviceWorker.ready;
+      return installing === null && waiting === null && active.state === 'activated'
+        && navigator.serviceWorker.controller === active;
+    }), { timeout: 15000 }).toBe(true);
 }
 
 /** What the browser does by itself after ten minutes, and the service worker's cache does not. */
@@ -102,18 +103,23 @@ test('the core is downloaded once, and again only when it has changed', async ({
   await forgetDownloads(page);
   await site.deploy();
   await openPage(page, site);
-  await expect(page.locator('html')).toHaveAttribute('data-deploy', '2');
   await untilUpdated(page, before);
+  await openPage(page, site);
+  await expect(page.locator('html')).toHaveAttribute('data-deploy', '2');
   expect(coreDownloads(site), 'after a deploy with the same core').toEqual(NOTHING);
 
   before = await caches(page);
   const core = await site.deploy({ newCore: true });
   await openPage(page, site);
-  await expect(page.locator('html')).toHaveAttribute('data-deploy', '3');
+  await expect(page.locator('html'), 'a launch does not wait for a new version')
+    .toHaveAttribute('data-deploy', '2');
   await untilUpdated(page, before);
+  await openPage(page, site);
+  await expect(page.locator('html')).toHaveAttribute('data-deploy', '3');
   expect(coreDownloads(site), 'after a deploy with another core').toEqual(ONCE);
+  expect(await caches(page), 'more than this deploy and the one before').toHaveLength(2);
   const kept = await page.evaluate(async () => {
-    const [name] = await window.caches.keys();
+    const name = (await window.caches.keys()).at(-1);
     return (await (await window.caches.open(name)).keys()).map((request) => request.url);
   });
   const cores = kept.filter((url) => url.includes('/core/'));
@@ -143,15 +149,20 @@ test('a capture goes on through a deploy, and the next load has the new core', a
   expect(new Set(photos)).toEqual(new Set(['ok']));
 });
 
-test('a deploy that did not arrive whole leaves the last one working offline', async ({ page, site }) => {
+test('a deploy that did not arrive whole leaves the last one working', async ({ page, site }) => {
   await openPage(page, site);
   await untilUpdated(page);
 
   const core = await site.deploy({ newCore: true });
   await rm(join(site.root, 'core', core), { recursive: true });
-  await page.goto(site.appUrl);
-  await expect(page.locator('html')).toHaveAttribute('data-deploy', '2');
-  await expect(page.locator('#stage')).toHaveText('The core failed to load.', { timeout: 15000 });
+  for (let launch = 0; launch < 2; launch += 1) {
+    await openPage(page, site);
+    await expect(page.locator('html')).toHaveAttribute('data-deploy', '1');
+    // Once the browser has tried the new version, and given it up.
+    await page.evaluate(async () => {
+      await (await navigator.serviceWorker.ready).update().catch(() => {});
+    });
+  }
 
   await site.close();
   await openPage(page, site);
