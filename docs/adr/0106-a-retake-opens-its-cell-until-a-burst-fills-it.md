@@ -13,7 +13,11 @@ ones.
 
 **A cell asked for again counts as open until a burst fills it.** Its photos stay. Guidance, the coverage
 map and the sphere's completion all read one answer, `Coverage()`, which leaves the cell's photos out. So the
-arrow leads there and the hold fires as on any open cell. The new photos join the old ones, and the best eight stay.
+arrow leads there and the hold fires as on any open cell.
+
+**The new photos all stay.** A cell holds eight ([0037](0037-a-cell-keeps-only-what-it-can-still-rank.md)),
+so beside five new ones the best three of the old remain, and always the one the user picked. The ranking measures
+sharpness, exposure and stillness. It cannot see what the user did, such as somebody walking through.
 
 **Nothing is written down about it.** The request ends with the session, and the cell is covered again.
 

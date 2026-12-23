@@ -341,7 +341,7 @@ sequenceDiagram
     end
     M->>C: PeekPreviewFrame()
     C-->>M: FrameRef
-    M->>Q: Score(frame, pose, nodeContext)
+    M->>Q: Score(frame)
     Q-->>M: QualityScore
     M-->>U: Guidance{node, "firing"}
   end
@@ -391,7 +391,8 @@ is anywhere cheaper at all, and what happens when the frame is asked for again a
 "Retake this cell" in the review panel calls `RequestRetake(node, replace: false)`, folds the panel, and
 starts the camera and the sensor again where the capture had stopped. The cell counts as open until a burst
 fills it, so guidance leads back to it and UC-1 runs for that cell alone. The new photos join the old ones
-and are ranked with them. Nothing is written down about a retake that nobody made, so the cell is covered
+and are ranked with them. A cell keeps eight: the new ones, the one the user picked, and the best of the rest.
+Nothing is written down about a retake that nobody made, so the cell is covered
 again in the next session (ADR 0106). A retake is never a shutter that fires where the phone happens
 to point: `ArmBurst` refuses while the camera is aimed elsewhere (ADR 0041).
 
@@ -468,5 +469,5 @@ Opening a capture ends the one that is open. The page lets the core write the la
 calls `CaptureSessionManager.End`, and then resumes the other as UC-5 does. It asks first where the disk has
 refused some of the photos, because those are lost with the session.
 
-Deleting a capture asks first. An open one is ended before `ProjectManager.Delete`, because its next
-checkpoint would write its documents again.
+Deleting a capture asks first. An open one is ended before `ProjectManager.Delete`, because a session without
+its photos has nothing left to do.
