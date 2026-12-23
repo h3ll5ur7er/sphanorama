@@ -46,11 +46,18 @@ class FakeMotionSensorAccess final : public IMotionSensorAccess {
   int32_t requested_hz_ = 0;
 };
 
+// What the contract suite asks of any sensor, answered for this one.
 struct FakeMotionSensorAccessFactory {
   static std::unique_ptr<IMotionSensorAccess> Create() {
     auto sensor = std::make_unique<FakeMotionSensorAccess>();
     sensor->EnqueueSpin(8, 10'000'000, 0.5);
     return sensor;
+  }
+  static std::unique_ptr<IMotionSensorAccess> CreateWithoutSensor() {
+    return std::make_unique<FakeMotionSensorAccess>(MotionCapability::None);
+  }
+  static void Feed(IMotionSensorAccess& sensor, const ImuSample& sample) {
+    static_cast<FakeMotionSensorAccess&>(sensor).Enqueue(sample);
   }
 };
 
