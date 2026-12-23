@@ -496,10 +496,8 @@ TYPED_TEST(FrameStoreAccessContract, ItSaysWhichProjectsItHasPhotosOf) {
   EXPECT_FALSE(has(*next, kGarden));
 
   // Disk that cannot say has not said that there are none.
-  if constexpr (requires { this->sink.FailHasPhotos(true); }) {
-    this->sink.FailHasPhotos(true);
-    EXPECT_FALSE(next->HasPhotosOf(kKitchen).ok());
-  }
+  this->sink.FailHasPhotos(true);
+  EXPECT_FALSE(next->HasPhotosOf(kKitchen).ok());
 }
 
 TYPED_TEST(FrameStoreAccessContract, AProjectWhosePhotosWereAllForgottenHasNone) {

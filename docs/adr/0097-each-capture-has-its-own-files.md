@@ -31,6 +31,9 @@ each with a counter and a checksum. A photo is on the disk before an index names
 reused before an index has let it go. Both copies take their room with the first photo, so that a full disk
 can be emptied.
 
+**A capture whose files do not answer is listed as if its photos were there,** and says why not when it is
+opened. Under ADR 0083 the whole listing failed.
+
 **A photo whose bytes do not match their hash is lost.** That is checked when it is read: at `Resume` it
 would mean reading the whole capture first.
 

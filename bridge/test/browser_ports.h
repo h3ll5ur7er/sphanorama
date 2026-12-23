@@ -97,7 +97,7 @@ struct ProjectStoreAccessFactory {
 
 // The browser's sink over a disk of its own, and what a test asks of it beside: the same names as
 // `FakeSpillSink`, answered from the disk rather than from what the page remembers. It has none for what
-// this sink never does, which is to lose a photo with a refused write or not to say whether it has any.
+// this sink never does, which is to lose a photo with a refused write.
 class SpillSink final : public ISpillSink {
  public:
   // Open on a project from the start, as the fake is.
@@ -153,6 +153,10 @@ class SpillSink final : public ISpillSink {
   }
   void FailOpens(bool fail) {
     EM_ASM({ Module.page.holdFilesElsewhere($0); }, fail);
+  }
+  // It looks once, when it starts, so this starts it again.
+  void FailHasPhotos(bool fail) {
+    EM_ASM({ Module.page.breakLooks($0); Module.page.reload(); }, fail);
   }
   // Another tab has the project open; or, for the one open here, the disk refuses.
   void FailRemoves(bool fail) {

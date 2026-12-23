@@ -43,7 +43,9 @@ EM_JS(int32_t, host_spill_drop, (double frame), {
   return Module.sphSpill.drop(frame) ? 1 : 0;
 });
 
-// 0 for done, 1 for a project another tab has open, 2 for anything else.
+constexpr int32_t kNoFiles = 2;
+
+// 0 for done, 1 for a project another tab has open, `kNoFiles` for anything else.
 EM_JS(int32_t, host_spill_open, (double project), {
   const said = Module.sphSpill.open(project);
   return said === 'ok' ? 0 : said === 'busy' ? 1 : 2;
@@ -55,7 +57,8 @@ EM_JS(int32_t, host_spill_remove, (double project), {
 });
 
 EM_JS(int32_t, host_spill_has_photos_of, (double project), {
-  return Module.sphSpill.hasPhotosOf(project) ? 1 : 0;
+  const has = Module.sphSpill.hasPhotosOf(project);
+  return has === null ? -1 : has ? 1 : 0;
 });
 
 Status AsStatus(int32_t answered) {
@@ -115,7 +118,9 @@ Status OpfsSpillSink::Remove(ProjectId project) {
 }
 
 Result<bool> OpfsSpillSink::HasPhotosOf(ProjectId project) {
-  return Ok(host_spill_has_photos_of(static_cast<double>(project.value)) != 0);
+  const int32_t said = host_spill_has_photos_of(static_cast<double>(project.value));
+  if (said < 0) return AsStatus(kNoFiles);
+  return Ok(said != 0);
 }
 
 Status OpfsSpillSink::Drop(uint64_t frame) {

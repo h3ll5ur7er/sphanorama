@@ -18,7 +18,8 @@ export type FilesAnswer = 'ok' | 'busy' | 'failed';
 export interface SpillSink extends Pick<SpillHost, 'write' | 'read' | 'has' | 'drop'> {
   open(project: number): FilesAnswer;
   remove(project: number): FilesAnswer;
-  hasPhotosOf(project: number): boolean;
+  /** `null` is "cannot tell": its file does not answer. */
+  hasPhotosOf(project: number): boolean | null;
 }
 
 export interface CaptureFiles {
@@ -207,14 +208,15 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
     return project === undefined ? [] : [Number(project)];
   }));
 
-  /** Every project with photos on this device, apart from the open one, whose files can say. */
-  const withPhotos = new Set<number>();
+  /** What `hasPhotosOf` answers, apart from the open project, whose files can say. */
+  const hasPhotos = new Map<number, boolean | null>();
   await Promise.all([...projects].map(async (project) => {
     try {
       const file = await answered('a file', root.getFileHandle(filesOf(project)[0]));
-      if ((await answered('a file', file.getFile())).size > 0) withPhotos.add(project);
-    } catch {
+      hasPhotos.set(project, (await answered('a file', file.getFile())).size > 0);
+    } catch (cause) {
       // Without its photos the rest is worth nothing.
+      hasPhotos.set(project, isMissing(cause) ? false : null);
     }
   }));
 
@@ -281,11 +283,11 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
       handles = await lockAll(filesOf(project), create);
       const [photos, a, b] = handles.map(fileOver);
       got.host = createSpillHost(photos, [a, b]);
-      if (got.host.holds()) withPhotos.add(project);
-      else withPhotos.delete(project);
+      hasPhotos.set(project, got.host.holds());
     } catch (cause) {
       handles.forEach(letGo);
-      if (!create && isMissing(cause)) return got;
+      // Deleting a capture takes no more than having its files to oneself, or finding none.
+      if (!create && (handles.length > 0 || isMissing(cause))) return got;
       got.said = isHeld(cause) ? 'busy' : 'failed';
       console.warn(`sphanorama files: the photos of project ${project} are not available —`, String(cause));
     }
@@ -311,8 +313,7 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
       if (ready.said !== 'ok') return ready.said;
       if (!ready.host?.readable()) return 'failed';
       if (current) {
-        if (current.host.holds()) withPhotos.add(current.project);
-        else withPhotos.delete(current.project);
+        hasPhotos.set(current.project, current.host.holds());
         current.host.close();
       }
       current = { project, host: ready.host };
@@ -331,13 +332,16 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
         return 'failed';
       }
       if (isOpen) current = null;
-      withPhotos.delete(project);
+      hasPhotos.delete(project);
       ready.unlink = true;
       return 'ok';
     },
 
-    hasPhotosOf: (project) =>
-      (current?.project === project ? current.host.holds() : withPhotos.has(project)),
+    hasPhotosOf(project) {
+      if (current?.project === project) return current.host.holds();
+      const known = hasPhotos.get(project);
+      return known === undefined ? false : known;
+    },
   };
 
   return {
@@ -356,7 +360,7 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
           const tier = /^tier (\d+)$/m.exec(documents.read(project, 'session') ?? '')?.[1];
           if (old !== null && Number(tier) === old.token) {
             old.project = project;
-            withPhotos.add(project);
+            hasPhotos.set(project, true);
           }
         }
       }

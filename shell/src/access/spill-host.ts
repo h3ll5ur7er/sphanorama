@@ -95,14 +95,10 @@ export function parseIndex(copy: string): StoredIndex | null {
 }
 
 function readCopy(copy: SpillFile): StoredIndex | null {
-  try {
-    const size = copy.size();
-    if (size > INDEX_CEILING) return null;
-    const bytes = new Uint8Array(size);
-    return copy.read(bytes, 0) === size ? parseIndex(new TextDecoder().decode(bytes)) : null;
-  } catch {
-    return null;
-  }
+  const size = copy.size();
+  if (size > INDEX_CEILING) return null;
+  const bytes = new Uint8Array(size);
+  return copy.read(bytes, 0) === size ? parseIndex(new TextDecoder().decode(bytes)) : null;
 }
 
 /** Puts a new index over all of a copy, or answers false. */
@@ -145,6 +141,9 @@ export function writeFirstIndex(copy: SpillFile, end: number,
  * - a photo is on the disk before an index names it;
  * - an index goes over the older of the two copies, never the one that is in force;
  * - a slot is used again only once the index in force does not name it.
+ *
+ * Fails where a copy does not answer. Taken for empty, it would have the next photos written over those
+ * that it names.
  */
 export function createSpillHost(frames: SpillFile, copies: [SpillFile, SpillFile]): SpillHost {
   const found = copies.map(readCopy);

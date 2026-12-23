@@ -125,6 +125,79 @@ describe('the photos of each project', () => {
     expect(known()).toEqual([false, false]);
   });
 
+  it('are not said to be gone where a file does not answer', async () => {
+    const disk = fakeDisk();
+    const before = await at(disk);
+    await begin(before, KITCHEN);
+    put(before, 1, 0xa1);
+    await begin(before, GARDEN);
+    put(before, 2, 0xb2);
+    disk.endWorkers();
+
+    const real = disk.directory();
+    let silent = true;
+    const directory: CaptureDirectory = {
+      ...real,
+      async getFileHandle(name, options) {
+        if (silent && name === filesOf(KITCHEN)[0]) throw new Error('the disk is busy');
+        return real.getFileHandle(name, options);
+      },
+    };
+    const files = await at(disk, { directory });
+    const known = () => [KITCHEN, GARDEN].map((project) => files.sink.hasPhotosOf(project));
+    expect(known()).toEqual([null, true]);
+    expect(await resume(files, KITCHEN)).toBe('failed');
+    expect(known()).toEqual([null, true]);
+
+    silent = false;
+    expect(await resume(files, KITCHEN)).toBe('ok');
+    expect(known()).toEqual([true, true]);
+    expect(get(files, 1)).toBe(0xa1);
+  });
+
+  it('are gone where only their index is left', async () => {
+    const disk = fakeDisk();
+    const before = await at(disk);
+    await begin(before, KITCHEN);
+    put(before, 1, 0xa1);
+    disk.endWorkers();
+    await disk.directory().removeEntry(filesOf(KITCHEN)[0]);
+    expect((await at(disk)).sink.hasPhotosOf(KITCHEN)).toBe(false);
+  });
+
+  it('are not opened, nor written over, where their index cannot be read', async () => {
+    const disk = fakeDisk();
+    const before = await at(disk);
+    await begin(before, KITCHEN);
+    put(before, 1, 0xa1);
+    disk.endWorkers();
+    const real = disk.directory();
+    const directory: CaptureDirectory = {
+      ...real,
+      async getFileHandle(name, options) {
+        const file = await real.getFileHandle(name, options);
+        if (!name.includes('.index-')) return file;
+        return {
+          ...file,
+          async createSyncAccessHandle() {
+            return { ...await file.createSyncAccessHandle!(), read() { throw new Error('no answer'); } };
+          },
+        };
+      },
+    };
+    const files = await at(disk, { directory });
+    expect(await resume(files, KITCHEN)).toBe('failed');
+    expect(files.sink.hasPhotosOf(KITCHEN)).toBe(true);
+    expect(disk.held()).toEqual([]);
+    const after = await at(disk);
+    expect(await resume(after, KITCHEN)).toBe('ok');
+    expect(get(after, 1)).toBe(0xa1);
+    // They can still be deleted.
+    disk.endWorkers();
+    expect(await remove(await at(disk, { directory }), KITCHEN)).toBe('ok');
+    expect(disk.names()).toEqual(['sphanorama-probe']);
+  });
+
   it('are at hand at once when the capture is open already', async () => {
     const disk = fakeDisk();
     const sleep = vi.fn(async () => {});

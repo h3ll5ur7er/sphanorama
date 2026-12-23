@@ -88,8 +88,10 @@ Result<std::vector<ProjectSummary>> ProjectManager::List() {
       summary.nodesTotal = static_cast<int32_t>(capture.value.nodes.size());
       summary.nodesSatisfied = static_cast<int32_t>(filled.size());
       if (!filled.empty()) {
-        SPH_TRY(const bool has, frames_.HasPhotosOf(id));
-        summary.photosMissing = !has;
+        // One that cannot be looked for is not gone, and must not take the other captures off the list.
+        // Whoever opens it is told why.
+        const auto has = frames_.HasPhotosOf(id);
+        summary.photosMissing = has.ok() && !has.value;
       }
     }
     summaries.push_back(std::move(summary));

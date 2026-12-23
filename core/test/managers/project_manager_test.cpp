@@ -274,27 +274,19 @@ TEST_F(Projects, ASessionThisBuildCannotReadIsNotSaidToMissItsPhotos) {
   }
 }
 
-// A device that cannot say whether it has a capture's photos has not said that it has none. The listing
-// fails, as it does for a session it could not read (ADR 0078); one with no photo to look for does not
-// ask.
-TEST_F(Projects, AStoreThatCannotSayFailsAListingThatNeedsIt) {
-  sink.FailHasPhotos(true);
-  ASSERT_TRUE(manager->Create("nothing captured").ok());
-  ASSERT_TRUE(Captured("no photo taken").ok());
-  auto unreadable = manager->Create("unreadable");
-  ASSERT_TRUE(unreadable.ok());
-  ASSERT_TRUE(store.WriteDocument(unreadable.value, "session", "sphanorama-session 1\n").ok());
-  auto unasked = manager->List();
-  ASSERT_TRUE(unasked.ok()) << unasked.status.detail;
-
+// A device that cannot say whether it has a capture's photos has not said that it has none, and one such
+// capture must not hide the others. Opening it is what tells the reason.
+TEST_F(Projects, ACaptureWhosePhotosCannotBeLookedForIsListedAsIfTheyWereThere) {
   ASSERT_TRUE(Captured("captured", 100, true).ok());
-  // Two codes, so an answer of the manager's own choosing cannot pass for the store's.
-  for (const StatusCode code : {StatusCode::Unsupported, StatusCode::Internal}) {
-    sink.FailHasPhotos(true, code);
-    auto listed = manager->List();
-    EXPECT_FALSE(listed.ok());
-    EXPECT_EQ(listed.status.code, code) << listed.status.detail;
-  }
+  ASSERT_TRUE(manager->Create("nothing captured").ok());
+  ASSERT_TRUE(manager->List().value.front().photosMissing) << "the premise: it has none";
+
+  sink.FailHasPhotos(true);
+  const auto listed = manager->List();
+  ASSERT_TRUE(listed.ok()) << listed.status.detail;
+  ASSERT_EQ(listed.value.size(), 2u);
+  EXPECT_TRUE(listed.value.front().hasSession);
+  EXPECT_FALSE(listed.value.front().photosMissing);
 }
 
 // What the page asks before it erases a capture: one without a photo costs nothing to start over.

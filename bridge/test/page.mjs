@@ -40,6 +40,10 @@ export function createPage(module, settle) {
         const file = await real.getFileHandle(name, options);
         return {
           ...file,
+          async getFile() {
+            if (faults.unseen) throw new Error('the file would not say');
+            return file.getFile();
+          },
           async createSyncAccessHandle() {
             if (faults.elsewhere) {
               throw Object.assign(new Error(name), { name: 'NoModificationAllowedError' });
@@ -122,7 +126,7 @@ export function createPage(module, settle) {
 
     openFiles() {
       disk = fakeDisk();
-      faults = { elsewhere: false, broken: false };
+      faults = { elsewhere: false, broken: false, unseen: false };
       done = { writes: 0, drops: 0 };
       startWorker();
       module.sphSpill = {
@@ -169,5 +173,7 @@ export function createPage(module, settle) {
     holdFilesElsewhere(held) { faults.elsewhere = !!held; },
     /** The photos' own file answers nothing. Its index still does. */
     breakPhotos(broken) { faults.broken = !!broken; },
+    /** No file says how large it is to somebody who has not opened it. */
+    breakLooks(broken) { faults.unseen = !!broken; },
   };
 }
