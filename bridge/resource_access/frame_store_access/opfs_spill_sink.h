@@ -23,6 +23,7 @@ class OpfsSpillSink final : public ISpillSink {
  public:
   Status Write(uint64_t frame, std::span<const uint8_t> bytes) override;
   Status Read(uint64_t frame, std::span<uint8_t> bytes) override;
+  Result<bool> Has(uint64_t frame, int64_t size) override;
   Status Drop(uint64_t frame) override;
   Status Clear() override;
   Result<uint64_t> Generation() override;

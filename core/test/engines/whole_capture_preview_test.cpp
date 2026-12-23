@@ -33,7 +33,7 @@ TEST(WholeCapturePreview, StripesFinerThanItsPixels) {
   solution.rotations = {shot.orientation};
 
   const std::vector<FrameRef> frames{frame.value};
-  const Result<FrameRef> preview = engine.RenderPreview(solution, frames, GainMap{}, kPreviewWidth);
+  const Result<FrameRef> preview = engine.RenderPreview(solution, frames, kPreviewWidth);
   ASSERT_TRUE(preview.ok()) << preview.status.detail;
   const Result<std::span<uint8_t>> pixels = store.Pin(preview.value);
   ASSERT_TRUE(pixels.ok()) << pixels.status.detail;

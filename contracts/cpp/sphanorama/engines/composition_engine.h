@@ -15,17 +15,16 @@ class ICompositionEngine {
 
   // The whole sphere as one small equirectangular `RGBA8` frame, twice as wide as high and no wider
   // than `maxWidth`, in the convention of `utilities/equirect.h`. Alpha is 0 where no frame sees a
-  // direction. The answer belongs to the caller, who must `Forget` it. `gains` is empty, or names
-  // the solution's frames in its order. Frames are read one at a time and put back in the tier
-  // they were found in.
+  // direction. The answer belongs to the caller, who must `Forget` it. Frames are read one at a time
+  // and put back in the tier they were found in.
   //
-  // `InvalidArgument` for frames, lenses or gains that do not fit the solution, `Unsupported` for
-  // a frame that is not `RGBA8`, else the store's own status. After a refusal the frame being read
-  // may still be pinned, or out of its tier, where the store would not take it back: that is the
-  // caller's to put right. A refusal whose value names a frame is an answer the store would not take
+  // `InvalidArgument` for frames or lenses that do not fit the solution, `Unsupported` for a frame
+  // that is not `RGBA8`, else the store's own status. After a refusal the frame being read may still
+  // be pinned, or out of its tier, where the store would not take it back: that is the caller's to
+  // put right. A refusal whose value names a frame is an answer the store would not take
   // back either: the caller releases it if pinned, then forgets it.
   virtual Result<FrameRef> RenderPreview(const GlobalSolution&, std::span<const FrameRef> frames,
-                                         const GainMap&, int32_t maxWidth) = 0;
+                                         int32_t maxWidth) = 0;
 };
 
 }  // namespace sphanorama

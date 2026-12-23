@@ -29,6 +29,9 @@ struct BuildProgress {
   double fraction = 0;
   int32_t tilesReady = 0, tilesTotal = 0;
   Status failure;
+  // Known once the solve is done, and zero until then. A frame no pair reached is placed by what the
+  // sensor said, which is degrees out, and frames that do not join up are separate pieces.
+  int32_t framesTotal = 0, framesPlacedBySensor = 0, pieces = 0;
 };
 
 struct GhostRegion {

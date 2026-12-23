@@ -101,7 +101,7 @@ class CompositionAccuracy : public ::testing::Test {
 
   Comparison Compose(const GlobalSolution& solution) {
     Comparison result;
-    Result<FrameRef> preview = engine_.RenderPreview(solution, frames_, {}, kPreviewWidth);
+    Result<FrameRef> preview = engine_.RenderPreview(solution, frames_, kPreviewWidth);
     EXPECT_TRUE(preview.ok()) << preview.status.detail;
     if (!preview.ok()) return result;
     owned_.push_back(preview.value);

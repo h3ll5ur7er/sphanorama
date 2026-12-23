@@ -13,6 +13,7 @@ const guidance = (over: Partial<CaptureGuidance> = {}): CaptureGuidance => ({
   action: 'Seek',
   aimKnown: true,
   heldFraction: 0,
+  cameraStillLocked: false,
   ...over,
 });
 

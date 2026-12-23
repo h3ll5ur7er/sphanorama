@@ -200,7 +200,7 @@ TEST_P(PanoramaBuildAccuracy, ABuiltCaptureDrawsThePhotograph) {
     posed.frames.push_back(frames_[i].id);
     posed.rotations.push_back(poses[i]);
   }
-  Result<FrameRef> unregistered = composition_.RenderPreview(posed, frames_, {}, kPreviewWidth);
+  Result<FrameRef> unregistered = composition_.RenderPreview(posed, frames_, kPreviewWidth);
   ASSERT_TRUE(unregistered.ok()) << unregistered.status.detail;
   owned_.push_back(unregistered.value);
   const Comparison asPosed = Compare(unregistered.value);

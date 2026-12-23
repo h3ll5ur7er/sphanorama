@@ -266,6 +266,7 @@ inline void Encode(Writer& out, const QualityScore& value) {
   out.PutF64(static_cast<double>(value.alignmentResidual));
   out.PutF64(static_cast<double>(value.moverPenalty));
   out.PutF64(static_cast<double>(value.aggregate));
+  out.PutF64(static_cast<double>(value.meanLuma));
 }
 
 inline bool Decode(Reader& in, QualityScore& value) {
@@ -275,6 +276,7 @@ inline bool Decode(Reader& in, QualityScore& value) {
   value.alignmentResidual = static_cast<decltype(value.alignmentResidual)>(in.GetF64());
   value.moverPenalty = static_cast<decltype(value.moverPenalty)>(in.GetF64());
   value.aggregate = static_cast<decltype(value.aggregate)>(in.GetF64());
+  value.meanLuma = static_cast<decltype(value.meanLuma)>(in.GetF64());
   return in.ok();
 }
 
@@ -322,6 +324,7 @@ inline void Encode(Writer& out, const CaptureGuidance& value) {
   out.PutI32(static_cast<int32_t>(value.action));
   out.PutBool(value.aimKnown);
   out.PutF64(static_cast<double>(value.heldFraction));
+  out.PutBool(value.cameraStillLocked);
 }
 
 inline bool Decode(Reader& in, CaptureGuidance& value) {
@@ -332,6 +335,7 @@ inline bool Decode(Reader& in, CaptureGuidance& value) {
   value.action = static_cast<GuidanceAction>(in.GetI32());
   value.aimKnown = in.GetBool();
   value.heldFraction = static_cast<decltype(value.heldFraction)>(in.GetF64());
+  value.cameraStillLocked = in.GetBool();
   return in.ok();
 }
 
@@ -384,6 +388,9 @@ inline void Encode(Writer& out, const BuildProgress& value) {
   out.PutF64(static_cast<double>(value.tilesReady));
   out.PutF64(static_cast<double>(value.tilesTotal));
   Encode(out, value.failure);
+  out.PutF64(static_cast<double>(value.framesTotal));
+  out.PutF64(static_cast<double>(value.framesPlacedBySensor));
+  out.PutF64(static_cast<double>(value.pieces));
 }
 
 inline bool Decode(Reader& in, BuildProgress& value) {
@@ -393,6 +400,9 @@ inline bool Decode(Reader& in, BuildProgress& value) {
   value.tilesReady = in.GetInteger<int32_t>();
   value.tilesTotal = in.GetInteger<int32_t>();
   if (!Decode(in, value.failure)) return false;
+  value.framesTotal = in.GetInteger<int32_t>();
+  value.framesPlacedBySensor = in.GetInteger<int32_t>();
+  value.pieces = in.GetInteger<int32_t>();
   return in.ok();
 }
 

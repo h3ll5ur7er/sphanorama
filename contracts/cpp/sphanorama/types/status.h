@@ -19,11 +19,12 @@ enum class StatusCode : uint16_t {
   CameraUnavailable,
   FrameStoreExhausted,
   StorageQuotaExceeded,
-  ComputeUnavailable,
+  Busy,                         // something this needs is in use: the same call works later
   RegistrationFailed,
   InsufficientCoverage,
   CodecFailure,
   Internal,
+  NotAimed,                     // no direction from the sensor, so there is nothing to aim with
 };
 
 struct Status {

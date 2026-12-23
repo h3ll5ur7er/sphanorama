@@ -7,7 +7,7 @@
 import type * as C from '../../../contracts/ts/contracts';
 import { Reader, Writer } from './wire';
 
-export const StatusCodeValues: C.StatusCode[] = ['Ok', 'InvalidArgument', 'NotFound', 'FailedPrecondition', 'Cancelled', 'Unsupported', 'SensorPermissionDenied', 'SensorUnavailable', 'CameraUnavailable', 'FrameStoreExhausted', 'StorageQuotaExceeded', 'ComputeUnavailable', 'RegistrationFailed', 'InsufficientCoverage', 'CodecFailure', 'Internal'];
+export const StatusCodeValues: C.StatusCode[] = ['Ok', 'InvalidArgument', 'NotFound', 'FailedPrecondition', 'Cancelled', 'Unsupported', 'SensorPermissionDenied', 'SensorUnavailable', 'CameraUnavailable', 'FrameStoreExhausted', 'StorageQuotaExceeded', 'Busy', 'RegistrationFailed', 'InsufficientCoverage', 'CodecFailure', 'Internal', 'NotAimed'];
 export const MotionCapabilityValues: C.MotionCapability[] = ['None', 'OrientationOnly', 'GyroAccel', 'GyroAccelMag'];
 export const PixelFormatValues: C.PixelFormat[] = ['Unknown', 'RGBA8', 'BGRA8', 'NV12', 'I420', 'Gray8', 'EncodedJpeg'];
 export const TessellationStrategyValues: C.TessellationStrategy[] = ['Rings', 'Geodesic', 'Adaptive'];
@@ -218,6 +218,7 @@ export function encodeQualityScore(out: Writer, value: C.QualityScore): void {
   out.f64(value.alignmentResidual);
   out.f64(value.moverPenalty);
   out.f64(value.aggregate);
+  out.f64(value.meanLuma);
 }
 
 export function decodeQualityScore(input: Reader): C.QualityScore {
@@ -228,6 +229,7 @@ export function decodeQualityScore(input: Reader): C.QualityScore {
     alignmentResidual: input.f64(),
     moverPenalty: input.f64(),
     aggregate: input.f64(),
+    meanLuma: input.f64(),
   };
 }
 
@@ -277,6 +279,7 @@ export function encodeCaptureGuidance(out: Writer, value: C.CaptureGuidance): vo
   out.i32(GuidanceActionValues.indexOf(value.action));
   out.bool(value.aimKnown);
   out.f64(value.heldFraction);
+  out.bool(value.cameraStillLocked);
 }
 
 export function decodeCaptureGuidance(input: Reader): C.CaptureGuidance {
@@ -288,6 +291,7 @@ export function decodeCaptureGuidance(input: Reader): C.CaptureGuidance {
     action: GuidanceActionValues[input.i32()],
     aimKnown: input.bool(),
     heldFraction: input.f64(),
+    cameraStillLocked: input.bool(),
   };
 }
 
@@ -334,6 +338,9 @@ export function encodeBuildProgress(out: Writer, value: C.BuildProgress): void {
   out.f64(value.tilesReady);
   out.f64(value.tilesTotal);
   encodeStatus(out, value.failure);
+  out.f64(value.framesTotal);
+  out.f64(value.framesPlacedBySensor);
+  out.f64(value.pieces);
 }
 
 export function decodeBuildProgress(input: Reader): C.BuildProgress {
@@ -344,6 +351,9 @@ export function decodeBuildProgress(input: Reader): C.BuildProgress {
     tilesReady: input.f64(),
     tilesTotal: input.f64(),
     failure: decodeStatus(input),
+    framesTotal: input.f64(),
+    framesPlacedBySensor: input.f64(),
+    pieces: input.f64(),
   };
 }
 

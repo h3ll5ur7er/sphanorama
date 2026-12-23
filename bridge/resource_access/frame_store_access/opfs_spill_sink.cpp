@@ -36,6 +36,12 @@ EM_JS(int32_t, host_spill_read, (double frame, uint8_t* into, int32_t size), {
   return Module.sphSpill.read(frame, HEAPU8.subarray(into, into + size)) ? 1 : 0;
 });
 
+EM_JS(int32_t, host_spill_has, (double frame, double size), {
+  // Asked for, since a page whose cached worker script is older than its .wasm lacks it.
+  if (!Module.sphSpill || typeof Module.sphSpill.has !== 'function') return -1;
+  return Module.sphSpill.has(frame, size) ? 1 : 0;
+});
+
 EM_JS(int32_t, host_spill_drop, (double frame), {
   if (!Module.sphSpill) return 0;
   return Module.sphSpill.drop(frame) ? 1 : 0;
@@ -83,6 +89,14 @@ Status OpfsSpillSink::Read(uint64_t frame, std::span<uint8_t> bytes) {
     return Fail(StatusCode::Internal, kComponent, "the spilled frame could not be read back");
   }
   return Status::Ok();
+}
+
+Result<bool> OpfsSpillSink::Has(uint64_t frame, int64_t size) {
+  const int32_t said = host_spill_has(static_cast<double>(frame), static_cast<double>(size));
+  if (said < 0) {
+    return Err<bool>(StatusCode::Unsupported, kComponent, "this spill host cannot say what it holds");
+  }
+  return Ok(said != 0);
 }
 
 Status OpfsSpillSink::Clear() {

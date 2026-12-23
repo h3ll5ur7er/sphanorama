@@ -33,7 +33,7 @@ export type BuildId = number & { readonly __brand: 'BuildId' };
 export type BufferId = number & { readonly __brand: 'BufferId' };
 
 /** No exceptions cross a layer boundary; every fallible call returns Result<T>. */
-export type StatusCode = 'Ok' | 'InvalidArgument' | 'NotFound' | 'FailedPrecondition' | 'Cancelled' | 'Unsupported' | 'SensorPermissionDenied' | 'SensorUnavailable' | 'CameraUnavailable' | 'FrameStoreExhausted' | 'StorageQuotaExceeded' | 'ComputeUnavailable' | 'RegistrationFailed' | 'InsufficientCoverage' | 'CodecFailure' | 'Internal';
+export type StatusCode = 'Ok' | 'InvalidArgument' | 'NotFound' | 'FailedPrecondition' | 'Cancelled' | 'Unsupported' | 'SensorPermissionDenied' | 'SensorUnavailable' | 'CameraUnavailable' | 'FrameStoreExhausted' | 'StorageQuotaExceeded' | 'Busy' | 'RegistrationFailed' | 'InsufficientCoverage' | 'CodecFailure' | 'Internal' | 'NotAimed';
 
 export interface Status {
   code: StatusCode;
@@ -179,27 +179,7 @@ export interface FrameRef {
   height: number;
   stride: number;
   timestampNs: number;
-  /**
-   * Build-graph fingerprinting — and **nothing populates it yet**, which is worth knowing before
-   * anything is built on it. `Allocate` leaves it 0 and no other writer exists outside the generated
-   * wire decoder, so a session serialised and restored carries 0 for every frame. The store's own
-   * `ContentHash` answers a real hash for a resident or spilled frame (it computes one when a frame
-   * is demoted). An *adopted* frame answers 0 — but only while it is still cold: `ContentHash`
-   * returns the carried value for a spilled frame and hashes the bytes for a resident one, so the
-   * first `Pin` faults the frame in and the answer silently becomes a real hash. A reviewer
-   * measured that pair too: 0 adopted-and-cold, 11223140263402054339 after a pin, with no write in
-   * between. `IFrameStoreAccess::ContentHash` carries the other half of this note.
-   * A reviewer measured the pair: 10201025586445714307 before a reload, 0 after. Nothing consumes it
-   * today — the incremental build graph is Phase 3 — which is why this is a note rather than a fix.
-   * But that graph's central invariant is "an incremental rebuild equals a full rebuild", and it is
-   * going to be written against a field that is 0 for exactly the frames a retake is about.
-   * Two closures suggest themselves and **only one of them works**, which a reviewer had to say
-   * after this note first offered them as equivalent. Populating the field — at `Allocate`, or
-   * wherever the bytes first exist — closes it. Having `Adopt` refuse a 0, the way it already
-   * refuses a 0 `id`, does not: `ContentHash` branches on *residency*, so a cold frame and a
-   * faulted-in one still answer differently whatever value was carried. That residency branch is
-   * the third shape the decision has, and it is named on `IFrameStoreAccess::ContentHash`.
-   */
+  /** Nothing fills this in: every frame, and every saved capture, carries zero. */
   contentHash: bigint;
 }
 
@@ -301,8 +281,6 @@ export interface FoundGaps {
   judged: CaptureRevision;
 }
 
-export type NodeState = 'Pending' | 'Capturing' | 'Captured' | 'Satisfied' | 'Flagged' | 'Retaking';
-
 export interface QualityScore {
   /** higher is better */
   sharpness: number;
@@ -323,6 +301,8 @@ export interface QualityScore {
    * the authority and this is a number to look at beside it.
    */
   aggregate: number;
+  /** mean brightness, 0 to 255 */
+  meanLuma: number;
 }
 
 export interface Candidate {
@@ -425,6 +405,11 @@ export interface CaptureGuidance {
    * Appended, for the same reason as the field above.
    */
   heldFraction: number;
+  /**
+   * Whether the camera would not let go of a finished burst's locks. The cell is captured all the
+   * same, and the next ticks try again.
+   */
+  cameraStillLocked: boolean;
 }
 
 export interface CoverageState {
@@ -455,6 +440,21 @@ export interface BuildProgress {
   tilesReady: number;
   tilesTotal: number;
   failure: Status;
+  /**
+   * Known once the solve is done, and zero until then. A frame no pair reached is placed by what the
+   * sensor said, which is degrees out, and frames that do not join up are separate pieces.
+   */
+  framesTotal: number;
+  /**
+   * Known once the solve is done, and zero until then. A frame no pair reached is placed by what the
+   * sensor said, which is degrees out, and frames that do not join up are separate pieces.
+   */
+  framesPlacedBySensor: number;
+  /**
+   * Known once the solve is done, and zero until then. A frame no pair reached is placed by what the
+   * sensor said, which is degrees out, and frames that do not join up are separate pieces.
+   */
+  pieces: number;
 }
 
 export interface GhostRegion {
@@ -884,11 +884,6 @@ export interface GlobalSolution {
   focalModelError: number;
 }
 
-export interface GainMap {
-  perFrameGain: number[];
-  frames: FrameId[];
-}
-
 /**
  * **Zero means "the platform will not say", on every measured field below.** Not "zero" and not a
  * default to improve on: an implementation that cannot answer must answer 0, and one that guesses
@@ -967,13 +962,6 @@ export interface CameraOpenSpec {
   preferredWidth: number;
   preferredHeight: number;
   preferRearCamera: boolean;
-}
-
-export interface FrameStoreBudget {
-  /** measured at startup, not assumed */
-  heapCeilingBytes: number;
-  heapUsedBytes: number;
-  spilledBytes: number;
 }
 
 export interface ProjectSummary {

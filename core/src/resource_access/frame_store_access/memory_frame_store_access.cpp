@@ -296,6 +296,13 @@ Status MemoryFrameStoreAccess::Adopt(const FrameRef& frame) {
   return Status::Ok();
 }
 
+Result<bool> MemoryFrameStoreAccess::Has(const FrameRef& frame) {
+  const Entry* entry = Find(frame);
+  if (entry == nullptr) return Ok(false);
+  if (entry->residency != Residency::Spilled) return Ok(true);
+  return spill_->Has(frame.id.value, entry->size);
+}
+
 Status MemoryFrameStoreAccess::Clear() {
   // Both refusals come before anything is dropped, so a refused clear is a clear that did not
   // happen rather than one that got halfway. The caller's next move — Begin declining to start a

@@ -20,7 +20,7 @@ class FrameStoreAccessContract : public ::testing::Test {
   // Declared before the store, so it outlives it: the store holds a pointer, not ownership, and
   // member destruction runs in reverse.
   typename Factory::Sink sink;
-  std::unique_ptr<IFrameStoreAccess> store = Factory::Create(&sink);
+  decltype(Factory::Create(nullptr)) store = Factory::Create(&sink);
 
   FrameRef Allocate(int32_t w = 4, int32_t h = 4) {
     auto r = store->Allocate(w, h, PixelFormat::RGBA8);
@@ -80,6 +80,26 @@ TYPED_TEST(FrameStoreAccessContract, PinFaultsASpilledFrameBackIn) {
   this->Fill(frame, 0x5C);
   ASSERT_TRUE(this->store->Demote(frame, Residency::Spilled).ok());
   EXPECT_EQ(this->FirstByte(frame), 0x5C);
+}
+
+TYPED_TEST(FrameStoreAccessContract, HasIsWhetherTheBytesCanBeReadBack) {
+  const FrameRef frame = this->Allocate();
+  EXPECT_TRUE(this->store->Has(frame).value) << "in memory";
+  ASSERT_TRUE(this->store->Demote(frame, Residency::Spilled).ok());
+  EXPECT_TRUE(this->store->Has(frame).value) << "in the tier";
+
+  ASSERT_TRUE(this->sink.Drop(frame.id.value).ok());
+  const Result<bool> lost = this->store->Has(frame);
+  ASSERT_TRUE(lost.ok());
+  EXPECT_FALSE(lost.value) << "the tier has lost it";
+
+  const std::vector<uint8_t> half(4 * 4 * 4 / 2);
+  ASSERT_TRUE(this->sink.Write(frame.id.value, half).ok());
+  EXPECT_FALSE(this->store->Has(frame).value) << "half a frame is not one";
+
+  FrameRef stranger = frame;
+  stranger.id = FrameId{999};
+  EXPECT_FALSE(this->store->Has(stranger).value) << "never heard of";
 }
 
 TYPED_TEST(FrameStoreAccessContract, FaultingInIsRefusedWhenTheHeapHasNoRoomLeft) {

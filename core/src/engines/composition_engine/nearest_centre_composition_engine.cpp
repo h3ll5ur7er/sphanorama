@@ -122,7 +122,6 @@ std::array<double, 3> Sample(std::span<const uint8_t> bytes, const FrameRef& fra
 
 Result<FrameRef> NearestCentreCompositionEngine::RenderPreview(const GlobalSolution& solution,
                                                                std::span<const FrameRef> frames,
-                                                               const GainMap& gains,
                                                                int32_t maxWidth) {
   if (maxWidth < 2) {
     return Err<FrameRef>(StatusCode::InvalidArgument, kComponent,
@@ -166,26 +165,6 @@ Result<FrameRef> NearestCentreCompositionEngine::RenderPreview(const GlobalSolut
                            "a frame's stride is shorter than its row");
     }
   }
-  std::vector<double> gain(count, 1.0);
-  if (!gains.perFrameGain.empty() || !gains.frames.empty()) {
-    if (gains.perFrameGain.size() != count || gains.frames.size() != count) {
-      return Err<FrameRef>(StatusCode::InvalidArgument, kComponent,
-                           "the gains do not name the solution's frames");
-    }
-    for (size_t i = 0; i < count; ++i) {
-      if (!(gains.frames[i] == solution.frames[i])) {
-        return Err<FrameRef>(StatusCode::InvalidArgument, kComponent,
-                             "the gains do not name the solution's frames in its order");
-      }
-      const double g = gains.perFrameGain[i];
-      if (!std::isfinite(g) || g <= 0.0) {
-        return Err<FrameRef>(StatusCode::InvalidArgument, kComponent,
-                             "a gain is not a figure above zero");
-      }
-      gain[i] = g;
-    }
-  }
-
   const int32_t width = maxWidth & ~1;
   const int32_t height = width / 2;
   Result<FrameRef> answer = frames_.Allocate(width, height, PixelFormat::RGBA8);
@@ -304,7 +283,7 @@ Result<FrameRef> NearestCentreCompositionEngine::RenderPreview(const GlobalSolut
         const std::optional<Pixel> at = landing(i, *directionAt(x, y));
         const std::array<double, 3> rgb = Sample(pinned.value, frame, *at);
         for (size_t c = 0; c < 3; ++c) {
-          pixel[c] = static_cast<uint8_t>(std::min(255.0, std::round(rgb[c] * gain[i])));
+          pixel[c] = static_cast<uint8_t>(std::round(rgb[c]));
         }
         pixel[3] = 255;
       }

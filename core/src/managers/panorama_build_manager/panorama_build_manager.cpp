@@ -413,7 +413,7 @@ Status PanoramaBuildManager::Compose(Build& build) {
     SPH_TRY(const Residency tier, frames_.ResidencyOf(frame));
     tiers.push_back(tier);
   }
-  auto preview = composition_.RenderPreview(build.solution, frames, GainMap{}, build.previewWidth);
+  auto preview = composition_.RenderPreview(build.solution, frames, build.previewWidth);
   if (!preview.ok()) {
     for (size_t i = 0; i < frames.size(); ++i) {
       if (Status restored = PutBackOrKeep(build, frames[i], tiers[i]); !restored.ok()) {

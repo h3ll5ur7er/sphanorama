@@ -22,6 +22,7 @@ struct QualityScore {
   // written before that tension was visible. Rank takes the policy and `Score` does not, so Rank is
   // the authority and this is a number to look at beside it.
   double aggregate = 0;
+  double meanLuma = 0;            // mean brightness, 0 to 255
 };
 
 struct Candidate {

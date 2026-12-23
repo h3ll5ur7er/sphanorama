@@ -164,7 +164,7 @@ class ScriptedCompositionEngine final : public ICompositionEngine {
   explicit ScriptedCompositionEngine(IFrameStoreAccess& store) : store_(store) {}
 
   Result<FrameRef> RenderPreview(const GlobalSolution& solution, std::span<const FrameRef> frames,
-                                 const GainMap&, int32_t maxWidth) override {
+                                 int32_t maxWidth) override {
     ++renders;
     renderedSolution = solution;
     renderedFrames.assign(frames.begin(), frames.end());
@@ -255,7 +255,6 @@ class ReluctantFrameStore final : public IFrameStoreAccess {
  public:
   explicit ReluctantFrameStore(IFrameStoreAccess& real) : real_(real) {}
 
-  Result<FrameStoreBudget> Budget() override { return real_.Budget(); }
   Result<FrameRef> Allocate(int32_t width, int32_t height, PixelFormat format) override {
     return real_.Allocate(width, height, format);
   }
@@ -273,6 +272,7 @@ class ReluctantFrameStore final : public IFrameStoreAccess {
     }
     return real_.Release(frame);
   }
+  Result<bool> Has(const FrameRef& frame) override { return real_.Has(frame); }
   Result<Residency> ResidencyOf(const FrameRef& frame) override {
     if (residencyAnswersFirst > 0) {
       --residencyAnswersFirst;
@@ -299,7 +299,6 @@ class ReluctantFrameStore final : public IFrameStoreAccess {
   }
   Status Clear() override { return real_.Clear(); }
   Result<uint64_t> TierGeneration() override { return real_.TierGeneration(); }
-  Result<uint64_t> ContentHash(const FrameRef& frame) override { return real_.ContentHash(frame); }
 
   int pinRefusals = 0;
   int releaseRefusals = 0;

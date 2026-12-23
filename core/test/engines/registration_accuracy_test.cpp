@@ -81,7 +81,7 @@ class Owned {
   /** Whether this one also asserts the store ended empty — true for the outermost holder only. */
   enum class Then { kExpectEmpty, kJustGiveBack };
 
-  explicit Owned(IFrameStoreAccess& store, Then then = Then::kExpectEmpty)
+  explicit Owned(MemoryFrameStoreAccess& store, Then then = Then::kExpectEmpty)
       : store_(store), then_(then) {}
   ~Owned() {
     for (const FeatureSet& set : sets) {
@@ -111,7 +111,7 @@ class Owned {
   std::vector<FeatureSet> sets;
 
  private:
-  IFrameStoreAccess& store_;
+  MemoryFrameStoreAccess& store_;
   Then then_;
 };
 

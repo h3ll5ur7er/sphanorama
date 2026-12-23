@@ -113,8 +113,7 @@ TEST(ChooseHeapCeiling, IsNeverNegativeOrZeroHoweverNonsensicalTheInputs) {
 }
 
 TEST(ChooseHeapCeiling, IsDeterministicForTheSameDevice) {
-  // The ceiling is read into FrameStoreBudget and shown to the user; a number that moved between
-  // reads would make the same session look like two.
+  // A capture has to meet the same limit each time the page is opened on one phone.
   EXPECT_EQ(ChooseHeapCeiling(4 * kGiB, kRoomy), ChooseHeapCeiling(4 * kGiB, kRoomy));
 }
 

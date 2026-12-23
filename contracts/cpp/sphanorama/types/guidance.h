@@ -100,6 +100,9 @@ struct CaptureGuidance {
   //
   // Appended, for the same reason as the field above.
   double heldFraction = 0;
+  // Whether the camera would not let go of a finished burst's locks. The cell is captured all the
+  // same, and the next ticks try again.
+  bool cameraStillLocked = false;
 };
 
 struct CoverageState {

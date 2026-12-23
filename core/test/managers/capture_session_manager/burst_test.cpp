@@ -134,7 +134,7 @@ class UnintegrablePoseEngine final : public IPoseEngine {
     return inner_.Initial(mode, capability);
   }
   Result<PoseState> Integrate(const PoseState&, std::span<const ImuSample>) override {
-    return Err<PoseState>(StatusCode::ComputeUnavailable, "test", "cannot integrate");
+    return Err<PoseState>(StatusCode::Cancelled, "test", "cannot integrate");
   }
   Result<double> Stability(std::span<const ImuSample> samples) override {
     return inner_.Stability(samples);
@@ -179,7 +179,7 @@ class UnrankableFrameQualityEngine final : public IFrameQualityEngine {
   }
   Result<std::vector<CandidateId>> Rank(std::span<const Candidate>,
                                         const SelectionPolicy&) override {
-    return Err<std::vector<CandidateId>>(StatusCode::ComputeUnavailable, "test", "cannot rank");
+    return Err<std::vector<CandidateId>>(StatusCode::Cancelled, "test", "cannot rank");
   }
 };
 
@@ -196,7 +196,7 @@ TEST_F(CaptureSession, ABurstThatCannotBeRankedIsRolledBackToo) {
   const int64_t before = store->Budget().value.heapUsedBytes;
   BurstSpec burst;
   burst.frameCount = 3;
-  EXPECT_EQ(FireBurstOn(manager, clock, node, burst).code, StatusCode::ComputeUnavailable);
+  EXPECT_EQ(FireBurstOn(manager, clock, node, burst).code, StatusCode::Cancelled);
   EXPECT_TRUE(manager.Candidates(node).value.empty());
   EXPECT_EQ(store->Budget().value.heapUsedBytes, before);
 }
@@ -236,7 +236,7 @@ TEST_F(CaptureSession, AFailedScoreDoesNotBecomeACandidateWithAZeroScore) {
 
   BurstSpec burst;
   burst.frameCount = 3;
-  EXPECT_EQ(FireBurstOn(manager, clock, node, burst).code, StatusCode::ComputeUnavailable);
+  EXPECT_EQ(FireBurstOn(manager, clock, node, burst).code, StatusCode::Cancelled);
 
   // Nothing half-added: the cell is as it was.
   auto candidates = manager.Candidates(node);
@@ -735,7 +735,7 @@ TEST_F(CaptureSession, ATickWhosePoseFailsAlsoGivesTheLocksBack) {
 
   // With a reading, or Integrate is never reached and the tick cannot fail there.
   sensor->Enqueue(ImuSample{});
-  EXPECT_EQ(manager.OnMotion().status.code, StatusCode::ComputeUnavailable);
+  EXPECT_EQ(manager.OnMotion().status.code, StatusCode::Cancelled);
   EXPECT_FALSE(camera->ExposureLocked()) << "the failing tick left the camera locked";
   EXPECT_TRUE(manager.ArmBurst(node, burst).ok());
 }
@@ -784,7 +784,7 @@ TEST_F(CaptureSession, ATickThatFailsWhileTheUnlockAlsoFailsReportsBothRatherTha
   // With a reading, or Integrate is never reached and the tick cannot fail there.
   sensor->Enqueue(ImuSample{});
   const Status failed = manager.OnMotion().status;
-  EXPECT_EQ(failed.code, StatusCode::ComputeUnavailable) << "the cause was replaced, not kept";
+  EXPECT_EQ(failed.code, StatusCode::Cancelled) << "the cause was replaced, not kept";
   EXPECT_NE(failed.detail.find("still locked"), std::string::npos)
       << "the unlock failure was discarded: " << failed.detail;
 }

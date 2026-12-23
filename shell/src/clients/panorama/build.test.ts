@@ -26,7 +26,8 @@ function elements(): BuildElements {
 const ok = { code: 'Ok', component: '', detail: '' } as Status;
 
 function progress(stage: BuildStage, fraction: number, failure: Status = ok): BuildProgress {
-  return { id: 1 as BuildId, stage, fraction, tilesReady: 0, tilesTotal: 0, failure };
+  return { id: 1 as BuildId, stage, fraction, tilesReady: 0, tilesTotal: 0, failure,
+    framesTotal: 0, framesPlacedBySensor: 0, pieces: 0 };
 }
 
 const preview: FramePreview = {

@@ -3,7 +3,6 @@
 #include <memory>
 
 #include "resource_access/frame_store_access/memory_frame_store_access.h"
-#include "sphanorama/resource_access/frame_store_access.h"
 #include "support/fake_spill_sink.h"
 
 namespace sphanorama {
@@ -18,7 +17,7 @@ namespace sphanorama {
 struct MemoryFrameStoreAccessFactory {
   using Sink = FakeSpillSink;
 
-  static std::unique_ptr<IFrameStoreAccess> Create(Sink* sink) {
+  static std::unique_ptr<MemoryFrameStoreAccess> Create(Sink* sink) {
     // Small on purpose: the suite's exhaustion cases have to be reachable in a test, and a
     // ceiling nothing can hit is a ceiling nothing tests.
     return std::make_unique<MemoryFrameStoreAccess>(1 << 20, sink);

@@ -29,6 +29,7 @@ The rule already cost these their place:
 - `IPoseEngine::Correct`, `ICoveragePlannerEngine::SuggestRetakes`, `IImageCodecAccess::Decode` and
   `IClock::WallMs`;
 - `ICaptureSessionManager::OfferFrame`, and the samples `OnMotion` took;
+- `Budget` and `ContentHash` on `IFrameStoreAccess`, and the gains `RenderPreview` took;
 - the null composition, planner, pose and quality engines.
 
 A manager's method the page will call soon may stay: retakes, export and deleting a project have
@@ -41,8 +42,8 @@ their work planned.
 - The capture tests feed the motion port, which is the path a phone takes.
 - Blending, a logger or a decoder starts with a contract change, made by somebody who knows what the
   call needs.
-- Some of what only tests call is still declared. On the frame store, `Budget` and `ContentHash`; on
-  `RenderPreview`, the gains; on the build manager, `Ghosts` and `Invalidate`: these go next.
+- Some of what only tests call is still declared. On the build manager, `Ghosts` and `Invalidate`
+  go next.
   `ICaptureSessionManager::End` and `IPanoramaBuildManager::Cancel` stay, because a page that cannot
   end a session or stop a build is what is wrong. `CameraInUse` stays, since only through it can a
   browser test see what the core made of a real camera (ADR 0045).

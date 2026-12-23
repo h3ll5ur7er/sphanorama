@@ -6,10 +6,6 @@ namespace sphanorama::bridge {
 
 // How much of the WASM heap the frame store may spend, decided from what the device reports.
 //
-// `FrameStoreBudget::heapCeilingBytes` is documented as "measured at startup, not assumed", and
-// for a long time both platforms named a constant instead. This is the measurement — such as it
-// can be, which is a distinction worth stating rather than glossing.
-//
 // **What is measured and what is not.** `navigator.deviceMemory` is the device's RAM, so a
 // ceiling derived from it scales with the machine rather than standing still: a 1 GB phone and an
 // 8 GB desktop no longer get the same number. `emscripten_get_heap_max()` is the build's own

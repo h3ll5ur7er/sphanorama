@@ -21,7 +21,7 @@ class NearestCentreCompositionEngine final : public ICompositionEngine {
   explicit NearestCentreCompositionEngine(IFrameStoreAccess& frames) : frames_(frames) {}
 
   Result<FrameRef> RenderPreview(const GlobalSolution& solution, std::span<const FrameRef> frames,
-                                 const GainMap& gains, int32_t maxWidth) override;
+                                 int32_t maxWidth) override;
 
  private:
   IFrameStoreAccess& frames_;

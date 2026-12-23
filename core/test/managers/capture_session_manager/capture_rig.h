@@ -346,11 +346,11 @@ class CarelessCoveragePlannerEngine final : public ICoveragePlannerEngine {
 class RefusingFrameQualityEngine final : public IFrameQualityEngine {
  public:
   Result<QualityScore> Score(const FrameRef&, const PoseSample&, const NodeContext&) override {
-    return Err<QualityScore>(StatusCode::ComputeUnavailable, "test", "cannot score");
+    return Err<QualityScore>(StatusCode::Cancelled, "test", "cannot score");
   }
   Result<std::vector<CandidateId>> Rank(std::span<const Candidate>,
                                         const SelectionPolicy&) override {
-    return Err<std::vector<CandidateId>>(StatusCode::ComputeUnavailable, "test", "cannot rank");
+    return Err<std::vector<CandidateId>>(StatusCode::Cancelled, "test", "cannot rank");
   }
 };
 
@@ -434,17 +434,16 @@ class StubbornStore final : public IFrameStoreAccess {
   StubbornStore(std::shared_ptr<IFrameStoreAccess> inner, int adoptions)
       : inner_(std::move(inner)), adoptions_(adoptions) {}
 
-  Result<FrameStoreBudget> Budget() override { return inner_->Budget(); }
   Result<FrameRef> Allocate(int32_t w, int32_t h, PixelFormat f) override {
     return inner_->Allocate(w, h, f);
   }
   Result<std::span<uint8_t>> Pin(const FrameRef& f) override { return inner_->Pin(f); }
   Status Release(const FrameRef& f) override { return inner_->Release(f); }
   Result<Residency> ResidencyOf(const FrameRef& f) override { return inner_->ResidencyOf(f); }
+  Result<bool> Has(const FrameRef& f) override { return inner_->Has(f); }
   Status Demote(const FrameRef& f, Residency t) override { return inner_->Demote(f, t); }
   Status Forget(const FrameRef& f) override { return inner_->Forget(f); }
   Result<uint64_t> TierGeneration() override { return inner_->TierGeneration(); }
-  Result<uint64_t> ContentHash(const FrameRef& f) override { return inner_->ContentHash(f); }
 
   Status Adopt(const FrameRef& frame) override {
     if (adoptions_-- <= 0) return Fail(StatusCode::Internal, "test", "not taking any more");

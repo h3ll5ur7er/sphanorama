@@ -73,6 +73,4 @@ struct FoundGaps {
   CaptureRevision judged;
 };
 
-enum class NodeState : uint8_t { Pending, Capturing, Captured, Satisfied, Flagged, Retaking };
-
 }  // namespace sphanorama

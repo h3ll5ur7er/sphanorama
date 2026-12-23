@@ -107,13 +107,13 @@ class PaddingFrameStore : public IFrameStoreAccess {
   Result<std::span<uint8_t>> Pin(const FrameRef& frame) override { return inner_.Pin(Real(frame)); }
   Status Release(const FrameRef& frame) override { return inner_.Release(Real(frame)); }
   Status Forget(const FrameRef& frame) override { return inner_.Forget(Real(frame)); }
-  Result<FrameStoreBudget> Budget() override { return inner_.Budget(); }
+  Result<FrameStoreBudget> Budget() { return inner_.Budget(); }
   Result<Residency> ResidencyOf(const FrameRef& f) override { return inner_.ResidencyOf(Real(f)); }
+  Result<bool> Has(const FrameRef& f) override { return inner_.Has(Real(f)); }
   Status Demote(const FrameRef& f, Residency t) override { return inner_.Demote(Real(f), t); }
   Status Adopt(const FrameRef& f) override { return inner_.Adopt(Real(f)); }
   Status Clear() override { return inner_.Clear(); }
   Result<uint64_t> TierGeneration() override { return inner_.TierGeneration(); }
-  Result<uint64_t> ContentHash(const FrameRef& f) override { return inner_.ContentHash(Real(f)); }
 
  private:
   static constexpr int32_t kPad = 8;
@@ -1035,13 +1035,12 @@ class CountingForgets final : public IFrameStoreAccess {
     return inner_.Pin(f);
   }
   Status Release(const FrameRef& f) override { return inner_.Release(f); }
-  Result<FrameStoreBudget> Budget() override { return inner_.Budget(); }
   Result<Residency> ResidencyOf(const FrameRef& f) override { return inner_.ResidencyOf(f); }
+  Result<bool> Has(const FrameRef& f) override { return inner_.Has(f); }
   Status Demote(const FrameRef& f, Residency t) override { return inner_.Demote(f, t); }
   Status Adopt(const FrameRef& f) override { return inner_.Adopt(f); }
   Status Clear() override { return inner_.Clear(); }
   Result<uint64_t> TierGeneration() override { return inner_.TierGeneration(); }
-  Result<uint64_t> ContentHash(const FrameRef& f) override { return inner_.ContentHash(f); }
 
  private:
   IFrameStoreAccess& inner_;
