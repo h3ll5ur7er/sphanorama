@@ -28,7 +28,8 @@ function rig() {
     ring: () => ({ r: ui.reticle.getAttribute('r'), locked: ui.reticle.classList.contains('locked') }),
     horizon: () => ui.horizon.getAttribute('transform'),
     rings: () => ui.cells.querySelectorAll('.cell-ring:not([hidden])').length,
-    show: (over: Partial<CaptureGuidance> = {}) => view.guide(guidance(over), CONE, DONE),
+    show: (over: Partial<CaptureGuidance> = {}, asked: NodeId[] = []) =>
+      view.guide(guidance(over), CONE, DONE, asked),
   };
 }
 
@@ -103,6 +104,11 @@ describe('the line beside the circle', () => {
     expect(r.line()).toBe('cell 1 · 2/5 done');
   });
 
+  it('names a cell that was asked for again', () => {
+    r.show({ action: 'Seek' }, [1 as NodeId]);
+    expect(r.line()).toBe('retake cell 1 · 2/5 done');
+  });
+
   it('starts a new session with no line held over', () => {
     r.view.say('the camera was taken away — not capturing');
     r.view.begin();
@@ -118,7 +124,7 @@ describe('a phone held still', () => {
     plan.nodes[1].targetOrientation = { w: 0, x: 0, y: 1, z: 0 };
     const tick = (over: Partial<CaptureGuidance> = {}, holding = 0) => {
       r.show(over);
-      r.view.markers({ plan, coverage: covering(plan, 1), attitude: LEVEL, targetNode: 1 as NodeId, holding });
+      r.view.markers({ plan, coverage: covering(plan, 1), attitude: LEVEL, targetNode: 1 as NodeId, holding, asked: [] });
     };
     const wrote = (during: () => void) => {
       const watch = new MutationObserver(() => {});
@@ -143,7 +149,7 @@ describe('a phone held still', () => {
 describe('the markers', () => {
   const plan = planOf(1);
   const sighted = {
-    plan, coverage: covering(plan), attitude: LEVEL, targetNode: 1 as NodeId, holding: 0,
+    plan, coverage: covering(plan), attitude: LEVEL, targetNode: 1 as NodeId, holding: 0, asked: [],
   };
 
   it('keep the arrow on one cell while the camera stays in one that is done', () => {
@@ -157,9 +163,10 @@ describe('the markers', () => {
     ring.nodes[2].targetOrientation = turned(-60);
     const show = (deg: number, targetNode: number, ...done: number[]) => {
       r.view.markers({ plan: ring, coverage: covering(ring, ...done), attitude: turned(deg),
-                       targetNode: targetNode as NodeId, holding: 0 });
+                       targetNode: targetNode as NodeId, holding: 0, asked });
       return r.ui.arrow.querySelector('svg')!.style.transform;
     };
+    let asked: NodeId[] = [];
     const [left, right] = ['rotate(270.0deg)', 'rotate(90.0deg)'];
     expect(show(0.2, 1, 1)).toBe(left);
     expect(show(-0.2, 1, 1), 'a trembling hand turned it round').toBe(left);
@@ -168,6 +175,9 @@ describe('the markers', () => {
     // Another cell in the circle, and the choice is a new one.
     show(60, 2, 1, 2);
     expect(show(0.2, 1, 1)).toBe(left);
+
+    asked = [3 as NodeId];
+    expect(show(0.2, 1, 1), 'the other was asked for again').toBe(right);
   });
 
   it('are taken down with the circle and the horizon when there is no pose', () => {

@@ -571,6 +571,12 @@ Result<CaptureGuidance> CaptureSessionManager::OnMotion() {
   PoseSample aim = session_->pose.pose;
   if (PoseSampleDefect(aim)) aim.confidence = 0.0;
   auto located = planner_.Locate(aim, session_->plan, covered.value);
+  if (located.ok() && located.value.action == GuidanceAction::Seek && !session_->retakes.empty()) {
+    // Outside every cell, a cell asked for again comes before the ones that are merely open (ADR 0106).
+    covered.value.holes.clear();
+    for (const uint64_t asked : session_->retakes) covered.value.holes.push_back(NodeId{asked});
+    located = planner_.Locate(aim, session_->plan, covered.value);
+  }
   if (!located.ok()) return Abandon(located.status);
   CaptureGuidance guidance = located.value;
 

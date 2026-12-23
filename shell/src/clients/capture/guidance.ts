@@ -2,7 +2,7 @@
  * What CaptureSessionManager said, as a ring radius and a line of text. Where the reticle belongs, how
  * close is close enough and whether a cell is done are the core's to decide.
  */
-import type { CaptureGuidance, CoverageState } from '../../../../contracts/ts/contracts';
+import type { CaptureGuidance, CoverageState, NodeId } from '../../../../contracts/ts/contracts';
 
 /** The fixed circle in the SVG. At or inside the acceptance cone the ring sits exactly on it. */
 export const RETICLE_LOCKED_RADIUS = 7;
@@ -37,15 +37,17 @@ export function unwrapDegrees(previous: number, target: number): number {
 
 /**
  * What the core said, as a line to read and how far off the aim is, which is apart from the line
- * because it changes on every tick and the line is read out by a screen reader when it does.
+ * because it changes on every tick and the line is read out by a screen reader when it does. `asked` is
+ * the cells that were asked for again and are not captured yet.
  */
 export function describeGuidance(
   guidance: CaptureGuidance, coverage: Pick<CoverageState, 'nodesSatisfied' | 'nodesTotal'>,
+  asked: readonly NodeId[] = [],
 ): { line: string; aimOff: string } {
   const progress = `${coverage.nodesSatisfied}/${coverage.nodesTotal} done`;
   const locked = guidance.cameraStillLocked ? ' · camera settings still locked, trying again' : '';
   return {
-    line: `${describeAction(guidance)} · ${progress}${locked}`,
+    line: `${describeAction(guidance, asked)} · ${progress}${locked}`,
     // Without an aim the angle is measured from a pose nobody estimated, and `0° off` reads as
     // perfectly aimed at a cell the app cannot place.
     aimOff: guidance.action === 'Seek' && guidance.aimKnown
@@ -53,7 +55,7 @@ export function describeGuidance(
   };
 }
 
-function describeAction({ action, targetNode }: CaptureGuidance): string {
+function describeAction({ action, targetNode }: CaptureGuidance, asked: readonly NodeId[]): string {
   const cell = `cell ${targetNode}`;
   switch (action) {
     case 'SphereDone':
@@ -74,9 +76,12 @@ function describeAction({ action, targetNode }: CaptureGuidance): string {
     case 'CellDone':
       return `${cell} · captured`;
     // Not worded as something to do: a cell that is captured fires no second burst.
-    case 'AlreadyCaptured':
-      return `${cell} · already captured`;
+    case 'AlreadyCaptured': {
+      const again = asked.length === 0 ? ''
+        : ` · retake ${asked.length === 1 ? 'cell' : 'cells'} ${asked.join(', ')}`;
+      return `${cell} · already captured${again}`;
+    }
     default:
-      return cell;
+      return asked.includes(targetNode) ? `retake ${cell}` : cell;
   }
 }

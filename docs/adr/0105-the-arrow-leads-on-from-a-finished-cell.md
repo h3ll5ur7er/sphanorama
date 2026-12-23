@@ -1,7 +1,8 @@
 # 0105 — The arrow leads on from a finished cell
 
 **Status:** accepted; extends [0028](0028-markers-are-drawn-in-the-box-the-video-is-painted-in.md) and
-[0041](0041-aim-decides-which-cell-a-burst-belongs-to.md).
+[0041](0041-aim-decides-which-cell-a-burst-belongs-to.md); extended by
+[0106](0106-a-retake-opens-its-cell-until-a-burst-fills-it.md)
 
 ## Context
 
@@ -25,8 +26,9 @@ Once the cell that guidance names has its photos, the arrow points at the neares
 ## Consequences
 
 - `targetNode`, the line of text and the cell a burst goes to are as they were.
-- "The nearest" is now written twice, in the planner and in the page. A planner that chooses by more than
-  distance, for example along a ring, needs the field turned down below.
+- The rule is now written twice, in the core and in the page: the nearest, and before that the nearest of the
+  cells asked for again (ADR 0106). One with more to it, for example along a ring, needs the field turned down
+  below.
 
 ## Rejected alternatives
 

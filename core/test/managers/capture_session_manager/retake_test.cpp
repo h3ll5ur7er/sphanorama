@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <numbers>
 #include <set>
 #include <span>
 #include <sstream>
@@ -577,6 +578,84 @@ TEST_F(CaptureSession, ARankingThatNamesACandidateTwiceDoesNotDuplicateIt) {
   std::set<uint64_t> seen;
   for (const auto& candidate : strip) seen.insert(candidate.id.value);
   EXPECT_EQ(seen.size(), strip.size());
+}
+
+TEST_F(CaptureSession, GuidanceLeadsToACellAskedForAgainBeforeAnyOtherOpenOne) {
+  RingsCoveragePlannerEngine rings;
+  CaptureSessionManager capture = Manager({.planner = &rings});
+  ASSERT_TRUE(capture.Begin(kProject, Spec()).ok());
+  const std::vector<CoverageNode> cells = capture.GetPlan().value.nodes;
+  const std::vector<NodeId> shot{cells.front().id, cells[cells.size() / 2].id, cells.back().id};
+  const auto cell = [&](NodeId id) {
+    return *std::find_if(cells.begin(), cells.end(), [&](const CoverageNode& one) { return one.id == id; });
+  };
+  const auto shoot = [&](NodeId id) {
+    TurnTo(capture, *sensor, pose, cell(id).targetOrientation);
+    ASSERT_TRUE(FireBurstOn(capture, clock, id, BurstSpec{}).ok());
+  };
+  for (const NodeId id : shot) shoot(id);
+
+  // Looks everywhere. Inside a cell guidance names that one (ADR 0041), and elsewhere the nearest of these.
+  const auto leadsTo = [&](const std::vector<NodeId>& wanted) {
+    int seeking = 0;
+    for (double elevation = -80.0; elevation <= 80.0; elevation += 20.0) {
+      for (double azimuth = 0.0; azimuth < 360.0; azimuth += 15.0) {
+        const Quat looking = FromAzimuthElevation(azimuth, elevation);
+        const auto away = [&](NodeId id) {
+          return AngleBetweenDirections(Direction(looking), Direction(cell(id).targetOrientation));
+        };
+        const auto nearer = [&](NodeId a, NodeId b) { return away(a) < away(b); };
+        TurnTo(capture, *sensor, pose, looking);
+        const auto guided = capture.OnMotion();
+        ASSERT_TRUE(guided.ok());
+        const NodeId named = guided.value.targetNode;
+        if (guided.value.action != GuidanceAction::Seek) {
+          EXPECT_LE(guided.value.angularErrorDeg, cell(named).acceptanceConeDeg);
+          continue;
+        }
+        ++seeking;
+        EXPECT_TRUE(std::find(wanted.begin(), wanted.end(), named) != wanted.end()) << "cell " << named.value;
+        EXPECT_NEAR(away(named), away(*std::min_element(wanted.begin(), wanted.end(), nearer)), 1e-12);
+        for (const CoverageNode& one : cells) {
+          EXPECT_GT(AngleBetweenDirections(Direction(looking), Direction(one.targetOrientation)) * 180.0
+                        / std::numbers::pi,
+                    one.acceptanceConeDeg);
+        }
+      }
+    }
+    EXPECT_GT(seeking, 100);
+  };
+
+  std::vector<NodeId> open;
+  for (const CoverageNode& one : cells) {
+    if (std::find(shot.begin(), shot.end(), one.id) == shot.end()) open.push_back(one.id);
+  }
+  leadsTo(open);
+  ASSERT_TRUE(capture.RequestRetake(shot[0], false).ok());
+  leadsTo({shot[0]});
+  ASSERT_TRUE(capture.RequestRetake(shot[2], false).ok());
+  leadsTo({shot[0], shot[2]});
+  shoot(shot[0]);
+  leadsTo({shot[2]});
+  shoot(shot[2]);
+  leadsTo(open);
+}
+
+TEST_F(CaptureSession, ABurstDuringARetakeStillFillsTheOpenCellThePhoneIsAimedAt) {
+  RingsCoveragePlannerEngine rings;
+  CaptureSessionManager capture = Manager({.planner = &rings});
+  ASSERT_TRUE(capture.Begin(kProject, Spec()).ok());
+  const std::vector<CoverageNode> cells = capture.GetPlan().value.nodes;
+  TurnTo(capture, *sensor, pose, cells[0].targetOrientation);
+  ASSERT_TRUE(FireBurstOn(capture, clock, cells[0].id, BurstSpec{}).ok());
+  ASSERT_TRUE(capture.RequestRetake(cells[0].id, false).ok());
+
+  TurnTo(capture, *sensor, pose, cells[1].targetOrientation);
+  EXPECT_EQ(capture.OnMotion().value.action, GuidanceAction::HoldStill);
+  EXPECT_EQ(AimedNode(capture), cells[1].id);
+  EXPECT_FALSE(capture.ArmBurst(cells[0].id, BurstSpec{}).ok());
+  ASSERT_TRUE(FireBurstOn(capture, clock, cells[1].id, BurstSpec{}).ok());
+  EXPECT_EQ(capture.Coverage().value.nodesSatisfied, 1) << "the retake is still to be made";
 }
 
 }  // namespace

@@ -256,7 +256,7 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore,
           selection: (node) => core.project.getSelection(project, node),
           async retake(node) {
             const asked = await core.captureSession.requestRetake(node, false);
-            if (asked.ok) session.retake();
+            if (asked.ok) session.retake(node);
             return asked;
           },
         },

@@ -30,6 +30,8 @@ export interface Sighted {
   targetNode: NodeId;
   /** How much of the dwell the core says has been served (ADR 0043). */
   holding: number;
+  /** The cells that were asked for again and are not captured yet. */
+  asked: readonly NodeId[];
 }
 
 export interface GuidanceView {
@@ -40,7 +42,7 @@ export interface GuidanceView {
   /** Replaces whatever the line says, now. */
   write(line: string): void;
   guide(guidance: CaptureGuidance, coneDeg: number,
-        done: Pick<CoverageState, 'nodesSatisfied' | 'nodesTotal'>): void;
+        done: Pick<CoverageState, 'nodesSatisfied' | 'nodesTotal'>, asked: readonly NodeId[]): void;
   markers(sighted: Sighted): void;
   /** Takes down everything drawn relative to a pose, for when there is none. */
   clear(): void;
@@ -90,7 +92,7 @@ export function createGuidanceView(ui: GuidanceElements, now: () => number): Gui
     say: (line) => hold(line),
     write: (line) => write(line),
 
-    guide(guidance, coneDeg, done) {
+    guide(guidance, coneDeg, done, asked) {
       // Without an aim the angles are measured from a pose nobody estimated: the ring would close on
       // whichever cell is straight ahead of it.
       const radius = guidance.aimKnown
@@ -100,7 +102,7 @@ export function createGuidanceView(ui: GuidanceElements, now: () => number): Gui
       horizonDeg = unwrapDegrees(horizonDeg, guidance.aimKnown ? -guidance.rollErrorDeg : 0);
       tilt(horizonDeg.toFixed(1));
 
-      const { line, aimOff } = describeGuidance(guidance, done);
+      const { line, aimOff } = describeGuidance(guidance, done, asked);
       if (!STEADY.has(guidance.action) || guidance.cameraStillLocked) hold(line, aimOff);
       else if (now() >= heldUntilMs) write(line, aimOff);
     },

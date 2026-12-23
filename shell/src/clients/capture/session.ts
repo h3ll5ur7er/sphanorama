@@ -6,7 +6,7 @@
  * to press never keeps the camera running behind it.
  */
 import type {
-  CapturePlan, CapturePlanSpec, ProjectId, Result, SessionId, Status,
+  CapturePlan, CapturePlanSpec, NodeId, ProjectId, Result, SessionId, Status,
 } from '../../../../contracts/ts/contracts';
 import type { Asking, Question } from '../question';
 import type { CameraHold } from './camera-hold';
@@ -46,7 +46,7 @@ export interface SessionPorts {
   /** Shows which sensor is running, and what the browser calls it. */
   showSensor(capability: string): void;
   camera: Pick<CameraHold, 'open' | 'held' | 'close'>;
-  loop: Pick<CaptureLoop, 'start' | 'goOn' | 'stop' | 'replan' | 'saving'>;
+  loop: Pick<CaptureLoop, 'start' | 'goOn' | 'stop' | 'replan' | 'leadTo' | 'saving'>;
   /** Whether this page's documents are being kept, which can stop at any time. */
   saving(): boolean;
   /** Where the open capture's photos go now. */
@@ -103,8 +103,8 @@ export interface Session {
   seen(visible: boolean): void;
   /** The plan has new cells, so there is something to capture again. */
   grew(plan: CapturePlan): void;
-  /** A cell of the plan is to be captured once more. */
-  retake(): void;
+  /** This cell of the plan is to be captured once more. */
+  retake(node: NodeId): void;
 }
 
 type Button = 'start' | 'resume';
@@ -565,8 +565,9 @@ export function createSession(ports: SessionPorts): Session {
 
     grew: (grown) => captureMore(grown, goOn),
 
-    retake() {
+    retake(node) {
       if (plan === null) return;
+      loop.leadTo(node);
       captureMore(plan, goOnAndFold);
       if (resting === null) ports.openPanel(false);
     },

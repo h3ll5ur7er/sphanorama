@@ -377,7 +377,7 @@ hands the core an empty frame, and the core drops the burst.
 The page draws a ring on each cell in the picture, and an arrow at the edge of the screen towards the
 cell to go to when its ring cannot be seen, with the angle to turn. That is the cell guidance names. The
 camera is still in the cell it has just finished, and guidance names that one, so from there the arrow
-points at the nearest cell that has no photos (ADR 0105).
+points at the nearest cell that has no photos, or at one that was asked for again (ADR 0105, ADR 0106).
 
 Note what the manager does *not* do: it does not decide what "best" means (V6), nor where a
 reticle sits (V4), nor how bytes are stored (V11). It decides *when* to ask each of them — and the
@@ -390,11 +390,11 @@ is anywhere cheaper at all, and what happens when the frame is asked for again a
 
 "Retake this cell" in the review panel calls `RequestRetake(node, replace: false)`, folds the panel, and
 starts the camera and the sensor again where the capture had stopped. The cell counts as open until a burst
-fills it, so guidance leads back to it and UC-1 runs for that cell alone. The new photos join the old ones
-and are ranked with them. A cell keeps eight: the new ones, the one the user picked, and the best of the rest.
-Nothing is written down about a retake that nobody made, so the cell is covered
-again in the next session (ADR 0106). A retake is never a shutter that fires where the phone happens
-to point: `ArmBurst` refuses while the camera is aimed elsewhere (ADR 0041).
+fills it. Guidance leads back to it before any other open cell, and UC-1 runs for it. The new photos join the
+old ones and are ranked with them. A cell keeps eight: the new ones, the one the user picked, and the best of
+the rest. Nothing is written down about a retake that nobody made, so the cell is covered again in the next
+session (ADR 0106). A retake is never a shutter that fires where the phone happens to point: `ArmBurst`
+refuses while the camera is aimed elsewhere (ADR 0041).
 
 With `replace: true`, which no screen asks for, the old photos are deleted first.
 

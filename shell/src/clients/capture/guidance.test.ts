@@ -83,6 +83,19 @@ describe('describeGuidance', () => {
     expect(says({ action }).line).toBe(line);
   });
 
+  it('names the cells that were asked for again, on the way to them and in one that is done', () => {
+    const line = (action: CaptureGuidance['action'], ...asked: number[]) =>
+      describeGuidance(guidance({ action }), { nodesTotal: 32, nodesSatisfied: 5 }, asked as NodeId[]).line;
+    expect(line('Seek', 7)).toBe('retake cell 7 · 5/32 done');
+    expect(line('Seek', 2)).toBe('cell 7 · 5/32 done');
+    expect(line('AlreadyCaptured', 2)).toBe('cell 7 · already captured · retake cell 2 · 5/32 done');
+    expect(line('AlreadyCaptured', 2, 9))
+      .toBe('cell 7 · already captured · retake cells 2, 9 · 5/32 done');
+    // In front of a cell it says what to do there.
+    expect(line('HoldStill', 7)).toBe('cell 7 · hold still · 5/32 done');
+    expect(line('CellDone', 2)).toBe('cell 7 · captured · 5/32 done');
+  });
+
   it('gives the angle apart from the line, and only while there is somewhere to turn', () => {
     expect(says({ action: 'Seek', angularErrorDeg: 12.4 }).aimOff).toBe('12° off');
     expect(says({ action: 'HoldStill', angularErrorDeg: 2 }).aimOff).toBe('');

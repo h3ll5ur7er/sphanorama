@@ -3,8 +3,8 @@ import { existsSync } from 'node:fs';
 
 import { quaternionFromDeviceOrientation } from '../src/access/orientation.ts';
 import {
-  aimAtACell, deviceOrientationLookingAt, dist, expectReadable, hold, openPage, rotate, shootACell,
-  startCapturing, test, viewfinderIsLive,
+  aimAtACell, deviceOrientationLookingAt, dist, expectReadable, hold, openPage, rotate, shoot,
+  shootACell, startCapturing, test, viewfinderIsLive,
 } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
@@ -294,6 +294,40 @@ test('the guidance line can be read while capturing, and says when the sphere is
   });
   await expect(line).toContainText('sphere complete', { timeout: 15000 });
   await expectReadable(line);
+});
+
+test('a cell to be retaken comes before the other open ones, and the line names it',
+  async ({ page, server }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await openPage(page, server);
+  await startCapturing(page);
+  const retaken = await shootACell(page);
+  const finished = await shootACell(page);
+  const line = page.locator('#guidance');
+  // In no cell, and near others that are open.
+  const between = { alpha: 17, beta: 112, gamma: 0 };
+  await hold(page, between);
+  await expect(line).toHaveText(/^cell \d+ · 2\/\d+ done$/, { timeout: 15000 });
+  await expect(line).not.toContainText(`cell ${retaken.id} `);
+
+  await page.locator('#panel-toggle').click();
+  await page.locator('#coverage-map .cell[data-state="covered"]').first().click();
+  await expect(page.locator('#strip-heading')).toContainText(`Cell ${retaken.id}:`);
+  await page.getByRole('button', { name: 'Retake this cell' }).click();
+  await expect(page.locator('#panel')).toHaveAttribute('data-open', 'false');
+  await hold(page, between);
+  await expect(line).toHaveText(new RegExp(`^retake cell ${retaken.id} · 1/\\d+ done$`), { timeout: 15000 });
+  await expect(page.locator('#target-arrow')).toBeVisible();
+
+  // In a cell that is done the core names that one, and the page leads on.
+  await hold(page, finished);
+  await expect(line).toContainText(
+    `cell ${finished.id} · already captured · retake cell ${retaken.id} ·`, { timeout: 15000 });
+  await expectReadable(line);
+  await shoot(page, retaken);
+  await expect(line).toContainText(`cell ${retaken.id} · captured · 2/`, { timeout: 15000 });
+  await hold(page, between);
+  await expect(line).toHaveText(/^cell \d+ · 2\/\d+ done$/, { timeout: 15000 });
 });
 
 test('a complete sphere switches the camera off and leads to the preview', async ({ page, server }) => {

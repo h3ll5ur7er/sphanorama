@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
-  CapturePlan, CapturePlanSpec, ProjectId, Result, SessionId,
+  CapturePlan, CapturePlanSpec, NodeId, ProjectId, Result, SessionId,
 } from '../../../../contracts/ts/contracts';
 import { createCameraHold } from './camera-hold';
 import { fakeDevice, held, ok, planOf, refused, settle } from './fakes';
@@ -100,6 +100,7 @@ function rig() {
       goOn: () => { seen.loop.push('go on'); seen.running = true; },
       stop: () => { seen.running = false; },
       replan: (plan) => { seen.plans.push(plan); },
+      leadTo: (node) => { seen.loop.push(`to ${node}`); },
       saving: () => {
         world.unwritten = Math.max(0, world.unwritten - 1);
         return world.unwritten > 0;
@@ -669,20 +670,22 @@ describe('a capture that stops', () => {
 
   it('goes back to the picture for a cell to be retaken, running or not', async () => {
     r.seen.panel = true;
-    r.session.retake();
+    r.session.retake(2 as NodeId);
     expect(r.seen.panel).toBe(false);
     expect(r.did).toEqual([]);
+    expect(r.seen.loop).toEqual(['to 2']);
 
     r.session.ended('done');
-    r.session.retake();
+    r.session.retake(3 as NodeId);
     await settle();
+    expect(r.seen.loop).toEqual(['to 2', 'to 3', 'go on']);
     expect(r.on()).toEqual(ALL_ON);
     expect(r.seen.panel).toBe(false);
     expect(r.seen.plans).toEqual([PLAN, PLAN, PLAN]);
 
     r.session.ended('camera');
     r.device.open = async () => refused('CameraUnavailable');
-    r.session.retake();
+    r.session.retake(1 as NodeId);
     await settle();
     expect(r.seen.panel).toBe(true);
     expect(r.offered()).toEqual(['Go on', 'Start']);
