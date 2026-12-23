@@ -413,6 +413,123 @@ TEST_F(NearestCentreComposition, TheColourIsTheFramesWhereTheDirectionLands) {
   EXPECT_GT(atTheEdge, 10) << "the premise: some of them land in the half pixel at the edge";
 }
 
+// Where a preview's pixel covers several of a frame's, its colour is their mean and not whichever of
+// them it happens to fall on: columns of 0 and 200 by turns, about five to a pixel, are grey.
+TEST_F(NearestCentreComposition, DetailFinerThanAPixelIsAveragedAway) {
+  Look(FromAzimuthElevation(13.0, 7.0), [](int32_t x, int32_t) {
+    const uint8_t stripe = x % 2 == 0 ? 0 : 200;
+    return Rgb{stripe, stripe, stripe};
+  });
+  const Preview preview = Render(64);
+  int32_t inside = 0;
+  for (int32_t y = 0; y < preview.height; ++y) {
+    for (int32_t x = 0; x < preview.width; ++x) {
+      if (preview.At(x, y)[3] == 0) continue;
+      // Away from the border, where a pixel is cut short and may keep one stripe more of one colour.
+      const bool border = x == 0 || preview.At(x - 1, y)[3] == 0 || preview.At(x + 1, y)[3] == 0 ||
+                          preview.At(x, y - 1)[3] == 0 || preview.At(x, y + 1)[3] == 0;
+      if (border) continue;
+      EXPECT_NEAR(preview.At(x, y)[0], 100, 20) << x << " " << y;
+      ++inside;
+    }
+  }
+  EXPECT_GT(inside, 20) << "the premise: some pixels are whole";
+}
+
+// And the mean is about the pixel's middle: over a ramp it is the ramp there, so what is averaged
+// does not move, by the half of a source pixel that ADR 0068 measured either.
+TEST_F(NearestCentreComposition, AveragingMovesNothing) {
+  const Quat turned = FromAzimuthElevation(13.0, 7.0);
+  Look(turned, [](int32_t x, int32_t y) {
+    return Rgb{static_cast<uint8_t>(x * 3), static_cast<uint8_t>(y * 4), 7};
+  });
+  constexpr int32_t kPreview = 128;
+  const Preview preview = Render(kPreview);
+  double along = 0.0;
+  double down = 0.0;
+  int32_t whole = 0;
+  for (int32_t y = 0; y < preview.height; ++y) {
+    for (int32_t x = 0; x < preview.width; ++x) {
+      const Vec3 world = *EquirectDirection(Pixel{x + 0.5, y + 0.5}, kPreview, kPreview / 2);
+      const ProjectedPixel at = Project(lens, Rotate(Conjugate(turned), world));
+      // Two pixels of the frame in from its edge, so that all of the preview's pixel is inside it.
+      if (!at.valid || at.pixel.x < 3.0 || at.pixel.x > kWidth - 3.0 || at.pixel.y < 3.0 ||
+          at.pixel.y > kHeight - 3.0) {
+        continue;
+      }
+      along += preview.At(x, y)[0] / 3.0 - (at.pixel.x - 0.5);
+      down += preview.At(x, y)[1] / 4.0 - (at.pixel.y - 0.5);
+      ++whole;
+    }
+  }
+  ASSERT_GT(whole, 100);
+  EXPECT_NEAR(along / whole, 0.0, 0.05) << "columns of the frame";
+  EXPECT_NEAR(down / whole, 0.0, 0.05) << "rows of the frame";
+}
+
+// A pixel at the frame's edge is partly off it, and what is off it is no colour of the frame's: a
+// frame of one colour is that colour in every pixel it covers, whatever the preview's size.
+TEST_F(NearestCentreComposition, AFrameOfOneColourIsThatColourToItsEdge) {
+  for (const double roll : {0.0, 0.3, 0.8}) {
+    for (const double elevation : {0.0, 50.0, 80.0}) {
+      frames.clear();
+      solution.frames.clear();
+      solution.rotations.clear();
+      Look(Multiply(FromAzimuthElevation(13.0, elevation),
+                    FromAxisAngle(Vec3{0.0, 0.0, 1.0}, roll)),
+           Rgb{210, 120, 30});
+      for (const int32_t width : {24, 64, 100, 128, 200, 256}) {
+        const Preview preview = Render(width);
+        for (int32_t y = 0; y < preview.height; ++y) {
+          for (int32_t x = 0; x < preview.width; ++x) {
+            if (preview.At(x, y)[3] == 0) continue;
+            ASSERT_EQ(preview.At(x, y), (std::array<uint8_t, 4>{210, 120, 30, 255}))
+                << x << " " << y << " of " << width << ", up " << elevation << ", rolled " << roll;
+          }
+        }
+      }
+    }
+  }
+}
+
+// A lens whose distortion folds inside its frame has no image past the fold, and a pixel lying across
+// it has no size to read off its far side. It takes the colour under its middle: over a ramp, the
+// ramp there.
+TEST_F(NearestCentreComposition, APixelAcrossTheFoldTakesWhatIsUnderItsMiddle) {
+  Look(Quat{}, [](int32_t x, int32_t y) {
+    return Rgb{static_cast<uint8_t>(x * 3), static_cast<uint8_t>(y * 4), 7};
+  });
+  solution.intrinsics.k1 = -1.2;
+  constexpr int32_t kPreview = 128;
+  const EquirectGrid finer{kPreview * 2, kPreview};
+  const Preview preview = Render(kPreview);
+  int32_t across = 0;
+  for (int32_t y = 0; y < preview.height; ++y) {
+    for (int32_t x = 0; x < preview.width; ++x) {
+      if (preview.At(x, y)[3] == 0) continue;
+      const bool whole = Project(solution.intrinsics, finer.At(2 * x, 2 * y)).valid &&
+                         Project(solution.intrinsics, finer.At(2 * x + 1, 2 * y)).valid &&
+                         Project(solution.intrinsics, finer.At(2 * x, 2 * y + 1)).valid;
+      if (whole) continue;
+      const Vec3 world = *EquirectDirection(Pixel{x + 0.5, y + 0.5}, kPreview, kPreview / 2);
+      const Pixel middle = Project(solution.intrinsics, world).pixel;
+      EXPECT_NEAR(preview.At(x, y)[0], (middle.x - 0.5) * 3.0, 0.51) << x << " " << y;
+      EXPECT_NEAR(preview.At(x, y)[1], (middle.y - 0.5) * 4.0, 0.51) << x << " " << y;
+      ++across;
+    }
+  }
+  EXPECT_GT(across, 5) << "the premise: the covered part ends at a fold";
+}
+
+// How much a pixel covers of a frame grows with the focal length, which nothing bounds.
+TEST_F(NearestCentreComposition, AFocalLengthPastAnyLensStillDraws) {
+  Look(Quat{}, Rgb{10, 20, 30});
+  solution.intrinsics.fx = solution.intrinsics.fy = 1e300;
+  ASSERT_TRUE(IsUsableLens(solution.intrinsics)) << "the premise";
+  const Preview preview = Render(64);
+  EXPECT_EQ(preview.width, 64);
+}
+
 // Where two frames see a direction, the one looking at it most squarely colours it: two frames
 // twenty degrees either side of forward overlap across the middle forty, and meet at forward.
 TEST_F(NearestCentreComposition, WhereFramesOverlapTheOneLookingMostSquarelyWins) {

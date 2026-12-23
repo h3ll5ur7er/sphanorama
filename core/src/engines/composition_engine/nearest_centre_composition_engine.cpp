@@ -1,6 +1,7 @@
 #include "engines/composition_engine/nearest_centre_composition_engine.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -94,6 +95,12 @@ class Borrowed {
   std::string name_;
 };
 
+// How much of a frame one pixel of the preview covers, in the frame's own pixels.
+struct Extent {
+  double across = 1.0;
+  double down = 1.0;
+};
+
 // One frame as the preview asks about it for every pixel: how squarely it looks a way, and where
 // that way lands in it. Its rotation is kept as the camera's axes in the world, so that turning a
 // direction into the camera is three dot products.
@@ -111,16 +118,34 @@ class View {
   // any one direction, and this spares projecting through them.
   bool MightSee(double facing) const { return facing >= leastFacing_; }
   std::optional<Pixel> Landing(const Vec3& direction) const {
-    const ProjectedPixel at = Project(
-        lens_, Vec3{Dot(right_, direction), Dot(up_, direction), -Dot(forward_, direction)});
+    const ProjectedPixel at = Image(direction);
     if (!at.valid || at.pixel.x < 0.0 || at.pixel.y < 0.0 || at.pixel.x > lens_.width ||
         at.pixel.y > lens_.height) {
       return std::nullopt;
     }
     return at.pixel;
   }
+  // What pixel (x, y) of the preview covers, never less than one pixel each way. Read off a grid
+  // twice as fine as the preview's, half a pixel along and half a pixel down. A pixel lying aslant in
+  // the frame counts as one of its size lying square, and one with a part no direction lands on as
+  // the smallest.
+  Extent Covered(const EquirectGrid& twiceAsFine, int32_t x, int32_t y) const {
+    const ProjectedPixel at = Image(twiceAsFine.At(2 * x, 2 * y));
+    const ProjectedPixel along = Image(twiceAsFine.At(2 * x + 1, 2 * y));
+    const ProjectedPixel down = Image(twiceAsFine.At(2 * x, 2 * y + 1));
+    if (!at.valid || !along.valid || !down.valid) return Extent{};
+    const auto whole = [](double a, double b) {
+      return std::max(1.0, 2.0 * std::sqrt(a * a + b * b));
+    };
+    return Extent{whole(along.pixel.x - at.pixel.x, down.pixel.x - at.pixel.x),
+                  whole(along.pixel.y - at.pixel.y, down.pixel.y - at.pixel.y)};
+  }
 
  private:
+  ProjectedPixel Image(const Vec3& direction) const {
+    return Project(lens_,
+                   Vec3{Dot(right_, direction), Dot(up_, direction), -Dot(forward_, direction)});
+  }
   // More than the cosines' rounding, so that a direction landing on the very corner is asked about.
   static constexpr double kRounding = 1e-9;
   Intrinsics lens_;
@@ -128,28 +153,40 @@ class View {
   double leastFacing_;
 };
 
-// Bilinear, between pixel centres, clamped at the frame's edge: a direction the lens puts between
-// the edge and the outermost centre takes the outermost pixel rather than a blend with nothing.
-std::array<double, 3> Sample(std::span<const uint8_t> bytes, const FrameRef& frame, const Pixel& at) {
-  const double x = std::clamp(at.x - 0.5, 0.0, static_cast<double>(frame.width - 1));
-  const double y = std::clamp(at.y - 0.5, 0.0, static_cast<double>(frame.height - 1));
-  const int32_t x0 = static_cast<int32_t>(x);
-  const int32_t y0 = static_cast<int32_t>(y);
-  const int32_t x1 = std::min(x0 + 1, frame.width - 1);
-  const int32_t y1 = std::min(y0 + 1, frame.height - 1);
-  const double fx = x - x0;
-  const double fy = y - y0;
-  const auto channel = [&](int32_t px, int32_t py, int32_t c) {
-    return static_cast<double>(bytes[static_cast<size_t>(py) * static_cast<size_t>(frame.stride) +
-                                     static_cast<size_t>(px) * kChannels + static_cast<size_t>(c)]);
-  };
-  std::array<double, 3> rgb{};
-  for (int32_t c = 0; c < 3; ++c) {
-    const double top = channel(x0, y0, c) * (1.0 - fx) + channel(x1, y0, c) * fx;
-    const double bottom = channel(x0, y1, c) * (1.0 - fx) + channel(x1, y1, c) * fx;
-    rgb[static_cast<size_t>(c)] = top * (1.0 - fy) + bottom * fy;
+// A stretch of a frame's row or column: the pixels it touches, and how much of each is inside it.
+struct Stretch {
+  double from, to;
+  int32_t first, last;
+  Stretch(double middle, double length, int32_t size)
+      : from(std::max(middle - length / 2.0, 0.0)),
+        to(std::min(middle + length / 2.0, static_cast<double>(size))),
+        first(static_cast<int32_t>(from)),
+        last(std::min(static_cast<int32_t>(to), size - 1)) {}
+  double Of(int32_t pixel) const {
+    return std::min(to, pixel + 1.0) - std::max(from, static_cast<double>(pixel));
   }
-  return rgb;
+};
+
+// The mean colour of what one pixel of the preview covers of a frame, `covered` of its pixels about
+// `at`, each counted for as much of it as is inside. Picking one instead draws patterns the room does
+// not have and keeps all of the sensor's noise. Where exactly one is covered this is bilinear
+// interpolation, and what falls off the frame's edge is not counted.
+std::array<double, 3> MeanOf(std::span<const uint8_t> bytes, const FrameRef& frame, const Pixel& at,
+                             const Extent& covered) {
+  const Stretch across(at.x, covered.across, frame.width);
+  const Stretch down(at.y, covered.down, frame.height);
+  std::array<double, 3> sum{};
+  for (int32_t y = down.first; y <= down.last; ++y) {
+    const uint8_t* row = bytes.data() + static_cast<size_t>(y) * static_cast<size_t>(frame.stride);
+    for (int32_t x = across.first; x <= across.last; ++x) {
+      const double inside = down.Of(y) * across.Of(x);
+      const uint8_t* pixel = row + static_cast<size_t>(x) * kChannels;
+      for (size_t c = 0; c < 3; ++c) sum[c] += inside * pixel[c];
+    }
+  }
+  const double area = (across.to - across.from) * (down.to - down.from);
+  for (double& c : sum) c /= area;
+  return sum;
 }
 
 }  // namespace
@@ -247,6 +284,7 @@ Result<FrameRef> NearestCentreCompositionEngine::RenderPreview(const GlobalSolut
   // Which frame colours each pixel is a question of geometry alone, so it is answered for the
   // whole preview before any frame is pinned.
   const EquirectGrid grid{width, height};
+  const EquirectGrid twiceAsFine{width * 2, height * 2};
   // The index is kept in the answer's own bytes until the pixel is painted — red and green hold
   // the frame, alpha 0 says not yet painted — so nothing that grows with the preview is held
   // outside the store.
@@ -310,7 +348,8 @@ Result<FrameRef> NearestCentreCompositionEngine::RenderPreview(const GlobalSolut
         if (pixel[3] != 0 || indexAt(pixel) != i) continue;
         // Chosen above only where it lands, so this is an answer here.
         const std::optional<Pixel> at = views[i].Landing(grid.At(x, y));
-        const std::array<double, 3> rgb = Sample(pinned.value, frame, *at);
+        const std::array<double, 3> rgb =
+            MeanOf(pinned.value, frame, *at, views[i].Covered(twiceAsFine, x, y));
         for (size_t c = 0; c < 3; ++c) {
           pixel[c] = static_cast<uint8_t>(std::round(rgb[c]));
         }

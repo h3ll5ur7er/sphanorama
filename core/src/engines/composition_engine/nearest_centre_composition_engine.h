@@ -14,6 +14,9 @@ namespace sphanorama {
 // registration is right there is nothing to hide — two frames of one scene agree, so the one chosen
 // is the same colour either way.
 //
+// A pixel takes the mean of what it covers of that frame, about three of its pixels each way on a
+// phone, and not the one under its middle: the preview is also the picture that is exported.
+//
 // It reads pixels and allocates its answer, so it holds `IFrameStoreAccess`, the one resource
 // access an engine may touch (docs/03 §3.3 rule 5).
 class NearestCentreCompositionEngine final : public ICompositionEngine {
