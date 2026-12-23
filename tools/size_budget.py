@@ -31,6 +31,8 @@ class Measurement:
         return not self.missing and self.measured <= self.budget
 
     def __str__(self) -> str:
+        if self.budget == 0:
+            return f"{self.name}: {self.measured:,} B gz, NO BUDGET"
         if self.missing:
             return f"{self.name}: MISSING (budget {self.budget:,} B)"
         headroom = self.budget - self.measured
@@ -50,8 +52,10 @@ def load_budgets(root: Path) -> dict[str, dict[str, int]]:
 
 
 def check(build_dir: Path, budgets: dict[str, int]) -> list[Measurement]:
+    # `tools/stage_core.mjs` ships every file of this name, so one without a budget is over it.
+    shipped = {path.name: 0 for path in build_dir.glob("sphanorama-core.*")}
     results = []
-    for name, budget in sorted(budgets.items()):
+    for name, budget in sorted((shipped | budgets).items()):
         path = build_dir / name
         if not path.is_file():
             # A missing artifact is a failure, never a pass: the budget would otherwise look
@@ -84,6 +88,9 @@ def main(argv: list[str]) -> int:
     for result in results:
         print(f"  {result}")
 
+    if not results:
+        print("nothing was measured", file=sys.stderr)
+        return 1
     failures = [r for r in results if not r.within_budget]
     if failures:
         print(f"\n{len(failures)} artifact(s) outside budget", file=sys.stderr)

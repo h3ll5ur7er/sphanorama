@@ -66,6 +66,13 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(len(missing), 1)
         self.assertFalse(missing[0].within_budget)
 
+    def test_a_shipped_file_without_a_budget_is_reported(self):
+        make_artifact(self.build, "sphanorama-core.wasm", 1_000)
+        make_artifact(self.build, "sphanorama-core.js", 1_000)
+        make_artifact(self.build, "sphanorama-core.data", 1_000)
+        over = [r for r in size_budget.check(self.build, self.budgets) if not r.within_budget]
+        self.assertEqual([r.name for r in over], ["sphanorama-core.data"])
+
     def test_results_carry_the_headroom_so_a_creeping_budget_is_visible(self):
         make_artifact(self.build, "sphanorama-core.wasm", 1_000)
         make_artifact(self.build, "sphanorama-core.js", 1_000)
@@ -102,6 +109,16 @@ class CommandLineTest(unittest.TestCase):
                            capture_output=True, text=True)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("not-a-profile", r.stdout + r.stderr)
+
+    def test_a_profile_that_measures_nothing_is_a_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "tools").mkdir()
+            (Path(tmp) / size_budget.BUDGET_FILE).write_text("[empty]\n")
+            r = subprocess.run([sys.executable, str(self.script()), "--root", tmp,
+                                "--profile", "empty", "--build-dir", tmp],
+                               capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("nothing was measured", r.stderr)
 
 
 if __name__ == "__main__":
