@@ -37,7 +37,8 @@ answer reopens nothing.
 ## Consequences
 
 - The page keeps ticking while guidance says `Saving`, and says so when it is `NotSaving`.
-- A tab killed within a few ticks of `CellDone` loses that cell.
+- A tab killed within a few ticks of `CellDone` loses that cell. A build or a pick made in those ticks
+  does not find it yet, since both read the document.
 - A phone on a tripod may report nothing for a while, since some browsers send an orientation only when
   it has changed. Its bursts are then dropped.
 - Neither bound has been tried on a phone.
