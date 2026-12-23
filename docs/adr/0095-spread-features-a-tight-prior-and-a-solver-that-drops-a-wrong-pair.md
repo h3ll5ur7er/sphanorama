@@ -23,7 +23,7 @@
 3. **A match agrees within 0.35 degrees,** whatever the frame's size.
 4. **A pair counts for what its matches fix:** how many they are and how far they spread, up to five
    matches' worth, since a wrong lens puts every match out alike. Light pairs that alone join two parts are
-   made heavier, so that the solver settles.
+   made heavier, only to place the parts.
 5. **The solver leaves out a pair the others contradict,** judged by how far it is from a solve made without
    it. At most one in ten goes, and `pairsLeftOut` counts them.
 6. **A pair nothing checks stays.** So does a loop that does not say which is wrong.

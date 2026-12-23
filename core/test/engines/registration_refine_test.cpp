@@ -254,6 +254,12 @@ PairwiseResult Backed(PairwiseResult pair, const Claim& claim) {
   return pair;
 }
 
+// All of them so light that the solver places their frames before it settles them.
+std::vector<PairwiseResult> AllLight(std::vector<PairwiseResult> pairs) {
+  for (PairwiseResult& pair : pairs) pair = Backed(pair, {20, 0.04});
+  return pairs;
+}
+
 // The turn between two frames that one pair says are 30 degrees apart and another 38.
 double TurnBetween(FeatureRegistrationEngine& engine, const Claim& says30, const Claim& says38) {
   const auto pair = [](double degrees, const Claim& claim) {
@@ -419,7 +425,7 @@ TEST_F(Refine, AWrongPairNothingChecksIsKept) {
 
 /**
  * Pairs that are all that joins two parts say how the parts lie, however little they count for, and are
- * never left out for it. The two headings are five degrees apart, as a drifting compass leaves them, so
+ * never left out for it. The two headings are ten degrees apart, as a drifting compass leaves them, so
  * only the sensor contradicts them.
  */
 TEST_F(Refine, LightPairsThatAloneJoinTwoPartsAreBelieved) {
@@ -427,7 +433,7 @@ TEST_F(Refine, LightPairsThatAloneJoinTwoPartsAreBelieved) {
   std::vector<FramePrior> priors = PriorsOut(truth);
   for (size_t i = kFrames; i < truth.size(); ++i) {
     Quat& prior = priors[i].pose.orientation;
-    prior = Normalize(Multiply(AboutY(5), prior));
+    prior = Normalize(Multiply(AboutY(10), prior));
   }
   for (const Claim& claim : {Claim{20, 0.1}, Claim{8, 0.02}, Claim{20, 0.01}, Claim{60, 0.001}}) {
     for (const int joins : {1, 2}) {
@@ -461,6 +467,22 @@ TEST_F(Refine, OfTwoLightPairsAcrossOneJoinTheHeavierDecides) {
                                            solved.value.rotations.at(0)));
     EXPECT_LT(SeparationDeg(across, heavier.relativeRotation), 1) << heavierOff;
   }
+}
+
+/** Two such pairs that disagree say little of the frame they hang, and nothing of how the others lie. */
+TEST_F(Refine, LightPairsThatDisagreeDoNotBendTheOthers) {
+  const std::vector<Quat> ring = Ring();
+  std::vector<Quat> truth = ring;
+  truth.push_back(AboutX(40));
+  std::vector<PairwiseResult> pairs = CrossedRingPairs(ring);
+  pairs.push_back(Backed(Turned(Pair(0, kFrames, truth), 10), {20, 0.04}));
+  pairs.push_back(Backed(Pair(5, kFrames, truth), {20, 0.04}));
+
+  const Result<GlobalSolution> solved = engine_.Refine(pairs, PriorsOut(truth), Lens());
+  ASSERT_TRUE(solved.ok()) << solved.status.detail;
+  std::vector<Quat> others = solved.value.rotations;
+  others.pop_back();
+  EXPECT_LT(test::ScoreRotations(others, ring).maxDeg, 0.01);
 }
 
 /**
@@ -637,27 +659,32 @@ TEST_F(Refine, DroppedAndPriorOnlyFramesAreNamed) {
   for (const int i : {4, 0, 5, 1, 2, 3}) priors.push_back(Prior(i, truth[static_cast<size_t>(i)]));
   priors[0] = NoPrior(4);
   priors[2] = NoPrior(5);
+  // And one that is placed through its pairs, which is not a prior used.
+  priors[4] = NoPrior(2);
 
-  const Result<GlobalSolution> solved = engine_.Refine(pairs, priors, Lens());
-  ASSERT_TRUE(solved.ok()) << solved.status.detail;
-  const GlobalSolution& solution = solved.value;
-  ASSERT_EQ(solution.frames.size(), 4u);
-  ASSERT_EQ(solution.rotations.size(), 4u);
-  for (int i = 0; i < 4; ++i) {
-    EXPECT_EQ(solution.frames[static_cast<size_t>(i)], Frame(i));
-    EXPECT_NEAR(SeparationDeg(solution.rotations[static_cast<size_t>(i)], truth[static_cast<size_t>(i)]),
-                0.0, kSameRotationDeg);
+  for (const std::vector<PairwiseResult>& weighed : {pairs, AllLight(pairs)}) {
+    const Result<GlobalSolution> solved = engine_.Refine(weighed, priors, Lens());
+    ASSERT_TRUE(solved.ok()) << solved.status.detail;
+    const GlobalSolution& solution = solved.value;
+    ASSERT_EQ(solution.frames.size(), 4u);
+    ASSERT_EQ(solution.rotations.size(), 4u);
+    for (int i = 0; i < 4; ++i) {
+      EXPECT_EQ(solution.frames[static_cast<size_t>(i)], Frame(i));
+      EXPECT_NEAR(
+          SeparationDeg(solution.rotations[static_cast<size_t>(i)], truth[static_cast<size_t>(i)]), 0.0,
+          kSameRotationDeg);
+    }
+    ASSERT_EQ(solution.droppedFrames.size(), 2u);
+    EXPECT_EQ(solution.droppedFrames[0], Frame(4));
+    EXPECT_EQ(solution.droppedFrames[1], Frame(5));
+    ASSERT_EQ(solution.priorOnlyFrames.size(), 1u);
+    EXPECT_EQ(solution.priorOnlyFrames[0], Frame(3));
+    EXPECT_EQ(solution.edgesUsed, 2) << "the pair between two dropped frames placed nothing";
+    // Frames 0 to 2, and frame 3 on its prior alone — the seam no pixel stands behind is the one
+    // this count exists to show. The dropped frames are no piece at all.
+    EXPECT_EQ(solution.pieces, 2);
+    EXPECT_EQ(solution.priorsUsed, 3);
   }
-  ASSERT_EQ(solution.droppedFrames.size(), 2u);
-  EXPECT_EQ(solution.droppedFrames[0], Frame(4));
-  EXPECT_EQ(solution.droppedFrames[1], Frame(5));
-  ASSERT_EQ(solution.priorOnlyFrames.size(), 1u);
-  EXPECT_EQ(solution.priorOnlyFrames[0], Frame(3));
-  EXPECT_EQ(solution.edgesUsed, 2) << "the pair between two dropped frames placed nothing";
-  // Frames 0 to 2, and frame 3 on its prior alone — the seam no pixel stands behind is the one
-  // this count exists to show. The dropped frames are no piece at all.
-  EXPECT_EQ(solution.pieces, 2);
-  EXPECT_EQ(solution.priorsUsed, 4);
 }
 
 /**
@@ -669,9 +696,11 @@ TEST_F(Refine, DroppedAndPriorOnlyFramesAreNamed) {
  */
 TEST_F(Refine, ASolveThatRunsOutOfSweepsSaysSo) {
   const std::vector<Quat> truth = Ring(200);
-  const Result<GlobalSolution> solved = engine_.Refine(RingPairs(truth), PriorsOut(truth), Lens());
-  ASSERT_TRUE(solved.ok()) << solved.status.detail;
-  EXPECT_FALSE(solved.value.converged);
+  for (const std::vector<PairwiseResult>& pairs : {RingPairs(truth), AllLight(RingPairs(truth))}) {
+    const Result<GlobalSolution> solved = engine_.Refine(pairs, PriorsOut(truth), Lens());
+    ASSERT_TRUE(solved.ok()) << solved.status.detail;
+    EXPECT_FALSE(solved.value.converged);
+  }
 }
 
 /**
@@ -709,12 +738,14 @@ TEST_F(Refine, AmbiguousFramesAreNamed) {
       Prior(0, truth[0]),
       Prior(1, Normalize(Multiply(FromAxisAngle(Vec3{1, 0, 0}, std::numbers::pi), truth[1])))};
 
-  const std::vector<PairwiseResult> pairs{Pair(0, 1, truth)};
-  const Result<GlobalSolution> solved = engine_.Refine(pairs, priors, Lens());
-  ASSERT_TRUE(solved.ok()) << solved.status.detail;
-  ASSERT_EQ(solved.value.ambiguousFrames.size(), 2u);
-  EXPECT_EQ(solved.value.ambiguousFrames[0], Frame(0));
-  EXPECT_EQ(solved.value.ambiguousFrames[1], Frame(1));
+  const std::vector<PairwiseResult> pair{Pair(0, 1, truth)};
+  for (const std::vector<PairwiseResult>& weighed : {pair, AllLight(pair)}) {
+    const Result<GlobalSolution> solved = engine_.Refine(weighed, priors, Lens());
+    ASSERT_TRUE(solved.ok()) << solved.status.detail;
+    ASSERT_EQ(solved.value.ambiguousFrames.size(), 2u);
+    EXPECT_EQ(solved.value.ambiguousFrames[0], Frame(0));
+    EXPECT_EQ(solved.value.ambiguousFrames[1], Frame(1));
+  }
 }
 
 /**
@@ -902,6 +933,21 @@ PairwiseResult Matched(int a, int b, const std::vector<Quat>& truth, const Intri
   return Matched(a, b, truth, lens, lens);
 }
 
+// The same pair from matches that keep to one spot, `share` as far apart as they were.
+PairwiseResult Crowded(PairwiseResult pair, const std::vector<Quat>& truth, const Intrinsics& lens,
+                       double share) {
+  const Quat exact = Normalize(Multiply(Conjugate(truth[pair.b.value - Frame(0).value]),
+                                        truth[pair.a.value - Frame(0).value]));
+  const PixelMatch spot = pair.inlierMatches[pair.inlierMatches.size() / 2];
+  for (PixelMatch& match : pair.inlierMatches) {
+    const Pixel from{spot.ax + share * (match.ax - spot.ax), spot.ay + share * (match.ay - spot.ay)};
+    const Pixel to = Project(lens, Rotate(exact, Unproject(lens, from).direction)).pixel;
+    match = PixelMatch{static_cast<float>(from.x), static_cast<float>(from.y),
+                       static_cast<float>(to.x), static_cast<float>(to.y)};
+  }
+  return pair;
+}
+
 std::vector<PairwiseResult> MatchedRing(const std::vector<Quat>& truth, const Intrinsics& lens) {
   std::vector<PairwiseResult> pairs;
   const int n = static_cast<int>(truth.size());
@@ -1026,6 +1072,32 @@ TEST_F(Refine, AFocalLengthOutIsFittedFromTheRing) {
     ASSERT_TRUE(solved.ok()) << solved.status.detail;
     EXPECT_TRUE(Fitted(solved.value)) << scale;
     EXPECT_NEAR(solved.value.intrinsics.fx / lens.fx, 1.0, 3e-5) << scale;
+  }
+}
+
+/**
+ * A frame hung by two pairs whose matches crowd one spot does not move the focal length the other pairs
+ * fix. Its two pairs close a loop, and disagree by what noise makes of so few directions.
+ */
+TEST_F(Refine, PairsOfCrowdedMatchesDoNotMoveTheFocalLength) {
+  const Intrinsics lens = TrueLens();
+  const std::vector<Quat> ring = Ring();
+  std::vector<Quat> truth = ring;
+  truth.push_back(Normalize(Multiply(AboutY(30), AboutX(30))));
+  const std::vector<PairwiseResult> pairs = MatchedRing(ring, lens);
+  std::vector<PairwiseResult> more = pairs;
+  for (const int below : {0, 2}) {
+    more.push_back(Crowded(Matched(below, kFrames, truth, lens), truth, lens, 0.02));
+  }
+  for (uint32_t seed = 1; seed <= 5; ++seed) {
+    // The noise is drawn pair by pair, so the ring's is the same in both.
+    const Result<GlobalSolution> without = engine_.Refine(test::WithNoise(pairs, 0.5, seed, lens),
+                                                          PriorsOut(ring), Scaled(lens, 0.95));
+    const Result<GlobalSolution> with = engine_.Refine(test::WithNoise(more, 0.5, seed, lens),
+                                                       PriorsOut(truth), Scaled(lens, 0.95));
+    ASSERT_TRUE(without.ok() && with.ok()) << without.status.detail << with.status.detail;
+    EXPECT_TRUE(Fitted(without.value)) << seed;
+    EXPECT_NEAR(with.value.focalScale, without.value.focalScale, 2e-5) << seed;
   }
 }
 
