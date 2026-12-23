@@ -35,6 +35,11 @@ describe('the question where there is too little', () => {
     expect(askForRoom(100, null, 3)).toBeNull();
   });
 
+  it('is asked only about megabytes that it can name, and they add up', () => {
+    expect(askForRoom(350e6, 346e6, 3)).toBeNull();
+    expect(askForRoom(354e6, 96e6, 3)?.text).toMatch(/350 MB.*room for 100 MB: 250 MB are missing/);
+  });
+
   it('says how much is missing and where to make room, and still lets the capture start', () => {
     const asked = askForRoom(354e6, 104e6, 3);
     expect(asked?.text).toMatch(/needs about 350 MB.*room for 100 MB: 250 MB are missing/);
