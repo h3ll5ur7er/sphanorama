@@ -11,9 +11,8 @@
  * cross into JavaScript.
  *
  * Identifiers are branded numbers rather than bigints; they are minted by the core and stay well
- * below 2^53. Content hashes are bigint, because the bits a double drops are the ones that decide
- * whether a build stage is reused; so is a capture's counter in `CaptureRevision`, kept exact so
- * that comparing it for equality needs no argument about its range.
+ * below 2^53. A capture's counter in `CaptureRevision` is a bigint, kept exact so that comparing it
+ * for equality needs no argument about its range.
  */
 
 export type Result<T> = { ok: true; value: T } | { ok: false; status: Status };
