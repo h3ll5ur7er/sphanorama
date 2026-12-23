@@ -15,7 +15,9 @@ manager *implementing* its own interface.
 
 ```
 cpp/sphanorama/
-  types.h                    every value type, plus Status / Result<T> and SPH_TRY
+  types.h                    every value type in one include
+  types/                     the value types by topic: status (with Result<T> and SPH_TRY) · ids ·
+                             geometry · motion · frames · plan · candidates · guidance · …
   wire.h · codec.h           the binary wire format and its generated codec (ADR 0013)
   utilities/                 logger · clock · config_store · arena · diagnostics · event_bus
   engines/                   coverage_planner · pose · frame_preview · frame_quality ·
@@ -26,7 +28,7 @@ cpp/sphanorama/
 ts/contracts.d.ts            the subset that crosses the WASM boundary
 ```
 
-`types.h` holds **only** data and the interface headers hold **only** interfaces. Data has no
+`types/` holds **only** data and the interface headers hold **only** interfaces. Data has no
 layer — `GlobalSolution` is produced by the registration engine and consumed by the composition
 engine — so putting shared value types anywhere else would force an engine-to-engine dependency
 that the layer rules forbid, for no reason other than where a struct was written down.

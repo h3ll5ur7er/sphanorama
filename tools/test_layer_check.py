@@ -293,6 +293,17 @@ class ContractHeaderTest(unittest.TestCase):
                         '#include "sphanorama/utilities/logger.h"\n')
         self.assertTrue(layer_check.check(self.repo.root))
 
+    def test_a_header_of_value_types_may_not_depend_on_any_interface(self):
+        self.repo.write("contracts/cpp/sphanorama/types/frames.h",
+                        '#include "sphanorama/utilities/logger.h"\n')
+        self.assertTrue(layer_check.check(self.repo.root))
+
+    def test_any_layer_may_include_a_header_of_value_types(self):
+        self.repo.write("contracts/cpp/sphanorama/types/frames.h", "#pragma once\n")
+        for path in ("core/src/engines/pose_engine/x.cpp", "core/src/managers/project_manager.cpp"):
+            self.repo.write(path, '#include "sphanorama/types/frames.h"\n')
+        self.assertEqual(layer_check.check(self.repo.root), [])
+
 
 class CommandLineTest(unittest.TestCase):
     """CI depends on the exit code, so it is part of the contract."""

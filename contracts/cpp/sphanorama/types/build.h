@@ -1,0 +1,42 @@
+#pragma once
+
+#include <cstdint>
+#include <vector>
+
+#include "sphanorama/types/ids.h"
+#include "sphanorama/types/status.h"
+
+namespace sphanorama {
+
+enum class Projection : uint8_t { Equirectangular, Cubemap };
+enum class QualityTier : uint8_t { Preview, Standard, Maximum };
+
+struct BuildSpec {
+  QualityTier tier = QualityTier::Standard;
+  Projection projection = Projection::Equirectangular;
+  int32_t outputWidth = 8192;
+  bool ghostAware = true;
+};
+
+enum class BuildStage : uint8_t {
+  Queued, Features, PairwiseMatching, GlobalSolve, CoverageCheck, ExposureCompensation,
+  GhostDetection, SeamFinding, Blending, Projecting, Complete, Failed
+};
+
+struct BuildProgress {
+  BuildId id;
+  BuildStage stage = BuildStage::Queued;
+  double fraction = 0;
+  int32_t tilesReady = 0, tilesTotal = 0;
+  Status failure;
+};
+
+struct GhostRegion {
+  NodeId node;
+  double centerAzimuthDeg = 0, centerElevationDeg = 0, radiusDeg = 0;
+  double confidence = 0;
+};
+
+struct GhostReport { std::vector<GhostRegion> regions; };
+
+}  // namespace sphanorama

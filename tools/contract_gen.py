@@ -56,8 +56,11 @@ def _canonical_cpp(cpp: str) -> str:
     return re.sub(r"\bconst\b", "", cpp).strip().rstrip("&").strip()
 
 
-HEADERS_IN_ORDER = (
-    "types.h",
+# The value types come first, in the order `types.h` includes them; then the interfaces.
+TYPES_UMBRELLA = "types.h"
+TYPES_INCLUDE_RE = re.compile(r'^#include "sphanorama/(types/[^"]+)"', re.M)
+
+INTERFACES_IN_ORDER = (
     "managers/capture_session_manager.h",
     "managers/panorama_build_manager.h",
     "managers/project_manager.h",
@@ -717,7 +720,9 @@ def emit_typescript(module: Module) -> str:
 def _parse_contracts(root: Path) -> Module:
     base = root / "contracts/cpp/sphanorama"
     module = Module()
-    for rel in HEADERS_IN_ORDER:
+    umbrella = base / TYPES_UMBRELLA
+    types = TYPES_INCLUDE_RE.findall(umbrella.read_text()) if umbrella.is_file() else []
+    for rel in (*types, *INTERFACES_IN_ORDER):
         path = base / rel
         if not path.is_file():
             continue

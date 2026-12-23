@@ -134,7 +134,8 @@ def classify(rel: Path) -> Unit | None:
     if tail is None:
         return None
 
-    if len(tail) == 1:                      # sphanorama/types.h — pure data, no layer
+    # sphanorama/types.h and the headers under types/ it gathers: pure data, no layer.
+    if len(tail) == 1 or (parts[0] == "contracts" and tail[0] == "types"):
         return Unit("shared", None)
 
     layer = LAYER_DIRS.get(tail[0])
