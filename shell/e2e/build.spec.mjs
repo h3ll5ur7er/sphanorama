@@ -45,6 +45,9 @@ test('a capture builds into a preview the page draws', async ({ page }) => {
     // solve placed the frame (ADR 0085) — the one place that judgement crosses the worker.
     const open = /About [\d.]+% of the sphere is open; \d+ more frames would complete the/;
     await expect(page.locator('#build-status')).toContainText(open, { timeout: 15000 });
+    // And one frame has no neighbour to be matched with, so the sensor is all that placed it.
+    await expect(page.locator('#build-status'))
+      .toContainText('1 of 1 frames could not be matched and was placed by the sensor.');
 
     // Where the cell's centre lands, and the point opposite it, by `utilities/equirect`'s
     // convention: the camera looks down -Z, longitude 0 is -Z and grows toward +X, +Y is up.

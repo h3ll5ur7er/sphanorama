@@ -118,6 +118,8 @@ class ScriptedRegistrationEngine final : public IRegistrationEngine {
       solution.frames.push_back(FrameId{999999});
       solution.rotations.push_back(Quat{});
     }
+    for (const uint64_t frame : unmatched) solution.priorOnlyFrames.push_back(FrameId{frame});
+    solution.pieces = pieces;
     if (dropARotation) solution.rotations.pop_back();
     if (addARotation) solution.rotations.push_back(Quat{});
     return Ok(solution);
@@ -133,6 +135,9 @@ class ScriptedRegistrationEngine final : public IRegistrationEngine {
   std::vector<Asked> asked;
   std::vector<PairwiseResult> refinedPairs;
   std::vector<FramePrior> refinedPriors;
+  // What the solve says it had only a prior for, and how many pieces it left.
+  std::set<uint64_t> unmatched;
+  int32_t pieces = 1;
   Intrinsics refinedLens;
   int refines = 0;
   std::map<uint64_t, Status> extractFailures;
@@ -846,6 +851,29 @@ TEST_F(PanoramaBuildManagerTest, EachPollDoesOneStep) {
   EXPECT_EQ(registration_.refines, 1);
   EXPECT_EQ(planner_.judged, 1);
   EXPECT_EQ(composition_.renders, 1);
+}
+
+// How much of the picture the photos themselves placed. Of every frame the build read, so one the solve
+// left out is among those it is out of, and it is known as soon as the solve has answered.
+TEST_F(PanoramaBuildManagerTest, ProgressSaysHowTheSolvePlacedTheFrames) {
+  CaptureRing(5);
+  registration_.dropped = {document_.candidates[0].frame.id.value};
+  registration_.unmatched = {document_.candidates[1].frame.id.value,
+                             document_.candidates[2].frame.id.value};
+  registration_.pieces = 3;
+  auto build = manager_.Start(kProject, BuildSpec{});
+  ASSERT_TRUE(build.ok()) << build.status.detail;
+
+  const std::vector<BuildProgress> seen = RunToEnd(build.value);
+  ASSERT_EQ(seen.back().stage, BuildStage::Complete);
+  for (const BuildProgress& progress : seen) {
+    const bool known = progress.stage == BuildStage::CoverageCheck
+                       || progress.stage == BuildStage::Projecting
+                       || progress.stage == BuildStage::Complete;
+    EXPECT_EQ(progress.framesTotal, known ? 5 : 0);
+    EXPECT_EQ(progress.framesPlacedBySensor, known ? 2 : 0);
+    EXPECT_EQ(progress.pieces, known ? 3 : 0);
+  }
 }
 
 TEST_F(PanoramaBuildManagerTest, AFinishedBuildAnswersTheSameProgressAndDoesNothing) {

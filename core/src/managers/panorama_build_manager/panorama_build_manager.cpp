@@ -294,6 +294,10 @@ Status PanoramaBuildManager::Solve(Build& build) {
   if (!solved.ok()) return solved.status;
   build.solution = std::move(solved.value);
   build.estimated.clear();
+  build.progress.framesTotal = static_cast<int32_t>(build.frames.size());
+  build.progress.framesPlacedBySensor =
+      static_cast<int32_t>(build.solution.priorOnlyFrames.size());
+  build.progress.pieces = build.solution.pieces;
   return Status::Ok();
 }
 

@@ -60,6 +60,27 @@ const doing: Partial<Record<BuildStage, string>> = {
 const why = (status: Status | undefined) => status?.detail || status?.code || 'no reason given';
 
 /**
+ * How many frames no photo confirmed the place of, and whether the rest hang together; nothing where
+ * all of them do. Said because the picture alone does not: a frame the sensor placed is degrees out,
+ * and looks like a bad stitch. Each of those frames is a piece of its own in the core's count.
+ */
+export function describePlacement(
+  { framesTotal, framesPlacedBySensor, pieces }: BuildProgress,
+): string {
+  const said: string[] = [];
+  if (framesPlacedBySensor > 0) {
+    said.push(`${framesPlacedBySensor} of ${framesTotal} frames could not be matched and`
+      + ` ${framesPlacedBySensor === 1 ? 'was' : 'were'} placed by the sensor.`);
+  }
+  const matched = pieces - framesPlacedBySensor;
+  if (matched > 1) {
+    const which = framesPlacedBySensor > 0 ? 'others' : 'frames';
+    said.push(`The ${which} are in ${matched} pieces that may not line up.`);
+  }
+  return said.join(' ');
+}
+
+/**
  * The gaps as a sentence: how much of the sphere is open, and how many frames would complete the
  * capture's plan. Each entry is a fill frame's target, not a hole — one hole wider than a frame is
  * several (ADR 0084) — so the count is of frames. The share is of the whole sphere, as
@@ -177,6 +198,7 @@ export function createBuildClient(
       ui.status.textContent = `The build was refused: ${why(started.status)}.`;
       return;
     }
+    let placement = '';
     for (;;) {
       await yieldToPage();
       const polled = await core.poll(started.value);
@@ -190,7 +212,10 @@ export function createBuildClient(
         ui.status.textContent = `The build failed: ${why(failure)}.`;
         return;
       }
-      if (stage === 'Complete') break;
+      if (stage === 'Complete') {
+        placement = describePlacement(polled.value);
+        break;
+      }
       ui.status.textContent = `Building a preview: ${doing[stage] ?? stage}.`;
     }
     await yieldToPage();
@@ -205,7 +230,8 @@ export function createBuildClient(
       return;
     }
     showPicture(true);
-    const built = `Built: a ${preview.value.width} by ${preview.value.height} preview.`;
+    const size = `Built: a ${preview.value.width} by ${preview.value.height} preview.`;
+    const built = placement === '' ? size : `${size} ${placement}`;
     ui.status.textContent = built;
     await yieldToPage();
     // Caught here rather than by `build`: the panorama is on screen, and a worker that goes away
@@ -217,10 +243,16 @@ export function createBuildClient(
       console.error('sphanorama build: the gaps call did not answer', reason);
       gaps = { ok: false, status: { detail: 'the core did not answer' } as Status };
     }
-    ui.status.textContent = gaps.ok
-      ? `${built} ${describeGaps(gaps.value.gaps)}`
-      : `${built} Whether the sphere has gaps could not be judged: ${why(gaps.status)}.`;
-    if (gaps.ok && gaps.value.gaps.length > 0 && couldFill && canFill()) {
+    if (!gaps.ok) {
+      ui.status.textContent =
+        `${built} Whether the sphere has gaps could not be judged: ${why(gaps.status)}.`;
+      return;
+    }
+    // A sphere closed by frames that are degrees out has not been seen to be closed.
+    if (gaps.value.gaps.length > 0 || placement === '') {
+      ui.status.textContent = `${built} ${describeGaps(gaps.value.gaps)}`;
+    }
+    if (gaps.value.gaps.length > 0 && couldFill && canFill()) {
       found = gaps.value;
       ui.fill.hidden = false;
     }
