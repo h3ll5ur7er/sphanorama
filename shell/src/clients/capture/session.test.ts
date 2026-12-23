@@ -120,8 +120,12 @@ function rig() {
     .filter((button) => !ask.instead.hidden && !button.hidden && !button.disabled)
     .map((button) => button.textContent);
   const press = async (button: HTMLButtonElement) => { button.click(); await settle(); };
+  /** What the list of captures offers, as another look at it does. */
+  const offer = (resume: ProjectId | null, question: Question | null = null,
+                 message = 'What there is.', say = false) =>
+    session.offer({ resume, question, message }, say);
   return {
-    ...camera, hold, world, seen, did, session, ui, ask, offered, press,
+    ...camera, hold, world, seen, did, session, ui, ask, offered, press, offer,
     stage: () => ui.stage.textContent,
     /** What is switched on: a phone left with any of these on goes flat in a pocket. */
     on: () => ({ camera: hold.held(), sensor: seen.sensing, loop: seen.running }),
@@ -134,14 +138,14 @@ beforeEach(() => { r = rig(); });
 describe('starting a capture', () => {
   it('can be pressed only once there is something to answer the press', () => {
     expect(r.offered()).toEqual([]);
-    r.session.offer({ resume: null, question: null });
+    r.offer(null);
     expect(r.offered()).toEqual(['Start']);
   });
 
   it('plans from the camera, folds the panel and starts the loop', async () => {
     let asked: CapturePlanSpec | null = null;
     r.world.begin = async (_project, spec) => { asked = spec; return ok(1 as SessionId); };
-    r.session.offer({ resume: null, question: null });
+    r.offer(null);
     await r.press(r.ui.start);
     expect(r.stage()).toBe('capturing — 3 cells planned');
     expect(asked).toMatchObject({ horizontalFovDeg: 0, verticalFovDeg: 0 });
@@ -152,7 +156,7 @@ describe('starting a capture', () => {
 
   it('asks for the sensor before the camera, inside the press', () => {
     // A browser that asks about motion does so only during a press, which the first wait ends.
-    r.session.offer({ resume: null, question: null });
+    r.offer(null);
     r.ui.start.click();
     expect(r.did).toEqual(['motion']);
     expect(r.seen.kept).toBe(1);
@@ -161,12 +165,12 @@ describe('starting a capture', () => {
   it('starts once, however often the button is pressed', async () => {
     const answer = held<Result<SessionId>>();
     r.world.begin = () => answer.answer;
-    r.session.offer({ resume: STORED, question: null });
+    r.offer(STORED);
     r.ui.start.click();
     r.ui.start.click();
     r.ui.resume.click();
     await settle();
-    r.session.offer({ resume: STORED, question: null });
+    r.offer(STORED);
     expect(r.offered()).toEqual([]);
     answer.give(ok(1 as SessionId));
     await settle();
@@ -176,7 +180,7 @@ describe('starting a capture', () => {
 
   it('starts one thing at a time, where two are on offer', async () => {
     r.world.resume = async () => refused('FailedPrecondition', 'the store would not take it back');
-    r.session.offer({ resume: STORED, question: null });
+    r.offer(STORED);
     await r.press(r.ui.resume);
     const answer = held<Result<SessionId>>();
     r.world.begin = () => answer.answer;
@@ -195,7 +199,7 @@ describe('a start that comes to nothing', () => {
      async () => {
     // It could not capture, so nobody has to answer a prompt on the way to being told (ADR 0044).
     r.world.sensor = 'None';
-    r.session.offer({ resume: STORED, question: null });
+    r.offer(STORED);
     await r.press(r.ui.resume);
     expect(r.did).toEqual(['motion']);
     expect(r.stage()).toMatch(/needs motion sensors/i);
@@ -205,7 +209,7 @@ describe('a start that comes to nothing', () => {
 
   it('says why the sensor did not start, and has made and asked for nothing', async () => {
     r.world.startMotion = async () => refused('SensorUnavailable', 'the motion sensor sent no reading');
-    r.session.offer({ resume: null, question: null });
+    r.offer(null);
     await r.press(r.ui.start);
     expect(r.ui.motion.textContent).toBe('unavailable · the motion sensor sent no reading');
     expect(r.stage()).toMatch(/motion sensor has answered/i);
@@ -215,7 +219,7 @@ describe('a start that comes to nothing', () => {
 
   it('can be tried again on a phone whose sensor was slow to wake up', async () => {
     r.world.startMotion = async () => refused('SensorUnavailable', 'the motion sensor sent no reading');
-    r.session.offer({ resume: STORED, question: null });
+    r.offer(STORED);
     await r.press(r.ui.resume);
     expect(r.offered()).toEqual(['Try again', 'Start']);
     r.world.startMotion = async () => ok(undefined);
@@ -226,7 +230,7 @@ describe('a start that comes to nothing', () => {
   it('leaves nothing to press where the motion permission was declined', async () => {
     // Safari does not ask twice, so a second press would be refused without a word.
     r.world.startMotion = async () => refused('SensorPermissionDenied', 'permission denied');
-    r.session.offer({ resume: null, question: null });
+    r.offer(null);
     await r.press(r.ui.start);
     expect(r.stage()).toMatch(/permission to use them was declined/);
     expect(r.offered()).toEqual([]);
@@ -234,18 +238,18 @@ describe('a start that comes to nothing', () => {
 
   it('switches everything off when the core says that this device cannot capture', async () => {
     r.world.begin = async () => refused('SensorUnavailable');
-    r.session.offer({ resume: STORED, question: null });
+    r.offer(STORED);
     await r.press(r.ui.start);
     expect(r.offered()).toEqual([]);
     expect(r.on()).toEqual(ALL_OFF);
 
     // Nor by asking again what is stored, which another look at the list does.
-    r.session.offer({ resume: STORED, question: null });
+    r.offer(STORED);
     expect(r.offered()).toEqual([]);
 
     r = rig();
     r.world.resume = async () => refused('SensorUnavailable');
-    r.session.offer({ resume: STORED, question: null });
+    r.offer(STORED);
     await r.press(r.ui.resume);
     expect(r.offered()).toEqual([]);
     expect(r.on()).toEqual(ALL_OFF);
@@ -253,7 +257,7 @@ describe('a start that comes to nothing', () => {
 
   it('switches everything off when the plan cannot be read', async () => {
     r.world.plan = async () => refused('Internal', 'no plan.');
-    r.session.offer({ resume: null, question: null });
+    r.offer(null);
     await r.press(r.ui.start);
     expect(r.stage()).toMatch(/no plan\. Reload to start again\.$/);
     expect(r.offered()).toEqual([]);
@@ -269,7 +273,7 @@ describe('a start that comes to nothing', () => {
 
   it('can be tried again after the project could not be made', async () => {
     r.world.create = async () => refused('Internal', 'the store did not answer');
-    r.session.offer({ resume: null, question: null });
+    r.offer(null);
     await r.press(r.ui.start);
     expect(r.stage()).toMatch(/the store did not answer/);
     expect(r.offered()).toEqual(['Try again']);
@@ -284,7 +288,7 @@ describe('a start that comes to nothing', () => {
     for (const begin of worlds) {
       r.world.begin = begin;
       r.world.delete = async () => { throw new Error('no answer'); };
-      r.session.offer({ resume: null, question: null });
+      r.offer(null);
       r.did.length = 0;
       await r.press(r.ui.start);
       expect(r.did.slice(-2)).toEqual(['begin', `delete ${MADE}`]);
@@ -296,7 +300,7 @@ describe('a start that comes to nothing', () => {
   it('can be tried again after the camera was refused', async () => {
     const open = r.device.open;
     r.device.open = async () => refused('SensorPermissionDenied');
-    r.session.offer({ resume: STORED, question: null });
+    r.offer(STORED);
     await r.press(r.ui.resume);
     expect(r.stage()).toMatch(/camera permission was declined/i);
     expect(r.offered()).toEqual(['Try again', 'Start']);
@@ -309,7 +313,7 @@ describe('a start that comes to nothing', () => {
   it('can be tried again after the camera went before the session began', async () => {
     const open = r.device.open;
     r.device.open = async () => { const opened = await open(); r.track().lose(); return opened; };
-    r.session.offer({ resume: null, question: null });
+    r.offer(null);
     await r.press(r.ui.start);
     expect(r.stage()).toMatch(/taken away/);
     expect(r.did).not.toContain('create');
@@ -319,7 +323,7 @@ describe('a start that comes to nothing', () => {
 
   it('still asks what trying again would cost', async () => {
     r.device.open = async () => refused('CameraUnavailable');
-    r.session.offer({ resume: null, question: null });
+    r.offer(null);
     await r.press(r.ui.start);
     r.world.saving = false;
     await r.press(r.ui.start);
@@ -328,7 +332,7 @@ describe('a start that comes to nothing', () => {
 
   it('can be tried again after the core did not answer', async () => {
     r.world.resume = async () => { throw new Error('no memory'); };
-    r.session.offer({ resume: STORED, question: null });
+    r.offer(STORED);
     await r.press(r.ui.resume);
     expect(r.stage()).toBe('could not start: no memory');
     expect(r.offered()).toEqual(['Try again', 'Start']);
@@ -338,11 +342,85 @@ describe('a start that comes to nothing', () => {
   });
 });
 
+describe('what the page says when nothing is open', () => {
+  /** A capture that another one from the list is about to replace. */
+  const running = async () => {
+    r.offer(STORED);
+    await r.press(r.ui.resume);
+    r.offer(STORED);
+  };
+
+  it('is what it offers, once somebody asks', () => {
+    r.ui.stage.textContent = 'starting…';
+    r.offer(null);
+    expect(r.stage()).toBe('starting…');
+    r.offer(null, null, 'What there is.', true);
+    expect(r.stage()).toBe('What there is.');
+  });
+
+  it('goes with the offer, and leaves any other line alone', () => {
+    r.offer(null, null, 'What there is.', true);
+    r.offer(STORED, null, 'What there is now.');
+    expect(r.stage()).toBe('What there is now.');
+    // The same words again would be read out again.
+    const words = r.ui.stage.firstChild;
+    r.offer(STORED, null, 'What there is now.');
+    expect(r.ui.stage.firstChild).toBe(words);
+    r.ui.stage.textContent = 'That capture was not deleted.';
+    r.offer(null, null, 'What there is.');
+    expect(r.stage()).toBe('That capture was not deleted.');
+  });
+
+  it('is not of the capture that was closed, where the page was left before the next one', async () => {
+    await running();
+    r.world.startMotion = async () => refused('Cancelled');
+    r.session.open(OTHER);
+    await settle();
+    expect(r.session.current()).toBeNull();
+    expect(r.stage()).toBe('What there is.');
+    expect(r.offered()).toEqual(['Resume', 'Start']);
+  });
+
+  it('is what it offers while a new capture waits for the answer about room', async () => {
+    r.world.short = QUESTION;
+    r.ui.stage.textContent = 'starting…';
+    r.offer(null);
+    await r.press(r.ui.start);
+    expect(r.ask.box.hidden).toBe(false);
+    expect(r.stage()).toBe('What there is.');
+  });
+
+  it('stays why nothing can start, whatever is listed, deleted or refused', async () => {
+    r.world.startMotion = async () => refused('SensorPermissionDenied', 'permission denied');
+    r.offer(null, null, 'What there is.', true);
+    await r.press(r.ui.start);
+    const why = r.stage();
+    expect(why).toMatch(/permission to use them was declined/);
+    r.offer(STORED, null, 'What there is now.', true);
+    expect(r.stage()).toBe(why);
+    r.session.tell('That capture was not deleted.');
+    expect(r.stage()).toBe(`That capture was not deleted. ${why}`);
+    r.offer(null, null, 'What there is.', true);
+    expect(r.stage()).toBe(why);
+    // Nor by another start that nobody waited for.
+    r.world.startMotion = async () => refused('Cancelled');
+    r.session.open(OTHER);
+    await settle();
+    expect(r.stage()).toBe(why);
+  });
+
+  it('is what came of something else, where that is what was asked', () => {
+    r.offer(null, null, 'What there is.', true);
+    r.session.tell('That capture was not deleted.');
+    expect(r.stage()).toBe('That capture was not deleted.');
+  });
+});
+
 describe('picking a capture back up', () => {
   it('is offered beside a new one, and takes the stored project', async () => {
     let asked: ProjectId | null = null;
     r.world.resume = async (project) => { asked = project; return ok(1 as SessionId); };
-    r.session.offer({ resume: STORED, question: QUESTION });
+    r.offer(STORED, QUESTION);
     expect(r.offered()).toEqual(['Resume', 'Start']);
     await r.press(r.ui.resume);
     expect(asked).toBe(STORED);
@@ -354,7 +432,7 @@ describe('picking a capture back up', () => {
   it('stays on offer after a refusal another press could clear, on the camera already open',
      async () => {
     r.world.resume = async () => refused('Internal', 'the store would not take it back');
-    r.session.offer({ resume: STORED, question: null });
+    r.offer(STORED);
     await r.press(r.ui.resume);
     expect(r.stage()).toMatch(/would not take it back.*try again/);
     expect(r.offered()).toEqual(['Try again', 'Start']);
@@ -368,7 +446,7 @@ describe('picking a capture back up', () => {
 
   it('is withdrawn when this build cannot read it, and a new one is offered', async () => {
     r.world.resume = async () => refused('Unsupported', 'a document this build cannot read');
-    r.session.offer({ resume: STORED, question: QUESTION });
+    r.offer(STORED, QUESTION);
     await r.press(r.ui.resume);
     expect(r.offered()).toEqual(['Start']);
     // The stored one is still kept, so a new one still costs it.
@@ -382,7 +460,7 @@ describe('the question before a new capture', () => {
   afterEach(() => { vi.useRealTimers(); });
 
   it('asks nothing of the camera, and goes back to where it was asked from', async () => {
-    r.session.offer({ resume: STORED, question: QUESTION });
+    r.offer(STORED, QUESTION);
     await r.press(r.ui.start);
     expect(r.ask.text.textContent).toBe(QUESTION.text);
     expect(r.offered()).toEqual([]);
@@ -393,7 +471,7 @@ describe('the question before a new capture', () => {
   });
 
   it('starts inside the press that answers it', async () => {
-    r.session.offer({ resume: STORED, question: QUESTION });
+    r.offer(STORED, QUESTION);
     await r.press(r.ui.start);
     await vi.advanceTimersByTimeAsync(600);
     r.ask.go.click();
@@ -404,7 +482,7 @@ describe('the question before a new capture', () => {
 
   it('is about the new one alone where nothing is open', async () => {
     r.world.photos = 'none';
-    r.session.offer({ resume: STORED, question: QUESTION });
+    r.offer(STORED, QUESTION);
     await r.press(r.ui.start);
     expect(r.ask.text.textContent).toBe(QUESTION.text);
     r.session.open(OTHER);
@@ -413,7 +491,7 @@ describe('the question before a new capture', () => {
   });
 
   it('is asked where nothing is being saved, even if nothing would be lost by starting', async () => {
-    r.session.offer({ resume: null, question: null });
+    r.offer(null);
     r.world.saving = false;
     await r.press(r.ui.start);
     expect(r.ask.text.textContent).toMatch(/will be lost/);
@@ -425,7 +503,7 @@ describe('a new capture that there is no room for', () => {
   beforeEach(async () => {
     vi.useFakeTimers();
     r.world.short = SHORT;
-    r.session.offer({ resume: STORED, question: null });
+    r.offer(STORED);
     await r.press(r.ui.start);
   });
   afterEach(() => { vi.useRealTimers(); });
@@ -460,7 +538,7 @@ describe('a new capture that there is no room for', () => {
 
 describe('a capture that stops', () => {
   beforeEach(async () => {
-    r.session.offer({ resume: STORED, question: QUESTION });
+    r.offer(STORED, QUESTION);
     await r.press(r.ui.resume);
     r.did.length = 0;
   });
@@ -600,7 +678,7 @@ describe('a new capture that there is no room for, with another one open', () =>
   const SHORT = { text: '530 MB are missing.', go: 'Start anyway', stay: 'Not now' };
   beforeEach(async () => {
     vi.useFakeTimers();
-    r.session.offer({ resume: null, question: null });
+    r.offer(null);
     await r.press(r.ui.start);
     r.session.grew(planOf(1, 2, 3, 4));
     r.session.ended('camera');
@@ -656,13 +734,13 @@ describe('a new capture that there is no room for, with another one open', () =>
 
 describe('changing to another capture', () => {
   const capturing = async () => {
-    r.session.offer({ resume: STORED, question: null });
+    r.offer(STORED);
     await r.press(r.ui.resume);
     r.did.length = 0;
   };
 
   it('goes on with any stored one, inside the press where nothing is open yet', async () => {
-    r.session.offer({ resume: STORED, question: QUESTION });
+    r.offer(STORED, QUESTION);
     r.session.open(OTHER);
     expect(r.did).toEqual(['motion']);
     await settle();
@@ -672,7 +750,7 @@ describe('changing to another capture', () => {
   });
 
   it('takes away a question about another start', async () => {
-    r.session.offer({ resume: STORED, question: QUESTION });
+    r.offer(STORED, QUESTION);
     await r.press(r.ui.start);
     r.session.open(OTHER);
     await settle();
@@ -732,7 +810,7 @@ describe('changing to another capture', () => {
   it('asks that before anything about the new one', async () => {
     // Answered by a reload, "nothing is being saved" would lose the photos that are in memory.
     await capturing();
-    r.session.offer({ resume: STORED, question: QUESTION });
+    r.offer(STORED, QUESTION);
     r.world.photos = 'refused';
     r.world.saving = false;
     r.session.ended('done');
@@ -752,7 +830,7 @@ describe('changing to another capture', () => {
   it('asks first, too, in a browser that keeps no photos, and never calls one kept', async () => {
     await capturing();
     r.world.photos = 'none';
-    r.session.offer({ resume: null, question: QUESTION });
+    r.offer(null, QUESTION);
     for (const why of ['camera', 'done'] as const) {
       r.session.ended(why);
       expect(r.stage()).toMatch(/cannot keep your photos.*leave this page open/i);
@@ -785,14 +863,14 @@ describe('changing to another capture', () => {
 
   it('puts nothing up while one is running, however often the list is read', async () => {
     await capturing();
-    r.session.offer({ resume: STORED, question: null });
+    r.offer(STORED);
     expect(r.offered()).toEqual([]);
   });
 });
 
 describe('freeing a project, so that it can be deleted', () => {
   it('ends the session that would write it back, and offers what is left', async () => {
-    r.session.offer({ resume: STORED, question: null });
+    r.offer(STORED);
     await r.press(r.ui.resume);
     r.session.ended('done');
     r.did.length = 0;
@@ -812,7 +890,7 @@ describe('freeing a project, so that it can be deleted', () => {
   });
 
   it('leaves a session on another project alone', async () => {
-    r.session.offer({ resume: STORED, question: null });
+    r.offer(STORED);
     await r.press(r.ui.resume);
     r.did.length = 0;
     expect(await r.session.release(OTHER)).toBe(true);
@@ -823,7 +901,7 @@ describe('freeing a project, so that it can be deleted', () => {
   it('waits for a start that is under way, which may be on it', async () => {
     const answer = held<Result<SessionId>>();
     r.world.resume = () => answer.answer;
-    r.session.offer({ resume: STORED, question: null });
+    r.offer(STORED);
     await r.press(r.ui.resume);
     const released = r.session.release(STORED);
     await settle();
@@ -834,7 +912,7 @@ describe('freeing a project, so that it can be deleted', () => {
   });
 
   it('says that it is not free when the core did not answer', async () => {
-    r.session.offer({ resume: STORED, question: null });
+    r.offer(STORED);
     await r.press(r.ui.resume);
     r.world.end = async () => { throw new Error('no answer'); };
     expect(await r.session.release(STORED)).toBe(false);
@@ -844,7 +922,7 @@ describe('freeing a project, so that it can be deleted', () => {
 
 describe('leaving the page', () => {
   const capturing = async () => {
-    r.session.offer({ resume: STORED, question: null });
+    r.offer(STORED);
     await r.press(r.ui.start);
     r.did.length = 0;
   };
@@ -867,7 +945,7 @@ describe('leaving the page', () => {
   });
 
   it('starts nothing on the way back that was not running before', async () => {
-    r.session.offer({ resume: STORED, question: null });
+    r.offer(STORED);
     r.session.seen(false);
     r.session.seen(true);
     await settle();
@@ -885,7 +963,7 @@ describe('leaving the page', () => {
 
   it('leaves a camera that a refused resume had open switched off too', async () => {
     r.world.resume = async () => refused('Internal', 'the store would not take it back');
-    r.session.offer({ resume: STORED, question: null });
+    r.offer(STORED);
     await r.press(r.ui.resume);
     expect(r.hold.held()).toBe(true);
     r.session.seen(false);
@@ -897,7 +975,7 @@ describe('leaving the page', () => {
     for (const backFirst of [false, true]) {
       const answer = held<Result<SessionId>>();
       r.world.resume = () => answer.answer;
-      r.session.offer({ resume: STORED, question: null });
+      r.offer(STORED);
       await r.press(r.ui.resume);
       r.session.seen(false);
       if (backFirst) r.session.seen(true);
@@ -915,7 +993,7 @@ describe('leaving the page', () => {
     const answer = held<Result<void>>();
     r.world.startMotion = () => answer.answer;
     r.world.stopMotion = () => answer.give(refused('Cancelled'));
-    r.session.offer({ resume: STORED, question: null });
+    r.offer(STORED);
     const before = r.stage();
     r.ui.start.click();
     r.session.seen(false);
@@ -931,7 +1009,7 @@ describe('leaving the page', () => {
   it('switches off a capture that began while nobody was looking', async () => {
     const answer = held<Result<SessionId>>();
     r.world.begin = () => answer.answer;
-    r.session.offer({ resume: null, question: null });
+    r.offer(null);
     await r.press(r.ui.start);
     r.session.seen(false);
     answer.give(ok(1 as SessionId));
@@ -945,7 +1023,7 @@ describe('leaving the page', () => {
   it('gets the sensor back that it lost by leaving in the middle of a start', async () => {
     const answer = held<Result<SessionId>>();
     r.world.begin = () => answer.answer;
-    r.session.offer({ resume: null, question: null });
+    r.offer(null);
     await r.press(r.ui.start);
     r.session.seen(false);
     r.session.seen(true);

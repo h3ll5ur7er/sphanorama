@@ -75,11 +75,18 @@ export interface Waiting {
   resume: ProjectId | null;
   /** What a new one has to be asked first. */
   question: Question | null;
+  /** Says which presses these are. */
+  message: string;
 }
 
 export interface Session {
-  /** Puts up what can be started, where nothing is. The buttons do nothing before the first of these. */
-  offer(waiting: Waiting): void;
+  /**
+   * Puts up what can be started, where nothing is. The buttons do nothing before the first of these.
+   * `say` is to put its message on the stage line too, whatever is there.
+   */
+  offer(waiting: Waiting, say?: boolean): void;
+  /** Says what came of something that was asked of another capture. */
+  tell(line: string): void;
   /** Goes on with this capture, in place of the one that is open. Called in a press. */
   open(project: ProjectId): void;
   /** The project whose session is open. */
@@ -144,7 +151,7 @@ interface Missing {
 export function createSession(ports: SessionPorts): Session {
   const { core, motion, camera, loop, ui } = ports;
   const labels = { start: ui.start.textContent ?? '', resume: ui.resume.textContent ?? '' };
-  let waiting: Waiting = { resume: null, question: null };
+  let waiting: Waiting = { resume: null, question: null, message: '' };
   /** Whose session the core has open. */
   let project: ProjectId | null = null;
   /** That session's, or null where it could not be read. */
@@ -156,8 +163,8 @@ export function createSession(ports: SessionPorts): Session {
   let starting = false;
   /** Settles when what is starting has started, or has not. */
   let underWay: Promise<void> = Promise.resolve();
-  /** Nothing can start before a reload. */
-  let stuck = false;
+  /** Why nothing can start before a reload, or null where something can. */
+  let stuck: string | null = null;
   let sensing = false;
   let hidden = false;
   /** The page went out of sight during a start, which stops the sensor that start is waiting for. */
@@ -193,7 +200,7 @@ export function createSession(ports: SessionPorts): Session {
 
   /** What can be started where nothing is, after `pressed` came to nothing. */
   const offerAgain = (pressed: Button | null = null) => {
-    if (stuck) {
+    if (stuck !== null) {
       put({});
       return;
     }
@@ -203,6 +210,13 @@ export function createSession(ports: SessionPorts): Session {
         resume: pressed === 'resume' ? TRY_AGAIN : labels.resume,
       }),
     });
+  };
+
+  /** Says what is offered, or why nothing is. */
+  const sayOffer = () => {
+    const line = stuck ?? waiting.message;
+    // Written again, a line is read out again.
+    if (ui.stage.textContent !== line) stage(line);
   };
 
   const switchOff = () => {
@@ -215,7 +229,7 @@ export function createSession(ports: SessionPorts): Session {
 
   /** Ends a start that no press can mend. */
   const giveUp = (line: string) => {
-    stuck = true;
+    stuck = line;
     switchOff();
     stage(line);
     put({});
@@ -311,7 +325,7 @@ export function createSession(ports: SessionPorts): Session {
 
   const capturing = (how: string, over: CapturePlan) => {
     resting = null;
-    stuck = false;
+    stuck = null;
     stage(`${how} — ${over.nodes.length} cells planned`);
     put({});
   };
@@ -327,8 +341,10 @@ export function createSession(ports: SessionPorts): Session {
     // Already on after a resume that the core refused.
     const missing = camera.held() ? null : await switchOn();
     if (missing !== null) {
-      if (missing.line === null) offerAgain();
-      else if (!missing.again) giveUp(missing.line);
+      if (missing.line === null) {
+        offerAgain();
+        sayOffer();
+      } else if (!missing.again) giveUp(missing.line);
       else {
         stage(missing.line);
         offerAgain(pressed);
@@ -352,6 +368,7 @@ export function createSession(ports: SessionPorts): Session {
       project = null;
       await core.deleteProject(begun);
       offerAgain();
+      sayOffer();
       askAboutRoom(short);
       return;
     }
@@ -475,7 +492,8 @@ export function createSession(ports: SessionPorts): Session {
   };
 
   return {
-    offer(offered) {
+    offer(offered, say = false) {
+      const shown = ui.stage.textContent === waiting.message;
       waiting = { ...offered };
       ui.start.onclick = () => askFirst(
         ports.saving() ? waiting.question
@@ -488,8 +506,12 @@ export function createSession(ports: SessionPorts): Session {
         }
         attempt('resume', goOnAndFold);
       };
-      if (!starting && project === null) offerAgain();
+      if (starting || project !== null) return;
+      offerAgain();
+      if (say || shown) sayOffer();
     },
+
+    tell: (line) => { ui.stage.textContent = stuck === null ? line : `${line} ${stuck}`; },
 
     open: (stored) => askFirst(null, null, () => change(null, stored)),
 
