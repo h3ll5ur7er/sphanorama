@@ -1,0 +1,51 @@
+// Downloads the core the site is running to where a local WebAssembly build would leave it, so that
+// working on the TypeScript needs Node and nothing else.
+//
+// Usage: node tools/fetch_core.mjs && npm run build:core
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const build = join(repoRoot, 'build/wasm-release');
+// A fork deploys to an address of its own.
+const site = process.env.SPHANORAMA_SITE ?? 'https://h3ll5ur7er.github.io/sphanorama/';
+
+// Ninja would take a downloaded file, being newer than the sources, for its own output, and then
+// never link them again.
+if (existsSync(join(build, 'CMakeCache.txt'))) {
+  console.error(`${build} is a core built here. Use it (npm run build:core), or delete it first.`);
+  process.exit(1);
+}
+
+async function download(name) {
+  const url = new URL(`core/${name}`, site);
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`${url} answered ${response.status}`);
+  return [name, Buffer.from(await response.arrayBuffer())];
+}
+
+// Both before writing either: half a core loads as a broken one.
+const files = await Promise.all(['sphanorama-core.js', 'sphanorama-core.wasm'].map(download))
+  .catch((error) => {
+    console.error(`no core downloaded: ${error.message}`, error.cause ?? '');
+    process.exit(1);
+  });
+
+await mkdir(join(build, 'bridge'), { recursive: true });
+for (const [name, bytes] of files) await writeFile(join(build, 'bridge', name), bytes);
+console.log(`downloaded the core deployed at ${site}. Next: npm run build:core`);
+
+// The page and the core read each other's bytes by position, so a core built from other contracts
+// answers with plausible nonsense rather than an error.
+try {
+  execFileSync('git', ['diff', '--quiet', 'origin/main', '--', 'contracts', 'bridge'],
+               { cwd: repoRoot, stdio: 'ignore' });
+} catch (error) {
+  if (error.status === 1) {
+    console.warn('warning: contracts/ or bridge/ differ here from origin/main, which that core was ' +
+                 'built from. Build the core yourself, or expect wrong answers.');
+  }
+}
