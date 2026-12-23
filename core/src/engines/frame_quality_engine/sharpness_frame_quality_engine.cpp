@@ -14,13 +14,9 @@ namespace {
 
 constexpr const char* kComponent = "SharpnessFrameQualityEngine";
 
-// The long edge the luma plane is reduced to before the Laplacian runs.
-//
-// Downscaling is not an optimisation here, or not only one. A Laplacian on a full-resolution
-// frame responds to sensor noise as readily as to edges, and noise is what a *dark* frame has
-// most of — so the unscaled measure would rank the noisiest frame of a burst highest, which is
-// the opposite of the answer. Averaging into larger pixels first suppresses that and leaves the
-// structure, and it makes the cost independent of what the camera happened to hand over.
+// The long edge the luma plane is reduced to before the Laplacian runs. At full resolution a
+// Laplacian responds to sensor noise as readily as to edges, and would rank the darkest frame of a
+// burst highest.
 constexpr int32_t kMeasureEdge = 256;
 
 // How dark a frame may be, as a share of the brightest beside it, and still have its sharpness taken
@@ -33,30 +29,24 @@ constexpr double kDarkestShare = 0.5;
 // report one. What ADR 0066 takes for hand shake, 3 to 10 degrees a second, is below this.
 constexpr double kSmearingTurnRadPerS = 0.27;
 
-/** Luma of the pixel `x` along a row: the pixel itself where the format leads with a luma plane. */
+// Luma of the pixel `x` along a row: the pixel itself where the format leads with a luma plane.
 double LumaAt(const uint8_t* row, PixelFormat format, int64_t x) {
   if (BytesPerPixel(format) != 4) return row[x];
-  // Rec. 601 luma, in the frame's own channel order. Red and blue carry very different weights — 0.299
-  // against 0.114 — so reading BGRA as RGBA makes a blue frame look two and a half times brighter than
-  // it is.
+  // Rec. 601, in the frame's own channel order.
   const uint8_t* pixel = row + x * 4;
   const bool bgra = format == PixelFormat::BGRA8;
   return 0.299 * pixel[bgra ? 2 : 0] + 0.587 * pixel[1] + 0.114 * pixel[bgra ? 0 : 2];
 }
 
-/**
- * 1 for a frame as bright as the `others` it was compared with, falling by its mean difference from
- * them over the 0 to 255 range. 1 with nothing to compare it with.
- */
+// 1 for a frame as bright as the `others` it was compared with, falling by its mean difference from
+// them over the 0 to 255 range. 1 with nothing to compare it with.
 double ExposureAgreement(double totalDifference, size_t others) {
   if (others == 0) return 1.0;
   return std::max(0.0, 1.0 - totalDifference / static_cast<double>(others) / 255.0);
 }
 
-/**
- * The readings, with each one nobody took filled in as the average of the rest: such a frame then ranks
- * by what is known about it, neither ahead for the gap nor behind.
- */
+// The readings, with each one nobody took filled in as the average of the rest: such a frame then
+// ranks by what is known about it, neither ahead for the gap nor behind.
 std::vector<double> FilledIn(const std::vector<std::optional<double>>& readings) {
   double total = 0.0;
   size_t taken = 0;
@@ -72,10 +62,8 @@ std::vector<double> FilledIn(const std::vector<std::optional<double>>& readings)
   return filled;
 }
 
-/**
- * Between 0 and 1: 1 for a phone held still, a half at `kSmearingTurnRadPerS`. The pose engine says a
- * rate of exactly zero where none was measured, which no gyroscope in a hand reads.
- */
+// Between 0 and 1: 1 for a phone held still, a half at `kSmearingTurnRadPerS`. The pose engine says
+// a rate of exactly zero where none was measured, which no gyroscope in a hand reads.
 std::optional<double> Stillness(const Candidate& candidate) {
   const Vec3& rate = candidate.pose.angularVelocity;
   const double turn = std::hypot(rate.x, rate.y, rate.z) / kSmearingTurnRadPerS;
@@ -83,16 +71,13 @@ std::optional<double> Stillness(const Candidate& candidate) {
   return 1.0 / (1.0 + turn * turn);
 }
 
-/**
- * The mean luma. A candidate written down before brightness was measured holds a zero, and so does a
- * black frame, whose darkness says nothing about how bright the others ought to be.
- */
+// The mean luma. A candidate written down before brightness was measured holds a zero, and so does
+// a black frame, whose darkness says nothing about how bright the others ought to be.
 std::optional<double> Brightness(const Candidate& candidate) {
   if (candidate.quality.meanLuma <= 0.0) return std::nullopt;
   return candidate.quality.meanLuma;
 }
 
-/** Nothing is in it: no light and no detail. */
 bool IsBlack(const Candidate& candidate) {
   return candidate.quality.meanLuma <= 0.0 && candidate.quality.sharpness <= 0.0;
 }
@@ -110,16 +95,13 @@ std::vector<double> Readings(std::span<const Candidate> candidates,
 Result<QualityScore> SharpnessFrameQualityEngine::Score(const FrameRef& frame) {
   SPH_TRY(const PinnedFrame pixels, PinnedFrame::Open(frames_, frame));
 
-  // Box-averaged into a grid no larger than kMeasureEdge on its long side. Integer block sizes
-  // rather than interpolation: this is a noise filter that happens to shrink the image, and a
-  // resampler would be a second thing to get wrong.
+  // Box-averaged into a grid no larger than kMeasureEdge on its long side.
   const int64_t longest = std::max(frame.width, frame.height);
   const int64_t block = std::max<int64_t>(1, (longest + kMeasureEdge - 1) / kMeasureEdge);
   const int64_t cols = frame.width / block;
   const int64_t rows = frame.height / block;
   if (cols < 3 || rows < 3) {
-    // A Laplacian needs a neighbour on every side. A frame this small is not a photograph, and
-    // reporting a sharpness for it would be reporting the value of an empty sum.
+    // A Laplacian needs a neighbour on every side.
     return Err<QualityScore>(StatusCode::InvalidArgument, kComponent,
                              "frame is too small to measure sharpness");
   }
@@ -140,10 +122,8 @@ Result<QualityScore> SharpnessFrameQualityEngine::Score(const FrameRef& frame) {
     }
   }
 
-  // The four-neighbour Laplacian, and its variance over the interior. Variance rather than mean
-  // magnitude because a smooth gradient — a wall, a sky — has a large first derivative and almost
-  // no second one, so the mean would rank a photograph of a gradient above a photograph of a
-  // texture. It grows with the square of the exposure, which `Rank` takes out again.
+  // The four-neighbour Laplacian, and its variance over the interior. The square of the exposure is
+  // in it, which `Rank` takes out again.
   double sum = 0.0;
   double sumSquares = 0.0;
   int64_t count = 0;
@@ -160,9 +140,7 @@ Result<QualityScore> SharpnessFrameQualityEngine::Score(const FrameRef& frame) {
 
   QualityScore score;
   const double mean = sum / static_cast<double>(count);
-  // Clamped at zero: the algebraic form can go a hair negative on a perfectly flat frame through
-  // floating-point cancellation alone, and a negative sharpness would sort below every real one
-  // while meaning nothing.
+  // Clamped, because cancellation can take a flat frame a hair below zero.
   score.sharpness = std::max(0.0, sumSquares / static_cast<double>(count) - mean * mean);
   score.meanLuma = total / (static_cast<double>(cols) * static_cast<double>(rows));
   return Ok(score);

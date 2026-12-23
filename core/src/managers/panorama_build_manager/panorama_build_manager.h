@@ -36,7 +36,7 @@ class PanoramaBuildManager final : public IPanoramaBuildManager {
     FrameRef frame;
     Residency found = Residency::HeapEncoded;
     // Whether a pin the frame carries may be an engine's that could not release it, which the build
-    // then owes. Once released, a pin is somebody else's — `Pin` promises them their mapping.
+    // then owes. Once it is released, a pin is somebody else's.
     bool pinOwed = true;
   };
 
@@ -65,12 +65,11 @@ class PanoramaBuildManager final : public IPanoramaBuildManager {
     std::vector<FeatureSet> features;
     std::vector<PairwiseResult> estimated;
     GlobalSolution solution;
-    // What the capture was planned with: its cells, empty in a document that predates them, and
-    // the spec to replan one from. And once the step after the solve has run, the gaps,
-    // or why there are none to give (ADR 0085).
+    // What the capture was planned with. A document without cells has the spec to replan them from.
     CapturePlan plan;
     // Every candidate the capture wrote down, which the plan has to file to be this capture's.
     std::vector<Candidate> candidates;
+    // Once the step after the solve has run: the gaps, or why there are none to give (ADR 0085).
     Result<std::vector<CoverageGap>> gaps;
     // The capture those gaps describe: the project, and the session and counter of the document
     // `Start` read.

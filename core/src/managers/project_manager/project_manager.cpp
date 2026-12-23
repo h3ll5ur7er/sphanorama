@@ -110,9 +110,8 @@ Result<ProjectId> ProjectManager::Create(std::string_view title) {
   if (!IsUtf8(title) || HoldsControlCharacter(title)) {
     return Err<ProjectId>(StatusCode::InvalidArgument, kComponent, "a project's title is plain text");
   }
-  // Issued by the store rather than counted here. A listing is what this page loaded, so one past
-  // the highest id in it may be an id another tab has written since, and a write creates on demand:
-  // the title would land on that tab's project (ADR 0081).
+  // By the store and not counted here: another tab may have written the next id since this page
+  // loaded its listing, and the title would land on that tab's project (ADR 0081).
   SPH_TRY(const ProjectId id, store_.IssueProjectId());
   if (auto written = store_.WriteDocument(id, kTitleKey, title); !written.ok()) return written;
   return Ok(id);
@@ -185,8 +184,8 @@ Status ProjectManager::Export(const PanoramaRef& panorama, const ExportSpec& spe
   if (!panorama.preview.id.valid()) {
     return Fail(StatusCode::InvalidArgument, kComponent, "this panorama has no preview to write");
   }
-  // Opening another capture empties the store, so a panorama handed across before that is gone, and is
-  // to be built again. Only `NotFound` says so; a store that could not answer has not said it.
+  // Opening another capture empties the store, so the panorama may be gone and is to be built
+  // again. Only `NotFound` says so.
   if (auto held = frames_.ResidencyOf(panorama.preview); !held.ok()) {
     if (held.status.code != StatusCode::NotFound) return held.status;
     return Fail(StatusCode::FailedPrecondition, kComponent,

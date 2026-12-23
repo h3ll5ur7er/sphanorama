@@ -72,8 +72,7 @@ cv::Ptr<cv::Feature2D> Make(FeatureDetector detector) {
       return cv::AKAZE::create(cv::AKAZE::DESCRIPTOR_MLDB, 0, 3, 0.001f, 4, 4, cv::KAZE::DIFF_PM_G2,
                                kMaxFeaturesPerFrame);
     case FeatureDetector::Count:
-      // Not a detector — the header says why it exists. Answering null here sends it down the
-      // "no such detector" refusal that already existed, rather than inventing a second one.
+      // Not a detector, and refused where a null is.
       break;
   }
   return {};
@@ -272,10 +271,10 @@ Result<FeatureSet> FeatureRegistrationEngine::Extract(const FrameRef& frame) {
 }
 
 Result<FeatureSet> FeatureRegistrationEngine::ExtractFeatures(const FrameRef& frame) {
-  // OpenCV reports what it will not do by throwing, and this is the one file of the core built to catch
-  // it (ADR 0047). `Extract` refuses what is known with a reason. This is for the rest, which can only
-  // be `Internal`. A throw that is not a `std::exception` is left to crash, since nothing can be said of
-  // it.
+  // OpenCV reports what it will not do by throwing, and this is the one file of the core built to
+  // catch it (ADR 0052). `Extract` refuses what is known with a reason, and the rest can only be
+  // `Internal`. A throw that is not a `std::exception` is left to crash, since nothing can be said
+  // of it.
   try {
     return Extract(frame);
   } catch (const cv::Exception& e) {
@@ -308,10 +307,8 @@ struct Bearing {
 
 /** A rotation as a matrix, so the prior can be scored by the same code path as a sampled one. */
 cv::Matx33d RotationMatrix(const Quat& q) {
-  // Through `Normalize` rather than a sum of squares written here: the prior was admitted by
-  // `IsUsableRotation`, which reads `Norm`, and a second norm spelled differently disagrees with it
-  // just below the ceiling. A plain sum overflowed there, the seed became exactly the identity, and
-  // a prior far outside the bound was answered instead of refused.
+  // Through `Normalize`, because the prior was admitted by `IsUsableRotation`, which reads `Norm`.
+  // A second norm, spelled differently, disagrees with it just below the ceiling.
   const Quat unit = Normalize(q);
   const double w = unit.w, x = unit.x, y = unit.y, z = unit.z;
   return cv::Matx33d(1 - 2 * (y * y + z * z), 2 * (x * y - z * w),     2 * (x * z + y * w),
@@ -320,9 +317,8 @@ cv::Matx33d RotationMatrix(const Quat& q) {
 }
 
 Quat FromMatrix(const cv::Matx33d& r) {
-  // Shepperd's method by the largest denominator, rather than the textbook `w`-first form: taking
-  // the square root of a near-zero `1 + trace` loses most of the mantissa for rotations near a half
-  // turn, which a ring of frames reaches.
+  // Shepperd's method by the largest denominator: the square root of a near-zero `1 + trace` loses
+  // most of the mantissa near a half turn, which a ring of frames reaches.
   const double trace = r(0, 0) + r(1, 1) + r(2, 2);
   Quat q{};
   if (trace > 0.0) {
@@ -354,12 +350,11 @@ Quat FromMatrix(const cv::Matx33d& r) {
 }
 
 /**
- * The rotation carrying `from` onto `to`, in the least-squares sense — Kabsch by SVD.
+ * The rotation carrying `from` onto `to`, in the least-squares sense: Kabsch by SVD.
  *
- * Returns false when the set is degenerate: fewer than two bearings, or bearings so nearly parallel
- * that the covariance is rank-deficient and the rotation about their common axis is unconstrained.
- * A rotation fitted to a degenerate set is not a bad estimate, it is an arbitrary one, and the
- * difference matters because the caller cannot tell them apart from the quaternion.
+ * False for fewer than two bearings, and for bearings so nearly parallel that the turn about them
+ * is free. What would be fitted there is arbitrary, and the caller cannot tell it from a poor
+ * estimate.
  */
 bool KabschRotation(const std::vector<Vec3>& from, const std::vector<Vec3>& to, cv::Matx33d* out) {
   if (from.size() < 2 || from.size() != to.size()) return false;
@@ -374,13 +369,13 @@ bool KabschRotation(const std::vector<Vec3>& from, const std::vector<Vec3>& to, 
   cv::Matx33d u, vt;
   cv::Matx31d w;
   cv::SVD::compute(covariance, w, u, vt);
-  // Two bearings span a plane, so the third singular value is legitimately zero there; it is the
-  // *second* going to zero that means the bearings are parallel and the fit is unconstrained.
+  // Two bearings span a plane, so the third singular value is zero there. The second going to zero
+  // means that the bearings are parallel.
   if (!BearingsSpanAPlane(w(0, 0), w(1, 0))) return false;
   cv::Matx33d r = u * vt;
   if (cv::determinant(r) < 0) {
-    // A reflection fits the points as well as a rotation does and is not one. Flipping the sign of
-    // the column matched to the smallest singular value is the least-damaging repair.
+    // A reflection fits the points as well as a rotation does. Flipping the sign of the column
+    // matched to the smallest singular value harms the fit least.
     cv::Matx33d flip = cv::Matx33d::eye();
     flip(2, 2) = -1;
     r = u * flip * vt;
@@ -517,8 +512,7 @@ Result<PairwiseResult> FitRotation(const std::vector<Vec3>& from, const std::vec
     }
   };
 
-  // A hypothesis further from the prior than the bound is not considered at all — not scored and
-  // then out-voted, because the whole difficulty is that these *win* on inliers.
+  // Not scored and then out-voted, because what lies past the bound can win on inliers.
   const auto withinBound = [&](const cv::Matx33d& r) {
     return AngleBetween(FromMatrix(r), prior) * 180.0 / std::numbers::pi <= kPriorBoundDeg;
   };
@@ -534,9 +528,8 @@ Result<PairwiseResult> FitRotation(const std::vector<Vec3>& from, const std::vec
     seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
     return static_cast<size_t>((seed >> 33) % bound);
   };
-  // Shrinks as the search succeeds: once a consensus of a given size is in hand, the draws needed
-  // to be confident of having seen one that large are fewer, so a clean pair stops early and a
-  // hard one is given the full budget the gate implies.
+  // Shrinks as the search succeeds: with a consensus of some size in hand, fewer draws are needed
+  // to be sure of having seen one that large.
   int budget = RansacSampleBudget(0.0);
   std::vector<size_t> candidate;
   for (int iteration = 0; iteration < budget; ++iteration) {
