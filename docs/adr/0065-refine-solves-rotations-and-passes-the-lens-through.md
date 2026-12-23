@@ -1,7 +1,9 @@
 # 0065 — `Refine` solves rotations, ties each prior to its frame, and passes the lens through
 
 **Status:** accepted; its lens pass-through and its solved figures superseded by
-[0066](0066-refine-fits-the-focal-length-from-the-ring.md)
+[0066](0066-refine-fits-the-focal-length-from-the-ring.md); amended by
+[0089](0089-contracts-declare-only-what-is-called.md), which removed the frames a client could
+offer: every candidate comes from a burst
 
 ## Context
 

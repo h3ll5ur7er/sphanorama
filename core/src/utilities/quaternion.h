@@ -56,8 +56,8 @@ bool IsUsableRotation(const Quat& q);
 // Why a pose sample is not one, or nothing if it is. No pose is spelled with `confidence` zero, and
 // at zero the orientation is not read; any other confidence outside [0, 1], or an orientation that
 // is not a rotation where the confidence claims one, is a defect upstream rather than a way of
-// saying "none". One rule for every door a pose comes into the capture by — `OfferFrame` refuses
-// one, a restored session document keeps the frame and drops the claim, guidance reads the live
+// saying "none". One rule for every door a pose comes into the capture by — a
+// restored session document keeps the frame and drops the claim, guidance reads the live
 // pose with the claim dropped, and a burst is neither armed nor continued on one — and for
 // `Refine`, so the capture cannot hold a pose the solve will refuse. The live pose needs its doors
 // because the shipped pose engine keeps a rotation a rotation without making one: an engine that

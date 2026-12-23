@@ -1,6 +1,7 @@
 # ADR 0023 — A committed cell is cooled by the session, not evicted by the store
 
-**Status:** accepted
+**Status:** accepted; amended by [0089](0089-contracts-declare-only-what-is-called.md), which
+removed the frames a client could offer: every candidate comes from a burst
 
 ## Context
 The spill tier has been a complete mechanism with nothing above it. `MemoryFrameStoreAccess` has

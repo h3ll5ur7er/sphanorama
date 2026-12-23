@@ -4,7 +4,9 @@
 the lens is long edge across and each frame is read through it as that frame was held; amended by
 [0085](0085-a-build-judges-its-gaps-in-a-step-of-its-own.md), which adds a step after the solve that
 judges the capture's gaps; the browser's null engines replaced by
-[0071](0071-the-browser-builds-a-preview-and-shows-it.md), whose runtime selects the real ones
+[0071](0071-the-browser-builds-a-preview-and-shows-it.md), whose runtime selects the real ones;
+amended by [0089](0089-contracts-declare-only-what-is-called.md), which removed the frames a client
+could offer: every candidate comes from a burst
 
 ## Context
 

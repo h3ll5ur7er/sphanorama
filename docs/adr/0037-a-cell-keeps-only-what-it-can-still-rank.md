@@ -1,5 +1,8 @@
 # ADR 0037 — A cell keeps only as many candidates as it can still rank
 
+**Status:** accepted; amended by [0089](0089-contracts-declare-only-what-is-called.md), which removed the
+frames a client could offer: every candidate comes from a burst
+
 ## Context
 
 Retakes accumulate. A second burst on a cell is appended to the first and the whole set is ranked
