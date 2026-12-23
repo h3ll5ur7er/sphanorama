@@ -79,8 +79,8 @@ export function photoStorage(remote: { canSpill(): boolean }): PhotoStorage {
 function questionBeforeNew(photos: PhotoStorage): Question | null {
   if (photos === 'kept') return null;
   return {
-    text: 'This browser gives the app no place to keep photos, so this capture will be lost when '
-      + 'the page closes. A private window can be the reason.',
+    text: 'The app has no place to keep photos here, so this capture will be lost when the page closes. '
+      + 'A reload can help, but not in a private window.',
     go: 'Start anyway',
     stay: 'Not now',
   };

@@ -147,6 +147,9 @@ describe('startOffer', () => {
       expect(question?.text).toMatch(/lost/);
       expect(question?.text).not.toMatch(/other tab/i);
     }
+    // Files that do not answer look the same from here, and there a reload helps.
+    expect(startOffer({ ok: true, value: [] }, null, 'none').question?.text)
+      .toMatch(/reload.*private window/i);
     // And no hint of a capture that closing another tab would bring back.
     expect(startOffer({ ok: true, value: [photosGone(3)] }, null, 'none').message)
       .toBe(NEW_ONLY);
