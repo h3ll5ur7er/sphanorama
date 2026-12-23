@@ -269,7 +269,7 @@ describe('building a preview', () => {
 
     await client.build();
 
-    expect(ui.status.textContent).toMatch(/^The build did not start\. Some photos may be damaged/);
+    expect(ui.status.textContent).toMatch(/^The build did not start\. A photo is missing, or the photos do not go together\./);
     // What the core said is for the console.
     expect(JSON.stringify(logged.mock.calls)).toContain('no frame of this capture was taken');
     expect(paint).not.toHaveBeenCalled();

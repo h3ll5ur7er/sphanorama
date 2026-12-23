@@ -17,11 +17,16 @@ const NOTHING_CAPTURED = 'No cell has been captured yet. Capture one first.';
 const DAMAGED = 'Some photos may be damaged. Reload the page and open this capture again. A cell '
   + 'that lost its photos can be captured again.';
 
+// Five things, of which a missing photo is one that a reload mends: its cell is open again after it. Two
+// cameras in one capture, or no photo with a direction, stay as they are.
+const UNFIT = 'A photo is missing, or the photos do not go together. Reload the page and open this capture '
+  + 'again. If it still does not start, start a new capture.';
+
 /** A build that would not start. */
 export const STARTING: Meanings = {
   InsufficientCoverage: NOTHING_CAPTURED,
   NotFound: NOTHING_CAPTURED,
-  FailedPrecondition: DAMAGED,
+  FailedPrecondition: UNFIT,
   FrameStoreExhausted: NO_MEMORY,
 };
 /** One that stopped, whether the build says so or there is none to ask. */
