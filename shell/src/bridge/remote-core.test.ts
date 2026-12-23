@@ -28,28 +28,23 @@ function fakeWorker() {
     return found && 'seq' in found.message ? found.message.seq : -1;
   };
   // Boot is answered eagerly, since connectCore cannot return until it is.
-  const boot = async (methods: string[] = ['ProjectManager.list']) => {
+  const boot = async (said: Partial<Extract<FromWorker, { kind: 'booted' }>> = {}) => {
     const connecting = connectCore(worker, 'https://example.test/core.js');
     await Promise.resolve();
-    reply({ kind: 'booted', seq: seqOf('boot'), methods, spill: true, sameContracts: true });
+    reply({
+      kind: 'booted', seq: seqOf('boot'), methods: ['ProjectManager.list'], spill: true,
+      sameContracts: true, motionSampleLayout: null, storageError: null, readsVideoFrames: false, ...said,
+    });
     return connecting;
   };
   return { worker, sent, reply, raise, seqOf, boot, wasTerminated: () => terminated };
 }
 
 describe('the core\'s motion layout', () => {
-  it('reaches the page from the worker\'s boot, unknown from a worker too old to send it',
-     async () => {
-    // Not this page's own layout, which a worker that answered it whenever one was sent would pass.
+  it('reaches the page from the worker\'s boot, and that the core named none', async () => {
+    // Not this page's own layout, which a page that answered it for any other would pass.
     for (const motionSampleLayout of [7, null]) {
-      const w = fakeWorker();
-      const connecting = connectCore(w.worker, 'https://example.test/core.js');
-      await Promise.resolve();
-      w.reply({
-        kind: 'booted', seq: w.seqOf('boot'), methods: [], spill: true, sameContracts: true,
-        motionSampleLayout,
-      });
-      const { remote } = await connecting;
+      const { remote } = await fakeWorker().boot({ motionSampleLayout });
       expect(remote.motionSampleLayout()).toBe(motionSampleLayout);
     }
   });
@@ -58,33 +53,19 @@ describe('the core\'s motion layout', () => {
 describe('whether the core was made from this page\'s contracts', () => {
   it('reaches the page as the worker found it', async () => {
     for (const sameContracts of [true, false]) {
-      const w = fakeWorker();
-      const connecting = connectCore(w.worker, 'https://example.test/core.js');
-      await Promise.resolve();
-      w.reply({ kind: 'booted', seq: w.seqOf('boot'), methods: [], spill: true,
-                sameContracts });
-      expect((await connecting).core.sameContracts()).toBe(sameContracts);
+      const { core } = await fakeWorker().boot({ sameContracts });
+      expect(core.sameContracts()).toBe(sameContracts);
     }
   });
 });
 
 describe('the document store\'s load', () => {
-  it('reaches the page as the worker said it, and as none from a worker that said nothing',
-     async () => {
+  it('reaches the page as the worker said it', async () => {
     // The core cannot say this: its store runs from memory when the database would not open, so
     // the listing is empty and nothing fails (ADR 0078).
-    for (const [storageError, expected] of [
-      ['VersionError', 'VersionError'], [null, null], [undefined, null],
-    ] as const) {
-      const w = fakeWorker();
-      const connecting = connectCore(w.worker, 'https://example.test/core.js');
-      await Promise.resolve();
-      w.reply({
-        kind: 'booted', seq: w.seqOf('boot'), methods: [], spill: true, sameContracts: true,
-        ...(storageError === undefined ? {} : { storageError }),
-      });
-      const { remote } = await connecting;
-      expect(remote.storageError()).toBe(expected);
+    for (const storageError of ['VersionError', null]) {
+      const { remote } = await fakeWorker().boot({ storageError });
+      expect(remote.storageError()).toBe(storageError);
     }
   });
 });
@@ -98,7 +79,7 @@ describe('connecting', () => {
 
   it('reports the methods the worker published rather than a list of its own', async () => {
     const w = fakeWorker();
-    const { core } = await w.boot(['ProjectManager.list', 'CaptureSessionManager.armBurst']);
+    const { core } = await w.boot({ methods: ['ProjectManager.list', 'CaptureSessionManager.armBurst'] });
     expect(core.methods()).toEqual(['ProjectManager.list', 'CaptureSessionManager.armBurst']);
   });
 });
@@ -362,27 +343,15 @@ describe('pushing a frame of the browser\'s own', () => {
   });
 
   it('is for a worker that said it can read one', async () => {
-    for (const [said, expected] of [[true, true], [false, false], [undefined, false]] as const) {
-      const w = fakeWorker();
-      const connecting = connectCore(w.worker, 'https://example.test/core.js');
-      await Promise.resolve();
-      w.reply({
-        kind: 'booted', seq: w.seqOf('boot'), methods: [], spill: true, sameContracts: true,
-        ...(said === undefined ? {} : { readsVideoFrames: said }),
-      });
-      expect((await connecting).remote.readsVideoFrames()).toBe(expected);
+    for (const readsVideoFrames of [true, false]) {
+      const { remote } = await fakeWorker().boot({ readsVideoFrames });
+      expect(remote.readsVideoFrames()).toBe(readsVideoFrames);
     }
   });
 
   it('is over once the worker could not read one', async () => {
     const w = fakeWorker();
-    const connecting = connectCore(w.worker, 'https://example.test/core.js');
-    await Promise.resolve();
-    w.reply({
-      kind: 'booted', seq: w.seqOf('boot'), methods: [], spill: true, sameContracts: true,
-      readsVideoFrames: true,
-    });
-    const { remote } = await connecting;
+    const { remote } = await w.boot({ readsVideoFrames: true });
     expect(remote.readsVideoFrames()).toBe(true);
     w.reply({ kind: 'unreadableFrame' });
     expect(remote.readsVideoFrames()).toBe(false);

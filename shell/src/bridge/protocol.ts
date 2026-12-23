@@ -69,13 +69,13 @@ export type FromWorker =
     /** Whether the browser gives the worker files for photos. */
     spill: boolean;
     /** Null where the core does not name one (ADR 0074). */
-    motionSampleLayout?: number | null;
+    motionSampleLayout: number | null;
     /** Whether the core and this page were generated from the same contracts. */
     sameContracts: boolean;
     /** Why the document store would not load, or null (ADR 0078). */
-    storageError?: string | null;
+    storageError: string | null;
     /** Whether this worker can read a `VideoFrame`. */
-    readsVideoFrames?: boolean;
+    readsVideoFrames: boolean;
   }
   | { kind: 'result'; seq: number; bytes: Uint8Array }
   | { kind: 'capabilities'; seq: number; value: RuntimeCapabilities }

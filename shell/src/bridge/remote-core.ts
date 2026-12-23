@@ -166,9 +166,9 @@ export async function connectCore(worker: WorkerLike, coreUrl: string): Promise<
     throw new Error('the worker answered boot with something else');
   }
   const methodNames = booted.methods;
-  readsVideoFrames = booted.readsVideoFrames ?? false;
+  readsVideoFrames = booted.readsVideoFrames;
 
-  const motionSampleLayout = booted.motionSampleLayout ?? null;
+  const motionSampleLayout = booted.motionSampleLayout;
   const sameContracts = booted.sameContracts;
   const runtime: CoreRuntime = {
     methods: () => methodNames,
@@ -225,7 +225,7 @@ export async function connectCore(worker: WorkerLike, coreUrl: string): Promise<
       takeFile = handler;
     },
     canSpill: () => booted.spill,
-    storageError: () => booted.storageError ?? null,
+    storageError: () => booted.storageError,
   };
 
   return { core: coreFrom(runtime), remote };
