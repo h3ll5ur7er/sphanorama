@@ -37,6 +37,86 @@ function fakeStore(initial: Record<string, string> = {}) {
   return store;
 }
 
+describe('one document that the disk will not take', () => {
+  /** A store that refuses the keys in `refused`, and any removal while `keepsProjects`. */
+  const pickyStore = () => {
+    const store = fakeStore();
+    const refused = new Set<string>();
+    const state = { refused, keepsProjects: false };
+    const { put, remove } = store;
+    store.put = async (key, value) => {
+      if (refused.has(key)) throw new Error(`${key} is too large`);
+      await put(key, value);
+    };
+    store.remove = async (prefix) => {
+      if (state.keepsProjects) throw new Error('not removed');
+      await remove(prefix);
+    };
+    return { store, state };
+  };
+
+  it('does not keep the others off it, and is said and tried again', async () => {
+    const { store, state } = pickyStore();
+    state.refused.add('1/session');
+    const host = await createDocumentHost(store);
+    host.write(1, 'title', 'kitchen');
+    host.write(1, 'session', 'long');
+    host.write(1, 'pick/3', '5');
+    host.write(2, 'title', 'garden');
+    await host.flush();
+    expect(Object.fromEntries(store.rows)).toEqual({ '1/title': 'kitchen', '1/pick/3': '5', '2/title': 'garden' });
+    expect(host.persistFailing()).toContain('1/session is too large');
+
+    host.write(2, 'pick/1', '4');
+    await host.flush();
+    expect(store.rows.get('2/pick/1')).toBe('4');
+    expect(host.persistFailing()).toContain('1/session is too large');
+
+    state.refused.clear();
+    await host.flush();
+    expect(store.rows.get('1/session')).toBe('long');
+    expect(host.persistFailing()).toBeNull();
+  });
+
+  it('but nothing of a project goes there before its title, or no page would ever list it', async () => {
+    const { store, state } = pickyStore();
+    state.refused.add('1/title');
+    const host = await createDocumentHost(store);
+    host.write(1, 'title', 'kitchen');
+    host.write(1, 'session', 'long');
+    host.write(2, 'title', 'garden');
+    host.write(2, 'session', 'short');
+    await host.flush();
+    expect(Object.fromEntries(store.rows)).toEqual({ '2/title': 'garden', '2/session': 'short' });
+    expect(host.persistFailing()).toContain('1/title is too large');
+
+    state.refused.clear();
+    await host.flush();
+    expect(store.rows.get('1/title')).toBe('kitchen');
+    expect(store.rows.get('1/session')).toBe('long');
+    expect(host.persistFailing()).toBeNull();
+  });
+
+  it('nor does a project that will not go, whose own later documents wait for that', async () => {
+    const { store, state } = pickyStore();
+    const host = await createDocumentHost(store);
+    host.write(1, 'title', 'kitchen');
+    await host.flush();
+    state.keepsProjects = true;
+    host.remove(1);
+    host.write(1, 'title', 'again');
+    host.write(2, 'title', 'garden');
+    await host.flush();
+    expect(Object.fromEntries(store.rows)).toEqual({ '1/title': 'kitchen', '2/title': 'garden' });
+    expect(host.persistFailing()).toContain('not removed');
+
+    state.keepsProjects = false;
+    await host.flush();
+    expect(Object.fromEntries(store.rows)).toEqual({ '1/title': 'again', '2/title': 'garden' });
+    expect(host.persistFailing()).toBeNull();
+  });
+});
+
 describe('hydration', () => {
   it('makes persisted documents visible synchronously once hydrated', async () => {
     // The core reads through a synchronous call, so it cannot see what is not resident by then.
@@ -66,6 +146,23 @@ describe('hydration', () => {
     expect(host.projectIds()).toEqual([]);
     expect(() => host.write(1, 'title', 'x')).not.toThrow();
     expect(host.loadError()).toContain('no storage');
+  });
+
+  it('starts without a store that never answers, and says so', async () => {
+    vi.useFakeTimers();
+    try {
+      const silent = { ...fakeStore(), loadAll: () => new Promise<never>(() => {}) };
+      let host: Awaited<ReturnType<typeof createDocumentHost>> | null = null;
+      void createDocumentHost(silent).then((ready) => { host = ready; });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(host).toBeNull();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(host).not.toBeNull();
+      expect(host!.projectIds()).toEqual([]);
+      expect(host!.loadError()).toContain('did not answer');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('never writes over a store it could not load', async () => {

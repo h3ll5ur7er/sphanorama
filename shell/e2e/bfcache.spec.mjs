@@ -1,15 +1,10 @@
 // The back/forward cache, which the rest of the suite cannot see: Playwright launches Chromium with
 // `--disable-back-forward-cache`, and its headless shell never restores a page at all. So this file
-// runs the full Chromium build with the cache switched back on (ADR 0063).
-import { test, expect } from '@playwright/test';
-import { fileURLToPath } from 'node:url';
-import { dirname, resolve } from 'node:path';
+// runs the full Chromium build with the cache switched back on.
 import { existsSync } from 'node:fs';
 
-import { startServer } from '../../tools/static_server.mjs';
-
-const dist = resolve(dirname(fileURLToPath(import.meta.url)), '../../dist');
-const basePath = process.env.SPHANORAMA_BASE ?? '/';
+import { expect } from './phone.mjs';
+import { captureOneCell, dist, openPage, photosReadBack, shootACell, test, untilSaved } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
 test.use({
@@ -20,36 +15,40 @@ test.use({
   },
 });
 
-test('a page restored from the back/forward cache takes the right to its spill tier back', async ({ page }) => {
-  // It lets the right go on the way out, which is what lets it be cached at all — a page holding a
-  // Web Lock never is — and a page back from the cache with the worker that holds the files must
-  // hold the right again, or the next newcomer would be let at a pair that is not free.
-  const server = await startServer({ roots: [dist], basePath });
-  try {
-    await page.addInitScript(() => {
-      window.__shows = [];
-      addEventListener('pageshow', (event) => window.__shows.push(event.persisted));
-    });
-    const holders = () => page.evaluate(async () =>
-      (await navigator.locks.query()).held.filter((lock) => lock.name === 'sphanorama-spill-resident').length);
+/** Opens the app with a capture on the disk, goes to another page, and comes back to the cached one. */
+async function leaveAndComeBack(page, server, meanwhile = async () => {}) {
+  await page.addInitScript(() => {
+    window.__shows = [];
+    addEventListener('pageshow', (event) => window.__shows.push(event.persisted));
+  });
+  await openPage(page, server);
+  await captureOneCell(page);
+  // The service worker has to have claimed the page before it leaves: one that activates and claims
+  // while the page is in the cache evicts it.
+  await page.waitForFunction(() => navigator.serviceWorker.controller !== null, null, { timeout: 15000 });
+  await page.goto(new URL('sw.js', server.appUrl).href);
+  await meanwhile();
+  await page.goBack({ waitUntil: 'commit' });
+}
 
-    await page.goto(server.appUrl);
-    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
-    expect(await holders()).toBe(1);
+test('a page restored from the back/forward cache still has its photos and keeps the next', async ({ page, server }) => {
+  // It comes back with its worker, whose files stayed open.
+  await leaveAndComeBack(page, server);
+  await expect.poll(() => page.evaluate(() => window.__shows)).toEqual([false, true]);
+  expect(await photosReadBack(page)).toEqual(Array(5).fill('ok'));
+  await shootACell(page);
+  await untilSaved(page);
+  expect(await photosReadBack(page)).toEqual(Array(10).fill('ok'));
+});
 
-    // The service worker has to have claimed the page before it leaves: one that activates and
-    // claims while the page is in the cache evicts it. Leaving earlier was restored 20 of 30 times,
-    // with Chromium naming `serviceworker-claimed` or `navigation-canceled` for the rest; waiting
-    // for the claim, 40 of 40.
-    await page.waitForFunction(() => navigator.serviceWorker.controller !== null, null, { timeout: 15000 });
-    await page.goto(new URL('sw.js', server.appUrl).href);
-    expect(await holders()).toBe(0);
-    await page.goBack({ waitUntil: 'commit' });
-
-    await expect.poll(() => page.evaluate(() => window.__shows)).toEqual([false, true]);
-    await expect.poll(holders).toBe(1);
-    expect(await page.evaluate(() => sessionStorage.getItem('sphanorama-resident-tier'))).toBeNull();
-  } finally {
-    await server.close();
-  }
+test('a page in the cache gives its capture to a tab that asks for it', async ({ page, context, server }) => {
+  // Nobody could close a page they cannot see. The browser ends it, and going back loads it again.
+  await leaveAndComeBack(page, server, async () => {
+    const other = await context.newPage();
+    await openPage(other, server);
+    await other.locator('#resume').click();
+    await expect(other.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+    expect(await photosReadBack(other)).toEqual(Array(5).fill('ok'));
+  });
+  await expect.poll(() => page.evaluate(() => window.__shows)).toEqual([false]);
 });

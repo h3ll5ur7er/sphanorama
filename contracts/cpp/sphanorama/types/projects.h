@@ -19,10 +19,10 @@ struct ProjectSummary {
   // still refuse it. A page reads this and does not try, since a resume that works opens the camera
   // (ADR 0036).
   bool hasSession = false;
-  // Whether its photos are in a tier other than the one this store holds, or were in none, so that
-  // `Resume` would refuse it: a second tab captures into a tier of its own (ADR 0063, ADR 0083).
-  // False where there is no session, and where this build cannot read which tier it names.
-  bool sessionInAnotherTier = false;
+  // Whether it names photos and this device has none of them, so that `Resume` would refuse it: they
+  // were deleted, or taken where the browser stores no files (ADR 0083, ADR 0097). False where there is
+  // no session, and where this build cannot read it.
+  bool photosMissing = false;
   // Whether this build cannot read it. The page offers one only where there is no other, to say
   // that it is kept for a version that can (ADR 0039).
   bool sessionUnreadable = false;

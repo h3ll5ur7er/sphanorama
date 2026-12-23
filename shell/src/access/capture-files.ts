@@ -1,0 +1,379 @@
+/**
+ * The files each project's photos are in: which there are, which are open, and who may have them
+ * (ADR 0097).
+ *
+ * The core opens and deletes a capture inside a synchronous call, and a browser hands a file out only to
+ * somebody who can wait. So the worker makes such a call through `around`, which gets the files ready
+ * before it and tidies up after it.
+ *
+ * An open file is locked: another tab that asks for it is refused, and it cannot be deleted.
+ */
+import type { DocumentHost } from './document-host';
+import { createSpillHost, writeFirstIndex, type SpillFile, type SpillHost } from './spill-host';
+import { within } from './within';
+
+export type FilesAnswer = 'ok' | 'busy' | 'failed';
+
+/** What the core calls: the open project's photos, and which project that is. */
+export interface SpillSink extends Pick<SpillHost, 'write' | 'read' | 'has' | 'drop'> {
+  open(project: number): FilesAnswer;
+  remove(project: number): FilesAnswer;
+  hasPhotosOf(project: number): boolean;
+}
+
+export interface CaptureFiles {
+  sink: SpillSink;
+  /** Reads what the documents say about the files found here. Once, before the core is asked anything. */
+  recognise(documents: Pick<DocumentHost, 'projectIds' | 'read' | 'loadError'>): void;
+  /**
+   * Makes a call that opens or deletes `project`, with its files ready. `create` is whether to make them
+   * where there are none. One such call at a time.
+   */
+  around<T>(project: number, create: boolean, call: () => Promise<T>): Promise<T>;
+}
+
+/** Typed here, because not every TypeScript release has the parts that only a worker gets. */
+interface SyncAccessHandle {
+  write(bytes: Uint8Array, options: { at: number }): number;
+  read(into: Uint8Array, options: { at: number }): number;
+  truncate(size: number): void;
+  getSize(): number;
+  flush(): void;
+  close(): void;
+}
+
+export interface CaptureFileHandle {
+  createSyncAccessHandle?(): Promise<SyncAccessHandle>;
+  getFile(): Promise<{ size: number; text(): Promise<string> }>;
+  move?(directory: CaptureDirectory, name: string): Promise<void>;
+}
+
+export interface CaptureDirectory {
+  getFileHandle(name: string, options?: { create?: boolean }): Promise<CaptureFileHandle>;
+  removeEntry(name: string): Promise<void>;
+  keys(): AsyncIterable<string>;
+}
+
+export interface CaptureFilesOptions {
+  directory?: CaptureDirectory;
+  sleep?: (ms: number) => Promise<void>;
+  /** How long one answer of the browser's may take. */
+  answerMs?: number;
+}
+
+/** The photos, then the two copies of their index. Not under the prefix of the pair below. */
+export const filesOf = (project: number): [string, string, string] => {
+  const photos = `sphanorama-capture-${project}`;
+  return [photos, `${photos}.index-a`, `${photos}.index-b`];
+};
+const OF_A_CAPTURE = /^sphanorama-capture-(\d+)(?:\.index-[ab])?$/;
+
+/** Stays, empty: a probe that was deleted again would make another tab's fail between its two steps. */
+const PROBE = 'sphanorama-probe';
+
+/**
+ * What an earlier version of the app may have left: one pair of files for whichever capture was the last,
+ * and pairs that no page can read any more. The session document of the capture it holds has the pair's
+ * number on a `tier` line, and nothing else says whose photos these are.
+ */
+const OLD_PREFIX = 'sphanorama-spill-';
+const OLD_PHOTOS = `${OLD_PREFIX}resident`;
+const OLD_INDEX = `${OLD_PHOTOS}.index`;
+
+interface OldIndex {
+  v: number;
+  g: number;
+  end: number;
+  slots: [frame: number, offset: number, length: number][];
+  free: [length: number, offsets: number[]][];
+}
+
+/**
+ * How long a call waits for files that somebody has open. A reload starts its worker before the last one
+ * has let go: Chromium ends a busy one about two seconds after its page, however long it would have been
+ * busy. This is that and one second.
+ */
+const ATTEMPTS = 30;
+const DELAY_MS = 100;
+const ANSWER_MS = 5000;
+
+const isHeld = (cause: unknown) =>
+  (cause as { name?: unknown } | null)?.name === 'NoModificationAllowedError';
+const isMissing = (cause: unknown) => (cause as { name?: unknown } | null)?.name === 'NotFoundError';
+
+function letGo(handle: SyncAccessHandle): void {
+  try {
+    handle.close();
+  } catch {
+    // There is nothing to do about it, and whoever called is already on the way out.
+  }
+}
+
+function fileOver(handle: SyncAccessHandle): SpillFile {
+  return {
+    write: (bytes, at) => handle.write(bytes, { at }),
+    read: (into, at) => handle.read(into, { at }),
+    truncate: (size) => handle.truncate(size),
+    size: () => handle.getSize(),
+    flush: () => handle.flush(),
+    close: () => handle.close(),
+  };
+}
+
+function parseOldIndex(text: string): OldIndex | null {
+  try {
+    const parsed = JSON.parse(text.replace(/[\0 ]+$/, '')) as OldIndex;
+    return parsed.v === 2 && Array.isArray(parsed.slots) && Array.isArray(parsed.free) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+async function originPrivateDirectory(): Promise<CaptureDirectory> {
+  const storage = (navigator as unknown as { storage?: StorageManager }).storage;
+  if (!storage?.getDirectory) throw new Error('this browser has no origin private file system');
+  return (await storage.getDirectory()) as unknown as CaptureDirectory;
+}
+
+/** What `around` got for the call it is about to make. */
+interface Ready {
+  project: number;
+  said: FilesAnswer;
+  /** Null where there are no files. */
+  host: SpillHost | null;
+  unlink: boolean;
+}
+
+/** Fails where the browser gives a page no files that the core could use. */
+export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promise<CaptureFiles> {
+  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
+  const answerMs = options.answerMs ?? ANSWER_MS;
+  const answered = <T>(what: string, promise: Promise<T>, late?: (value: T) => void) =>
+    within(answerMs, what, promise, late);
+
+  const root = options.directory ?? await answered('the file system', originPrivateDirectory());
+
+  const lock = async (name: string, create: boolean): Promise<SyncAccessHandle> => {
+    const handle = await answered(name, root.getFileHandle(name, { create }));
+    if (!handle.createSyncAccessHandle) throw new Error('this browser has no synchronous access handles');
+    return answered(name, handle.createSyncAccessHandle(), letGo);
+  };
+
+  /** All of `names` or none, waiting for whoever has them open. */
+  const lockAll = async (names: string[], create: boolean): Promise<SyncAccessHandle[]> => {
+    const got: SyncAccessHandle[] = [];
+    try {
+      for (let attempt = 1; got.length < names.length;) {
+        try {
+          got.push(await lock(names[got.length], create));
+        } catch (cause) {
+          if (!isHeld(cause) || attempt >= ATTEMPTS) throw cause;
+          attempt += 1;
+          await sleep(DELAY_MS);
+        }
+      }
+      return got;
+    } catch (cause) {
+      got.forEach(letGo);
+      throw cause;
+    }
+  };
+
+  /** Best effort: what stays is found again at the next start of the app. */
+  const unlink = async (names: string[]): Promise<void> => {
+    for (const name of names) {
+      try {
+        await answered(name, root.removeEntry(name));
+      } catch (cause) {
+        // Open in another tab, which then still needs the rest of them.
+        if (!isMissing(cause)) return;
+      }
+    }
+  };
+
+  try {
+    letGo(await lock(PROBE, true));
+  } catch (cause) {
+    // Another tab's probe, a moment ago.
+    if (!isHeld(cause)) throw cause;
+  }
+
+  const names: string[] = [];
+  await answered('the directory', (async () => {
+    for await (const name of root.keys()) names.push(name);
+  })());
+  const projects = new Set(names.flatMap((name) => {
+    const project = OF_A_CAPTURE.exec(name)?.[1];
+    return project === undefined ? [] : [Number(project)];
+  }));
+
+  /** Every project with photos on this device, apart from the open one, whose files can say. */
+  const withPhotos = new Set<number>();
+  await Promise.all([...projects].map(async (project) => {
+    try {
+      const file = await answered('a file', root.getFileHandle(filesOf(project)[0]));
+      if ((await answered('a file', file.getFile())).size > 0) withPhotos.add(project);
+    } catch {
+      // Without its photos the rest is worth nothing.
+    }
+  }));
+
+  let old: { token: number; project: number | null } | null = null;
+  if (names.includes(OLD_PHOTOS) && names.includes(OLD_INDEX)) {
+    try {
+      const file = await answered(OLD_INDEX, root.getFileHandle(OLD_INDEX));
+      const index = parseOldIndex(await answered(OLD_INDEX, file.getFile().then((one) => one.text())));
+      if (index !== null && index.slots.length > 0) old = { token: index.g, project: null };
+    } catch (cause) {
+      console.warn('sphanorama files: the photos of an earlier version could not be read —', String(cause));
+    }
+  }
+
+  let current: { project: number; host: SpillHost } | null = null;
+  let ready: Ready | null = null;
+  let queue: Promise<void> = Promise.resolve();
+
+  /**
+   * Makes the old pair `project`'s own files. The photos move last and in one step, so until then a
+   * tab that is killed leaves the pair as it was.
+   */
+  const adoptOld = async (token: number, project: number): Promise<void> => {
+    const [photosName, indexName] = filesOf(project);
+    const held = await lockAll([OLD_PHOTOS, OLD_INDEX], false);
+    try {
+      const bytes = new Uint8Array(held[1].getSize());
+      held[1].read(bytes, { at: 0 });
+      const index = parseOldIndex(new TextDecoder().decode(bytes));
+      // A tab on the earlier version has begun another capture in it since.
+      if (index?.g !== token) return;
+      const [copy] = await lockAll([indexName], true);
+      try {
+        const slots = index.slots.map(([frame, offset, length]) =>
+          [frame, offset, length, 0] as [number, number, number, number]);
+        const free = index.free.flatMap(([length, offsets]) =>
+          offsets.map((offset) => [offset, length] as [number, number]));
+        if (!writeFirstIndex(fileOver(copy), index.end, slots, free)) {
+          throw new Error('no room for the index of an earlier capture');
+        }
+      } finally {
+        letGo(copy);
+      }
+    } finally {
+      held.forEach(letGo);
+    }
+    const photos = await answered(OLD_PHOTOS, root.getFileHandle(OLD_PHOTOS));
+    if (!photos.move) throw new Error('this browser cannot rename a file');
+    await answered(OLD_PHOTOS, photos.move(root, photosName));
+    await unlink([OLD_INDEX]);
+  };
+
+  const prepare = async (project: number, create: boolean): Promise<Ready> => {
+    const got: Ready = { project, said: 'ok', host: null, unlink: false };
+    let handles: SyncAccessHandle[] = [];
+    try {
+      if (old?.project === project) {
+        await adoptOld(old.token, project);
+        old = null;
+      }
+      handles = await lockAll(filesOf(project), create);
+      const [photos, a, b] = handles.map(fileOver);
+      got.host = createSpillHost(photos, [a, b]);
+      if (got.host.holds()) withPhotos.add(project);
+      else withPhotos.delete(project);
+    } catch (cause) {
+      handles.forEach(letGo);
+      if (!create && isMissing(cause)) return got;
+      got.said = isHeld(cause) ? 'busy' : 'failed';
+      console.warn(`sphanorama files: the photos of project ${project} are not available —`, String(cause));
+    }
+    return got;
+  };
+
+  /** Closes what the core did not take, and deletes what is deleted or was never used. */
+  const tidy = async (left: Ready): Promise<void> => {
+    const unused = left.host?.empty() ?? false;
+    left.host?.close();
+    if (left.unlink || unused) await unlink(filesOf(left.project));
+  };
+
+  const sink: SpillSink = {
+    write: (frame, bytes, hash) => current?.host.write(frame, bytes, hash) ?? false,
+    read: (frame, into) => current?.host.read(frame, into) ?? null,
+    has: (frame, size) => (current ? current.host.has(frame, size) : false),
+    drop: (frame) => current?.host.drop(frame) ?? true,
+
+    open(project) {
+      if (current?.project === project) return 'ok';
+      if (ready?.project !== project) return 'failed';
+      if (ready.said !== 'ok') return ready.said;
+      if (!ready.host?.readable()) return 'failed';
+      if (current) {
+        if (current.host.holds()) withPhotos.add(current.project);
+        else withPhotos.delete(current.project);
+        current.host.close();
+      }
+      current = { project, host: ready.host };
+      ready = null;
+      return 'ok';
+    },
+
+    remove(project) {
+      const isOpen = current?.project === project;
+      if (isOpen) ready = { project, said: 'ok', host: current!.host, unlink: false };
+      if (ready?.project !== project) return 'failed';
+      if (ready.said !== 'ok') return ready.said;
+      if (ready.host && !ready.host.clear()) {
+        // Still the open one, with what is left of it.
+        if (isOpen) ready = null;
+        return 'failed';
+      }
+      if (isOpen) current = null;
+      withPhotos.delete(project);
+      ready.unlink = true;
+      return 'ok';
+    },
+
+    hasPhotosOf: (project) =>
+      (current?.project === project ? current.host.holds() : withPhotos.has(project)),
+  };
+
+  return {
+    sink,
+
+    recognise(documents) {
+      // Nobody can reach these. One that is open, in a tab on the version that made it, refuses.
+      const pairIsThere = names.includes(OLD_PHOTOS);
+      const gone = names.filter((name) => name.startsWith(OLD_PREFIX)
+        && !(pairIsThere && (name === OLD_PHOTOS || name === OLD_INDEX))).map((name) => [name]);
+      // What the store did not load may still be there, and with it the project of any file here.
+      if (documents.loadError() === null) {
+        const known = new Set(documents.projectIds());
+        for (const project of projects) if (!known.has(project)) gone.push(filesOf(project));
+        for (const project of known) {
+          const tier = /^tier (\d+)$/m.exec(documents.read(project, 'session') ?? '')?.[1];
+          if (old !== null && Number(tier) === old.token) {
+            old.project = project;
+            withPhotos.add(project);
+          }
+        }
+      }
+      for (const files of gone) void unlink(files);
+    },
+
+    async around(project, create, call) {
+      const before = queue;
+      let done = () => {};
+      queue = new Promise((resolve) => { done = resolve; });
+      await before;
+      try {
+        ready = current?.project === project ? null : await prepare(project, create);
+        return await call();
+      } finally {
+        const left = ready;
+        ready = null;
+        // The answer does not wait for the unlinking, but the next call here does.
+        void (left ? tidy(left) : Promise.resolve()).then(done, done);
+      }
+    },
+  };
+}

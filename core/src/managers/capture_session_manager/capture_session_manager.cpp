@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "utilities/quaternion.h"
+#include "utilities/saved_capture.h"
 #include "utilities/session_document.h"
 
 namespace sphanorama {
@@ -97,6 +98,12 @@ constexpr int64_t kSaveRetryNs = 5'000'000'000;
 // A frame's worth of samples at sensor rate, with room to spare.
 constexpr size_t kDrainBatch = 64;
 
+// A camera that is gone took its locks with it, and says that there is none to unlock.
+Status Unlock(ICameraAccess& camera) {
+  Status unlocked = camera.SetLocks(false, false, false);
+  return unlocked.code == StatusCode::FailedPrecondition ? Status::Ok() : unlocked;
+}
+
 // Two failures in one status. The cause keeps its code, since that is what a caller acts on.
 Status Also(Status cause, const Status& unlock) {
   if (unlock.ok()) return cause;
@@ -114,6 +121,10 @@ CaptureSessionManager::CaptureSessionManager(ICoveragePlannerEngine& planner, IP
                                              IProjectStoreAccess& projects, IClock& clock)
     : planner_(planner), pose_(pose), quality_(quality), preview_(preview), camera_(camera),
       sensor_(sensor), frames_(frames), projects_(projects), clock_(clock) {}
+
+Status CaptureSessionManager::Exists(ProjectId project) const {
+  return ProjectExists(project, projects_.ReadDocument(project, kTitleKey), kComponent);
+}
 
 Status CaptureSessionManager::RequireSession() const {
   return session_ ? Status::Ok()
@@ -147,14 +158,7 @@ Result<SessionId> CaptureSessionManager::Begin(ProjectId project, const CaptureP
 
   // Before the camera, and because a write creates storage on demand: a session on an id nobody
   // created would leave an untitled project in the user's list.
-  // A read that failed has not said the project is missing (ADR 0078).
-  if (const auto title = projects_.ReadDocument(project, "title"); !title.ok()) {
-    if (title.status.code != StatusCode::NotFound) {
-      return Err<SessionId>(title.status.code, kComponent,
-                            "this project could not be read: " + title.status.detail);
-    }
-    return Err<SessionId>(StatusCode::NotFound, kComponent, "no such project");
-  }
+  if (Status exists = Exists(project); !exists.ok()) return exists;
 
   // Before the camera, which only a session that can be had should turn on (ADR 0044).
   SPH_TRY(const MotionCapability motion, RequireMotion());
@@ -200,11 +204,13 @@ Result<SessionId> CaptureSessionManager::Begin(ProjectId project, const CaptureP
   auto initialPose = StartTracking(resolved.motion);
   if (!initialPose.ok()) return initialPose.status;
 
-  // Last, once nothing left can refuse, since this destroys the last capture. It has to happen:
-  // frame identities restart at 1 in every process and the tier outlives one (ADR 0034).
-  if (auto cleared = frames_.Clear(); !cleared.ok()) {
+  // Last, once nothing left can refuse, since a capture begun again on a project replaces the one it
+  // had. No other project's photos are touched (ADR 0097).
+  Status ready = frames_.Remove(project);
+  if (ready.ok()) ready = frames_.Open(project);
+  if (!ready.ok()) {
     (void)StopDevices();
-    return cleared;
+    return ready;
   }
 
   // The spec asked for, since a planner may hand back another with its cells (ADR 0077).
@@ -262,28 +268,15 @@ Status CaptureSessionManager::StopDevices() {
 
 Result<SessionId> CaptureSessionManager::Resume(ProjectId project) {
   if (session_) {
-    // The document stays. The frames may still be on disk, in a tier this tab could not take.
     return Err<SessionId>(StatusCode::FailedPrecondition, kComponent,
                           "a session is already in progress; end it first");
   }
 
-  // Everything that can refuse does so before the camera opens. A read that failed has not said
-  // there is nothing to resume (ADR 0078).
-  auto document = projects_.ReadDocument(project, kSessionDocumentKey);
-  if (!document.ok()) {
-    if (document.status.code != StatusCode::NotFound) {
-      return Err<SessionId>(document.status.code, kComponent,
-                            "this project's session could not be read: " + document.status.detail);
-    }
-    return Err<SessionId>(StatusCode::NotFound, kComponent,
-                          "this project has no session to resume");
-  }
-  SessionDocument stored;
-  if (!DecodeSessionDocument(document.value, stored)) {
-    // Kept, not deleted: a later build may read it, and it is the only record of the capture.
-    return Err<SessionId>(StatusCode::Unsupported, kComponent,
-                          "this project's session document is from a shape this build cannot read");
-  }
+  // Everything that can refuse does so before the camera opens. A document this build cannot read is
+  // kept: a later one may read it, and it is the only record of the capture.
+  if (Status exists = Exists(project); !exists.ok()) return exists;
+  SPH_TRY(const SessionDocument stored,
+          ReadCapture(project, projects_.ReadDocument(project, kSessionDocumentKey), kComponent));
   // Each identity steps a counter, and one stepped past the bound would write a document this
   // decoder refuses. Only an edited document carries one.
   if (!LeavesHeadroom(stored)) {
@@ -295,18 +288,13 @@ Result<SessionId> CaptureSessionManager::Resume(ProjectId project) {
   // The live capability: the document does not say what this device can sense today.
   SPH_TRY(const MotionCapability motion, RequireMotion());
 
-  // Another capture's frames have the same identities, so a `Pin` would succeed with the wrong
-  // pixels. Only the tier can tell whose they are (ADR 0035).
-  auto generation = frames_.TierGeneration();
-  if (!generation.ok()) {
-    return Err<SessionId>(generation.status.code, kComponent,
-                          "the spill tier cannot say which capture it holds: "
-                              + generation.status.detail);
-  }
-  if (stored.generation != generation.value) {
-    return Err<SessionId>(StatusCode::FailedPrecondition, kComponent,
-                          "this project's session was captured into a spill tier this device no "
-                          "longer holds");
+  // With every photo gone there is nothing to come back to, which is the listing's answer too.
+  if (!stored.candidates.empty()) {
+    SPH_TRY(const bool has, frames_.HasPhotosOf(project));
+    if (!has) {
+      return Err<SessionId>(StatusCode::FailedPrecondition, kComponent,
+                            "the photos of this capture are no longer on this device");
+    }
   }
 
   // Every refusal of the document's own bytes is `Unsupported`, since a resume pressed again would
@@ -343,6 +331,8 @@ Result<SessionId> CaptureSessionManager::Resume(ProjectId project) {
   }
 
   SPH_TRY(const uint64_t next, PastEveryPick(projects_, project, plan.value, stored.nextCandidate));
+
+  if (Status opened = frames_.Open(project); !opened.ok()) return opened;
 
   // Before the session, since a store that will not take a frame leaves a coverage map naming
   // pixels nothing can reach. A failure partway leaves the frames it took: forgetting one would
@@ -390,6 +380,8 @@ Result<SessionId> CaptureSessionManager::Resume(ProjectId project) {
   }
   session.backlog.dropped = std::move(lost);
   session_ = std::move(session);
+  // A photo the disk refused is still in this tab's memory, and only there.
+  Cool(kept);
   // Past what the document used and past every pick, or the next burst would reissue a restored
   // candidate's identity.
   next_candidate_ = next;
@@ -401,13 +393,10 @@ Result<SessionId> CaptureSessionManager::Resume(ProjectId project) {
 }
 
 Status CaptureSessionManager::WriteSessionDocument() const {
-  // Asked now rather than remembered, since the answer is the tier's. A document with an invented
-  // one could be matched to another capture later, so without an answer nothing is written.
-  auto generation = frames_.TierGeneration();
-  if (!generation.ok()) return generation.status;
+  // Asked at every write: a project deleted while it is captured stays deleted.
+  if (Status exists = Exists(session_->project); !exists.ok()) return exists;
 
   SessionDocument stored;
-  stored.generation = generation.value;
   stored.session = session_->id.value;
   stored.nextCandidate = next_candidate_;
   stored.spec = session_->plan.spec;
@@ -517,7 +506,7 @@ Result<CaptureGuidance> CaptureSessionManager::OnMotion() {
 
   SaveSome();
   if (session_->cameraStillLocked) {
-    session_->cameraStillLocked = !camera_.SetLocks(false, false, false).ok();
+    session_->cameraStillLocked = !Unlock(camera_).ok();
   }
 
   std::array<ImuSample, kDrainBatch> pulled{};
@@ -751,7 +740,7 @@ Status CaptureSessionManager::Disarm(bool rollBack) {
   session_->backlog.document = true;
 
   // Reported, since a viewfinder left locked is one the user cannot fix by pointing elsewhere.
-  const Status unlocked = camera_.SetLocks(false, false, false);
+  const Status unlocked = Unlock(camera_);
   session_->cameraStillLocked = !unlocked.ok();
   return unlocked;
 }

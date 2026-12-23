@@ -23,8 +23,7 @@ phone swings around you ([how much](#how-accurate-it-is)). The core can write th
 
 ## What is next
 
-1. **The repairs in [FIX-PLAN.md](../FIX-PLAN.md):** a file for each capture, retaking a cell, sharing the panorama,
-   speed.
+1. **The repairs in [FIX-PLAN.md](../FIX-PLAN.md):** retaking a cell, sharing the panorama, speed.
 2. **A full-size panorama** (phase 2): even exposure, seams, blending, larger photos. *Done when* a real capture
    exports a file that Google Photos and a VR viewer open as a sphere, and the time a build takes is
    recorded for each kind of phone.

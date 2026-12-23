@@ -431,7 +431,7 @@ export function encodeProjectSummary(out: Writer, value: C.ProjectSummary): void
   out.f64(value.nodesTotal);
   out.f64(value.nodesSatisfied);
   out.bool(value.hasSession);
-  out.bool(value.sessionInAnotherTier);
+  out.bool(value.photosMissing);
   out.bool(value.sessionUnreadable);
 }
 
@@ -442,7 +442,7 @@ export function decodeProjectSummary(input: Reader): C.ProjectSummary {
     nodesTotal: input.f64(),
     nodesSatisfied: input.f64(),
     hasSession: input.bool(),
-    sessionInAnotherTier: input.bool(),
+    photosMissing: input.bool(),
     sessionUnreadable: input.bool(),
   };
 }

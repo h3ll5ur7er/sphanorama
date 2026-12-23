@@ -95,6 +95,7 @@ class CaptureSessionManager final : public ICaptureSessionManager {
     bool cameraStillLocked = false;
   };
 
+  Status Exists(ProjectId project) const;
   Status RequireSession() const;
   // Refuses a device that cannot sense which way it points, or cannot say (ADR 0044).
   Result<MotionCapability> RequireMotion();

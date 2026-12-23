@@ -63,8 +63,9 @@ class RecordingFrameStoreAccess final : public IFrameStoreAccess {
 
   Status Adopt(const FrameRef& frame) override { return real_.Adopt(frame); }
   Status Forget(const FrameRef& frame) override { return real_.Forget(frame); }
-  Status Clear() override { return real_.Clear(); }
-  Result<uint64_t> TierGeneration() override { return real_.TierGeneration(); }
+  Status Open(ProjectId project) override { return real_.Open(project); }
+  Status Remove(ProjectId project) override { return real_.Remove(project); }
+  Result<bool> HasPhotosOf(ProjectId project) override { return real_.HasPhotosOf(project); }
   Result<bool> Has(const FrameRef& frame) override { return real_.Has(frame); }
 
  private:

@@ -55,15 +55,15 @@ class Runtime {
   // One frame store on both platforms, differing by where a spilled frame's bytes go (ADR 0020).
   // Natively there is no sink, so there is no spill tier and the store refuses to demote into
   // one: with 512 MB to spend and a desktop underneath, a ceiling refusal is the honest answer.
-  // In the browser the sink is an OPFS sync access handle the worker opened at startup, so a
+  // In the browser the sink is an OPFS sync access handle the worker opened for the capture, so a
   // spill actually frees memory — which is the whole reason the core is in a worker at all
-  // (ADR 0019).
+  // (ADR 0019). The first frame identity is one no page before this one has issued, since the
+  // photos of earlier pages are still on the disk (ADR 0097).
   //
   // The sink is handed over only if the worker installed a host. A browser without one — no
-  // origin private file system, or a handle that would not open — gets a store with nowhere to
-  // spill rather than a store that lies about having spilled, and a sphere capped at what fits in
-  // RAM is degraded rather than broken — for capture. It does not build: identities on a store
-  // with no tier cannot be told from another tab's (ADR 0070).
+  // origin private file system — gets a store with nowhere to spill rather than a store that lies
+  // about having spilled, and a sphere capped at what fits in RAM is degraded rather than broken:
+  // it is captured and built, and gone when the tab closes, which the page says first.
   //
   // **The browser's ceiling is read from the device** — `navigator.deviceMemory` for a share of
   // the machine's RAM, clamped by what the module was linked to allow (`heap_budget.h` has the
@@ -77,9 +77,10 @@ class Runtime {
   // spill during a normal run and small enough that the spill path is still reached by a test.
 #if defined(__EMSCRIPTEN__)
   static int64_t BrowserHeapCeilingBytes();
+  static uint64_t FirstFrame();
   OpfsSpillSink spill_;
   MemoryFrameStoreAccess frames_{BrowserHeapCeilingBytes(),
-                                 OpfsSpillSink::Available() ? &spill_ : nullptr};
+                                 OpfsSpillSink::Available() ? &spill_ : nullptr, FirstFrame()};
 #else
   static constexpr int64_t kNativeHeapCeilingBytes = 512ll << 20;
   MemoryFrameStoreAccess frames_{kNativeHeapCeilingBytes};

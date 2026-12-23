@@ -6,6 +6,7 @@
  * A store that would not load is never written to: what it holds may still be there, unseen
  * (ADR 0078).
  */
+import { within } from './within';
 
 /** The persistence side, kept separate so the resident model can be tested without a database. */
 export interface DocumentStore {
@@ -55,6 +56,15 @@ export interface DocumentHost {
 /** How long a failed save waits to be tried again: twice as long each time, up to the longest. */
 const FIRST_RETRY_MS = 250;
 const LONGEST_RETRY_MS = 30_000;
+
+/**
+ * How long the start of the app waits for the saved projects. An IndexedDB that never answers has been
+ * seen in Safari, and a reload gets past it.
+ */
+const LOAD_MS = 10_000;
+
+/** What the core calls a project's name. It lists no project without one. */
+const TITLE = 'title';
 
 const DRAWN_BITS = 20;
 
@@ -117,7 +127,8 @@ export async function createDocumentHost(
   let retryDelayMs = FIRST_RETRY_MS;
 
   try {
-    for (const [key, value] of Object.entries(await store.loadAll())) {
+    const loaded = await within(LOAD_MS, 'the browser\'s storage', store.loadAll());
+    for (const [key, value] of Object.entries(loaded)) {
       resident.set(key, value);
       highest = Math.max(highest, projectOf(key) ?? 0);
     }
@@ -134,27 +145,52 @@ export async function createDocumentHost(
   }
 
   /**
-   * Saves what is waiting, one at a time, until nothing is or one fails. Each stays waiting until
-   * it is on disk, so a failure loses nothing and needs nothing put back.
+   * Saves what is waiting, one at a time, and goes on past what is refused: one document that is too
+   * large must not keep the others off the disk. Each stays waiting until it is on disk, so a failure
+   * loses nothing and needs nothing put back.
    */
   async function saveWaiting(): Promise<void> {
     let failure: string | null = null;
-    try {
-      while (removed.size > 0 || pending.size > 0) {
-        // Removals first: whatever is waiting under a removed project was written after it.
-        const [project] = removed;
-        if (project !== undefined) {
-          await store.remove(`${project}/`);
-          removed.delete(project);
-          continue;
-        }
-        const [[key, waiting]] = pending;
-        await store.put(key, waiting.value);
-        // Replaced while it was being put, the newer value is still waiting.
-        if (pending.get(key) === waiting) pending.delete(key);
+    const refused = new Set<number | { value: string }>();
+    const next = (): (() => Promise<void>) | null => {
+      for (const project of removed) {
+        if (refused.has(project)) continue;
+        return async () => {
+          try {
+            await store.remove(`${project}/`);
+            removed.delete(project);
+          } catch (cause) {
+            refused.add(project);
+            throw cause;
+          }
+        };
       }
-    } catch (cause) {
-      failure = String(cause);
+      for (const [key, waiting] of pending) {
+        const project = projectOf(key) ?? 0;
+        // Written after its project was removed, so the removal has to go first.
+        if (refused.has(waiting) || removed.has(project)) continue;
+        // On the disk without its title, a capture would be there and never be listed.
+        const title = documentKey(project, TITLE);
+        if (key !== title && pending.has(title)) continue;
+        return async () => {
+          try {
+            await store.put(key, waiting.value);
+            // Replaced while it was being put, the newer value is still waiting.
+            if (pending.get(key) === waiting) pending.delete(key);
+          } catch (cause) {
+            refused.add(waiting);
+            throw cause;
+          }
+        };
+      }
+      return null;
+    };
+    for (let step = next(); step !== null; step = next()) {
+      try {
+        await step();
+      } catch (cause) {
+        failure ??= String(cause);
+      }
     }
     saving = null;
     if (failure === null) {

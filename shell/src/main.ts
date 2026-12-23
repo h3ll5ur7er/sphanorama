@@ -4,7 +4,6 @@
  */
 import type { RuntimeCapabilities, SphanoramaCore } from './bridge/core';
 import { connectCore, type RemoteCore } from './bridge/remote-core';
-import { type LockManagerLike, tierAccess, type TierAccess } from './bridge/tier-claim';
 import type { CapturePlan, ProjectId, ProjectSummary, Result } from '../../contracts/ts/contracts';
 import { createCameraAccess } from './access/camera';
 import { createMotionSensorAccess } from './access/motion';
@@ -74,10 +73,10 @@ function showSaving(now: boolean) {
 }
 
 /** Starts the worker the core runs in (ADR 0019). The page is the side that knows the base path. */
-function startCore(tier: TierAccess) {
+function startCore() {
   const worker = new Worker(new URL('./bridge/worker.ts', import.meta.url), { type: 'module' });
   const base = new URL(import.meta.env.BASE_URL, location.href).href;
-  return connectCore(worker, `${base}core/sphanorama-core.js`, tier);
+  return connectCore(worker, `${base}core/sphanorama-core.js`);
 }
 
 /** The capture: the camera, the sensor, the loop over them, and what the page offers to press. */
@@ -285,16 +284,7 @@ async function listProjects(core: SphanoramaCore,
 
 async function main() {
   try {
-    // First, because the right to the resident spill pair goes to whoever asks for it first once the
-    // page this one replaced is gone (ADR 0063).
-    const tier = await tierAccess({
-      session: () => globalThis.sessionStorage,
-      local: () => globalThis.localStorage,
-      locks: (navigator as { locks?: LockManagerLike }).locks,
-    });
-    window.addEventListener('pagehide', () => tier.depart());
-    window.addEventListener('pageshow', (event) => { if (event.persisted) tier.resume(); });
-    const { core, remote } = await startCore(tier);
+    const { core, remote } = await startCore();
     const session = wireCapture(core, remote);
 
     // On the way out, because a phone drops a background tab without warning. On the way back too:

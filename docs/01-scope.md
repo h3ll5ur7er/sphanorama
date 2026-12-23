@@ -49,6 +49,6 @@ One meaning each, in the code and in these documents.
 | **Build** | Turning a capture into a panorama. It runs in steps and first draws a preview | A CMake or npm build |
 | **Gap** | A part of the sphere that no photo covers, found by a build once it knows where the photos really pointed. The user can fill it with an extra cell | An open cell, which was planned and is not captured yet |
 | **Frame** | The pixels of one photo, held by the frame store. Contracts pass a `FrameRef`, a handle to it | |
-| **Tier** | Where a frame's bytes are: in memory, or spilled to the file on the device. In the code that decides which tab owns that file, "the tier" is the file itself | `QualityTier`, which is how good a build should be |
-| **Cooling** | Moving a finished cell's frames out of memory into that file | |
+| **Tier** | Where a frame's bytes are: in memory, or spilled to the file on the device | `QualityTier`, which is how good a build should be |
+| **Cooling** | Moving a finished cell's frames out of memory into the file of that capture | |
 | **Prior** | The sensor's guess of where a photo pointed. It starts and limits the search for the true answer and is never taken as the answer | |

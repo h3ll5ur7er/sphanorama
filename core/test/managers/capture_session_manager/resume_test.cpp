@@ -148,18 +148,12 @@ TEST_F(ResumedSession, ASessionWorthResumingIsVisibleInTheProjectListing) {
   for (const ProjectSummary& summary : listed.value) {
     EXPECT_EQ(summary.hasSession, summary.id.value == kProject.value)
         << "project " << summary.id.value << " after a cell was captured";
-    // And in this tier: `Begin` emptied it under a new token and the checkpoint wrote that one, so
-    // a page holding it offers this capture back (ADR 0083).
-    EXPECT_FALSE(summary.sessionInAnotherTier) << "project " << summary.id.value;
+    EXPECT_FALSE(summary.photosMissing) << "project " << summary.id.value;
   }
 }
 
-TEST_F(ResumedSession, ANewSessionEmptiesTheSpillTier) {
-  // Frame identities restart at 1 in every process, and the tier does not (ADR 0030). A capture
-  // that began against a tier still holding the last one's frames would hand its own frame 1 the
-  // slot an abandoned frame 1 is sitting in — and the free list would hand it back later to a
-  // read that succeeds. Emptying it at Begin is what keeps the identities this store is about to
-  // issue unclaimed.
+TEST_F(ResumedSession, ACaptureBegunAgainReplacesItsProjectsPhotos) {
+  // Nothing names them any more, and nothing else would ever take them off the disk.
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
   CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
@@ -173,22 +167,18 @@ TEST_F(ResumedSession, ANewSessionEmptiesTheSpillTier) {
   CaptureSessionManager second = Manager({.camera = &second_camera, .frames = second_store.get()});
   ASSERT_TRUE(second.Begin(kProject, Spec()).ok());
 
-  EXPECT_EQ(sink.HeldCount(), 0u) << "the new capture began on top of the old one's frames";
+  EXPECT_EQ(sink.HeldCount(), 0u);
 }
 
-TEST_F(ResumedSession, ResumingLeavesTheSpillTierAlone) {
-  // The other half, and the one that makes the first half safe to write: a resume is the reason
-  // the tier survives a reload at all, so a store that emptied it on the way in would destroy
-  // exactly the frames it was opened to recover. `Clears()` rather than `HeldCount()`, because a
-  // clear that ran and found nothing looks identical from the outside — and it is the call, not
-  // its effect, that would be the bug here.
+TEST_F(ResumedSession, ResumingRemovesNothing) {
+  // By the call and not only its effect, since a removal that found nothing looks the same.
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
   CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
   ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
   ASSERT_TRUE(FireBurstOn(first, clock, first.GetPlan().value.nodes.front().id, BurstSpec{}).ok());
   ASSERT_TRUE(first.End().ok());
-  const int clearsAfterCapture = sink.Clears();
+  const size_t askedByTheCapture = sink.Asked().size();
   const size_t heldAfterCapture = sink.HeldCount();
   ASSERT_GT(heldAfterCapture, 0u);
 
@@ -197,21 +187,14 @@ TEST_F(ResumedSession, ResumingLeavesTheSpillTierAlone) {
   CaptureSessionManager second = Manager({.camera = &second_camera, .frames = second_store.get()});
   ASSERT_TRUE(second.Resume(kProject).ok());
 
-  EXPECT_EQ(sink.Clears(), clearsAfterCapture) << "the resume emptied the tier it came back for";
+  ASSERT_EQ(sink.Asked().size(), askedByTheCapture + 1);
+  EXPECT_EQ(sink.Asked().back(), "open " + std::to_string(kProject.value));
   EXPECT_EQ(sink.HeldCount(), heldAfterCapture);
 }
 
 TEST_F(ResumedSession, AnAbandonedSphereCannotBeHalfResumed) {
-  // The pair, end to end, and the property that actually matters to somebody holding the phone:
-  // after starting over, the old capture is gone in *both* respects. Begin empties the tier and
-  // its Checkpoint replaces the project's session document in the same call, so there is no
-  // moment at which the paperwork names frames the tier no longer has.
-  //
-  // This is the case the scope note in docs/06-roadmap.md is about — one unfinished sphere,
-  // resumed by the person standing in the same spot. Two projects are a different question, and
-  // this manager still cannot see another project's document to invalidate it — what closes that
-  // case is the tier saying which capture it is holding, in
-  // `RefusesADocumentFromACaptureTheTierNoLongerHolds` below (ADR 0035).
+  // After starting over on a project, the old capture is gone in both respects: its photos, and the
+  // document that named them.
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
   CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
@@ -238,9 +221,7 @@ TEST_F(ResumedSession, AnAbandonedSphereCannotBeHalfResumed) {
   ASSERT_TRUE(restored.ok()) << restored.status.detail;
   EXPECT_TRUE(restored.value.empty()) << "the abandoned sphere came back without its pixels";
 
-  // And the pixels went with the paperwork. Without this the test passes on the document alone —
-  // Begin's Checkpoint replaces it either way — while the tier quietly keeps every frame of every
-  // sphere the phone has ever abandoned. That is the disk half, and nothing else asserts it.
+  // And the pixels went with the paperwork, which nothing would name again.
   EXPECT_EQ(sink.HeldCount(), 0u) << "the abandoned sphere's frames are still on the disk";
 }
 
@@ -398,21 +379,18 @@ TEST_F(ResumedSession, ComesBackToTheSamePlanTheSessionWasCapturedAgainst) {
   }
 }
 
-// Placed with the other resume machinery because it is the same fixture's arrangement, but the
-// subject is Begin: what happens when the tier a new capture is about to reuse will not let go.
-TEST_F(ResumedSession, ASessionDoesNotBeginOnATierThatWillNotEmpty) {
-  // The direction of the failure is the decision, and it is the opposite of the usual one. Almost
-  // everywhere else here a degraded device is carried — no sensor means vision-only, no sink means
-  // no spill. Not this: beginning anyway would put the new capture's frames on top of a sphere
-  // that is still on disk and still named by a document, under the identities that document
-  // carries. Declining is recoverable; capturing over it is not.
+TEST_F(ResumedSession, ASessionDoesNotBeginWhereTheFilesCannotBeHad) {
+  // Another tab may hold them. A capture that began anyway would keep nothing.
   auto inner = NewStore();
   StubbornStore stubborn(inner, 0);
   FakeCameraAccess camera(inner);
   CaptureSessionManager manager = Manager({.camera = &camera, .frames = &stubborn});
-  stubborn.RefuseClear(true);
-
-  EXPECT_FALSE(manager.Begin(kProject, Spec()).ok());
+  stubborn.RefuseRemoval(true);
+  EXPECT_EQ(manager.Begin(kProject, Spec()).status.code, StatusCode::Internal);
+  stubborn.RefuseRemoval(false);
+  EXPECT_FALSE(camera.IsOpen());
+  sink.FailOpens(true);
+  EXPECT_EQ(manager.Begin(kProject, Spec()).status.code, StatusCode::Busy);
 
   // And the camera goes back. The lens has to be read before the plan can be made, so this
   // refusal is reachable only with the camera already open — and an indicator left lit for a
@@ -421,15 +399,14 @@ TEST_F(ResumedSession, ASessionDoesNotBeginOnATierThatWillNotEmpty) {
 
   // Not half-begun either: the manager has no session, so the next attempt is a first attempt.
   EXPECT_FALSE(manager.GetPlan().ok());
-  stubborn.RefuseClear(false);
+  sink.FailOpens(false);
   EXPECT_TRUE(manager.Begin(kProject, Spec()).ok());
 }
 
-TEST_F(ResumedSession, ASessionThatCannotBePlannedLeavesTheTierAlone) {
-  // Ordering, stated as a test because it is invisible from the outside once it is right. The
-  // clear is the one irreversible thing Begin does, so it goes after everything that can refuse:
-  // a Begin that emptied the tier and *then* failed to plan would have destroyed a capture on its
-  // way to doing nothing at all.
+TEST_F(ResumedSession, ASessionThatCannotBePlannedLeavesThePhotosAlone) {
+  // Ordering, stated as a test because it is invisible from the outside once it is right. Removing
+  // the project's photos is the one irreversible thing Begin does, so it goes after everything that
+  // can refuse.
   auto inner = NewStore();
   StubbornStore stubborn(inner, 0);
   FakeCameraAccess camera(inner);
@@ -437,7 +414,7 @@ TEST_F(ResumedSession, ASessionThatCannotBePlannedLeavesTheTierAlone) {
   CapturePlanSpec impossible = Spec();
   // A strategy the rings planner does not lay, which it refuses. It has to be a *real* planner: the
   // fixture's plans anything, so nothing would refuse and the assertion below would pass
-  // against a Begin that clears first. And it has to be a field nothing before the planner reads:
+  // against a Begin that removes first. And it has to be a field nothing before the planner reads:
   // the field of view is substituted from the camera when the spec leaves it unset, which the first
   // arrangement here did and began perfectly happily. Nothing reads the strategy but the planner,
   // so it stays the planner's refusal wherever a spec check sits; the code says which refused.
@@ -447,7 +424,7 @@ TEST_F(ResumedSession, ASessionThatCannotBePlannedLeavesTheTierAlone) {
                                            .frames = &stubborn});
   EXPECT_EQ(planned.Begin(kProject, impossible).status.code, StatusCode::Unsupported);
 
-  EXPECT_EQ(stubborn.Clears(), 0) << "the tier was emptied for a session that never started";
+  EXPECT_EQ(stubborn.Removals(), 0) << "photos were removed for a session that never started";
 }
 
 bool second_store_pin(IFrameStoreAccess& store, const FrameRef& frame) {
@@ -595,8 +572,8 @@ TEST_F(ResumedSession, DoesNotAskForTheCameraForAResumeThatCannotHappen) {
   // has the lens in the document. So a resume that is going to fail must not have lit the
   // indicator and asked for permission on the way to failing.
   //
-  // The failure driven here is the realistic one: a device whose OPFS handle did not open has a
-  // store with no spill tier, which refuses every Adopt.
+  // The failure driven here is a browser that gives the page no files, which has no photo of any
+  // capture an earlier page took.
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
   CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});

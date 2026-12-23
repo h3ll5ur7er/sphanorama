@@ -112,8 +112,9 @@ class PaddingFrameStore : public IFrameStoreAccess {
   Result<bool> Has(const FrameRef& f) override { return inner_.Has(Real(f)); }
   Status Demote(const FrameRef& f, Residency t) override { return inner_.Demote(Real(f), t); }
   Status Adopt(const FrameRef& f) override { return inner_.Adopt(Real(f)); }
-  Status Clear() override { return inner_.Clear(); }
-  Result<uint64_t> TierGeneration() override { return inner_.TierGeneration(); }
+  Status Open(ProjectId project) override { return inner_.Open(project); }
+  Status Remove(ProjectId project) override { return inner_.Remove(project); }
+  Result<bool> HasPhotosOf(ProjectId project) override { return inner_.HasPhotosOf(project); }
 
  private:
   static constexpr int32_t kPad = 8;
@@ -1067,8 +1068,9 @@ class CountingForgets final : public IFrameStoreAccess {
   Result<bool> Has(const FrameRef& f) override { return inner_.Has(f); }
   Status Demote(const FrameRef& f, Residency t) override { return inner_.Demote(f, t); }
   Status Adopt(const FrameRef& f) override { return inner_.Adopt(f); }
-  Status Clear() override { return inner_.Clear(); }
-  Result<uint64_t> TierGeneration() override { return inner_.TierGeneration(); }
+  Status Open(ProjectId project) override { return inner_.Open(project); }
+  Status Remove(ProjectId project) override { return inner_.Remove(project); }
+  Result<bool> HasPhotosOf(ProjectId project) override { return inner_.HasPhotosOf(project); }
 
  private:
   IFrameStoreAccess& inner_;

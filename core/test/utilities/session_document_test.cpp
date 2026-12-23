@@ -22,7 +22,6 @@ SessionDocument Full() {
   SessionDocument document;
   document.session = 41;
   document.nextCandidate = 53;
-  document.generation = 67;
   document.spec.strategy = TessellationStrategy::Adaptive;
   document.spec.horizontalFovDeg = 65.5;
   document.spec.verticalFovDeg = 51.25;
@@ -73,7 +72,7 @@ SessionDocument Full() {
 constexpr const char* kText =
     "sphanorama-session 3\n"
     "session 41 53\n"
-    "tier 67\n"
+    "tier 0\n"
     "lens 0 0\n"
     "spec 2 65.5 51.25 0.375 7.5 0 3\n"
     "cell 11 2 0.90909090909090906 0.090909090909090912 0.18181818181818182 0.36363636363636365 6.25\n"
@@ -95,7 +94,6 @@ void ExpectSame(const Quat& read, const Quat& written) {
 void ExpectSame(const SessionDocument& read, const SessionDocument& written) {
   EXPECT_EQ(read.session, written.session);
   EXPECT_EQ(read.nextCandidate, written.nextCandidate);
-  EXPECT_EQ(read.generation, written.generation);
   EXPECT_EQ(read.spec.strategy, written.spec.strategy);
   EXPECT_EQ(read.spec.horizontalFovDeg, written.spec.horizontalFovDeg);
   EXPECT_EQ(read.spec.verticalFovDeg, written.spec.verticalFovDeg);
@@ -273,7 +271,7 @@ TEST(SessionDocument, RefusesAShapeItDoesNotKnow) {
 }
 
 TEST(SessionDocument, RefusesADocumentMissingALine) {
-  for (const char* line : {"session 41 53\n", "tier 67\n", "lens 0 0\n",
+  for (const char* line : {"session 41 53\n", "tier 0\n", "lens 0 0\n",
                            "spec 2 65.5 51.25 0.375 7.5 0 3\n"}) {
     EXPECT_FALSE(Reads(Replaced(kText, line, ""))) << line;
   }

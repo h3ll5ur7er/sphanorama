@@ -105,11 +105,8 @@ class PanoramaBuildAccuracy : public ::testing::TestWithParam<FeatureDetector> {
   // With `unshot`, cells the plan held that no frame was taken for.
   void WriteCapture(const std::vector<Quat>& poses, const std::vector<Quat>& unshot = {}) {
     ASSERT_TRUE(projects_.WriteDocument(kProject, "title", "a hangar").ok());
-    auto generation = store_.TierGeneration();
-    ASSERT_TRUE(generation.ok());
     SessionDocument document;
     document.session = 1;
-    document.generation = generation.value;
     document.spec.horizontalFovDeg = HorizontalFovDeg(lens_);
     document.spec.verticalFovDeg = VerticalFovDeg(lens_);
     for (size_t i = 0; i < frames_.size(); ++i) {

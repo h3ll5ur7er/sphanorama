@@ -1,0 +1,194 @@
+/** The browser's private file system in memory: locks, a disk that fills up, and a tab that dies. */
+import type { CaptureDirectory } from './capture-files';
+import type { SpillFile } from './spill-host';
+
+/** One file. `kept` is what a phone that loses its power still has of it. */
+interface Bytes {
+  now: Uint8Array;
+  kept: Uint8Array;
+}
+
+export interface FakeDisk {
+  /** What one worker sees. */
+  directory(): CaptureDirectory;
+  /** Ends every worker: their files are free, whatever they were in the middle of. */
+  endWorkers(): void;
+  names(): string[];
+  bytes(name: string): Uint8Array;
+  put(name: string, bytes: Uint8Array): void;
+  /** Bytes in all files together that a write may not go past. */
+  setRoom(bytes: number): void;
+  /** Lets this many more changes through, does part of the next, and nothing after it. */
+  dieAfter(changes: number): void;
+  /** Lets this many more changes through, does the next and says it failed, and goes on as before. */
+  refuseAfter(changes: number): void;
+  /** How many changes there have been. */
+  changes(): number;
+  /** The disk as it may be found after the death: for each file, as it was or as it was last flushed. */
+  afterwards(): FakeDisk[];
+  /** An open file, for the tests that need no directory. */
+  open(name: string): SpillFile;
+  /** Every open file by name. */
+  held(): string[];
+}
+
+const domError = (name: string) => Object.assign(new Error(name), { name });
+
+export function fakeDisk(from: Map<string, Bytes> = new Map()): FakeDisk {
+  const files = from;
+  let open = new Set<string>();
+  let room = Infinity;
+  let changes = 0;
+  let last = Infinity;
+  let refused = Infinity;
+  // Handles of ended workers do nothing any more.
+  let generation = 0;
+
+  /** True for a change to do whole, false for the one to do in part. */
+  const change = (): boolean => {
+    changes += 1;
+    if (changes > last + 1) throw new Error('the worker is gone');
+    return changes <= last;
+  };
+  const resized = (bytes: Uint8Array, size: number) => {
+    const next = new Uint8Array(size);
+    next.set(bytes.subarray(0, size));
+    return next;
+  };
+  const used = () => [...files.values()].reduce((sum, file) => sum + file.now.length, 0);
+
+  const handle = (name: string) => {
+    if (open.has(name)) throw domError('NoModificationAllowedError');
+    const file = files.get(name);
+    if (file === undefined) throw domError('NotFoundError');
+    open.add(name);
+    const mine = generation;
+    let closed = false;
+    const alive = () => {
+      if (closed || mine !== generation) throw domError('InvalidStateError');
+    };
+    return {
+      write(bytes: Uint8Array, { at }: { at: number }) {
+        alive();
+        const whole = change();
+        const free = room - used() + file.now.length - at;
+        // Short enough to cut an index off in the middle, which is padded to a block.
+        const fits = Math.max(0, Math.min(whole ? bytes.length : Math.min(bytes.length >> 1, 40), free));
+        if (at + fits > file.now.length) file.now = resized(file.now, at + fits);
+        file.now.set(bytes.subarray(0, fits), at);
+        if (!whole) throw new Error('the worker is gone');
+        if (changes === refused) throw new Error('refused');
+        return fits;
+      },
+      read(into: Uint8Array, { at }: { at: number }) {
+        alive();
+        const got = file.now.subarray(at, at + into.length);
+        into.set(got);
+        return got.length;
+      },
+      truncate(size: number) {
+        alive();
+        if (!change()) throw new Error('the worker is gone');
+        file.now = resized(file.now, size);
+        if (changes === refused) throw new Error('refused');
+      },
+      flush() {
+        alive();
+        if (!change()) throw new Error('the worker is gone');
+        if (changes === refused) throw new Error('refused');
+        file.kept = file.now.slice();
+      },
+      getSize() {
+        alive();
+        return file.now.length;
+      },
+      close() {
+        if (!closed && mine === generation) open.delete(name);
+        closed = true;
+      },
+    };
+  };
+
+  const disk: FakeDisk = {
+    directory(): CaptureDirectory {
+      const directory: CaptureDirectory = {
+        async getFileHandle(name, options) {
+          if (!files.has(name)) {
+            if (!options?.create) throw domError('NotFoundError');
+            if (!change()) throw new Error('the worker is gone');
+            files.set(name, { now: new Uint8Array(0), kept: new Uint8Array(0) });
+          }
+          return {
+            createSyncAccessHandle: async () => handle(name),
+            async getFile() {
+              const { now } = files.get(name)!;
+              return { size: now.length, text: async () => new TextDecoder().decode(now) };
+            },
+            async move(_: CaptureDirectory, to: string) {
+              if (open.has(name) || open.has(to)) throw domError('NoModificationAllowedError');
+              if (!change()) throw new Error('the worker is gone');
+              files.set(to, files.get(name)!);
+              files.delete(name);
+            },
+          };
+        },
+        async removeEntry(name) {
+          if (open.has(name)) throw domError('NoModificationAllowedError');
+          if (!files.has(name)) throw domError('NotFoundError');
+          if (!change()) throw new Error('the worker is gone');
+          files.delete(name);
+        },
+        async* keys() {
+          yield* [...files.keys()];
+        },
+      };
+      return directory;
+    },
+    endWorkers() {
+      open = new Set();
+      generation += 1;
+    },
+    names: () => [...files.keys()].sort(),
+    bytes: (name) => files.get(name)!.now,
+    put: (name, bytes) => { files.set(name, { now: bytes, kept: bytes.slice() }); },
+    setRoom: (bytes) => { room = bytes; },
+    dieAfter: (more) => { last = changes + more; },
+    refuseAfter: (more) => { refused = changes + more + 1; },
+    changes: () => changes,
+    afterwards() {
+      const names = [...files.keys()];
+      return Array.from({ length: 2 ** names.length }, (_, choice) =>
+        fakeDisk(new Map(names.map((name, bit) => {
+          const file = files.get(name)!;
+          const bytes = ((choice >> bit) & 1) === 0 ? file.now : file.kept;
+          return [name, { now: bytes.slice(), kept: bytes.slice() }];
+        }))));
+    },
+    open(name) {
+      if (!files.has(name)) files.set(name, { now: new Uint8Array(0), kept: new Uint8Array(0) });
+      const raw = handle(name);
+      return {
+        write: (bytes, at) => raw.write(bytes, { at }),
+        read: (into, at) => raw.read(into, { at }),
+        truncate: raw.truncate,
+        size: raw.getSize,
+        flush: raw.flush,
+        close: raw.close,
+      };
+    },
+    held: () => [...open].sort(),
+  };
+  return disk;
+}
+
+/** Makes the index in a file one that a later version of the app wrote. */
+export function fromALaterVersion(disk: FakeDisk, name: string): void {
+  const text = new TextDecoder().decode(disk.bytes(name)).trimEnd().slice(8).replace('"v":3', '"v":4');
+  let sum = 0x811c9dc5;
+  for (const byte of new TextEncoder().encode(text)) sum = Math.imul(sum ^ byte, 0x01000193);
+  disk.put(name, new TextEncoder().encode((sum >>> 0).toString(16).padStart(8, '0') + text));
+}
+
+/** A photo of `length` bytes that are all `fill`, and the number that stands in for its hash. */
+export const photo = (fill: number, length = 16) => new Uint8Array(length).fill(fill);
+export const hashOf = (bytes: Uint8Array) => bytes.reduce((sum, byte) => sum * 31 % 1_000_003 + byte, 7);

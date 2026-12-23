@@ -12,7 +12,8 @@ constexpr const char* kComponent = "OpfsSpillSink";
 //
 // Frame ids cross as doubles because that is what a JavaScript number is. They come from the
 // store's own counter, and `Adopt` refuses to step it past 2^52 (`IdentityWithHeadroom`), so every
-// one of them is exact.
+// one of them is exact. So is a project's, which the page issued as one, and a hash, by `ISpillSink`.
+// Nothing here asks whether there is a host: the store is given this sink only where there is.
 //
 // The byte spans cross as a pointer and a length, viewed through HEAPU8 rather than copied. The
 // view is taken and used inside one synchronous call with no allocation in between, so memory
@@ -23,70 +24,78 @@ EM_JS(int32_t, host_spill_available, (), {
   return Module.sphSpill ? 1 : 0;
 });
 
-EM_JS(int32_t, host_spill_write, (double frame, const uint8_t* bytes, int32_t size), {
-  if (!Module.sphSpill) return 0;
-  return Module.sphSpill.write(frame, HEAPU8.subarray(bytes, bytes + size)) ? 1 : 0;
+EM_JS(int32_t, host_spill_write, (double frame, const uint8_t* bytes, int32_t size, double hash), {
+  return Module.sphSpill.write(frame, HEAPU8.subarray(bytes, bytes + size), hash) ? 1 : 0;
 });
 
-EM_JS(int32_t, host_spill_read, (double frame, uint8_t* into, int32_t size), {
-  if (!Module.sphSpill) return 0;
-  return Module.sphSpill.read(frame, HEAPU8.subarray(into, into + size)) ? 1 : 0;
+// The hash the frame was written with, or -1 where it could not be read.
+EM_JS(double, host_spill_read, (double frame, uint8_t* into, int32_t size), {
+  const hash = Module.sphSpill.read(frame, HEAPU8.subarray(into, into + size));
+  return hash === null ? -1 : hash;
 });
 
 EM_JS(int32_t, host_spill_has, (double frame, double size), {
-  // Asked for, since a page whose cached worker script is older than its .wasm lacks it.
-  if (!Module.sphSpill || typeof Module.sphSpill.has !== 'function') return -1;
   const held = Module.sphSpill.has(frame, size);
   return held === null ? -1 : held ? 1 : 0;
 });
 
 EM_JS(int32_t, host_spill_drop, (double frame), {
-  if (!Module.sphSpill) return 0;
   return Module.sphSpill.drop(frame) ? 1 : 0;
 });
 
-EM_JS(int32_t, host_spill_clear, (), {
-  // The method, not just the host: `clear` is newer than the host, so a page whose cached worker
-  // script is older than its .wasm lacks it. Calling it would throw, which ends the core, where
-  // returning 0 refuses the clear and lets `Begin` decline the session.
-  if (!Module.sphSpill || typeof Module.sphSpill.clear !== 'function') return 0;
-  return Module.sphSpill.clear() ? 1 : 0;
+// 0 for done, 1 for a project another tab has open, 2 for anything else.
+EM_JS(int32_t, host_spill_open, (double project), {
+  const said = Module.sphSpill.open(project);
+  return said === 'ok' ? 0 : said === 'busy' ? 1 : 2;
 });
 
-EM_JS(double, host_spill_generation, (), {
-  // A negative answer means "cannot say", which is not the same as any token — the same
-  // half-updated page the clear above guards against, a cached worker script beside a fresh
-  // .wasm. Zero would be the wrong sentinel: that is what a host with no spill tier at all
-  // reports, and a session document written against this one could then be matched to it later.
-  if (!Module.sphSpill || typeof Module.sphSpill.generation !== 'function') return -1;
-  var said = Module.sphSpill.generation();
-  return typeof said === 'number' && Number.isSafeInteger(said) && said > 0 ? said : -1;
+EM_JS(int32_t, host_spill_remove, (double project), {
+  const said = Module.sphSpill.remove(project);
+  return said === 'ok' ? 0 : said === 'busy' ? 1 : 2;
 });
+
+EM_JS(int32_t, host_spill_has_photos_of, (double project), {
+  return Module.sphSpill.hasPhotosOf(project) ? 1 : 0;
+});
+
+Status AsStatus(int32_t answered) {
+  if (answered == 0) return Status::Ok();
+  if (answered == 1) {
+    return Fail(StatusCode::Busy, kComponent,
+                "This capture is open in another tab of this browser. Close that tab, then try again.");
+  }
+  return Fail(StatusCode::Internal, kComponent,
+              "This browser would not give the app the files for the photos of this capture. Reload, then "
+              "try again.");
+}
 
 }  // namespace
 
 bool OpfsSpillSink::Available() { return host_spill_available() != 0; }
 
-Status OpfsSpillSink::Write(uint64_t frame, std::span<const uint8_t> bytes) {
+Status OpfsSpillSink::Write(uint64_t frame, std::span<const uint8_t> bytes, uint64_t hash) {
   if (bytes.empty()) return Fail(StatusCode::InvalidArgument, kComponent, "nothing to spill");
   if (host_spill_write(static_cast<double>(frame), bytes.data(),
-                       static_cast<int32_t>(bytes.size())) == 0) {
+                       static_cast<int32_t>(bytes.size()), static_cast<double>(hash)) == 0) {
     // The host does not say why, and the honest reason on a phone is almost always the same one:
     // there is no more room. A caller that could tell the two apart would do nothing different —
     // the store keeps the frame in the heap either way.
-    return Fail(StatusCode::FrameStoreExhausted, kComponent,
+    return Fail(StatusCode::StorageQuotaExceeded, kComponent,
                 "the spill file would not take this frame");
   }
   return Status::Ok();
 }
 
-Status OpfsSpillSink::Read(uint64_t frame, std::span<uint8_t> bytes) {
-  if (bytes.empty()) return Fail(StatusCode::InvalidArgument, kComponent, "nothing to read into");
-  if (host_spill_read(static_cast<double>(frame), bytes.data(),
-                      static_cast<int32_t>(bytes.size())) == 0) {
-    return Fail(StatusCode::Internal, kComponent, "the spilled frame could not be read back");
+Result<uint64_t> OpfsSpillSink::Read(uint64_t frame, std::span<uint8_t> bytes) {
+  if (bytes.empty()) {
+    return Err<uint64_t>(StatusCode::InvalidArgument, kComponent, "nothing to read into");
   }
-  return Status::Ok();
+  const double hash = host_spill_read(static_cast<double>(frame), bytes.data(),
+                                      static_cast<int32_t>(bytes.size()));
+  if (hash < 0) {
+    return Err<uint64_t>(StatusCode::Internal, kComponent, "the spilled frame could not be read back");
+  }
+  return Ok(static_cast<uint64_t>(hash));
 }
 
 Result<bool> OpfsSpillSink::Has(uint64_t frame, int64_t size) {
@@ -97,29 +106,16 @@ Result<bool> OpfsSpillSink::Has(uint64_t frame, int64_t size) {
   return Ok(said != 0);
 }
 
-Status OpfsSpillSink::Clear() {
-  if (host_spill_clear() == 0) {
-    // A refusal here stops a session from beginning, which is the point: the frames still down
-    // there belong to a sphere whose document may still name them, and a capture that started
-    // anyway would issue their identities to its own frames.
-    return Fail(StatusCode::Internal, kComponent, "the spill file could not be emptied");
-  }
-  return Status::Ok();
+Status OpfsSpillSink::Open(ProjectId project) {
+  return AsStatus(host_spill_open(static_cast<double>(project.value)));
 }
 
-Result<uint64_t> OpfsSpillSink::Generation() {
-  // The token crosses as a double, like the frame ids above and for the same reason: it is a
-  // JavaScript number. It is minted with 52 bits so that it is exact on the way through, and the
-  // host refuses to hand over anything that is not.
-  const double said = host_spill_generation();
-  if (said < 0) {
-    // Refused rather than substituted. Any number invented here would be one a session document
-    // could be written against and later matched to — the failure the token exists to remove,
-    // reached by the component that was supposed to prevent it.
-    return Err<uint64_t>(StatusCode::Unsupported, kComponent,
-                         "this spill host cannot say which capture it is holding");
-  }
-  return Ok(static_cast<uint64_t>(said));
+Status OpfsSpillSink::Remove(ProjectId project) {
+  return AsStatus(host_spill_remove(static_cast<double>(project.value)));
+}
+
+Result<bool> OpfsSpillSink::HasPhotosOf(ProjectId project) {
+  return Ok(host_spill_has_photos_of(static_cast<double>(project.value)) != 0);
 }
 
 Status OpfsSpillSink::Drop(uint64_t frame) {

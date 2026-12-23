@@ -13,7 +13,6 @@ import { coreFrom, type CoreRuntime, type HostState, type RuntimeCapabilities, t
   from './core';
 import type { GrabbedFrame } from '../access/preview-frame';
 import type { CameraOpening, FromWorker, LockReport, ToWorker } from './protocol';
-import type { TierAccess } from './tier-claim';
 
 /**
  * A request minus the number that pairs it with its answer, so callers describe what they want
@@ -70,17 +69,11 @@ export interface RemoteCore extends CoreRuntime {
   /** Fires when the core wants the locks back: only the page can apply constraints to a track. */
   onReleaseLocks(handler: () => void): void;
   /**
-   * Whether the worker got a spill tier. False means the frame store has nowhere to put a frame
-   * it cannot hold, so a capture is capped at what fits in RAM — degraded, not broken, and worth
-   * saying out loud rather than surfacing later as a refusal nobody can explain (ADR 0020).
+   * Whether the browser gives the worker files for photos. Without them a capture is capped at what
+   * fits in memory and is lost when the page closes, which a person has to hear before starting one
+   * (ADR 0097).
    */
   canSpill(): boolean;
-  /**
-   * Whether that tier is the resident pair, the one a reload resumes from (ADR 0063). False both
-   * for a tier of the worker's own and where there is no tier at all, which `canSpill` tells
-   * apart.
-   */
-  holdsResidentTier(): boolean;
   /**
    * Why the worker's document store would not load, or null. The core then lists nothing and fails
    * nothing, since its store runs from memory, so only this says a capture may be waiting
@@ -94,8 +87,7 @@ export interface RemoteCoreHandle {
   remote: RemoteCore;
 }
 
-export async function connectCore(worker: WorkerLike, coreUrl: string,
-                                  tier: Pick<TierAccess, 'access' | 'settle'>): Promise<RemoteCoreHandle> {
+export async function connectCore(worker: WorkerLike, coreUrl: string): Promise<RemoteCoreHandle> {
   const pending = new Map<number, { resolve: (m: FromWorker) => void; reject: (e: Error) => void }>();
   let closeCamera: () => void = () => {};
   let releaseLocks: () => void = () => {};
@@ -125,9 +117,6 @@ export async function connectCore(worker: WorkerLike, coreUrl: string,
     // Nothing is coming from it and nothing more will be sent to it. Releasing it here means a
     // page that reports the failure is not also holding a thread that failed to start.
     worker.terminate?.();
-    // And a worker that is gone holds no files, so the page lets go of the right to them: otherwise
-    // a broken tab left open keeps every other page off a free pair (ADR 0063).
-    tier.settle(false);
     // The documents it had not persisted went with it, and no push will say so.
     persisting = reason;
     persistChange(reason);
@@ -188,7 +177,7 @@ export async function connectCore(worker: WorkerLike, coreUrl: string,
   // `die` is idempotent, so an `error` event that arrives alongside this is not a second death.
   let booted: FromWorker;
   try {
-    booted = await ask({ kind: 'boot', coreUrl, access: tier.access });
+    booted = await ask({ kind: 'boot', coreUrl });
   } catch (cause) {
     die(`the core worker failed to boot: ${cause instanceof Error ? cause.message : String(cause)}`);
     throw cause;
@@ -197,9 +186,6 @@ export async function connectCore(worker: WorkerLike, coreUrl: string,
     die('the worker answered boot with something else');
     throw new Error('the worker answered boot with something else');
   }
-  // Settled as soon as it is known: a page whose worker did not get the resident pair lets go of the
-  // right to it, so the page it belongs to can be handed it.
-  tier.settle(booted.resident);
   const methodNames = booted.methods;
 
   const motionSampleLayout = booted.motionSampleLayout ?? null;
@@ -257,7 +243,6 @@ export async function connectCore(worker: WorkerLike, coreUrl: string,
       releaseLocks = handler;
     },
     canSpill: () => booted.spill,
-    holdsResidentTier: () => booted.resident,
     storageError: () => booted.storageError ?? null,
   };
 

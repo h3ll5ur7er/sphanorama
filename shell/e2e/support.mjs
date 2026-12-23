@@ -99,6 +99,32 @@ export async function countCandidates(page) {
   });
 }
 
+/** Every file the app keeps on the device, with its size. */
+export async function storedFiles(page) {
+  return page.evaluate(async () => {
+    const found = [];
+    for await (const [name, handle] of (await navigator.storage.getDirectory()).entries()) {
+      // One that is deleted meanwhile is not kept.
+      const file = await handle.getFile().catch(() => null);
+      if (file !== null) found.push({ name, size: file.size });
+    }
+    return found;
+  });
+}
+
+/** What reading each photo of the capture answers: 'ok', or why it cannot be read. */
+export const photosReadBack = (page) => page.evaluate(async () => {
+  const { captureSession } = window.sphanoramaCore;
+  const said = [];
+  for (const node of (await captureSession.getPlan()).value.nodes) {
+    for (const candidate of (await captureSession.candidates(node.id)).value) {
+      const drawn = await captureSession.candidatePreview(node.id, candidate.id, 64);
+      said.push(drawn.ok ? 'ok' : drawn.status.detail);
+    }
+  }
+  return said;
+});
+
 export const RAD_TO_DEG = 180 / Math.PI;
 
 /**

@@ -39,7 +39,11 @@ class MemoryFrameStoreAccess final : public IFrameStoreAccess {
   // No default ceiling. How much memory there is to spend is a property of the host, so the
   // composition root states it. The sink is optional and non-owning: a host with nowhere to put a
   // spilled frame passes nothing, and its store refuses to spill rather than pretending to.
-  explicit MemoryFrameStoreAccess(int64_t heapCeilingBytes, ISpillSink* spill = nullptr);
+  //
+  // `firstFrame` is the first identity issued. Where frames outlive the process, the composition root
+  // gives one no earlier process can have reached.
+  explicit MemoryFrameStoreAccess(int64_t heapCeilingBytes, ISpillSink* spill = nullptr,
+                                  uint64_t firstFrame = 1);
 
   Result<FrameRef> Allocate(int32_t width, int32_t height, PixelFormat format) override;
   Result<std::span<uint8_t>> Pin(const FrameRef& frame) override;
@@ -49,8 +53,9 @@ class MemoryFrameStoreAccess final : public IFrameStoreAccess {
   Status Adopt(const FrameRef& frame) override;
   Result<bool> Has(const FrameRef& frame) override;
   Status Forget(const FrameRef& frame) override;
-  Status Clear() override;
-  Result<uint64_t> TierGeneration() override;
+  Status Open(ProjectId project) override;
+  Status Remove(ProjectId project) override;
+  Result<bool> HasPhotosOf(ProjectId project) override;
 
   // What the ceiling is made of just now, and a fingerprint of a frame's bytes, for tests.
   Result<FrameStoreBudget> Budget();
@@ -77,8 +82,8 @@ class MemoryFrameStoreAccess final : public IFrameStoreAccess {
     // Whether a resident frame's bytes came whole from a copy the sink still holds — set by the
     // fault-in that read them, and read only while the frame is resident — so that putting back a
     // frame that was only read can skip the write. Not the same as `inSink`: a sink that refuses a
-    // rewrite, or a clear, may already have given up the copy — the browser's does — and Forget
-    // still owes it a Drop for whatever is left, while a put-back must no longer count on it.
+    // rewrite may already have given up the copy, and Forget still owes it a Drop for whatever is
+    // left, while a put-back must no longer count on it.
     bool sinkCopyIntact = false;
     Residency residency = Residency::HeapEncoded;
     int pins = 0;
@@ -89,6 +94,9 @@ class MemoryFrameStoreAccess final : public IFrameStoreAccess {
   // Pin needs it and so does a demotion that names a heap tier, and one copy is what keeps the
   // budget and the bytes from disagreeing about where the frame is.
   Status FaultIn(Entry& entry, uint64_t id);
+  // Refused while a frame is pinned; without one, forgets them all and tells the sink nothing.
+  Status RequireUnpinned() const;
+  void ForgetAll();
   // Moves an entry's bytes between the two budget tiers. Every residency change goes through it,
   // so the totals cannot drift from the entries they are meant to describe.
   void Reclassify(Entry& entry, Residency target);
@@ -115,7 +123,8 @@ class MemoryFrameStoreAccess final : public IFrameStoreAccess {
   // answer "how much is left" would make the store quadratic in the thing it exists to bound.
   int64_t heap_used_ = 0;
   int64_t spilled_ = 0;
-  uint64_t next_id_ = 1;
+  ProjectId open_;
+  uint64_t next_id_;
 };
 
 }  // namespace sphanorama

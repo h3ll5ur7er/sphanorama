@@ -312,7 +312,7 @@ TEST_F(ResumedSession, AResumeStepsPastNoIdentityThatLeavesNoHeadroom) {
   };
   for (const auto& [tag, field, value, headroom, resumesAgain] : cases) {
     SCOPED_TRACE(tag + " field " + std::to_string(field) + " = " + std::to_string(value));
-    // A capture of its own each time: the follow-up `Begin` below empties the tier.
+    // A capture of its own each time: the follow-up `Begin` below removes its photos.
     auto first_store = NewStore();
     FakeCameraAccess first_camera(first_store);
     CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
