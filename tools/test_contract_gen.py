@@ -40,6 +40,17 @@ class EnumTest(unittest.TestCase):
         ts = emit("enum class StatusCode : uint16_t { Ok = 0, NotFound, Internal };\n")
         self.assertIn("'Ok' | 'NotFound' | 'Internal'", ts)
 
+    def test_an_explicit_value_that_is_not_the_members_index_is_refused(self):
+        # C++ sends the value and TypeScript reads an index into the member list, so any other value
+        # arrives as a neighbour's name.
+        for members in ("Low = 1, High = 5", "Low, High = 5", "Low = 0, High = 0",
+                        "Low, High = kLast"):
+            with self.subTest(members=members), \
+                    self.assertRaises(contract_gen.ContractSyntaxError) as refused:
+                parse(f"enum class Level : uint8_t {{ {members} }};\n")
+            self.assertIn("Level", str(refused.exception))
+        emit("enum class Level : uint8_t { Low = 0, High = 1 };\n")
+
     def test_a_trailing_comment_on_an_enum_member_keeps_the_next_member(self):
         # Joined into one line before comments were cut, a trailing comment swallowed the member
         # after it, and every ordinal past it decoded one place off in the page.
@@ -196,6 +207,55 @@ class InterfaceTest(unittest.TestCase):
                   "  virtual Status Begin(const CapturePlanSpec& spec) = 0;\n};\n")
         self.assertIn("begin(spec: CapturePlanSpec): Promise<Result<void>>;", ts)
 
+    def test_a_parameter_the_method_could_write_through_is_refused(self):
+        # It would be mirrored as an input, and what the manager wrote would never cross back.
+        def interface(parameter):
+            return ("// @boundary\nclass ICaptureSessionManager {\n public:\n"
+                    f"  virtual Status Begin({parameter}) = 0;\n}};\n")
+        for parameter in ("CapturePlanSpec& spec", "std::vector<NodeId>& cells",
+                          "std::span<const Sample>& samples", "CapturePlanSpec&& spec",
+                          "std::span<uint8_t> into"):
+            with self.subTest(parameter=parameter), \
+                    self.assertRaises(contract_gen.ContractSyntaxError) as refused:
+                parse(interface(parameter))
+            self.assertIn("Begin", str(refused.exception))
+        for parameter in ("const CapturePlanSpec& spec", "CapturePlanSpec const& spec"):
+            self.assertIn("begin(spec: CapturePlanSpec)", emit(interface(parameter)))
+
+    def test_a_marker_the_generator_cannot_follow_is_refused(self):
+        # Read as no interface at all, each would leave the mirror and the dispatch without it and
+        # say nothing.
+        body = " {\n public:\n  virtual Status Delete(ProjectId project) = 0;\n};\n"
+        for declaration in ("// @boundary @facade\nclass IProjectManager final" + body,
+                            "// @boundary\nclass IProjectManager : public IBase" + body,
+                            "// @boundary\nclass IProjectManager\n" + body,
+                            "// @boundary\n\nclass IProjectManager" + body,
+                            "// @boundary\nstruct IProjectManager" + body,
+                            "// @facade\nclass IProjectManager" + body):
+            with self.subTest(declaration=declaration), \
+                    self.assertRaises(contract_gen.ContractSyntaxError):
+                parse(declaration)
+
+    def test_every_comment_style_can_carry_a_marker(self):
+        for slashes in ("//", "///", "//!"):
+            with self.subTest(slashes=slashes):
+                self.assertIn("ProjectManager", emit(
+                    f"{slashes} @boundary @facade\nclass IProjectManager {{\n public:\n"
+                    "  virtual Status Delete(ProjectId project) = 0;\n};\n"))
+
+    def test_a_marker_inside_a_sentence_is_refused_not_guessed_at(self):
+        # Either reading would be silent: the interface crosses unasked, or does not cross.
+        for comment in ("// V3, things. @boundary @facade", "// Not marked @boundary: it moves bytes.",
+                        "/** @boundary @facade */", "/**\n * @boundary\n */"):
+            with self.subTest(comment=comment), \
+                    self.assertRaises(contract_gen.ContractSyntaxError) as refused:
+                parse(comment + "\nclass IThing {\n public:\n"
+                      "  virtual Status Drop(FrameId frame) = 0;\n};\n")
+            self.assertIn("begins its comment line", str(refused.exception))
+        with self.assertRaises(contract_gen.ContractSyntaxError):
+            parse("class IThing {  // @boundary\n public:\n"
+                  "  virtual Status Drop(FrameId frame) = 0;\n};\n")
+
     def test_trailing_const_on_a_method_is_accepted(self):
         ts = emit("// @boundary\nclass ICaptureSessionManager {\n public:\n"
                   "  virtual Result<CapturePlan> GetPlan() const = 0;\n};\n")
@@ -219,6 +279,21 @@ class StrictnessTest(unittest.TestCase):
     def test_pointer_field_is_rejected(self):
         with self.assertRaises(contract_gen.ContractSyntaxError):
             parse("struct S { int32_t* ptr = nullptr; };\n")
+
+    def test_a_refusal_names_the_header_and_the_line(self):
+        # Three bodies, each with its own reader, and the line is the member's rather than the
+        # declaration's: an interface here can run to two hundred lines.
+        for header, line in (
+                ("enum class E {\n  A,\n  B = 7\n};\n", 3),
+                ("// A doc line.\nstruct S {\n  double a = 0;\n\n  long double b = 0;\n};\n", 5),
+                ("// @boundary\nclass IX {\n public:\n  virtual Status A() = 0;\n"
+                 "  virtual Status B(Spec& out) = 0;\n};\n", 5),
+                ("double a = 0;\n// @boundary\nclass IX final {\n};\n", 3)):
+            with self.subTest(header=header), \
+                    self.assertRaises(contract_gen.ContractSyntaxError) as refused:
+                contract_gen.parse(header, "types/thing.h")
+            self.assertTrue(str(refused.exception).startswith(f"types/thing.h:{line}: "),
+                            str(refused.exception))
 
     def test_error_names_the_construct_it_could_not_parse(self):
         with self.assertRaises(contract_gen.ContractSyntaxError) as ctx:

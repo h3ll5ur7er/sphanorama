@@ -2,7 +2,9 @@ import { test, expect } from '@playwright/test';
 import { resolve } from 'node:path';
 import { existsSync } from 'node:fs';
 
-import { aimAtACell, countCandidates, dist, serve, viewfinderIsLive } from './support.mjs';
+import {
+  aimAtACell, countCandidates, dist, expectReadable, serve, viewfinderIsLive,
+} from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
 
@@ -412,6 +414,7 @@ test('a burst the phone turns away from keeps nothing, and the cell is still wan
     }, aimed);
     await expect(page.locator('#guidance')).toContainText(/moved while capturing/,
       { timeout: 15000 });
+    await expectReadable(page.locator('#guidance'));
     const kept = await page.evaluate(async (id) => {
       const got = await window.sphanoramaCore.captureSession.candidates(id);
       return got.ok ? got.value.length : -1;

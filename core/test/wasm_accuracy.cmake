@@ -1,6 +1,6 @@
 # The registration table measured in the browser's build (ADR 0069): the one test that runs in
-# WebAssembly, and only where that build has OpenCV. Outside `bridge/`, so the size budget never
-# counts it, and outside `core/test/CMakeLists.txt`, which the WebAssembly presets do not reach.
+# WebAssembly. Outside `bridge/`, so the size budget never counts it, and outside
+# `core/test/CMakeLists.txt`, which the WebAssembly presets do not reach.
 #
 # `.cjs` because the repository's `package.json` says `"type": "module"`, and node would otherwise
 # read the CommonJS loader the toolchain writes as a module and stop at its first `require`.

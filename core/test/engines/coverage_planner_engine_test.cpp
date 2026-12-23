@@ -15,7 +15,6 @@
 #include <utility>
 #include <vector>
 
-#include "engines/coverage_planner_engine/null_coverage_planner_engine.h"
 #include "engines/coverage_planner_engine/rings_coverage_planner_engine.h"
 #include "utilities/camera_model.h"
 #include "utilities/quaternion.h"
@@ -559,26 +558,11 @@ TEST(CoveragePlanner, LocateFindsTheCellTheUserIsAimingAt) {
 }
 
 TEST(CoveragePlanner, ACellWhoseConeIsNotAMeasurementIsNeverTheOneBeingHeld) {
-  // The other side of the guard `ArmBurst` grew in round 7, and the side that decides what the
-  // user sees. `ICoveragePlannerEngine`'s own header says why they have to agree: "the reticle
-  // would close on a cell that then would not arm — a capture that looks ready and does nothing,
-  // which is worse to diagnose than one that says it is seeking".
+  // `angle > cone` is false for `inf` and for NaN alike, so without its own guard a cell carrying
+  // one is held from every direction, and the dwell asks for bursts that cannot be taken. Zero and
+  // the negatives only bite when the aim is exactly right, so both aims are asked.
   //
-  // Both engines decided "inside the cone" with `angle > cone`, and that comparison is false for
-  // `inf` and for `NaN` alike — so a cell carrying one was inside its cone from *every* direction.
-  // Downstream, since ADR 0043, that is not a cosmetic wrong answer: the reticle closes, the dwell
-  // matures, guidance says `Fire`, `ArmBurst` refuses the same cone as unusable, the dwell
-  // restarts, and it repeats forever. ADR 0044 took the shutter away, so there is nothing left to
-  // capture with while it does.
-  //
-  // **Both aims, and the second is the point.** This swept only a pose 90 degrees away, which
-  // never reaches the `|| cone <= 0.0` clause: a reviewer deleted that clause from both engines
-  // and all 529 tests stayed green. Zero and the negatives are refused by `angle > cone` when the
-  // aim is wrong and only bite when it is exactly right — which is the arrangement that produces
-  // the loop, since a cone of zero was where `Locate` said `HoldStill` and `ArmBurst` refused.
-  //
-  // Built by hand rather than planned, because both `Plan`s now refuse such a spec — which is the
-  // point of the two guards, and also why nothing else in the suite can reach these lines.
+  // Built by hand, because `Plan` refuses such a spec.
   const double inf = std::numeric_limits<double>::infinity();
   const Quat cell = FromAzimuthElevation(0.0, 0.0);
   for (const double cone : {inf, -inf, std::numeric_limits<double>::quiet_NaN(), 0.0, -5.0}) {
@@ -591,30 +575,19 @@ TEST(CoveragePlanner, ACellWhoseConeIsNotAMeasurementIsNeverTheOneBeingHeld) {
       node.acceptanceConeDeg = cone;
       plan.nodes.push_back(node);
 
-      NullCoveragePlannerEngine nullEngine;
-      RingsCoveragePlannerEngine ringsEngine;
-      for (ICoveragePlannerEngine* engine :
-           {static_cast<ICoveragePlannerEngine*>(&nullEngine),
-            static_cast<ICoveragePlannerEngine*>(&ringsEngine)}) {
-        auto guidance = engine->Locate(Aiming(aim), plan, CoverageState{});
-        ASSERT_TRUE(guidance.ok()) << guidance.status.detail;
-        EXPECT_NE(guidance.value.action, GuidanceAction::HoldStill)
-            << "a cell was reported as held on a cone of " << cone
-            << ", aimed " << (AngleBetween(aim, cell) < 1e-9 ? "straight at it" : "90 degrees off");
-      }
+      RingsCoveragePlannerEngine engine;
+      auto guidance = engine.Locate(Aiming(aim), plan, CoverageState{});
+      ASSERT_TRUE(guidance.ok()) << guidance.status.detail;
+      EXPECT_NE(guidance.value.action, GuidanceAction::HoldStill)
+          << "a cell was reported as held on a cone of " << cone
+          << ", aimed " << (AngleBetween(aim, cell) < 1e-9 ? "straight at it" : "90 degrees off");
     }
   }
 }
 
 TEST(CoveragePlanner, ACellPointingNowhereIsNeverTheOneBeingHeld) {
-  // The same sentence about the other half of a node. `AngleBetweenDirections` answers a
-  // degenerate direction with `0.0` — "dead on" — so a node whose `targetOrientation` is not a
-  // rotation is inside an ordinary five-degree cone from every direction in the world. The cone is
-  // a perfectly good measurement here; it is the *target* that is not one, and the two guards
-  // added for the cone did not cover it.
-  //
-  // `0.0` is the sentinel this lens is about: it is also the answer for a camera pointed exactly
-  // at the cell, so nothing downstream can tell "dead on" from "I could not say".
+  // `AngleBetweenDirections` answers a degenerate direction with 0.0, "dead on", so a cell whose
+  // target is not a rotation is inside an ordinary cone from every direction.
   const double nan = std::numeric_limits<double>::quiet_NaN();
   const double inf = std::numeric_limits<double>::infinity();
   for (const Quat broken : {Quat{0, 0, 0, 0}, Quat{nan, 0, 0, 0}, Quat{inf, 0, 0, 0},
@@ -627,21 +600,12 @@ TEST(CoveragePlanner, ACellPointingNowhereIsNeverTheOneBeingHeld) {
     node.acceptanceConeDeg = 5.0;
     plan.nodes.push_back(node);
 
-    NullCoveragePlannerEngine nullEngine;
-    RingsCoveragePlannerEngine ringsEngine;
-    for (ICoveragePlannerEngine* engine :
-         {static_cast<ICoveragePlannerEngine*>(&nullEngine),
-          static_cast<ICoveragePlannerEngine*>(&ringsEngine)}) {
-      // Aimed at the identity, which is where a degenerate target now resolves to. It used to be
-      // (90, 20), and that stopped testing anything once this branch hardened `Normalize(Quat)`:
-      // `Direction(Quat{0,0,0,0})` became `(0,0,-1)`, an ordinary direction 90 degrees away, so
-      // the cone refused the cell and both planners' `IsUsableRotation` guards could be deleted
-      // with all 553 native tests green. Aiming here restores the 0.0 the test is named for.
-      auto guidance = engine->Locate(Aiming(Quat{}), plan, CoverageState{});
-      ASSERT_TRUE(guidance.ok()) << guidance.status.detail;
-      EXPECT_NE(guidance.value.action, GuidanceAction::HoldStill)
-          << "a cell that points nowhere was reported as held";
-    }
+    // Aimed at the identity, which is where a degenerate target resolves to.
+    RingsCoveragePlannerEngine engine;
+    auto guidance = engine.Locate(Aiming(Quat{}), plan, CoverageState{});
+    ASSERT_TRUE(guidance.ok()) << guidance.status.detail;
+    EXPECT_NE(guidance.value.action, GuidanceAction::HoldStill)
+        << "a cell that points nowhere was reported as held";
   }
 }
 
@@ -763,17 +727,8 @@ TEST(CoveragePlanner, LocateSaysHoldStillOnACellThatStillNeedsShooting) {
 }
 
 TEST(CoveragePlanner, AConeNobodyCouldMeasureAgainstIsRefusedRatherThanPlanned) {
-  // Every non-finite value, not one of them, and that is the whole point of this test rather than
-  // thoroughness for its own sake. Two attempts at this guard each closed one member of the class
-  // and left another: `<= 0.0` admitted NaN, and `!(x > 0.0)` admitted infinity — which is the
-  // worse one, because a cone of `inf` is not merely unmeasurable, it makes `Locate` report every
-  // cell as one the camera is inside and `ArmBurst` accept a burst 179 degrees off. Verbatim the
-  // "every cell armable from anywhere" both fixes claimed to close.
-  //
-  // Both engines, because they disagreed twice: the rings planner has asked `std::isfinite` since
-  // it was written and the null one has now been wrong about the same class in two different
-  // directions. The null one is what every manager test runs on, so its disagreement is the one
-  // the suite cannot see.
+  // Every non-finite value, because `<= 0.0` admits NaN and `!(x > 0.0)` admits infinity, and a
+  // cone of infinity makes every cell armable from anywhere.
   for (const double cone : {std::numeric_limits<double>::quiet_NaN(),
                             std::numeric_limits<double>::infinity(),
                             -std::numeric_limits<double>::infinity()}) {
@@ -786,9 +741,6 @@ TEST(CoveragePlanner, AConeNobodyCouldMeasureAgainstIsRefusedRatherThanPlanned) 
     lens.width = 1280;
     lens.height = 960;
 
-    NullCoveragePlannerEngine null;
-    EXPECT_EQ(null.Plan(spec, lens).status.code, StatusCode::InvalidArgument)
-        << "the null planner accepted a cone of " << cone;
     RingsCoveragePlannerEngine rings;
     EXPECT_EQ(rings.Plan(spec, lens).status.code, StatusCode::InvalidArgument)
         << "the rings planner accepted a cone of " << cone;
@@ -819,6 +771,7 @@ TEST(CoveragePlanner, WithNoAimTheTargetIsTheNearestMissingCellRatherThanWhateve
   EXPECT_EQ(guidance.value.targetNode.value, missing.id.value)
       << "with no aim to prefer, a captured cell under an unmeasured identity still won the target";
   EXPECT_EQ(guidance.value.action, GuidanceAction::Seek);
+  EXPECT_FALSE(guidance.value.aimKnown);
 
   // And the same attitude *with* a confidence keeps the aim rule, so this is about the measurement
   // and not about the direction.
@@ -827,6 +780,7 @@ TEST(CoveragePlanner, WithNoAimTheTargetIsTheNearestMissingCellRatherThanWhateve
   ASSERT_TRUE(aimed.ok());
   EXPECT_EQ(aimed.value.targetNode.value, atIdentity.id.value);
   EXPECT_EQ(aimed.value.action, GuidanceAction::AlreadyCaptured);
+  EXPECT_TRUE(aimed.value.aimKnown);
 }
 
 TEST(CoveragePlanner, LocateStillPicksTheNearestOfTheCellsThatAreMissing) {
@@ -922,41 +876,6 @@ TEST(CoveragePlanner, ShootingACellSatisfiesItAndOnlyIt) {
   EXPECT_EQ(state.value.nodesSatisfied, 1);
   EXPECT_EQ(state.value.holes.size(), plan.nodes.size() - 1);
 }
-
-TEST(CoveragePlanner, RetakesAreSuggestedForHolesAndGhostsAlike) {
-  RingsCoveragePlannerEngine planner;
-  const CapturePlan plan = Plan(Spec());
-
-  CoverageState state;
-  state.holes.push_back(plan.nodes[1].id);
-  GhostReport ghosts;
-  GhostRegion region;
-  region.node = plan.nodes[2].id;
-  ghosts.regions.push_back(region);
-
-  auto suggestions = planner.SuggestRetakes(plan, state, ghosts);
-  ASSERT_TRUE(suggestions.ok());
-  ASSERT_EQ(suggestions.value.size(), 2u);
-  EXPECT_EQ(suggestions.value[0].value, plan.nodes[1].id.value);
-  EXPECT_EQ(suggestions.value[1].value, plan.nodes[2].id.value);
-}
-
-TEST(CoveragePlanner, ACellThatIsBothAHoleAndGhostedIsSuggestedOnce) {
-  RingsCoveragePlannerEngine planner;
-  const CapturePlan plan = Plan(Spec());
-
-  CoverageState state;
-  state.holes.push_back(plan.nodes[1].id);
-  GhostReport ghosts;
-  GhostRegion region;
-  region.node = plan.nodes[1].id;
-  ghosts.regions.push_back(region);
-
-  auto suggestions = planner.SuggestRetakes(plan, state, ghosts);
-  ASSERT_TRUE(suggestions.ok());
-  EXPECT_EQ(suggestions.value.size(), 1u);
-}
-
 
 TEST(RingsCoveragePlanner, CoverPolesFalseLeavesTheCapsOut) {
   // The spec option exists because a sphere shot indoors is mostly ceiling and floor nobody
@@ -1105,37 +1024,8 @@ TEST(CoveragePlanner, PicksTheCellTheCameraActuallyPointsAt) {
   }
 }
 
-
-TEST(NullCoveragePlanner, AlsoSeparatesRollFromAim) {
-  // The null engine is what the manager tests run against, so guidance semantics that differ
-  // between it and the real one make those tests assert something the shipped path does not do.
-  // It recreates the "reticle never closes when the phone is rolled" failure otherwise.
-  NullCoveragePlannerEngine engine;
-  CapturePlan plan;
-  CoverageNode node;
-  node.id = NodeId{1};
-  node.targetOrientation = FromAzimuthElevation(25.0, -10.0);
-  node.acceptanceConeDeg = 5.0;
-  plan.nodes.push_back(node);
-
-  auto straight = engine.Locate(Aiming(node.targetOrientation), plan, CoverageState{});
-  ASSERT_TRUE(straight.ok());
-  EXPECT_NEAR(straight.value.angularErrorDeg, 0.0, 1e-9);
-  EXPECT_NEAR(straight.value.rollErrorDeg, 0.0, 1e-9);
-
-  const Vec3 axis = Direction(node.targetOrientation);
-  const Quat rolled = Multiply(FromAxisAngle(axis, 30.0 / kRadToDeg), node.targetOrientation);
-  auto tilted = engine.Locate(Aiming(rolled), plan, CoverageState{});
-  ASSERT_TRUE(tilted.ok());
-  EXPECT_NEAR(tilted.value.angularErrorDeg, 0.0, 1e-6);
-  EXPECT_NEAR(tilted.value.rollErrorDeg, 30.0, 1e-6);
-  EXPECT_EQ(tilted.value.action, GuidanceAction::HoldStill);
-}
-
-// The roll guidance, which both engines give the same way (ADR 0072): how far the phone is rolled
-// from level where it looks, faded out near straight up or down, whichever cell is the target.
-// Asserted at the engine for each, because the utilities' own tests cannot see what a planner does
-// with the number.
+// The roll guidance (ADR 0072): how far the phone is rolled from level where it looks, faded out
+// near straight up or down, whichever cell is the target.
 
 CapturePlan OneCellAt(double azimuthDeg, double elevationDeg) {
   CapturePlan plan;
@@ -1147,7 +1037,7 @@ CapturePlan OneCellAt(double azimuthDeg, double elevationDeg) {
   return plan;
 }
 
-double RollDeg(ICoveragePlannerEngine& engine, const Quat& phone, const CapturePlan& plan) {
+double RollDeg(RingsCoveragePlannerEngine& engine, const Quat& phone, const CapturePlan& plan) {
   auto guidance = engine.Locate(Aiming(phone), plan, CoverageState{});
   EXPECT_TRUE(guidance.ok());
   return guidance.value.rollErrorDeg;
@@ -1163,20 +1053,16 @@ TEST(CoveragePlanner, TheRollIsHowFarThePhoneIsFromLevelWhereverTheCellIs) {
   // and far from it. Four degrees off a cell sixty up is where the twist left after the shortest
   // turn onto the cell is largest inside the cone — 7.0 degrees — so a planner still reporting
   // that twist near the cell reads it there.
-  NullCoveragePlannerEngine null;
-  RingsCoveragePlannerEngine rings;
+  RingsCoveragePlannerEngine engine;
   const CapturePlan plan = OneCellAt(0.0, 60.0);
   const Quat target = plan.nodes.front().targetOrientation;
   ASSERT_GT(std::abs(RollBetween(FromAzimuthElevation(8.0, 60.0), target) * kRadToDeg), 3.0);
-  for (ICoveragePlannerEngine* engine : {static_cast<ICoveragePlannerEngine*>(&null),
-                                         static_cast<ICoveragePlannerEngine*>(&rings)}) {
-    for (const auto& [az, el] : {std::pair{0.0, 60.0}, std::pair{8.0, 60.0}, std::pair{0.0, 56.0},
-                                 std::pair{180.0, -30.0}, std::pair{170.0, 10.0},
-                                 std::pair{90.0, 60.0}}) {
-      const Quat level = FromAzimuthElevation(az, el);
-      EXPECT_NEAR(RollDeg(*engine, level, plan), 0.0, 1e-9) << az << "," << el;
-      EXPECT_NEAR(RollDeg(*engine, Rolled(level, 25.0), plan), 25.0, 1e-6) << az << "," << el;
-    }
+  for (const auto& [az, el] : {std::pair{0.0, 60.0}, std::pair{8.0, 60.0}, std::pair{0.0, 56.0},
+                               std::pair{180.0, -30.0}, std::pair{170.0, 10.0},
+                               std::pair{90.0, 60.0}}) {
+    const Quat level = FromAzimuthElevation(az, el);
+    EXPECT_NEAR(RollDeg(engine, level, plan), 0.0, 1e-9) << az << "," << el;
+    EXPECT_NEAR(RollDeg(engine, Rolled(level, 25.0), plan), 25.0, 1e-6) << az << "," << el;
   }
 }
 
@@ -1185,25 +1071,21 @@ TEST(CoveragePlanner, TheRollDoesNotDependOnWhichCellIsTheTarget) {
   // between two missing cells: on a narrow lens those lie a few degrees from both. Phones rolled
   // by various amounts, everywhere, against cells at every elevation a plan of one to nine
   // half-rings lays — the ring at exactly 75 and the poles included.
-  NullCoveragePlannerEngine null;
-  RingsCoveragePlannerEngine rings;
+  RingsCoveragePlannerEngine engine;
   std::vector<double> elevations;
   for (int halfRings = 1; halfRings <= 9; ++halfRings) {
     for (int ring = -halfRings; ring <= halfRings; ++ring) {
       elevations.push_back(90.0 * ring / halfRings);
     }
   }
-  for (ICoveragePlannerEngine* engine : {static_cast<ICoveragePlannerEngine*>(&null),
-                                         static_cast<ICoveragePlannerEngine*>(&rings)}) {
-    for (const double el : {-88.0, -80.0, -75.0, -40.0, 0.0, 33.0, 72.0, 79.0, 86.0}) {
-      for (const double roll : {0.0, 30.0, -100.0, 170.0}) {
-        const Quat phone = Rolled(FromAzimuthElevation(el * 3.0, el), roll);
-        const double reference = RollDeg(*engine, phone, OneCellAt(0.0, 0.0));
-        for (const double cellEl : elevations) {
-          for (const double cellAz : {0.0, 72.0, 144.0, -144.0}) {
-            EXPECT_EQ(RollDeg(*engine, phone, OneCellAt(cellAz, cellEl)), reference)
-                << el << " " << roll << " against " << cellAz << "," << cellEl;
-          }
+  for (const double el : {-88.0, -80.0, -75.0, -40.0, 0.0, 33.0, 72.0, 79.0, 86.0}) {
+    for (const double roll : {0.0, 30.0, -100.0, 170.0}) {
+      const Quat phone = Rolled(FromAzimuthElevation(el * 3.0, el), roll);
+      const double reference = RollDeg(engine, phone, OneCellAt(0.0, 0.0));
+      for (const double cellEl : elevations) {
+        for (const double cellAz : {0.0, 72.0, 144.0, -144.0}) {
+          EXPECT_EQ(RollDeg(engine, phone, OneCellAt(cellAz, cellEl)), reference)
+              << el << " " << roll << " against " << cellAz << "," << cellEl;
         }
       }
     }
@@ -1242,17 +1124,13 @@ TEST(CoveragePlanner, NearAPoleLevelFadesFromAllOfItAtFifteenDegreesToNoneAtFive
   // the phone gets. A phone rolled forty degrees reads all of it fifteen degrees from the pole,
   // none of it within five, and a straight line between — against a cell on the horizon and
   // against the pole cell alike.
-  NullCoveragePlannerEngine null;
-  RingsCoveragePlannerEngine rings;
+  RingsCoveragePlannerEngine engine;
   for (const double sign : {1.0, -1.0}) {
     for (const CapturePlan& plan : {OneCellAt(0.0, 0.0), OneCellAt(0.0, sign * 90.0)}) {
       for (const double fromPole : {0.0, 4.9, 5.1, 7.5, 10.0, 12.5, 14.9, 15.1, 20.0}) {
         const Quat phone = Rolled(FromAzimuthElevation(30.0, sign * (90.0 - fromPole)), 40.0);
         const double expected = 40.0 * std::clamp((fromPole - 5.0) / 10.0, 0.0, 1.0);
-        for (ICoveragePlannerEngine* engine : {static_cast<ICoveragePlannerEngine*>(&null),
-                                               static_cast<ICoveragePlannerEngine*>(&rings)}) {
-          EXPECT_NEAR(RollDeg(*engine, phone, plan), expected, 1e-6) << sign << " " << fromPole;
-        }
+        EXPECT_NEAR(RollDeg(engine, phone, plan), expected, 1e-6) << sign << " " << fromPole;
       }
     }
   }
@@ -1261,17 +1139,13 @@ TEST(CoveragePlanner, NearAPoleLevelFadesFromAllOfItAtFifteenDegreesToNoneAtFive
 TEST(CoveragePlanner, AimedAtACellStraightUpOrDownAnyRollReadsZero) {
   // A frame looking straight up has no horizon to keep, and turning it about its view changes
   // nothing a stitch needs.
-  NullCoveragePlannerEngine null;
-  RingsCoveragePlannerEngine rings;
-  for (ICoveragePlannerEngine* engine : {static_cast<ICoveragePlannerEngine*>(&null),
-                                         static_cast<ICoveragePlannerEngine*>(&rings)}) {
-    for (const double sign : {1.0, -1.0}) {
-      const CapturePlan pole = OneCellAt(0.0, sign * 90.0);
-      for (const double roll : {0.0, 30.0, 135.0}) {
-        EXPECT_NEAR(RollDeg(*engine, Rolled(pole.nodes.front().targetOrientation, roll), pole), 0.0,
-                    1e-9)
-            << sign << " " << roll;
-      }
+  RingsCoveragePlannerEngine engine;
+  for (const double sign : {1.0, -1.0}) {
+    const CapturePlan pole = OneCellAt(0.0, sign * 90.0);
+    for (const double roll : {0.0, 30.0, 135.0}) {
+      EXPECT_NEAR(RollDeg(engine, Rolled(pole.nodes.front().targetOrientation, roll), pole), 0.0,
+                  1e-9)
+          << sign << " " << roll;
     }
   }
 }
@@ -1280,7 +1154,7 @@ TEST(CoveragePlanner, APhoneTippedOverStraightUpOrDownKeepsAMeaningfulHorizon) {
   // What the fade is for. A phone rolled thirty degrees and pitched over the zenith, or under the
   // nadir, passes through every heading at once; unfaded, the roll from level turns half a turn in
   // a twentieth of a degree there.
-  NullCoveragePlannerEngine engine;
+  RingsCoveragePlannerEngine engine;
   const CapturePlan plan = OneCellAt(90.0, 0.0);
   for (const double sign : {1.0, -1.0}) {
     const Quat start = Rolled(FromAzimuthElevation(0.0, sign * 60.0), 30.0);
@@ -1298,75 +1172,6 @@ TEST(CoveragePlanner, APhoneTippedOverStraightUpOrDownKeepsAMeaningfulHorizon) {
     EXPECT_LT(largestStep, 2.0) << sign;
   }
 }
-
-TEST(NullCoveragePlanner, SaysTheSameFourThingsAboutAimAndCoverageTheRealOneDoes) {
-  // Every action this engine can return, asserted here because nothing else asserts them. It is
-  // the engine the manager tests run against, so its guidance rule is what those tests believe the
-  // shipped path does — and three of the four actions could have been replaced with the wrong one
-  // and left the whole suite green. A rule that agrees with the real planner by intention and not
-  // by test is a rule that will drift the next time one of them is edited.
-  NullCoveragePlannerEngine engine;
-  CapturePlan plan;
-  CoverageNode here;
-  here.id = NodeId{1};
-  here.targetOrientation = Quat{};
-  here.acceptanceConeDeg = 5.0;
-  plan.nodes.push_back(here);
-  CoverageNode there;
-  there.id = NodeId{2};
-  there.targetOrientation = FromAzimuthElevation(40.0, 0.0);
-  there.acceptanceConeDeg = 5.0;
-  plan.nodes.push_back(there);
-
-  // Nothing evaluated yet: coverage has no opinion, so being on a cell means shoot it.
-  auto fresh = engine.Locate(Aiming(Quat{}), plan, CoverageState{});
-  ASSERT_TRUE(fresh.ok());
-  EXPECT_EQ(fresh.value.targetNode.value, here.id.value);
-  EXPECT_EQ(fresh.value.action, GuidanceAction::HoldStill);
-
-  // On a cell that is still a hole.
-  auto needed = engine.Locate(Aiming(Quat{}), plan, AllDoneBut(plan, {here.id.value}));
-  ASSERT_TRUE(needed.ok());
-  EXPECT_EQ(needed.value.targetNode.value, here.id.value);
-  EXPECT_EQ(needed.value.action, GuidanceAction::HoldStill);
-
-  // On a cell that is already shot: still named — that is the whole point of the aim rule — but
-  // the action says there is no reason to shoot it again, which is what the page colours the
-  // reticle from and what stops a dwell trigger firing on a cell nobody asked to re-take.
-  auto done = engine.Locate(Aiming(Quat{}), plan, AllDoneBut(plan, {there.id.value}));
-  ASSERT_TRUE(done.ok());
-  EXPECT_EQ(done.value.targetNode.value, here.id.value);
-  EXPECT_EQ(done.value.action, GuidanceAction::AlreadyCaptured);
-
-  // Between the two cells, inside neither cone: the nearest cell that is still missing.
-  const Quat between = FromAzimuthElevation(20.0, 0.0);
-  auto seeking = engine.Locate(Aiming(between), plan, AllDoneBut(plan, {there.id.value}));
-  ASSERT_TRUE(seeking.ok());
-  EXPECT_EQ(seeking.value.targetNode.value, there.id.value);
-  EXPECT_EQ(seeking.value.action, GuidanceAction::Seek);
-
-  // Nothing left anywhere.
-  auto finished = engine.Locate(Aiming(Quat{}), plan, AllDoneBut(plan, {}));
-  ASSERT_TRUE(finished.ok());
-  EXPECT_EQ(finished.value.action, GuidanceAction::SphereDone);
-
-  // And the fifth thing, which is not an action: whether there was an aim to speak of. Asserted
-  // here for the same reason as the four above — this engine is unreachable from the browser, so
-  // nothing else can catch it. Forcing `aimKnown` true left the whole suite green while the rings
-  // engine's copy of the same line failed thirteen browser tests, which is exactly the asymmetry
-  // that lets a null implementation drift away from the real one.
-  EXPECT_TRUE(fresh.value.aimKnown);
-  PoseSample unaimed;
-  unaimed.confidence = 0.0;
-  auto blind = engine.Locate(unaimed, plan, CoverageState{});
-  ASSERT_TRUE(blind.ok());
-  EXPECT_FALSE(blind.value.aimKnown);
-  // And with no aim, coverage decides alone (ADR 0042): the nearest missing cell rather than
-  // whatever sits at identity, and never `HoldStill` — a page gating its shutter on that would
-  // offer nothing for ever.
-  EXPECT_EQ(blind.value.action, GuidanceAction::Seek);
-}
-
 
 // ------------------------------------------------------------------------------ gaps
 //
@@ -1881,12 +1686,6 @@ TEST(CoverageGaps, RefusesWhatCannotBeJudged) {
   const double nan = std::numeric_limits<double>::quiet_NaN();
   const std::vector<PlacedFrame> unturned{PlacedFrame{Quat{nan, 0.0, 0.0, 0.0}, lens}};
   EXPECT_EQ(engine.FindGaps(plan, unturned, lens).status.code, StatusCode::InvalidArgument);
-}
-
-TEST(CoverageGaps, TheNullPlannerJudgesNone) {
-  NullCoveragePlannerEngine engine;
-  EXPECT_EQ(engine.FindGaps(CapturePlan{}, {}, LensOf(66.0, 50.0)).status.code,
-            StatusCode::Unsupported);
 }
 
 }  // namespace

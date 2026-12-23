@@ -6,13 +6,13 @@
  * contracts, not here.
  */
 import type { RuntimeCapabilities } from '../../bridge/core';
-import type { Result, Status } from '../../access/result';
+import type { Result, Status } from '../../../../contracts/ts/contracts';
 import type { LockReport } from '../../bridge/protocol';
 
 /**
  * A page and a core from different updates: the core's URL does not change between deploys, so
  * the first launch after one can pair this page with the core before it, and neither can read
- * the other's motion. Nothing is wrong with the device, and the sensors are not consulted;
+ * the other (ADR 0092). Nothing is wrong with the device, and the sensors are not consulted;
  * reloading once the update has finished arriving is the whole remedy — a moment later, because
  * until the new service worker has cached the new core it can serve the old one again (ADR 0074).
  */
@@ -47,9 +47,9 @@ const MESSAGES: Partial<Record<Status['code'], string>> = {
     'No usable camera. Another tab of this app, or another app, may be holding it — '
     + 'close them and reload. Otherwise this device has no camera facing that way.',
   StorageQuotaExceeded:
-    'Out of storage for this site. Free some space or delete an old sphere.',
+    'This phone has no room left for this app. Free some space on it, then reload.',
   FrameStoreExhausted:
-    'Ran out of memory for frames. Try a smaller sphere, or close other tabs.',
+    'Ran out of memory for photos. Close other tabs and apps, then reload.',
 };
 
 /**
@@ -71,16 +71,9 @@ export function describeFailure(status: Status): string {
 }
 
 /**
- * A failed tick, for the line under the reticle.
- *
- * The code alone is what an iPhone reported when its frame store ran out — `FrameStoreExhausted`
- * and nothing else — and the store had in fact said which of two opposite problems it was: a
- * sphere too large for the device, or a spill sink that refused a write and left the heap holding
- * what it hoped to give back (ADR 0023). One is "capture less", the other is "free some disk",
- * and the sentence that told them apart was being dropped at the call site.
- *
- * The code stays because it is short, greppable, and the same word the logs use; the detail joins
- * it when the component had one to give.
+ * A failed tick, for the line beside the circle. The code because it is short and the word the logs
+ * use, and the detail because one code can cover opposite problems: a sphere too large for the
+ * device, or a disk that would not take a frame (ADR 0023).
  */
 export function describeGuidanceFailure(status: Status): string {
   return status.detail ? `${status.code} — ${status.detail}` : status.code;
@@ -105,15 +98,14 @@ export function formatCapabilities(capabilities: RuntimeCapabilities, canSpill: 
 }
 
 /**
- * The panel toggle's label: the press it offers, and, folded, whether anything is being saved.
+ * The panel toggle's label: the press it offers, and whether anything is being saved.
  *
- * The panel folds away when a capture starts and the capabilities row goes with it, so the toggle
- * is the one control left on screen through the capture a store that would not load is not
- * keeping (ADR 0078).
+ * It is the one control that is on the screen all the time, folded or open, through the capture that a
+ * store which would not load is not keeping (ADR 0078).
  */
 export function panelToggleLabel(open: boolean, saving: boolean): string {
-  if (open) return 'hide';
-  return saving ? 'details' : 'details · not saving';
+  const press = open ? 'hide' : 'details';
+  return saving ? press : `${press} · not saving`;
 }
 
 // The shape the page confirmed and pushed to the core, not a third copy of it. `ICameraAccess`

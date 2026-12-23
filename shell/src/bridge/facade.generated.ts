@@ -11,6 +11,9 @@ import type { FacadeCall } from './facade';
 import { decodeStatus, malformedResponse } from './facade';
 import * as codec from './codec.generated';
 
+/** What this side was generated from, compared with the core's own at boot. */
+export const CONTRACT_FINGERPRINT = 966475325;
+
 export function createCaptureSessionManagerProxy(call: FacadeCall) {
   return {
     async begin(project: C.ProjectId, spec: C.CapturePlanSpec) {
@@ -49,10 +52,8 @@ export function createCaptureSessionManagerProxy(call: FacadeCall) {
         'malformed response: CaptureSessionManager.getPlan returned a value that did not decode') } as const;
       return { ok: true, value } as const;
     },
-    async onMotion(samples: C.ImuSample[]) {
+    async onMotion() {
       const args = new Writer();
-      args.count(samples.length);
-  for (const item of samples) { codec.encodeImuSample(args, item); }
       const raw = await call('CaptureSessionManager.onMotion', args.finish());
       const input = new Reader(raw);
       const status = decodeStatus(input);
@@ -72,20 +73,6 @@ export function createCaptureSessionManagerProxy(call: FacadeCall) {
       return status.code === 'Ok'
         ? ({ ok: true, value: undefined } as const)
         : ({ ok: false, status } as const);
-    },
-    async offerFrame(node: C.NodeId, frame: C.FrameRef, pose: C.PoseSample) {
-      const args = new Writer();
-      args.f64(node);
-      codec.encodeFrameRef(args, frame);
-      codec.encodePoseSample(args, pose);
-      const raw = await call('CaptureSessionManager.offerFrame', args.finish());
-      const input = new Reader(raw);
-      const status = decodeStatus(input);
-      if (status.code !== 'Ok') return { ok: false, status } as const;
-      const value = codec.FrameVerdictValues[input.i32()];
-      if (!input.ok) return { ok: false, status: malformedResponse(
-        'malformed response: CaptureSessionManager.offerFrame returned a value that did not decode') } as const;
-      return { ok: true, value } as const;
     },
     async cameraInUse() {
       const args = new Writer();

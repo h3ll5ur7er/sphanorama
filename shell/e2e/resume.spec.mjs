@@ -92,7 +92,7 @@ test('nothing to come back to means nothing is offered', async ({ page }) => {
     await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
     await expect(page.locator('#facade')).toContainText('1 projects');
     await expect(page.locator('#resume')).toBeHidden();
-    await expect(page.locator('#stage')).toContainText('enable the camera to continue');
+    await expect(page.locator('#stage')).toHaveText('core ready — start a new capture');
   } finally {
     await server.close();
   }
@@ -205,8 +205,14 @@ test('a resume the core refuses says why and still lets a new capture start', as
     await expect(page.locator('#resume')).toHaveJSProperty('hidden', true);
 
     // And not stranded: a new sphere from here, on the camera the refused resume already opened.
+    // The message says the capture is kept for a version that can read it, so starting over it asks.
     await expect(page.locator('#new-capture')).toBeVisible();
     await page.locator('#new-capture').click();
+    await expect(page.locator('#ask-text')).toContainText(/erases/);
+    await page.locator('#ask-stay').click();
+    await expect(page.locator('#new-capture')).toBeFocused();
+    await page.locator('#new-capture').click();
+    await page.locator('#ask-go').click();
     await expect(page.locator('#stage')).toContainText(/capturing.*cells planned/,
                                                        { timeout: 15000 });
     await aimAtACell(page);
@@ -367,7 +373,7 @@ test('a tab on a tier of its own says a capture may be waiting, and the tab hold
     await page.reload();
     await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
     await expect(page.locator('#resume')).toHaveJSProperty('hidden', true);
-    await expect(page.locator('#stage')).toContainText('enable the camera to continue');
+    await expect(page.locator('#stage')).toHaveText('core ready — start a new capture');
   } finally {
     await server.close();
   }
@@ -455,6 +461,7 @@ test('a resume refused for a reason a press could clear stays on offer, and goes
     // the same session one press away, which is the invariant `pump` holds for both buttons.
     await expect(page.locator('#new-capture')).toBeVisible();
     await page.locator('#new-capture').click();
+    await page.locator('#ask-go').click();
     await expect(page.locator('#stage')).toContainText(/capturing.*cells planned/,
                                                        { timeout: 15000 });
     await expect(page.locator('#resume')).toHaveJSProperty('hidden', true);

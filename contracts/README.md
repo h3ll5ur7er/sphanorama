@@ -19,12 +19,12 @@ cpp/sphanorama/
   types/                     the value types by topic: status (with Result<T> and SPH_TRY) · ids ·
                              geometry · motion · frames · plan · candidates · guidance · …
   wire.h · codec.h           the binary wire format and its generated codec (ADR 0013)
-  utilities/                 logger · clock · config_store · arena · diagnostics · event_bus
+  utilities/                 clock
   engines/                   coverage_planner · pose · frame_preview · frame_quality ·
                              registration · composition
   managers/                  capture_session · panorama_build · project
   resource_access/           camera · motion_sensor · frame_store · project_store ·
-                             image_codec · compute_device · export
+                             image_codec · export
 ts/contracts.d.ts            the subset that crosses the WASM boundary
 ```
 
@@ -40,8 +40,10 @@ The boundary has two directions, so an interface carries up to two markers:
 - `// @boundary` — mirror this interface into TypeScript.
 - `// @facade` — *also* generate dispatch for it, because the client calls into it.
 
-Only managers carry `@facade`. Resource accesses are mirrored because the browser implements them,
-and dispatching one would generate a call into a runtime that has no such thing.
+Only managers carry `@facade`. The camera, the project store and the export are mirrored because the
+browser implements them, and dispatching one would generate a call into a runtime that has no such
+thing. The other resource accesses are not mirrored: the motion sensor's samples cross as flat
+numbers, and the frame store and the codec exist only inside the core.
 
 ## Rules
 
@@ -50,10 +52,11 @@ and dispatching one would generate a call into a runtime that has no such thing.
    never edit it. Change the C++ header, run the generator, and commit the output with it;
    `contract_gen.py --check` fails CI on drift.
 2. **No frames in a contract.** Frames cross as `FrameRef` handles. `IFrameStoreAccess::Pin` is
-   the only way to reach a frame's bytes, and only inside the core. The one image that leaves is a
-   `FramePreview` — reduced, bounded by `kFramePreviewMaxEdge`, and there because a page has no
-   frame store to resolve a handle against. The rule is about cost, and the reduction is what pays
-   it (ADR 0038).
+   the only way to reach a frame's bytes, and only inside the core. Two images leave, each as a
+   `FramePreview`, because a page has no frame store to resolve a handle against:
+   `CandidatePreview`'s, at most `kFramePreviewMaxEdge` (256) pixels on its long edge (ADR 0038), and
+   `PanoramaPreview`'s, at most 2048 pixels wide (ADR 0071). The rule is about cost, and the
+   reduction is what pays it.
 3. **No exceptions.** Everything fallible returns `Result<T>`; a bare `return status;` propagates
    a failure out of any `Result<U>`-returning function, and `SPH_TRY` unwraps or propagates. The
    core is compiled `-fno-exceptions` with one translation unit excepted by name — the OpenCV-backed
@@ -61,8 +64,10 @@ and dispatching one would generate a call into a runtime that has no such thing.
    sees one (ADR 0052). No contract changes shape because of it.
 4. **Managers are the client's only surface.** If a client needs an engine, either the client is
    doing business logic, or a manager method is missing.
-5. **Resource access is implemented twice** — TypeScript for the browser, native for the bench and
-   tests — behind one contract. Anything that cannot be implemented natively is not a resource
-   access; it is a browser detail that leaked.
+5. **A resource access can be implemented natively.** Anything that cannot be is not a resource access;
+   it is a browser detail that leaked. Which ones have an implementation of their own for the browser is
+   in [03 §3.5](../docs/03-architecture.md).
+6. **Declare only what somebody calls.** A method comes in with its first caller, so that its shape is
+   decided by a use (ADR [0089](../docs/adr/0089-contracts-declare-only-what-is-called.md)).
 
 Read [`../docs/03-architecture.md`](../docs/03-architecture.md) before changing anything here.

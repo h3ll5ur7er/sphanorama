@@ -11,9 +11,7 @@ import { StatusCodeValues } from './codec.generated';
 
 /** The subset of the Emscripten module the facade touches. */
 export interface FacadeModule {
-  // ArrayBufferLike, not ArrayBuffer: in the threaded build the heap is backed by a
-  // SharedArrayBuffer (ADR 0011), and typing it narrowly would compile for one artifact only.
-  readonly HEAPU8: Uint8Array<ArrayBufferLike>;
+  readonly HEAPU8: Uint8Array;
   UTF8ToString(pointer: number): string;
   _sph_facade_method_count(): number;
   _sph_facade_method_name(id: number): number;
@@ -24,6 +22,19 @@ export interface FacadeModule {
 }
 
 export type FacadeCall = (name: string, args: Uint8Array) => Promise<Uint8Array>;
+
+/**
+ * Something was thrown out of the core: a trap, or an exception from the host a port called.
+ *
+ * It ends the module rather than the call. The core's C++ does not unwind, so the frames it was
+ * thrown past keep their stack and whatever they were changing stays half changed.
+ */
+export class CoreStopped extends Error {
+  constructor(cause: unknown) {
+    super(`the core stopped: ${String(cause)}`, { cause });
+    this.name = 'CoreStopped';
+  }
+}
 
 /** A response that did not decode. Shaped like any other failure so a client branches on it. */
 export function malformedResponse(detail: string): Status {
@@ -52,7 +63,10 @@ export function createFacadeCall(module: FacadeModule): FacadeCall {
     ids.set(module.UTF8ToString(module._sph_facade_method_name(id)), id);
   }
 
+  let stopped: CoreStopped | null = null;
+
   return async function call(name: string, args: Uint8Array): Promise<Uint8Array> {
+    if (stopped) throw stopped;
     const id = ids.get(name);
     if (id === undefined) {
       // Naming the method here beats a silent empty result surfacing somewhere else entirely.
@@ -72,14 +86,21 @@ export function createFacadeCall(module: FacadeModule): FacadeCall {
       // HEAPU8 is read fresh: Emscripten replaces the view when memory grows, and a cached one
       // would be detached.
       module.HEAPU8.set(args, pointer);
-      const length = module._sph_facade_call(id, pointer, args.length);
+      let length: number;
+      try {
+        length = module._sph_facade_call(id, pointer, args.length);
+      } catch (cause) {
+        stopped = new CoreStopped(cause);
+        throw stopped;
+      }
       const at = module._sph_facade_result();
       // A copy, not a view: the core frees this buffer on the next call, and Emscripten may
       // replace the heap under us. Constructing from the subarray also lands the result in a
       // plain ArrayBuffer regardless of which build produced it.
       return new Uint8Array(module.HEAPU8.subarray(at, at + length));
     } finally {
-      module._free(pointer);
+      // Not after a stop: the allocator is inside the module.
+      if (!stopped) module._free(pointer);
     }
   };
 }

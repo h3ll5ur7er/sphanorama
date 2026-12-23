@@ -55,6 +55,8 @@ from a fresh capture is not confused with it, and a "start a new capture" button
 render loop is deliberately not started on that path: it is started once, by whichever call settles
 the session, so a fresh start from here cannot leave two loops running over one session.
 
+*2026-12-23: two presses now. The page asks first when a new capture would erase a stored one.*
+
 ## Does this reopen ADR 0029?
 
 It is the obvious objection, since 0029 moved `Resume` *off* `IProjectManager` — and the answer is

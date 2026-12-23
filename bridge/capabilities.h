@@ -3,7 +3,7 @@
 #include <cstdint>
 
 // The C++ side of the WASM boundary. This is the ONLY tree allowed to reference Emscripten:
-// tools/no_browser_check.py fails the build if browser assumptions appear anywhere in core/.
+// tools/layer_check.py fails the build if browser assumptions appear anywhere in core/.
 //
 // Layer-wise this is a client: it calls managers and nothing else.
 namespace sphanorama::bridge {

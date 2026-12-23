@@ -7,7 +7,7 @@ import type {
   FramePreview, Status,
 } from '../../../../contracts/ts/contracts';
 import {
-  type BuildCore, type BuildElements, captureNeedsCore, createBuildClient, yieldWhile,
+  type BuildCore, type BuildElements, captureNeedsCore, createBuildClient, savePreview, yieldWhile,
 } from './build';
 
 afterEach(() => { vi.restoreAllMocks(); });
@@ -19,6 +19,7 @@ function elements(): BuildElements {
     progress: document.createElement('progress'),
     canvas: document.createElement('canvas'),
     fill: document.createElement('button'),
+    keep: document.createElement('div'),
   };
 }
 
@@ -387,7 +388,7 @@ describe('building a preview', () => {
 
   it('says why a build failed, and draws nothing', async () => {
     const failure = {
-      code: 'Unsupported', component: 'NullRegistrationEngine', detail: 'no registration here',
+      code: 'Unsupported', component: 'FeatureRegistrationEngine', detail: 'no registration here',
     } as Status;
     const { core, calls } = scriptedCore([progress('Features', 0.2), progress('Failed', 0.2, failure)]);
     const ui = elements();
@@ -718,5 +719,51 @@ describe('filling the gaps a build found', () => {
     expect(filled).toHaveBeenCalledTimes(1);
     expect(ui.status.textContent).toBe(
       'Added 1 cell to the capture\'s plan: reload to be guided to them, then build again.');
+  });
+});
+
+describe('keeping the picture', () => {
+  it('is offered exactly while the picture is on screen', async () => {
+    const ui = elements();
+    const seen: [boolean, boolean][] = [];
+    const { core } = scriptedCore([progress('Complete', 1), progress('Failed', 0)]);
+    const client = createBuildClient(ui, core, drawing(), async () => {
+      seen.push([ui.canvas.hidden, ui.keep.hidden]);
+    });
+    expect(ui.keep.hidden).toBe(true);
+    await client.build();
+    expect(ui.keep.hidden).toBe(false);
+    // Gone with the last picture as the next build starts, and still gone when that one fails.
+    await client.build();
+    expect(ui.keep.hidden).toBe(true);
+    for (const [canvas, keep] of seen) expect(keep).toBe(canvas);
+  });
+
+  it('hands over a JPEG of the canvas under a name that says what it is', () => {
+    const canvas = document.createElement('canvas');
+    const file = new Blob(['a picture'], { type: 'image/jpeg' });
+    const asked: unknown[] = [];
+    canvas.toBlob = (done, type, quality) => { asked.push(type, quality); done(file); };
+    const given: string[] = [];
+    vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
+      expect(blob).toBe(file);
+      return 'blob:the-picture';
+    });
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      given.push(this.href, this.download);
+    });
+    const status = document.createElement('p');
+    savePreview(canvas, status);
+    expect(asked[0]).toBe('image/jpeg');
+    expect(given).toEqual(['blob:the-picture', 'sphanorama-preview.jpg']);
+    expect(status.textContent).toBe('');
+  });
+
+  it('says so when the browser could not make the file', () => {
+    const canvas = document.createElement('canvas');
+    canvas.toBlob = (done) => { done(null); };
+    const status = document.createElement('p');
+    savePreview(canvas, status);
+    expect(status.textContent).toMatch(/could not be saved/);
   });
 });

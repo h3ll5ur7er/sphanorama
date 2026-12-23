@@ -326,13 +326,6 @@ Result<PoseState> OrientationPoseEngine::Integrate(const PoseState& prior,
   return Ok(state);
 }
 
-Result<PoseSample> OrientationPoseEngine::Correct(const FrameRef&, const FrameRef&,
-                                                   const PoseSample& prior) {
-  PoseSample pose = prior;
-  pose.visuallyCorrected = false;
-  return Ok(pose);
-}
-
 Result<double> OrientationPoseEngine::Stability(std::span<const ImuSample> samples) {
   if (samples.empty()) {
     // Not "perfectly still": a dropout says nothing about whether the device is moving.

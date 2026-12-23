@@ -163,21 +163,6 @@ class ScriptedCompositionEngine final : public ICompositionEngine {
  public:
   explicit ScriptedCompositionEngine(IFrameStoreAccess& store) : store_(store) {}
 
-  Result<GainMap> CompensateExposure(const GlobalSolution&, std::span<const FrameRef>) override {
-    return Err<GainMap>(StatusCode::Unsupported, "test");
-  }
-  Result<GhostReport> DetectGhosts(const GlobalSolution&, std::span<const Candidate>) override {
-    return Err<GhostReport>(StatusCode::Unsupported, "test");
-  }
-  Result<SeamMap> FindSeams(const GlobalSolution&, std::span<const FrameRef>, const GainMap&,
-                            const GhostReport&, const BuildSpec&) override {
-    return Err<SeamMap>(StatusCode::Unsupported, "test");
-  }
-  Result<FrameRef> BlendTile(const GlobalSolution&, std::span<const FrameRef>, const GainMap&,
-                             const SeamMap&, const BuildSpec&, int32_t, int32_t) override {
-    return Err<FrameRef>(StatusCode::Unsupported, "test");
-  }
-
   Result<FrameRef> RenderPreview(const GlobalSolution& solution, std::span<const FrameRef> frames,
                                  const GainMap&, int32_t maxWidth) override {
     ++renders;
@@ -248,10 +233,6 @@ class ScriptedCoveragePlannerEngine final : public ICoveragePlannerEngine {
     judgedFillLens = fillLens;
     if (!gapsFailure.ok()) return gapsFailure;
     return Ok(gaps);
-  }
-  Result<std::vector<NodeId>> SuggestRetakes(const CapturePlan&, const CoverageState&,
-                                             const GhostReport&) override {
-    return Err<std::vector<NodeId>>(StatusCode::Unsupported, "test");
   }
 
   int plans = 0;

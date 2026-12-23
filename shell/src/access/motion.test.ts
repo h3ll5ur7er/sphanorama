@@ -69,8 +69,7 @@ describe('capability detection', () => {
   });
 
   it('reports None rather than failing when the device has no motion sensors', async () => {
-    // Absence is a supported outcome, not an error: the capture session switches PoseEngine to
-    // vision-only and carries on (docs/03 UC-4).
+    // An answer and not an error: the core refuses the session for it, and says why (ADR 0044).
     const access = createMotionSensorAccess(
       fakeWindow({ DeviceOrientationEvent: undefined, DeviceMotionEvent: undefined }) as never);
     await expect(access.capabilities()).resolves.toEqual({ ok: true, value: 'None' });

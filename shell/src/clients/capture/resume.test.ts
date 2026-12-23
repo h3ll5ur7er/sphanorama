@@ -4,7 +4,9 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ProjectId, ProjectSummary } from '../../../../contracts/ts/contracts';
-import { describeResumeRefusal, onFallbackTier, resumableProject, startOffer } from './resume';
+import {
+  askWhileNotSaving, describeResumeRefusal, photoStorage, resumableProject, startOffer,
+} from './resume';
 import { describeFailure } from './status';
 
 function project(id: number, hasSession: boolean, title = `sphere ${id}`,
@@ -109,7 +111,7 @@ describe('describeResumeRefusal', () => {
     expect(message).toMatch(/resume/i);
     // And still the sentence the shell already gives that code, rather than a second wording of
     // it that would drift from the first.
-    expect(message).toMatch(/memory for frames/i);
+    expect(message).toMatch(/out of memory/i);
   });
 
   it('keeps the offer up for a refusal another attempt could clear', () => {
@@ -176,28 +178,27 @@ describe('describeResumeRefusal', () => {
   });
 });
 
-describe('onFallbackTier', () => {
-  it('is a tier that is not the resident pair, and no page without a tier', () => {
+describe('photoStorage', () => {
+  it('tells a file of the page\'s own from none at all, since only one is about another tab', () => {
     // Handed the remote's own answers rather than two booleans, so which of them it reads is pinned
     // here and not left to the page's call.
     const remote = (canSpill: boolean, holdsResidentTier: boolean) =>
       ({ canSpill: () => canSpill, holdsResidentTier: () => holdsResidentTier });
-    expect(onFallbackTier(remote(true, false))).toBe(true);
-    expect(onFallbackTier(remote(true, true))).toBe(false);
-    // No tier at all: the worker reports it as not resident, and the hint would be permanent on
-    // a device with no private file system.
-    expect(onFallbackTier(remote(false, false))).toBe(false);
-    expect(onFallbackTier(remote(false, true))).toBe(false);
+    expect(photoStorage(remote(true, true))).toBe('kept');
+    expect(photoStorage(remote(true, false))).toBe('own');
+    // The worker reports no tier as not resident.
+    expect(photoStorage(remote(false, false))).toBe('none');
+    expect(photoStorage(remote(false, true))).toBe('none');
   });
 });
 
 describe('startOffer', () => {
   it('offers the newest capture with a session, and says both ways on', () => {
     const listed = { ok: true as const, value: [project(1, true), project(3, true)] };
-    const offer = startOffer(listed, null, false);
+    const offer = startOffer(listed, null, 'kept');
     expect(offer.resume).toBe(3);
     expect(offer.message).toBe(
-      'core ready — resume the last capture, or enable the camera to start a new one',
+      'core ready — resume the last capture, or start a new one',
     );
   });
 
@@ -207,20 +208,20 @@ describe('startOffer', () => {
     // another tier, and is not offered it. It is still on disk, and a reload with the other tab
     // closed offers it, so the line says so rather than that there is nothing (ADR 0083).
     const waiting = [project(1, false), elsewhere(3)];
-    const fallback = startOffer({ ok: true, value: waiting }, null, true);
+    const fallback = startOffer({ ok: true, value: waiting }, null, 'own');
     expect(fallback.resume).toBeNull();
     // "May": a capture in another tier can as well be one nobody will hold again — an older one
     // the resident tier no longer holds, or another fallback tier's — and the page cannot tell
     // which, so it says what a reload would find out rather than that it would resume.
     expect(fallback.message).toContain('a capture may be waiting');
     expect(fallback.message).toContain('reload');
-    expect(fallback.message).not.toContain('enable the camera to continue');
+    expect(fallback.message).not.toBe('core ready — start a new capture');
 
     // And where the only offer is a capture this build cannot read, which on a fallback page is
     // the only kind that can be offered: it stays on offer, and the line still says a reload may
     // find a capture this build can resume.
     const unreadableOnly =
-      startOffer({ ok: true, value: [unreadable(2), elsewhere(5)] }, null, true);
+      startOffer({ ok: true, value: [unreadable(2), elsewhere(5)] }, null, 'own');
     expect(unreadableOnly.resume).toBe(2);
     expect(unreadableOnly.message).toContain('may also be waiting');
     // Naming the offer as well, and apart from the hint: the line says which presses are on offer,
@@ -231,23 +232,88 @@ describe('startOffer', () => {
 
     // On the resident tier a capture in another tier is a fallback tier's, which nobody will
     // ever hold again, so there is nothing to say about it.
-    const resident = startOffer({ ok: true, value: waiting }, null, false);
-    expect(resident.message).toBe('core ready — enable the camera to continue');
+    const resident = startOffer({ ok: true, value: waiting }, null, 'kept');
+    expect(resident.message).toBe('core ready — start a new capture');
     // Nor where the fallback page has nothing in another tier.
-    const nothing = startOffer({ ok: true, value: [project(1, false)] }, null, true);
-    expect(nothing.message).toBe('core ready — enable the camera to continue');
+    const nothing = startOffer({ ok: true, value: [project(1, false)] }, null, 'own');
+    expect(nothing.message).toBe('core ready — start a new capture');
     // And an offer is an offer, whichever tier the page holds.
-    const offered = startOffer({ ok: true, value: [project(2, true), elsewhere(3)] }, null, true);
+    const offered = startOffer({ ok: true, value: [project(2, true), elsewhere(3)] }, null, 'own');
     expect(offered.resume).toBe(2);
     expect(offered.message).toBe(
-      'core ready — resume the last capture, or enable the camera to start a new one',
+      'core ready — resume the last capture, or start a new one',
     );
   });
 
   it('offers a new capture alone when nothing was captured into', () => {
-    const offer = startOffer({ ok: true, value: [project(1, false)] }, null, false);
+    const offer = startOffer({ ok: true, value: [project(1, false)] }, null, 'kept');
     expect(offer.resume).toBeNull();
-    expect(offer.message).toBe('core ready — enable the camera to continue');
+    expect(offer.message).toBe('core ready — start a new capture');
+  });
+
+  it('asks before a new capture erases a stored one, and only then', () => {
+    // A new capture empties the tier (ADR 0034), and nothing in the app makes another copy.
+    const over = (projects: ProjectSummary[]) =>
+      startOffer({ ok: true, value: projects }, null, 'kept').question;
+    expect(over([])).toBeNull();
+    expect(over([project(1, false)])).toBeNull();
+    // One in another tier is not what this page's new capture empties.
+    expect(over([elsewhere(3)])).toBeNull();
+    expect(over([project(3, true)])).toMatchObject({ go: 'Erase and start new', stay: 'Keep it' });
+    expect(over([project(3, true)])?.text).toMatch(/erases the last one/);
+    // One kept for a newer version is erased as surely as one this version can read.
+    expect(over([unreadable(3)])?.go).toBe('Erase and start new');
+  });
+
+  it('asks when the page could not tell whether a capture is stored', () => {
+    const status = { code: 'Internal', component: 'ProjectManager', detail: 'refused' } as const;
+    for (const offer of [
+      startOffer({ ok: false, status }, null, 'kept'),
+      startOffer({ ok: true, value: [] }, 'VersionError: the database is newer', 'kept'),
+    ]) {
+      expect(offer.question?.go).toBe('Erase and start new');
+      expect(offer.question?.text).toMatch(/may be a capture/);
+    }
+  });
+
+  it('says a capture on a tier of the page\'s own will be lost, and that it erases nothing', () => {
+    // A second tab, or one opened while the last was still closing (ADR 0063). Nothing stored is in
+    // the tier it empties, so what is at stake is the capture about to start.
+    const status = { code: 'Internal', component: 'ProjectManager', detail: 'refused' } as const;
+    for (const offer of [
+      startOffer({ ok: true, value: [] }, null, 'own'),
+      startOffer({ ok: true, value: [unreadable(2), elsewhere(3)] }, null, 'own'),
+      startOffer({ ok: false, status }, null, 'own'),
+    ]) {
+      expect(offer.question).toMatchObject({ go: 'Start anyway', stay: 'Not now' });
+      expect(offer.question?.text).toMatch(/lost/);
+      expect(offer.question?.text).not.toMatch(/erase/i);
+    }
+  });
+
+  it('says a capture will be lost where there is nowhere to keep photos, whatever is stored', () => {
+    // It is lost on a close as surely as on a tier of the page's own, and there is no other tab to
+    // blame for it.
+    for (const listed of [[], [unreadable(2)]]) {
+      const { question } = startOffer({ ok: true, value: listed }, null, 'none');
+      expect(question).toMatchObject({ go: 'Start anyway', stay: 'Not now' });
+      expect(question?.text).toMatch(/lost/);
+      expect(question?.text).not.toMatch(/other tab/i);
+    }
+    // And no hint of a capture that closing another tab would bring back.
+    expect(startOffer({ ok: true, value: [elsewhere(3)] }, null, 'none').message)
+      .toBe('core ready — start a new capture');
+  });
+
+  it('asks when nothing is being saved, on top of what a new capture erases', () => {
+    const asked = askWhileNotSaving(null);
+    expect(asked).toMatchObject({ go: 'Start anyway', stay: 'Not now' });
+    expect(asked.text).toMatch(/lost/);
+    const { question } = startOffer({ ok: true, value: [project(3, true)] }, null, 'kept');
+    const both = askWhileNotSaving(question);
+    expect(both).toMatchObject({ go: 'Erase and start new', stay: 'Keep it' });
+    expect(both.text).toMatch(/lost/);
+    expect(both.text).toMatch(/erases the last one/);
   });
 
   it('does not read a listing that failed as one with nothing to resume', () => {
@@ -257,26 +323,26 @@ describe('startOffer', () => {
     const status = {
       code: 'StorageQuotaExceeded', component: 'ProjectManager', detail: 'full',
     } as const;
-    const offer = startOffer({ ok: false, status }, null, false);
+    const offer = startOffer({ ok: false, status }, null, 'kept');
     expect(offer.resume).toBeNull();
     expect(offer.message).toContain('could not tell whether a capture is waiting');
     // Named the way every other failure on the page is, not as a raw code.
     expect(offer.message).toContain(describeFailure(status));
     expect(offer.message).not.toContain('StorageQuotaExceeded');
     expect(offer.message).toContain('reload');
-    expect(offer.message).not.toContain('enable the camera to continue');
+    expect(offer.message).not.toBe('core ready — start a new capture');
   });
 
   it('does not read a store that could not be loaded as one with nothing in it', () => {
     // The worker's document store starts empty when its database will not open, so the listing
     // succeeds with nothing in it while a capture may be waiting on disk (ADR 0078).
-    const offer = startOffer({ ok: true, value: [] }, 'VersionError: the database is newer', false);
+    const offer = startOffer({ ok: true, value: [] }, 'VersionError: the database is newer', 'kept');
     expect(offer.resume).toBeNull();
     expect(offer.message).toContain('could not tell whether a capture is waiting');
     // And what a new capture would be, as well as what it would cost: nothing is written down.
     expect(offer.message).toContain('would not be saved');
     expect(offer.message).toContain('VersionError: the database is newer');
     expect(offer.message).toContain('reload');
-    expect(offer.message).not.toContain('enable the camera to continue');
+    expect(offer.message).not.toBe('core ready — start a new capture');
   });
 });

@@ -1,10 +1,7 @@
-// A static file server with a switch for cross-origin isolation.
+// A static file server that sends what GitHub Pages sends, for the browser tests and for trying a
+// build by hand.
 //
-// The switch is the point. GitHub Pages cannot send COOP/COEP, so "does the core work without
-// cross-origin isolation" is a question about the actual deployment target rather than a corner
-// case — and the only way to answer it is to serve the artifact both ways and load it.
-//
-// Usage as a CLI:  node tools/static_server.mjs --root build/wasm-release/bridge [--coi] [--port 8080]
+// Usage as a CLI:  node tools/static_server.mjs --root dist [--port 8080]
 import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize, resolve } from 'node:path';
@@ -16,10 +13,11 @@ const CONTENT_TYPES = {
   '.wasm': 'application/wasm',
   '.json': 'application/json',
   '.css': 'text/css; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
 };
 
 /**
- * @param {{roots: string[], crossOriginIsolated?: boolean, port?: number, basePath?: string}} options
+ * @param {{roots: string[], port?: number, basePath?: string}} options
  * Roots are searched in order, so a test fixture can sit alongside a build directory without
  * either being copied into the other.
  *
@@ -27,8 +25,7 @@ const CONTENT_TYPES = {
  * project site: the bundle is built with a `/<repo>/` base and its asset URLs carry that prefix.
  * Serving it at `/` instead means every asset 404s, so a deploy verified that way is not verified.
  */
-export async function startServer({ roots, crossOriginIsolated = false, port = 0,
-                                    basePath = '/' }) {
+export async function startServer({ roots, port = 0, basePath = '/' }) {
   const resolved = roots.map((root) => resolve(root));
   const mount = `/${basePath.replace(/^\/+|\/+$/g, '')}`.replace(/\/$/, '');
 
@@ -56,13 +53,8 @@ export async function startServer({ roots, crossOriginIsolated = false, port = 0
       try {
         const info = await stat(candidate);
         if (!info.isFile()) continue;
-        const headers = { 'Content-Type': CONTENT_TYPES[extname(candidate)] ?? 'application/octet-stream' };
-        if (crossOriginIsolated) {
-          headers['Cross-Origin-Opener-Policy'] = 'same-origin';
-          headers['Cross-Origin-Embedder-Policy'] = 'require-corp';
-          headers['Cross-Origin-Resource-Policy'] = 'same-origin';
-        }
-        response.writeHead(200, headers);
+        const type = CONTENT_TYPES[extname(candidate)] ?? 'application/octet-stream';
+        response.writeHead(200, { 'Content-Type': type });
         response.end(await readFile(candidate));
         return;
       } catch {
@@ -81,7 +73,11 @@ export async function startServer({ roots, crossOriginIsolated = false, port = 0
     /** Where the app actually lives, which is the origin only when nothing is mounted. */
     appUrl: `${origin}${mount}/`,
     async close() {
-      await new Promise((done) => server.close(done));
+      // Closing waits for open connections, and a browser keeps one open for seconds after its last
+      // request.
+      const closed = new Promise((done) => server.close(done));
+      server.closeAllConnections();
+      await closed;
     },
   };
 }
@@ -92,9 +88,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const portIndex = args.indexOf('--port');
   const server = await startServer({
     roots: roots.length ? roots : ['.'],
-    crossOriginIsolated: args.includes('--coi'),
     port: portIndex >= 0 ? Number(args[portIndex + 1]) : 8080,
   });
-  console.log(`serving ${roots.join(', ')} at ${server.origin}` +
-              (args.includes('--coi') ? ' (cross-origin isolated)' : ''));
+  console.log(`serving ${roots.join(', ')} at ${server.origin}`);
 }

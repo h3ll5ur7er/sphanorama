@@ -1,6 +1,8 @@
 # 0068 — A preview is composed from the frames it is handed, each direction from the frame looking at it most squarely
 
-**Status:** accepted
+**Status:** accepted; amended by
+[0089](0089-contracts-declare-only-what-is-called.md), which removed `FindSeams`,
+`BlendTile` and the other methods that only answered `Unsupported`
 
 ## Context
 

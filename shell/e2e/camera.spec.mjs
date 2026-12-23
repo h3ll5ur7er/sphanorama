@@ -71,6 +71,9 @@ test('a declined camera explains itself instead of failing silently', async ({ b
     await page.locator('#enable').click();
     await expect(page.locator('#stage')).toContainText(/permission/i, { timeout: 15000 });
     await expect(page.locator('#camera-state')).toHaveText('unavailable');
+    // A prompt dismissed by mistake can be answered again.
+    await expect(page.locator('#enable')).toBeVisible();
+    await expect(page.locator('#enable')).toBeEnabled();
   } finally {
     await server.close();
     await context.close();
@@ -135,5 +138,36 @@ test('a camera that dies while the page is still enabling does not start a captu
   } finally {
     await server.close();
     await context.close();
+  }
+});
+
+test('a camera lost while the project is created leaves a button to press', async ({ page }) => {
+  // `begin` is then refused, after `enable` has already finished with the buttons.
+  const server = await serve();
+  try {
+    await page.goto(server.appUrl);
+    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await page.evaluate(() => {
+      const { project } = window.sphanoramaCore;
+      const create = project.create;
+      project.create = async (title) => {
+        const created = await create(title);
+        // Read here, since the button can be back before a test that watches for it has looked.
+        window.offeredWhileCreating = !document.getElementById('enable').hidden;
+        for (const track of document.querySelector('video').srcObject.getTracks()) {
+          track.stop();
+          track.dispatchEvent(new Event('ended'));
+        }
+        return created;
+      };
+    });
+    await page.locator('#enable').click();
+    await expect.poll(() => page.evaluate(() => window.offeredWhileCreating), { timeout: 15000 })
+      .toBe(false);
+    await expect(page.locator('#enable')).toBeVisible({ timeout: 15000 });
+    await expect(page.locator('#enable')).toBeEnabled();
+    await expect(page.locator('#stage')).toContainText(/camera/i);
+  } finally {
+    await server.close();
   }
 });

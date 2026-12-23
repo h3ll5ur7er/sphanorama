@@ -1,4 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- Drawn for Sphanorama, under the licence of the repository. -->
   <rect width="64" height="64" fill="#0d1514"/>
   <g fill="none" stroke="#3ecdbb" stroke-width="2.5">
     <circle cx="32" cy="32" r="20"/>

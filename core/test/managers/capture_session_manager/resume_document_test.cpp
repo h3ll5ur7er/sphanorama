@@ -202,10 +202,6 @@ class TurnedCoveragePlannerEngine final : public ICoveragePlannerEngine {
                                  std::span<const Candidate> candidates) override {
     return inner_.Evaluate(plan, candidates);
   }
-  Result<std::vector<NodeId>> SuggestRetakes(const CapturePlan& plan, const CoverageState& state,
-                                             const GhostReport& ghosts) override {
-    return inner_.SuggestRetakes(plan, state, ghosts);
-  }
   Result<std::vector<CoverageGap>> FindGaps(const CapturePlan& plan,
                                             std::span<const PlacedFrame> frames,
                                             const Intrinsics& fillLens) override {
@@ -581,10 +577,6 @@ class EmptyCoveragePlannerEngine final : public ICoveragePlannerEngine {
   Result<CoverageState> Evaluate(const CapturePlan&, std::span<const Candidate>) override {
     return Ok(CoverageState{});
   }
-  Result<std::vector<NodeId>> SuggestRetakes(const CapturePlan&, const CoverageState&,
-                                             const GhostReport&) override {
-    return Ok(std::vector<NodeId>{});
-  }
   Result<std::vector<CoverageGap>> FindGaps(const CapturePlan&, std::span<const PlacedFrame>,
                                             const Intrinsics&) override {
     return Err<std::vector<CoverageGap>>(StatusCode::Unsupported, "test", "judges no gaps");
@@ -593,8 +585,8 @@ class EmptyCoveragePlannerEngine final : public ICoveragePlannerEngine {
 
 TEST_F(ResumedSession, ABeginWhoseSpecNoResumeWouldTakeIsRefused) {
   // The same rule on the way in, whatever planner is wired in: a planner looser than it began a
-  // capture and saved a document the same build would never resume. The fixture's null planner
-  // plans anything with a cone, and the field of view comes from the camera.
+  // capture and saved a document the same build would never resume. The fixture's planner
+  // plans anything, and the field of view comes from the camera.
   const std::vector<std::tuple<double, double, double>> lenses = {
       {0.0, 0.0, 5.0}, {200.0, 150.0, 5.0}, {180.0, 180.0, 5.0}, {15.0, 15.0, 10.0}};
   for (const auto& [h, v, cone] : lenses) {
@@ -692,7 +684,7 @@ TEST_F(ResumedSession, AVersionTwoDocumentThePlannerRefusesIsKeptForABuildThatCa
   // horizontal field of 200 leaves the cone room on the 50-degree vertical one, so the
   // field-of-view clause alone refuses it. 24.5 on 66 by 50 is inside half the narrower field, so
   // only the rings planner's own degree of margin refuses it.
-  // Asked of the rings planner and of the fixture's null one, which plans anything with a cone,
+  // Asked of the rings planner and of the fixture's, which plans anything,
   // so that the rule and not the planner is what refuses the rule's edits.
   struct Edit {
     ICoveragePlannerEngine* planner;
@@ -762,10 +754,6 @@ class SpecRewritingCoveragePlannerEngine final : public ICoveragePlannerEngine {
   Result<CoverageState> Evaluate(const CapturePlan& plan,
                                  std::span<const Candidate> candidates) override {
     return inner_.Evaluate(plan, candidates);
-  }
-  Result<std::vector<NodeId>> SuggestRetakes(const CapturePlan& plan, const CoverageState& state,
-                                             const GhostReport& ghosts) override {
-    return inner_.SuggestRetakes(plan, state, ghosts);
   }
   Result<std::vector<CoverageGap>> FindGaps(const CapturePlan& plan,
                                             std::span<const PlacedFrame> frames,
@@ -860,10 +848,6 @@ class WideningCoveragePlannerEngine final : public ICoveragePlannerEngine {
   Result<CoverageState> Evaluate(const CapturePlan& plan,
                                  std::span<const Candidate> candidates) override {
     return inner_.Evaluate(plan, candidates);
-  }
-  Result<std::vector<NodeId>> SuggestRetakes(const CapturePlan& plan, const CoverageState& state,
-                                             const GhostReport& ghosts) override {
-    return inner_.SuggestRetakes(plan, state, ghosts);
   }
   Result<std::vector<CoverageGap>> FindGaps(const CapturePlan& plan,
                                             std::span<const PlacedFrame> frames,
@@ -1262,10 +1246,6 @@ class RenumberingCoveragePlannerEngine final : public ICoveragePlannerEngine {
                                  std::span<const Candidate> candidates) override {
     return inner_.Evaluate(plan, candidates);
   }
-  Result<std::vector<NodeId>> SuggestRetakes(const CapturePlan& plan, const CoverageState& state,
-                                             const GhostReport& ghosts) override {
-    return inner_.SuggestRetakes(plan, state, ghosts);
-  }
   Result<std::vector<CoverageGap>> FindGaps(const CapturePlan& plan,
                                             std::span<const PlacedFrame> frames,
                                             const Intrinsics& fillLens) override {
@@ -1370,6 +1350,76 @@ TEST_F(ResumedSession, RefusesAProjectThatWasNeverCaptured) {
   EXPECT_EQ(resumed.status.code, StatusCode::NotFound);
   // And it must not have opened the camera to find that out.
   EXPECT_FALSE(fresh_camera.IsOpen());
+}
+
+TEST_F(ResumedSession, ACandidatePoseRefineWouldRefuseIsRestoredUnanchored) {
+  // Restored as it stands, the pose would be written back by every checkpoint and refuse every
+  // `Refine` built from the capture; refusing the document would cost the whole sphere. So the
+  // frame is kept and only the claim is dropped (ADR 0065).
+  auto first_store = NewStore();
+  FakeCameraAccess first_camera(first_store);
+  CaptureSessionManager first(planner, pose, quality, preview, first_camera, *sensor, *first_store,
+                              *projects, clock);
+  ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
+  const NodeId node = first.GetPlan().value.nodes.front().id;
+  ASSERT_TRUE(FireBurstOn(first, clock, node, BurstSpec{}).ok());
+  ASSERT_TRUE(first.End().ok());
+  auto written = projects->ReadDocument(kProject, "session");
+  ASSERT_TRUE(written.ok());
+
+  const auto resumed = [&](const std::string& document) {
+    EXPECT_TRUE(projects->WriteDocument(kProject, "session", document).ok());
+    auto store_with_sink = NewStore();
+    FakeCameraAccess camera(store_with_sink);
+    CaptureSessionManager attempt(planner, pose, quality, preview, camera, *sensor,
+                                  *store_with_sink, *projects, clock);
+    EXPECT_TRUE(attempt.Resume(kProject).ok());
+    auto cell = attempt.Candidates(node);
+    EXPECT_TRUE(cell.ok());
+    return cell.value;
+  };
+  const std::vector<Candidate> untouched = resumed(written.value);
+  ASSERT_GE(untouched.size(), 2u) << "a second candidate shows the demotion is only the tampered one";
+  ASSERT_GT(untouched.front().pose.confidence, 0.0) << "a burst's pose is anchored";
+
+  // `candidate <id> <node> <frame> <buffer> <format> <w> <h> <stride> <ts> <hash> <pose ts>
+  // <qw> <qx> <qy> <qz> <wx> <wy> <wz> <confidence> …`, tampered on the first candidate line and,
+  // separately, the last, so a rule that reads only one of them is not enough.
+  constexpr size_t kId = 1;
+  constexpr size_t kConfidence = 19;
+  const size_t firstAt = written.value.find("candidate ");
+  const size_t lastAt = written.value.rfind("\ncandidate ") + 1;
+  ASSERT_NE(firstAt, lastAt) << "the burst writes more than one candidate";
+  // Tampers the candidate line starting at `at`, and names the candidate it tampered.
+  const auto tamper = [&](size_t at, const std::vector<std::pair<size_t, std::string>>& edits) {
+    const size_t end = written.value.find('\n', at);
+    std::string line = written.value.substr(at, end - at);
+    for (const auto& [field, value] : edits) line = SetField(line + "\n", "candidate", field, value);
+    std::istringstream in(line);
+    std::vector<std::string> fields;
+    for (std::string token; fields.size() <= kId && in >> token;) fields.push_back(token);
+    std::string out = written.value;
+    out.replace(at, end - at + 1, line);
+    return std::make_pair(out, std::stoull(fields[kId]));
+  };
+  std::vector<std::vector<std::pair<size_t, std::string>>> defects = {
+      {{kConfidence, "1.5"}}, {{kConfidence, "-0.25"}},
+      {{kConfidence, "1"}, {12, "0"}, {13, "0"}, {14, "0"}, {15, "0"}}};
+
+  for (const size_t at : {firstAt, lastAt}) for (const auto& edits : defects) {
+    const auto [document, tamperedId] = tamper(at, edits);
+    ASSERT_NE(document, written.value);
+    const std::vector<Candidate> cell = resumed(document);
+    ASSERT_EQ(cell.size(), untouched.size()) << "every frame of the cell survives";
+    for (size_t i = 0; i < cell.size(); ++i) {
+      EXPECT_FALSE(PoseSampleDefect(cell[i].pose).has_value());
+      if (cell[i].id.value == tamperedId) {
+        EXPECT_EQ(cell[i].pose.confidence, 0.0) << "the claim is dropped";
+      } else {
+        EXPECT_EQ(cell[i].pose.confidence, untouched[i].pose.confidence) << "and only that one";
+      }
+    }
+  }
 }
 
 }  // namespace

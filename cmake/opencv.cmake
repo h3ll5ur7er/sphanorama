@@ -20,14 +20,11 @@ include(FetchContent)
 # depends on GIT_EXECUTABLE being set, and a variable that happens to be there is not a dependency.
 find_package(Git REQUIRED)
 
-# The commit, not the tag. A tag is a mutable ref that resolves through the remote at fetch time with
-# no hash to check the result against, so the same name can serve different bytes; a SHA cannot. The
-# tag is kept beside it because the SHA alone says nothing about which release this is, and because
-# a bump has to move both.
-set(SPHANORAMA_OPENCV_TAG "4.10.0"
-    CACHE STRING "OpenCV release this build tracks — documentation for the SHA below")
-set(SPHANORAMA_OPENCV_COMMIT "71d3237a093b60a27601c20e9ee6c3e52154e8b1"
-    CACHE STRING "Exact OpenCV commit to build against (must be the tip of SPHANORAMA_OPENCV_TAG)")
+# The commit, not the tag: a tag can move and a SHA cannot. The tag says which release it is, and a
+# bump moves both. Plain variables rather than cache ones, which an existing build tree would keep
+# at their old value after a bump.
+set(SPHANORAMA_OPENCV_TAG "4.10.0")
+set(SPHANORAMA_OPENCV_COMMIT "71d3237a093b60a27601c20e9ee6c3e52154e8b1")
 
 # ADR 0005's six modules, in one place. Everything below derives from this.
 set(SPHANORAMA_OPENCV_MODULES core imgproc features2d calib3d photo flann)
@@ -53,37 +50,14 @@ foreach(off
 endforeach()
 
 # Under Emscripten there is no CPU to dispatch on: the module is built for one instruction set,
-# WebAssembly with 128-bit SIMD, which every preset already asks for with `-msimd128` and which
-# OpenCV's universal intrinsics compile to. Baseline and dispatch lists are emptied so its x86 and
-# ARM probes are not run against a compiler that has neither. Its thread pool follows the build:
-# the threaded preset compiles `-pthread` and gets OpenCV's pthreads backend, the single-threaded
-# one gets none rather than a backend whose `pthread_create` fails at run time (ADR 0069).
-#
-# Which build this is, is asked of the compiler rather than read off `CMAKE_CXX_FLAGS`: `-pthread`
-# can arrive from a per-configuration flag, a toolchain file or `EMCC_CFLAGS`, and a spelling match
-# would miss each of them and leave the threaded build single-threaded without a word. The result is
-# unset first, because a check caches its answer and a build directory can change its flags; and the
-# check is compiled in the build's own configuration, without which `try_compile` leaves out the
-# per-configuration flags — measured: `-pthread` in `CMAKE_CXX_FLAGS_RELEASE` read as unthreaded.
+# WebAssembly with 128-bit SIMD, which the presets ask for with `-msimd128`. The lists are emptied so
+# that OpenCV's x86 and ARM probes are not run against a compiler that has neither, and its thread
+# pool is off because the module has no threads to give it (ADR 0088).
 if(EMSCRIPTEN)
   set(CPU_BASELINE "" CACHE STRING "" FORCE)
   set(CPU_DISPATCH "" CACHE STRING "" FORCE)
   set(CV_ENABLE_INTRINSICS ON CACHE BOOL "" FORCE)
-  include(CheckCXXSourceCompiles)
-  unset(SPHANORAMA_COMPILES_WITH_THREADS CACHE)
-  block(SCOPE_FOR VARIABLES)
-    set(CMAKE_TRY_COMPILE_CONFIGURATION "${CMAKE_BUILD_TYPE}")
-    check_cxx_source_compiles("
-      #ifndef __EMSCRIPTEN_PTHREADS__
-      #error single-threaded
-      #endif
-      int main() { return 0; }" SPHANORAMA_COMPILES_WITH_THREADS)
-  endblock()
-  if(SPHANORAMA_COMPILES_WITH_THREADS)
-    set(WITH_PTHREADS_PF ON CACHE BOOL "" FORCE)
-  else()
-    set(WITH_PTHREADS_PF OFF CACHE BOOL "" FORCE)
-  endif()
+  set(WITH_PTHREADS_PF OFF CACHE BOOL "" FORCE)
 endif()
 
 # `GIT_SHALLOW` with a commit hash is documented as unsupported — ExternalProject's docs say
@@ -98,31 +72,19 @@ FetchContent_Declare(opencv
   GIT_SHALLOW    TRUE
   GIT_PROGRESS   TRUE
 )
-# OpenCV's SIMD lookup-table gathers are exempt from the alignment check, and nothing else is.
+# Two flags reach OpenCV's sources and stop there, because the flags are restored below.
 #
-# `hlineResizeCn` — the bit-exact 8-bit linear resize that `cv::ORB::detectAndCompute` uses to build
-# its pyramid — reads a pair of source pixels through `v_lut_pairs(const uchar* tab, const int* idx)`,
-# which does `*(const short*)(tab + idx[k])`. `idx[k]` is a *pixel* index into an 8-bit row, so that
-# address is odd for half of all inputs no matter how the row's base is aligned: this is not a
-# misalignment we could fix by allocating differently, and the read is in bounds — ASan reports
-# nothing, only `-fsanitize=alignment` does. Undefined by the letter of the standard, and fine on
-# both instruction sets this is built for: x86-64, where unaligned loads are architectural, and
-# WebAssembly, whose loads carry an alignment *hint* an engine may not fault on. Measured there
-# too: the ring registers under `-sSAFE_HEAP=1`, which the `wasm-debug` preset links (ADR 0069).
+# `-w`: its warnings are not ours to fix, and 47,000 of them hide one that is.
 #
-# It is scoped by saving and restoring CMAKE_CXX_FLAGS around the `add_subdirectory` that
-# FetchContent performs, so the exemption reaches OpenCV's translation units and stops there. Our own
-# code keeps the check, which matters: the flag is appended rather than the check dropped from the
-# preset precisely so that a misaligned load *we* write still aborts the run — the check is a runtime
-# one, so what it fails is the sanitizer job, not the compile. The alignment check is the only one
-# lifted; ASan, and every other UBSan check, still cover OpenCV.
-#
-# It is appended unconditionally rather than only under the sanitizer preset, so there is one
-# rule instead of a branch: OpenCV is always compiled with this check off, and in a tree with no
-# sanitizers on — `native-debug` — the flag simply does nothing.
+# `-fno-sanitize=alignment`: its SIMD table lookups (`v_lut_pairs`, which ORB's pyramid uses) read a
+# pair of bytes at any address. That is undefined by the letter of the standard and fine on x86-64
+# and WebAssembly. Our own code keeps the check, and OpenCV keeps every other one.
+set(SPHANORAMA_C_FLAGS_BEFORE_OPENCV "${CMAKE_C_FLAGS}")
 set(SPHANORAMA_CXX_FLAGS_BEFORE_OPENCV "${CMAKE_CXX_FLAGS}")
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-sanitize=alignment")
+set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -w")
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -w -fno-sanitize=alignment")
 FetchContent_MakeAvailable(opencv)
+set(CMAKE_C_FLAGS "${SPHANORAMA_C_FLAGS_BEFORE_OPENCV}")
 set(CMAKE_CXX_FLAGS "${SPHANORAMA_CXX_FLAGS_BEFORE_OPENCV}")
 
 # What was actually checked out, rather than what was asked for. A pin nobody verifies is a wish:

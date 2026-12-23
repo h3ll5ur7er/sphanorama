@@ -1,9 +1,10 @@
-// Time is injected rather than called directly so that burst intervals, stability windows and
-// timeouts are deterministic under test. ManualClock is the reason manager tests can be fast.
+// Time is injected rather than called directly so that burst intervals and dwells are
+// deterministic under test.
 #include <gtest/gtest.h>
 
 #include <limits>
 
+#include "support/manual_clock.h"
 #include "utilities/clock.h"
 
 namespace sphanorama {
@@ -16,45 +17,29 @@ TEST(SystemClock, MonotonicTimeNeverGoesBackwards) {
   EXPECT_GE(b, a);
 }
 
-TEST(SystemClock, WallTimeIsPlausible) {
-  // Sanity, not precision: anything before 2020 means we wired up the wrong clock.
-  SystemClock clock;
-  EXPECT_GT(clock.WallMs(), 1577836800000LL);
-}
-
 TEST(ManualClock, StartsAtZeroAndOnlyMovesWhenTold) {
   ManualClock clock;
   EXPECT_EQ(clock.MonotonicNs(), 0);
   EXPECT_EQ(clock.MonotonicNs(), 0);
   clock.AdvanceMs(5);
   EXPECT_EQ(clock.MonotonicNs(), 5'000'000);
+  clock.AdvanceMs(-5);
+  EXPECT_EQ(clock.MonotonicNs(), 5'000'000);
 }
 
-TEST(ManualClock, WallAndMonotonicAdvanceTogether) {
-  ManualClock clock(1'700'000'000'000LL);
-  clock.AdvanceMs(250);
-  EXPECT_EQ(clock.WallMs(), 1'700'000'000'250LL);
-  EXPECT_EQ(clock.MonotonicNs(), 250'000'000);
-}
-
-
-TEST(ManualClock, AdvanceMsRefusesADurationItCannotRepresent) {
-  // AdvanceNs guards its input, but the multiplication happens on the way in — so a large
-  // millisecond value overflows int64 *before* anything can reject it. Signed overflow is
-  // undefined, so the wrapped result is not simply a wrong time the caller could sanity-check.
+TEST(ManualClock, IgnoresAStepItCannotRepresentAndTakesTheLargestItCan) {
+  constexpr int64_t kLargestMs = std::numeric_limits<int64_t>::max() / 1'000'000;
   ManualClock clock;
   clock.AdvanceMs(std::numeric_limits<int64_t>::max());
+  clock.AdvanceMs(kLargestMs + 1);
   EXPECT_EQ(clock.MonotonicNs(), 0);
 
-  clock.AdvanceMs(std::numeric_limits<int64_t>::max() / 1'000'000 + 1);
-  EXPECT_EQ(clock.MonotonicNs(), 0);
-}
-
-TEST(ManualClock, AdvanceMsStillAcceptsTheLargestDurationThatFits) {
-  ManualClock clock;
-  const int64_t largest = std::numeric_limits<int64_t>::max() / 1'000'000;
-  clock.AdvanceMs(largest);
-  EXPECT_EQ(clock.MonotonicNs(), largest * 1'000'000);
+  clock.AdvanceMs(kLargestMs);
+  EXPECT_EQ(clock.MonotonicNs(), kLargestMs * 1'000'000);
+  // Small enough to convert and still too large to add.
+  clock.AdvanceMs(1);
+  clock.AdvanceMs(kLargestMs);
+  EXPECT_EQ(clock.MonotonicNs(), kLargestMs * 1'000'000);
 }
 
 }  // namespace

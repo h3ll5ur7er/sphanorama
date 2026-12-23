@@ -1,6 +1,6 @@
 # ADR 0011 — Two WASM builds; GitHub Pages gets the single-threaded one
 
-**Status:** accepted
+**Status:** superseded by [0088](0088-one-build-ships.md)
 
 ## Context
 Deployment is GitHub Actions to GitHub Pages. Pages serves static files and **cannot set response

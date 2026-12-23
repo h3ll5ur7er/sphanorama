@@ -5,11 +5,7 @@
 #include "engines/frame_preview_engine/box_frame_preview_engine.h"
 #include "engines/frame_quality_engine/sharpness_frame_quality_engine.h"
 #include "engines/pose_engine/orientation_pose_engine.h"
-#if defined(SPHANORAMA_WITH_OPENCV)
 #include "engines/registration_engine/feature_registration_engine.h"
-#else
-#include "engines/registration_engine/null_registration_engine.h"
-#endif
 #include "managers/capture_session_manager/capture_session_manager.h"
 #include "managers/panorama_build_manager/panorama_build_manager.h"
 #include "managers/project_manager/project_manager.h"
@@ -103,10 +99,8 @@ class Runtime {
   NullMotionSensorAccess motion_;
 #endif
 
-  // Declared after the store because it reads pixels through it — one of the two resource
-  // accesses an engine may touch (docs/03 §3.3 rule 5). Until now this was the null engine,
-  // which gave every frame a default score and ranked by insertion order: a burst was five
-  // frames and a coin flip.
+  // Declared after the store because it reads pixels through it, the one resource access
+  // an engine may touch (docs/03 §3.3 rule 5).
   SharpnessFrameQualityEngine quality_{frames_};
 
   // Declared beside it and for the same reason: reading a stored frame back out is pixel work,
@@ -119,13 +113,8 @@ class Runtime {
   // to a median of 0.03 and 0.01 degrees against ORB's 0.05, and a 2048-wide preview spends 0.18
   // degrees on a pixel, while ORB extracts three to six times faster in the browser — and a phone
   // waits on extraction once per cell. The 500-feature cap is the engine's own
-  // (`kMaxFeaturesPerFrame`). A build with no OpenCV, the contract-checking one, keeps the null
-  // engine and answers `Unsupported` at its first step.
-#if defined(SPHANORAMA_WITH_OPENCV)
+  // (`kMaxFeaturesPerFrame`).
   FeatureRegistrationEngine registration_{frames_, FeatureDetector::Orb};
-#else
-  NullRegistrationEngine registration_;
-#endif
   NearestCentreCompositionEngine composition_{frames_};
 
   // The one contract with a real implementation on both platforms: a browser port backed by the

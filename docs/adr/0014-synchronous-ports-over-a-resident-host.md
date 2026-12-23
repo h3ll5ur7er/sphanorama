@@ -1,7 +1,8 @@
 # ADR 0014 — Resource-access ports are synchronous over a resident host
 
 **Status:** accepted; amended by [0079](0079-the-page-says-whether-it-is-saving-now.md), which
-reports a failing persist through `persistFailing()` and removes `lastPersistError()`
+reports a failing persist through `persistFailing()` and removes `lastPersistError()`, and by
+[0019](0019-the-core-runs-in-a-worker.md), which moves the resident host into the worker
 
 ## Context
 The resource-access contracts are synchronous: `ReadDocument` returns `Result<std::string>`, not a
@@ -27,6 +28,9 @@ For the project store this is a clean fit rather than a compromise: documents ar
 set is loaded once at startup, reads are memory reads, and a write is visible to the next read
 immediately. Durability follows within a flush window, and the client flushes explicitly at
 session end and on `pagehide`.
+
+*2026-12-23: there is no flush window now. A save starts as soon as the call that made it returns, and
+a failed one is tried again (issue #83).*
 
 Two consequences are deliberate:
 

@@ -26,7 +26,9 @@ import {
   describeGuidance, reticleRadius, unwrapDegrees, RETICLE_LOCKED_RADIUS,
   RETICLE_MAX_RADIUS,
 } from './clients/capture/guidance';
-import { describeResumeRefusal, onFallbackTier, startOffer } from './clients/capture/resume';
+import {
+  askWhileNotSaving, describeResumeRefusal, photoStorage, startOffer, type StartQuestion,
+} from './clients/capture/resume';
 import { describeAttitude } from './clients/capture/attitude';
 import { planOverlay } from './clients/capture/overlay';
 import { createOverlayPainter } from './clients/capture/painter';
@@ -35,7 +37,9 @@ import { createCoverageRefresh } from './clients/capture/coverage-refresh';
 import {
   createReviewPanel, paintPreviewOnCanvas, type ReviewPanel,
 } from './clients/review/panel';
-import { captureNeedsCore, createBuildClient, yieldWhile } from './clients/panorama/build';
+import {
+  captureNeedsCore, createBuildClient, savePreview, yieldWhile,
+} from './clients/panorama/build';
 
 const el = <T extends Element>(id: string) => document.getElementById(id) as unknown as T;
 
@@ -76,6 +80,15 @@ const cameraState = el('camera-state');
 const motionState = el('motion-state');
 const orientationOut = el('orientation');
 const guidanceOut = el('guidance');
+const aimOffOut = el('aim-off');
+/**
+ * Writes the line beside the circle, and the angle in its own element. A line that has not changed
+ * is not written again: it is a live region, and a screen reader may read out any write to it.
+ */
+function guide(line: string, aimOff = '') {
+  if (guidanceOut.textContent !== line) guidanceOut.textContent = line;
+  aimOffOut.textContent = aimOff;
+}
 const locksOut = el('locks');
 const facadeOut = el('facade');
 // Written once, at load, and never touched again: it describes the bundle rather than the session,
@@ -88,6 +101,17 @@ const enableButton = el<HTMLButtonElement>('enable');
 // there is a session to resume, and the way out when that resume is refused (ADR 0036).
 const resumeButton = el<HTMLButtonElement>('resume');
 const newCaptureButton = el<HTMLButtonElement>('new-capture');
+const offers = el<HTMLElement>('offers');
+const ask = el<HTMLElement>('ask');
+const askText = el<HTMLElement>('ask-text');
+const askGo = el<HTMLButtonElement>('ask-go');
+const askStay = el<HTMLButtonElement>('ask-stay');
+/**
+ * The capture the page can offer to resume, and what a new one has to be asked first. Known once the
+ * core has listed its projects, and nothing once a new capture has taken the stored one's place.
+ */
+let waiting: { resume: ProjectId | null; question: StartQuestion | null } =
+  { resume: null, question: null };
 const reviewElements = {
   panel: el<HTMLElement>('review'),
   map: el<HTMLElement>('coverage-map'),
@@ -100,7 +124,10 @@ const buildElements = {
   progress: el<HTMLProgressElement>('build-progress'),
   canvas: el<HTMLCanvasElement>('build-canvas'),
   fill: el<HTMLButtonElement>('build-fill'),
+  keep: el<HTMLElement>('build-keep'),
 };
+el<HTMLButtonElement>('build-save').onclick =
+  () => { savePreview(buildElements.canvas, buildElements.status); };
 /**
  * What a build is asked for. The widest preview the core will draw: 8 MB of RGBA, which a phone
  * holds several times over while it crosses — three in the core's heap, then the worker's copy, the
@@ -158,22 +185,16 @@ function cameraHeld(): boolean {
 }
 
 /**
- * Puts the camera offer back up, for the states that end with no camera and no loop.
- *
- * Those states used to end with nothing pressable. `enable` hides `#enable` and `#resume` before
- * it knows whether the camera survived the two awaits below that line, and a `pump` with no plan
- * hides `#new-capture` — so "the camera was taken away before the capture could start" arrived
- * with all three controls hidden, and reload was the only way on. A reviewer found it after round
- * 15's `#new-capture` fork made the same window reachable from a third button.
- *
- * `#enable` is the honest offer here rather than a generic retry: what it does is open a camera,
- * which is the thing that is missing. It is *not* offered when the page still holds one — then the
- * refusal was about something else and this button would fix nothing.
+ * Puts back what the page offered at load, for a start that ended with nothing running. The resume
+ * comes back with the new capture, because on its own the new one could only erase what the user was
+ * trying to resume.
  */
-function offerTheCameraAgain(): void {
-  if (cameraHeld()) return;
+function offerAgain(): void {
+  newCaptureButton.hidden = true;
   enableButton.hidden = false;
   enableButton.disabled = false;
+  resumeButton.hidden = waiting.resume === null;
+  resumeButton.disabled = false;
 }
 
 /**
@@ -309,8 +330,7 @@ function reportMotionSource(capability?: string, lostReason = '') {
  * Starts the worker the core runs in and connects to it (ADR 0019).
  *
  * The module URL is resolved here because the page is the side that knows the base path, and the
- * module is fetched at runtime rather than bundled: it is an artifact of the C++ build, and which
- * of the two builds (ADR 0011) is present is decided by what the deploy copied in.
+ * module is fetched at runtime rather than bundled: it is an artifact of the C++ build.
  */
 async function startCore(tier: TierAccess) {
   const worker = new Worker(new URL('./bridge/worker.ts', import.meta.url), { type: 'module' });
@@ -538,29 +558,14 @@ async function enable(core: SphanoramaCore, resume: ProjectId | null) {
   enableButton.hidden = true;
   resumeButton.hidden = true;
   motionIsRunning = started.ok;
-  // The sensor was checked at the top of this function and the manager checks it again inside
-  // `beginSession`, which is where the rule lives (ADR 0044). Two checks rather than one because
-  // they answer different questions: the core's is the rule, and the page's is about *when* to
-  // ask, which the core cannot decide from behind a synchronous port — its camera is this page's,
-  // already open by the time `Begin` runs.
-  //
-  // Asked of the stream rather than of `opened.ok`, because they answer different questions.
-  // `opened.ok` is a fact about a call that has already returned; two awaits sit between it and
-  // here — the motion capability and the sensor start — and a track that ends inside that window
-  // runs `forgetCamera` and nulls the stream. The page then began a session against a camera
-  // nobody was holding: "capturing — 32 cells planned", the panel folded, the shutter enabled,
-  // and `#camera-state` saying the camera had been taken away, all on screen at once.
-  const stillHeld = opened.ok && cameraHeld();
-  if (opened.ok && !stillHeld) {
-    stage.textContent = 'the camera was taken away before the capture could start';
-    // With a way forward, which this had none of: both offers were hidden four lines up and the
-    // `pump` below hides the third.
-    offerTheCameraAgain();
+  // The tracks are asked as well as `opened.ok`: a camera can end during the awaits since it opened.
+  if (opened.ok && cameraHeld()) {
+    await beginSession(core, started.ok, resume);
+    return;
   }
-  if (stillHeld) await beginSession(core, started.ok, resume);
-  // Still pumped, so the sensor readout stays live and the reason stays on screen — the same
-  // thing a camera that never opened gets, because from here it is the same situation.
-  else if (started.ok) pump(core, null, true, null);
+  if (opened.ok) stage.textContent = 'the camera was taken away before the capture could start';
+  // No loop behind the offer: the press that takes it up starts one, and there may only be one.
+  offerAgain();
 }
 
 /**
@@ -623,6 +628,7 @@ async function pickUp(core: SphanoramaCore, project: ProjectId): Promise<Project
   // offer pressable; one only a new build can change takes it away, so the user is not invited to
   // press a thing that will fail identically every time (ADR 0039).
   resumeButton.hidden = !refusal.offerAgain;
+  if (!refusal.offerAgain) waiting.resume = null;
   // And the way out, on the same judgement rather than unconditionally — which it was, so a
   // device that cannot capture at all withdrew the resume offer and then put up a fresh-start
   // button that failed in exactly the same way. One dead button instead of two is not the rule
@@ -656,14 +662,13 @@ async function startFresh(core: SphanoramaCore,
   });
   if (!begun.ok) {
     stage.textContent = describeFailure(begun.status);
-    // The camera can go between `cameraHeld()` at the press and this line — `project.create` is a
-    // worker round trip — and then `begin` refuses `CameraUnavailable` and the `pump` below takes
-    // the last button away. That is the state `#new-capture`'s fork exists to prevent, arriving
-    // one await later than the fork can see, so the recovery is offered here instead.
-    offerTheCameraAgain();
-    pump(core, null, motionRunning, null);
+    // The camera can go while `project.create` crosses to the worker, and then a press can fix it.
+    // Where the page still holds one the refusal was about something else, and no press would.
+    if (cameraHeld()) pump(core, null, motionRunning, null);
+    else offerAgain();
     return null;
   }
+  waiting = { resume: null, question: null };
   return created.value as ProjectId;
 }
 
@@ -940,7 +945,7 @@ function pump(core: SphanoramaCore, plan: CapturePlan | null, motionRunning: boo
   // (ADR 0031) that has been announced for one frame since it was written.
   let guidanceHeldUntilMs = 0;
   const sayForAWhile = (text: string) => {
-    guidanceOut.textContent = text;
+    guide(text);
     // Long enough to read a short line, short enough not to sit over a reticle the user is
     // actively aiming with: at four seconds the aiming line was measured gone for 3.8 s while the
     // target moved through three cells, which trades one unreadable message for another.
@@ -1326,7 +1331,7 @@ function pump(core: SphanoramaCore, plan: CapturePlan | null, motionRunning: boo
       loopStopped = true;
       guidanceFailed = true;
       clearWhatIsNoLongerTrue();
-      guidanceOut.textContent = 'the camera was taken away';
+      guide('the camera was taken away');
       stage.textContent = 'the camera was taken away — reload to start again';
       // The map, last and unconditionally. This branch's comment has claimed since it was written
       // that "the sibling branch calls it *for* the map", and that sibling is the guidance-failure
@@ -1425,8 +1430,8 @@ function pump(core: SphanoramaCore, plan: CapturePlan | null, motionRunning: boo
       // Nothing passed: the manager drains the port, which is where the page just put them.
       // Caught rather than awaited bare, because a worker-side failure does not arrive as
       // `{ok: false}` — it arrives as a *rejection*. `worker.ts` posts `{kind: 'failed'}` for
-      // anything the call threw, `remote-core` turns that into `waiting.reject`, and the generated
-      // proxy awaits `call` with no try of its own. An unguarded await here rejects `step`, so the
+      // what a call threw, or ends itself where the core did. `remote-core` rejects either way, and the
+      // generated proxy awaits `call` with no try of its own. An unguarded await here rejects `step`, so the
       // `requestAnimationFrame(step)` at the bottom of it never runs and the loop simply stops:
       // no clear, no message, and the last full field of rings frozen on screen under a line still
       // reporting the last guidance that worked. The `else` branch below exists to prevent exactly
@@ -1441,7 +1446,7 @@ function pump(core: SphanoramaCore, plan: CapturePlan | null, motionRunning: boo
       // for what it does to `firing` and `armed`, which is the one thing the two failures do not
       // share. `unreached` is what tells them apart.
       let unreached = false;
-      const guided = await core.captureSession.onMotion([]).catch((cause) => {
+      const guided = await core.captureSession.onMotion().catch((cause) => {
         unreached = true;
         return {
           ok: false as const,
@@ -1505,7 +1510,9 @@ function pump(core: SphanoramaCore, plan: CapturePlan | null, motionRunning: boo
         // not.
         const routine = guidance.action === 'Seek' || guidance.action === 'HoldStill'
           || guidance.action === 'AlreadyCaptured' || guidance.action === 'Firing';
-        const line = describeGuidance(guidance, {
+        // The line leaves the angle out where the aim is unknown, so it is asked for that way: the
+        // angle is shown beside it, outside the live region.
+        const line = describeGuidance({ ...guidance, aimKnown: false }, {
           nodesTotal: nodesTotal(), nodesSatisfied, coveredSolidAngleFraction: 0, holes: [],
           underOverlapped: [],
         });
@@ -1518,7 +1525,8 @@ function pump(core: SphanoramaCore, plan: CapturePlan | null, motionRunning: boo
           // accident, and making the loop reliable took the accident away.
           sayForAWhile(line);
         } else if (performance.now() >= guidanceHeldUntilMs) {
-          guidanceOut.textContent = line;
+          guide(line, guidance.action === 'Seek' && guidance.aimKnown
+            ? `${guidance.angularErrorDeg.toFixed(0)}° off` : '');
         }
         // A cell finishing is the one thing that moves coverage, so it is the one thing that
         // redraws the map — and it is also where `nodesSatisfied` starts being a real number
@@ -1560,7 +1568,7 @@ function pump(core: SphanoramaCore, plan: CapturePlan | null, motionRunning: boo
         // dead session, and the test beside it now asserts the thing it really decides.
         if (unreached) {
           // Held, but not for ever. A worker that is gone stays gone — `remote-core`'s `dead` is
-          // never cleared, and an Emscripten `abort()` makes every later call throw — so a rule
+          // never cleared, and a core that stopped takes its worker with it — so a rule
           // that only ever holds the flags keeps the loop grabbing and transferring the preview
           // frame at 4.9 MB a frame for the life of the page, on the very phone whose allocation
           // failure caused this. Before the flags were held at all, the first rejection stopped
@@ -1580,7 +1588,7 @@ function pump(core: SphanoramaCore, plan: CapturePlan | null, motionRunning: boo
             // anything. Removed rather than pointed at another element: there is nothing left
             // whose disabling would mean "you cannot capture now".
             clearWhatIsNoLongerTrue();
-            guidanceOut.textContent = 'the core stopped answering';
+            guide('the core stopped answering');
             stage.textContent = 'the core stopped answering — reload to start again';
             return;
           }
@@ -1603,7 +1611,7 @@ function pump(core: SphanoramaCore, plan: CapturePlan | null, motionRunning: boo
         // reticle closed and `.locked` under "guidance failed". Not a flicker either: a refusal the
         // manager *answers* resets `unreachedTicks` every time, so it can stand indefinitely.
         clearWhatIsNoLongerTrue();
-        guidanceOut.textContent = `guidance failed: ${describeGuidanceFailure(guided.status)}`;
+        guide(`guidance failed: ${describeGuidanceFailure(guided.status)}`);
         // Coverage is re-read even though the tick failed, because a tick can fail *after* the
         // burst it was advancing has already committed: `AdvanceBurst` banks the cell and then
         // releases the locks, and a track that refuses to drop them turns the whole call into a
@@ -1684,13 +1692,11 @@ async function main() {
         .then((write) => showLocksReleased(locksOut, write, had));
     });
 
-    // Durability on the way out. A phone backgrounds a tab without warning, and pagehide is the
-    // last event that reliably fires; visibilitychange covers the cases where it does not.
+    // On the way out, because a phone drops a background tab without warning. On the way back too:
+    // whoever left to free some space should see saving resume now, not at the next retry.
     const flush = () => { void remote.flush(); };
     window.addEventListener('pagehide', flush);
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden') flush();
-    });
+    document.addEventListener('visibilitychange', flush);
 
     renderCapabilities(await core.capabilities({
       hardwareConcurrency: navigator.hardwareConcurrency ?? 1,
@@ -1721,128 +1727,91 @@ async function main() {
     // project has a session to return to is a fact about the project, and finding it out by
     // *trying* would start the very capture the user has not chosen yet (ADR 0036).
     const storageError = remote.storageError();
-    const { resume, message } = startOffer(await reportFacade(core, storageError), storageError,
-                                           onFallbackTier(remote));
-    resumeButton.hidden = resume === null;
-    stage.textContent = message;
-    // Known from the boot, so neither offer is made to a core that cannot read this page's motion.
-    // Its own refusal would come at `Begin`, after `enable` has asked for and opened a camera
-    // (ADR 0074). Withdrawn rather than disabled, as for a device with no sensors: no press changes
-    // the answer, a reload does. Asked only here, since the answer is fixed at boot and `#enable`
-    // is still disabled from the markup until after this line.
-    if (!coreReadsThisPagesMotion(core.motionSampleLayout())) {
-      stage.textContent = CORE_FROM_ANOTHER_UPDATE;
-      resumeButton.hidden = true;
-      enableButton.hidden = true;
-    }
-    // Whether a session is already on its way up.
-    //
-    // Each of the three offers used to disable only itself, which answers "was this button pressed
-    // again?" when the question is "is a session already starting?". They are not the same
-    // question, and the difference is reachable by design: a refused resume raises `#resume` and
-    // `#new-capture` together (ADR 0039), and `#enable` sits beside `#resume` at load. Pressing
-    // one and then the other inside the `create` or `Resume` round trip started two sessions and
-    // two render loops over one `#cell-layer` — two ring painters whose pools cannot see each
-    // other, so the first session's rings stay in the DOM with its `data-captured` and two
-    // elements end up sharing a `data-node`, and one module-scope `targetNode` shared between two
-    // plans that need not have the same cells at all.
-    //
-    // `pump` hides the buttons, and that is what stops a *third* press — but it runs after a
-    // session is already up, so it cannot retract one already in flight. This is the guard that
-    // can.
-    //
-    // **No reachable failing case today, and the reason is not the one recorded here for three
-    // rounds.** With this guard neutered, both routes into a second start were driven and `pump`
-    // still ran exactly once — that measurement holds. What was wrong is the explanation of the
-    // first route: *"the second `enable` dies in the camera adapter, which will not open a device
-    // it is already holding"*. A reviewer checked the adapter and it has no such check; Chromium
-    // hands out a second live stream through the adapter's own `ideal` fallback. What actually
-    // closes that route is the two `disabled` writes at the top of `enable`, which is a far more
-    // fragile thing to be resting on and worth knowing you are resting on it.
-    //
-    // `#resume` beside `#new-capture` after a refusal is closed for the reason given: the refusal
-    // that raised both offers is one that refuses again, so `pickUp` does not reach `pump` on the
-    // second press. What makes the case real rather than theoretical is ADR 0039's own reason for
-    // keeping the offer up — a refusal that *might* succeed next time — and the first such refusal
-    // to exist makes two presses two sessions.
-    //
-    // The guard is here so that day is not also the day this is discovered. It has no test for the
-    // same reason it has no failing case; that this paragraph was itself wrong for three rounds is
-    // the argument for the guard rather than against it.
+    // Known from the boot, so nothing is asked of a core that this page would misread, and nothing is
+    // offered: its own refusal would come at `Begin`, after the camera was opened (ADR 0074). Withdrawn
+    // rather than disabled, since no press changes the answer and a reload does.
+    const matched = core.sameContracts() && coreReadsThisPagesMotion(core.motionSampleLayout());
+    const offer = matched
+      ? startOffer(await reportFacade(core, storageError), storageError, photoStorage(remote))
+      : { resume: null, question: null, message: CORE_FROM_ANOTHER_UPDATE };
+    waiting = { resume: offer.resume, question: offer.question };
+    resumeButton.hidden = offer.resume === null;
+    enableButton.hidden = !matched;
+    stage.textContent = offer.message;
+    // Whether a session is already on its way up. Several of these buttons can be on screen at once,
+    // and a second press before the first has a session would start a second render loop over the
+    // same `#cell-layer`.
     let sessionStarting = false;
     const startOnce = (attempt: () => Promise<unknown>) => {
       if (sessionStarting) return;
       sessionStarting = true;
-      // Caught, because the four facade calls under here — `getPlan`, `resume`, `create`, `begin`
-      // — are awaited bare and reject exactly as `onMotion` did. A rejection unwinds past the
-      // lines that hide the buttons, `.finally` clears this flag, and `void` swallows it: a live
-      // viewfinder, no buttons, no loop, and a stage line still offering to resume. `main()`'s own
-      // try/catch covers this class at load and cannot see it behind a press.
+      // A core call that rejects would otherwise leave no buttons, no loop and no reason on screen.
       void attempt()
         .catch((cause) => {
           stage.textContent =
             `could not start: ${cause instanceof Error ? cause.message : String(cause)}`;
-          // Whatever was offered before the press is offered again, since nothing started.
-          enableButton.hidden = false;
-          enableButton.disabled = false;
+          offerAgain();
         })
         .finally(() => { sessionStarting = false; });
     };
-    enableButton.addEventListener('click', () => { startOnce(() => enable(core, null)); });
+    // Asks what a new capture would cost before starting one. `start` runs inside the press that
+    // answers, because iOS grants motion only to a press.
+    let armed: ReturnType<typeof setTimeout> | undefined;
+    const askThenStart = (pressed: HTMLButtonElement, start: () => void) => {
+      if (sessionStarting) return;
+      // Asked now rather than at boot, since a store can stop saving at any time.
+      const question = saving ? waiting.question : askWhileNotSaving(waiting.question);
+      if (question === null) {
+        start();
+        return;
+      }
+      const answered = () => { ask.hidden = true; offers.hidden = false; };
+      askText.textContent = question.text;
+      askGo.textContent = question.go;
+      askStay.textContent = question.stay;
+      askGo.onclick = () => { answered(); start(); };
+      askStay.onclick = () => { answered(); pressed.focus(); };
+      offers.hidden = true;
+      ask.hidden = false;
+      askStay.focus();
+      // The buttons change places under the finger, and the second tap of a double one must not erase.
+      // The timer of an earlier question would end this one's wait early.
+      askGo.disabled = true;
+      clearTimeout(armed);
+      armed = setTimeout(() => { askGo.disabled = false; }, 600);
+    };
+    enableButton.addEventListener('click', () => {
+      askThenStart(enableButton, () => { startOnce(() => enable(core, null)); });
+    });
     // Disabled in the markup until now, because it is visible from first paint and does nothing
     // until this handler exists — which on a reload includes the wait for the previous worker to
     // let the spill tier go (ADR 0063), during which pressing it would do nothing at all.
     enableButton.disabled = false;
     resumeButton.addEventListener('click', () => {
+      const { resume } = waiting;
       if (resume === null) return;
       startOnce(() => {
-        // Disabled while the attempt runs rather than hidden by it, the same way the fresh-start
-        // button is: `pickUp` decides whether this offer survives its own refusal, and hiding on
-        // the way in would take that decision away from it.
+        // Disabled rather than hidden: `pickUp` decides whether the offer survives its own refusal.
         resumeButton.disabled = true;
-        // A refused resume can put this button back (ADR 0039), and by then `enable` has usually
-        // run: the camera is open, the motion permission has been answered, and the gesture that
-        // did both is long spent. So a second press retries the session and nothing else — asking
-        // for a camera already in hand is at best a wasted round trip and at worst a second
-        // permission story.
-        //
-        // `cameraHeld()` rather than `cameraStream !== null`, because the two answer different
-        // questions and the drift is reachable: a MediaStream whose tracks have all ended is still
-        // a MediaStream, so the flag form says "a camera is in hand" about one that was taken
-        // away. `Resume` opens the camera and can still fail after it, in `StartTracking`, and
-        // that failure closes the camera on the way out — the page learns through `onCloseCamera`
-        // and stops the tracks. Reading the tracks is what tells those apart.
+        // A camera still in hand is used as it is, since the press that granted it is spent.
+        // `Resume` can also close it on its way to refusing, and then it is opened again.
         const attempt = cameraHeld()
           ? beginSession(core, motionIsRunning, resume)
           : enable(core, resume);
         return attempt.finally(() => { resumeButton.disabled = false; });
       });
     });
-    // The way out of a refused resume. Disabled while the attempt runs rather than hidden by it:
-    // `beginSession` can return having started nothing — a project that could not be created is
-    // the one path that does — and hiding on the way in would take away the only thing left to
-    // press. What hides it is `pump`, once something is actually running.
+    // The way out of a refused resume. Disabled rather than hidden, since an attempt can end having
+    // started nothing. `pump` hides it once something is running.
     newCaptureButton.addEventListener('click', () => {
-      startOnce(() => {
+      askThenStart(newCaptureButton, () => startOnce(() => {
         newCaptureButton.disabled = true;
-        // The same `cameraHeld()` fork `#resume` has, for the same reason and the same window.
-        // ADR 0039 puts *both* offers back after a refusal that might succeed next time, and the
-        // refusal that raises them is `Resume` failing inside `StartTracking` — which closes the
-        // camera on its way out. So this button is routinely the one pressed with no camera in
-        // hand and no loop watching, and without the fork it reached the core and came back with
-        // `CameraUnavailable` rendered as "another tab of this app may be holding it — close them
-        // and reload", which is wrong about the cause and terminal about a state one press fixes.
-        //
-        // Reopening rather than refusing, which is the half a first attempt at this got wrong: the
-        // guard went in `beginSession`, where `#resume` had already asked one statement earlier
-        // (so it could never fire) and where the only caller it *could* fire for is this one — and
-        // it answered "reload to start again" while the button beside it fixed the same state in
-        // one press. A reviewer read both call sites rather than the function.
+        // As for `#resume`: the refusal that raised this button may have closed the camera.
         const attempt = cameraHeld()
           ? beginSession(core, motionIsRunning, null)
           : enable(core, null);
         return attempt.finally(() => { newCaptureButton.disabled = false; });
-      });
+      }));
     });
   } catch (cause) {
     // Three things can fail now rather than one — the worker starts, the module loads inside it,

@@ -356,10 +356,6 @@ TEST_F(FrameQuality, AHandleWhoseOwnArithmeticWouldOverflowIsRefused) {
 }
 
 TEST_F(FrameQuality, APlanarHandleClaimingChromaIsPictureIsRefused) {
-  // The guard that stops this went into `FeatureRegistrationEngine` and not into here, which is the
-  // wrong way round: this is the engine that ships, and `CaptureSessionManager::OfferFrame` is
-  // `@facade`, so the caller's `FrameRef` reaches it from the page unexamined.
-  //
   // It is a wrong number rather than a crash, which is worse for this engine in particular, because
   // this number is what picks which frame of a burst survives. Measured on the frame below, whose
   // luma is flat and whose chroma is full of edges: **0.0 honestly, 8,532.0 through a handle
@@ -530,11 +526,6 @@ TEST_F(FrameQuality, ABgraFrameIsReadInItsOwnChannelOrder) {
   // The same picture in the two byte orders has the same luma, so the two frames must agree on
   // exposure. Reading BGRA as if it were RGBA swaps the red and blue coefficients — 0.299 against
   // 0.114 — so a blue frame read the wrong way looks two and a half times brighter than it is.
-  //
-  // Within one burst every frame comes from one camera in one format, so this could not change a
-  // ranking today. It could as soon as OfferFrame puts an externally sourced frame in the same
-  // cell as a burst — a file import, a replayed dataset — and then two frames of the same scene
-  // would disagree on exposure because of how their bytes were laid out.
   const int32_t width = 32;
   const int32_t height = 32;
   const auto paint = [&](PixelFormat format, uint8_t r, uint8_t g, uint8_t b) {
@@ -675,9 +666,8 @@ TEST_F(FrameQuality, AFrameRefThatLiesAboutItsSizeIsRefusedRatherThanRead) {
   // and says nothing about what they describe, which is a different question and the one that
   // matters here.
   //
-  // No shipped caller builds a handle by hand today; `OfferFrame` is the door, `Candidates()`
-  // publishes every frame id to the client, and the callers that door was written for — file
-  // import, replay, a manual shutter — are exactly the ones that would.
+  // A resumed session's handles are the ones its document names, so a damaged document can make
+  // such a claim.
   const FrameRef real = Flat(128);
 
   for (const auto& [label, lying] : {

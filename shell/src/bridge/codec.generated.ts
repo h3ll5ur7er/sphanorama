@@ -16,7 +16,6 @@ export const ProjectionValues: C.Projection[] = ['Equirectangular', 'Cubemap'];
 export const QualityTierValues: C.QualityTier[] = ['Preview', 'Standard', 'Maximum'];
 export const BuildStageValues: C.BuildStage[] = ['Queued', 'Features', 'PairwiseMatching', 'GlobalSolve', 'CoverageCheck', 'ExposureCompensation', 'GhostDetection', 'SeamFinding', 'Blending', 'Projecting', 'Complete', 'Failed'];
 export const EncodeFormatValues: C.EncodeFormat[] = ['Jpeg', 'Avif', 'Png'];
-export const FrameVerdictValues: C.FrameVerdict[] = ['Accepted', 'RejectedQuality', 'RejectedPose', 'BurstComplete'];
 
 export function encodeStatus(out: Writer, value: C.Status): void {
   out.i32(StatusCodeValues.indexOf(value.code));
@@ -59,32 +58,6 @@ export function decodeQuat(input: Reader): C.Quat {
     x: input.f64(),
     y: input.f64(),
     z: input.f64(),
-  };
-}
-
-export function encodeImuSample(out: Writer, value: C.ImuSample): void {
-  out.f64(value.timestampNs);
-  encodeVec3(out, value.angularVelocity);
-  encodeVec3(out, value.acceleration);
-  out.bool(value.hasMagnetometer);
-  encodeVec3(out, value.magneticField);
-  out.bool(value.hasOrientation);
-  encodeQuat(out, value.orientation);
-  out.bool(value.hasAngularVelocity);
-  out.f64(value.screenAngleDeg);
-}
-
-export function decodeImuSample(input: Reader): C.ImuSample {
-  return {
-    timestampNs: input.f64(),
-    angularVelocity: decodeVec3(input),
-    acceleration: decodeVec3(input),
-    hasMagnetometer: input.bool(),
-    magneticField: decodeVec3(input),
-    hasOrientation: input.bool(),
-    orientation: decodeQuat(input),
-    hasAngularVelocity: input.bool(),
-    screenAngleDeg: input.f64(),
   };
 }
 

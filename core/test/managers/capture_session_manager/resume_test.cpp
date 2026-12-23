@@ -5,6 +5,7 @@
 #include <sstream>
 #include <string>
 #include <tuple>
+#include <vector>
 
 namespace sphanorama {
 namespace {
@@ -300,6 +301,55 @@ TEST_F(ResumedSession, BringsBackTheCandidatesAndTheBytesBehindThem) {
   EXPECT_TRUE(second_store->Release(frame).ok());
 }
 
+TEST_F(ResumedSession, AResumedCaptureIsSavedWithEveryCandidateItCameBackWith) {
+  // A resume that restores everything can still write a document that names none of it, and the
+  // photographs are then lost at the resume after that one. So the comparison is across two.
+  struct Kept {
+    uint64_t node, candidate, frame;
+    std::vector<uint8_t> bytes;
+    bool operator==(const Kept&) const = default;
+  };
+  const auto everything = [](CaptureSessionManager& manager, IFrameStoreAccess& store) {
+    std::vector<Kept> kept;
+    for (const CoverageNode& node : manager.GetPlan().value.nodes) {
+      for (const Candidate& candidate : manager.Candidates(node.id).value) {
+        auto pinned = store.Pin(candidate.frame);
+        EXPECT_TRUE(pinned.ok()) << candidate.id.value << ": " << pinned.status.detail;
+        kept.push_back({candidate.node.value, candidate.id.value, candidate.frame.id.value,
+                        {pinned.value.begin(), pinned.value.end()}});
+        EXPECT_TRUE(store.Release(candidate.frame).ok());
+      }
+    }
+    return kept;
+  };
+
+  std::vector<Kept> captured;
+  {
+    auto first_store = NewStore();
+    FakeCameraAccess first_camera(first_store);
+    CaptureSessionManager first(planner, pose, quality, preview, first_camera, *sensor,
+                                *first_store, *projects, clock);
+    ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
+    ASSERT_TRUE(
+        FireBurstOn(first, clock, first.GetPlan().value.nodes.front().id, BurstSpec{}).ok());
+    captured = everything(first, *first_store);
+    ASSERT_TRUE(first.End().ok());
+  }
+  ASSERT_EQ(captured.size(), 5u);
+  ASSERT_NE(captured.front().bytes, captured.back().bytes) << "the frames cannot be told apart";
+
+  for (const char* time : {"once", "twice"}) {
+    SCOPED_TRACE(std::string("resumed ") + time);
+    auto next_store = NewStore();
+    FakeCameraAccess next_camera(next_store);
+    CaptureSessionManager next(planner, pose, quality, preview, next_camera, *sensor, *next_store,
+                               *projects, clock);
+    ASSERT_TRUE(next.Resume(kProject).ok());
+    EXPECT_TRUE(everything(next, *next_store) == captured);
+    ASSERT_TRUE(next.End().ok());
+  }
+}
+
 TEST_F(ResumedSession, ComesBackFromASessionThatWasNeverEnded) {
   // The case the feature exists for, and the one a document written only by End would miss: a
   // tab evicted while the phone is still being pointed around never reaches End at all. What is
@@ -323,55 +373,13 @@ TEST_F(ResumedSession, ComesBackFromASessionThatWasNeverEnded) {
   EXPECT_EQ(second.Candidates(node).value.size(), captured);
 }
 
-TEST_F(ResumedSession, DoesNotBringBackAFrameTheSessionNeverOwned) {
-  // An offered frame is the caller's handle — a file import, a manual shutter — and this session
-  // never spilled it, because cooling deliberately touches only its own (ADR 0023). So there is
-  // nothing in the sink under that name, and writing it into the document would restore a
-  // candidate whose first Pin fails: a cell claiming evidence it cannot produce. The handle went
-  // away with the tab that owned it, and the honest restore is the one that says so by not
-  // holding it.
-  auto first_store = NewStore();
-  FakeCameraAccess first_camera(first_store);
-  CaptureSessionManager first(planner, pose, quality, preview, first_camera, *sensor, *first_store,
-                              *projects, clock);
-  ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
-  const NodeId node = first.GetPlan().value.nodes.front().id;
-  ASSERT_TRUE(FireBurstOn(first, clock, node, BurstSpec{}).ok());
-  const size_t captured = first.Candidates(node).value.size();
-
-  auto imported = first_store->Allocate(8, 8, PixelFormat::RGBA8);
-  ASSERT_TRUE(imported.ok());
-  ASSERT_TRUE(first.OfferFrame(node, imported.value, PoseSample{}).ok());
-  ASSERT_EQ(first.Candidates(node).value.size(), captured + 1);
-  ASSERT_TRUE(first.End().ok());
-
-  auto second_store = NewStore();
-  FakeCameraAccess second_camera(second_store);
-  CaptureSessionManager second(planner, pose, quality, preview, second_camera, *sensor,
-                               *second_store, *projects, clock);
-  ASSERT_TRUE(second.Resume(kProject).ok());
-
-  auto restored = second.Candidates(node);
-  ASSERT_TRUE(restored.ok()) << restored.status.detail;
-  EXPECT_EQ(restored.value.size(), captured);
-  // The property underneath the count: every candidate a resumed cell holds can produce its
-  // pixels. A restored cell that cannot is the failure this whole feature exists to avoid.
-  for (const Candidate& candidate : restored.value) {
-    auto pinned = second_store->Pin(candidate.frame);
-    EXPECT_TRUE(pinned.ok()) << "candidate " << candidate.id.value << ": " << pinned.status.detail;
-    if (pinned.ok()) {
-      EXPECT_TRUE(second_store->Release(candidate.frame).ok());
-    }
-  }
-}
-
 TEST_F(ResumedSession, ComesBackToTheSamePlanTheSessionWasCapturedAgainst) {
   // Node ids are indices into a tessellation, so a resumed session that replanned from whatever
   // the camera reports today would hand every restored candidate to a different cell if the
   // phone came back in another orientation. The plan the candidates were captured against is
   // part of the session, and it is stored rather than recomputed from the lens: as the plan's own
   // cells, since ADR 0077, and before that as the field of view it was replanned from.
-  // The real tessellation, not the null one: a planner that ignores the field of view lays the same
+  // The real tessellation, not the fixture's: a planner that ignores the field of view lays the same
   // plan from either lens, and could not tell the two apart.
   RingsCoveragePlannerEngine rings;
   auto first_store = NewStore();
@@ -445,7 +453,7 @@ TEST_F(ResumedSession, ASessionThatCannotBePlannedLeavesTheTierAlone) {
 
   CapturePlanSpec impossible = Spec();
   // A strategy the rings planner does not lay, which it refuses. It has to be a *real* planner: the
-  // fixture's null one plans anything, so nothing would refuse and the assertion below would pass
+  // fixture's plans anything, so nothing would refuse and the assertion below would pass
   // against a Begin that clears first. And it has to be a field nothing before the planner reads:
   // the field of view is substituted from the camera when the spec leaves it unset, which the first
   // arrangement here did and began perfectly happily. Nothing reads the strategy but the planner,
@@ -475,9 +483,6 @@ class UnwillingPoseEngine final : public IPoseEngine {
   }
   Result<PoseState> Integrate(const PoseState&, std::span<const ImuSample>) override {
     return Err<PoseState>(StatusCode::SensorUnavailable, "test", "not starting today");
-  }
-  Result<PoseSample> Correct(const FrameRef&, const FrameRef&, const PoseSample&) override {
-    return Err<PoseSample>(StatusCode::SensorUnavailable, "test", "not starting today");
   }
   Result<double> Stability(std::span<const ImuSample>) override {
     return Err<double>(StatusCode::SensorUnavailable, "test", "not starting today");

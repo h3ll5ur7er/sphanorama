@@ -79,9 +79,7 @@ double LumaAt(std::span<const uint8_t> bytes, PixelFormat format, int64_t stride
       const size_t at = static_cast<size_t>(row + x * 4);
       // Rec. 601 luma, in the frame's own channel order. Red and blue carry very different
       // weights — 0.299 against 0.114 — so reading BGRA as RGBA makes a blue frame look two and a
-      // half times brighter than it is. Within one burst every frame comes from one camera in one
-      // format, so it would not change a ranking today; it would the moment OfferFrame put an
-      // imported frame in the same cell as a burst.
+      // half times brighter than it is.
       const bool bgra = format == PixelFormat::BGRA8;
       const double red = bytes[at + (bgra ? 2 : 0)];
       const double blue = bytes[at + (bgra ? 0 : 2)];
@@ -156,9 +154,8 @@ Result<SharpnessFrameQualityEngine::Measured> SharpnessFrameQualityEngine::Measu
   // bounds — it does not. Rows that overlap are not a frame anybody allocated, and what this would
   // score is a shear of the picture rather than the picture.
   //
-  // `OfferFrame` is the door, and no shipped caller builds a handle by hand today. The callers it
-  // was written for — a file import, a replay, a manual shutter — are exactly the ones that would,
-  // and `Candidates()` publishes every frame id to the client.
+  // A resumed session's handles are the ones its document names, which nothing upstream holds to
+  // what the store allocated.
   if (stride < rowBytes) {
     return Err<Measured>(StatusCode::InvalidArgument, kComponent,
                          "this frame's stride is narrower than one row of it");
@@ -210,8 +207,7 @@ Result<SharpnessFrameQualityEngine::Measured> SharpnessFrameQualityEngine::Measu
   // For NV12 and I420 the buffer holds chroma after the luma plane, so the rows above bound the
   // bytes and not the picture: a handle claiming half again as many rows is in bounds, ASan stays
   // silent, and what comes back is a *wrong number* rather than a crash — on the value that decides
-  // which frame of a burst survives. `OfferFrame` is `@facade`, so the caller's `FrameRef` arrives
-  // here from the page unexamined.
+  // which frame of a burst survives.
   //
   // `FrameByteSize` counts packed bytes while the rows above are strided, so the stride has to be
   // pinned down too or a narrower claimed width buys budget for extra rows. Measured: this refuses

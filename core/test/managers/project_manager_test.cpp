@@ -729,6 +729,22 @@ TEST_F(Projects, IdsDoNotCollideWithProjectsThatOutlivedTheManager) {
   EXPECT_EQ(listed.value.size(), 3u);
 }
 
+TEST_F(Projects, ATitleThatIsNotPlainTextIsRefusedBeforeAnythingIsStored) {
+  // The page's store holds text, so bytes that are not come back changed, and a control character
+  // is one that no list of projects can show.
+  using namespace std::string_view_literals;
+  for (const std::string_view title :
+       {"a\0b"sv, "\0"sv, "two\nlines"sv, "\x7F"sv, "ab\xF0"sv, "\xF7\x80\x80\x80"sv}) {
+    EXPECT_EQ(manager->Create(title).status.code, StatusCode::InvalidArgument)
+        << testing::PrintToString(std::string(title));
+  }
+  EXPECT_EQ(store.WriteCount(), 0);
+
+  const std::string title = "sph\xC3\xA8re \xE5\x85\xA8 \xF0\x9F\x98\x80";
+  ASSERT_TRUE(manager->Create(title).ok());
+  EXPECT_EQ(manager->List().value.at(0).title, title);
+}
+
 TEST_F(Projects, ANewProjectTakesTheIdTheStoreIssues) {
   // Not one past the highest the manager can see. A page's listing is a copy taken when it loaded,
   // so another tab may have written that id since, and the title would land on its project

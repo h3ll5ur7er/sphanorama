@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 
 import { aimAtACell, dist, rotate, serve, viewfinderIsLive } from './support.mjs';
 
@@ -83,6 +83,32 @@ test('a capture builds into a preview the page draws', async ({ page }) => {
     expect(drawn.mirroredLit, `its reflection in the horizon, ${JSON.stringify(mirrored)}`)
       .toBe(false);
 
+    // And it can be kept: the same picture as a file, called what it is.
+    await expect(page.locator('#build-save-note')).toContainText(/small preview/i);
+    const saving = page.waitForEvent('download');
+    await page.locator('#build-save').click();
+    const saved = await saving;
+    expect(saved.suggestedFilename()).toBe('sphanorama-preview.jpg');
+    const file = readFileSync(await saved.path());
+    const shown = await page.evaluate(async (bytes) => {
+      const image = await createImageBitmap(new Blob([Uint8Array.from(bytes)], { type: 'image/jpeg' }));
+      const read = (source) => {
+        // On black, which is what a JPEG makes of the parts nothing was captured for.
+        const context = new OffscreenCanvas(2048, 1024).getContext('2d');
+        context.fillRect(0, 0, 2048, 1024);
+        context.drawImage(source, 0, 0);
+        return context.getImageData(0, 0, 2048, 1024).data;
+      };
+      const [got, want] = [read(image), read(document.getElementById('build-canvas'))];
+      let off = 0;
+      for (let at = 0; at < got.length; at += 1) off += Math.abs(got[at] - want[at]);
+      return { width: image.width, height: image.height, off: off / got.length };
+    }, [...file]);
+    expect(file.subarray(0, 3).toString('hex')).toBe('ffd8ff');
+    expect(shown.width).toBe(2048);
+    expect(shown.height).toBe(1024);
+    expect(shown.off).toBeLessThan(3);
+
     // And a fill is not offered: one cell of a sphere leaves the rest of the plan to shoot, which
     // the guide already leads to (ADR 0086). Asked of the core across the worker too, whose refusal
     // is about the capture rather than the gaps or the capture they were judged against, so any
@@ -165,6 +191,7 @@ test('a sphere from before the last capture cannot come back as this one', async
     await page.reload();
     await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
     await page.locator('#enable').click();
+    await page.locator('#ask-go').click();
     await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
 
     const afterAnotherCapture = await page.evaluate(async (id) => {

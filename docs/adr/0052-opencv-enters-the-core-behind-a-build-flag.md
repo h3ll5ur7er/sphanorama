@@ -1,26 +1,8 @@
 # 0052 — OpenCV enters the core behind a build flag, and the browser gets a null registration
 
-**Status:** accepted; extended by
-[ADR 0053](0053-the-harness-reads-its-own-datasets.md); "the flag is off for WASM" superseded by
-[ADR 0069](0069-opencv-is-cross-compiled-for-the-browser.md)
-
-> **The browser's build has OpenCV since ADR 0069**, so "the browser gets a null registration" is
-> now true of the runtime and not of the build: the WASM builds compile the OpenCV engine, and
-> `bridge/runtime.h` still holds the null one because no composition root selects the real one yet.
-> The flag, the null object for a build without it, and the exception boundary stand; the boundary
-> now converts in both builds, under WebAssembly's own exception handling. Three more sentences
-> below were true of a browser build without OpenCV and are not of one with it: that a selection in
-> the WASM runtime "would be dead code today" (it would be reachable, only unused), that the WASM
-> transfer of the accuracy figures is "a measurement nobody has taken" (ADR 0069 took it), and that
-> "the size budget only bites where the engine is absent" (it bites on the WASM builds, which now
-> have the engine, once the module calls it).
-
-> **The exception boundary below covers four translation units, not one.** The sentence further down
-> says `feature_registration_engine.cpp` carries `-fexceptions` "and on no other translation unit",
-> which was true of the whole tree when it was written and is now true only of `core/src`. ADR 0053
-> added three under `core/test` — the synthetic-dataset loader, its test and its allocation sweep.
-> They ship nowhere. The note at the end of this file has the detail; it is repeated here because a
-> reviewer pointed out that a reader meets the stale sentence a hundred lines before the correction.
+**Status:** accepted for the exception boundary; the flag and the null engine are superseded by
+[ADR 0088](0088-one-build-ships.md), after [ADR 0069](0069-opencv-is-cross-compiled-for-the-browser.md)
+and [ADR 0071](0071-the-browser-builds-a-preview-and-shows-it.md) had taken the browser out of both
 
 ## Context
 
@@ -172,15 +154,3 @@ thing the platform provides; OpenCV is a library we chose.
 ***Shipping the native engine and letting the WASM build fail to link.*** Would at least be loud.
 Rejected because the browser is the product's actual target, and a core that does not build for it
 is not a core that is nearly done — it is one that has stopped being buildable while it waits.
-
-## Extended by ADR 0053
-
-*Added later, not edited above.* The sentence "on no other translation unit" was true of the whole
-tree when it was written and is now true only of `core/src`. ADR 0053 gives `-fexceptions` to three
-files under `core/test` — the synthetic-dataset loader, its test and its allocation sweep — for the
-same reason and with the same shape: OpenCV throws, and the boundary converts at its own edge. They
-ship nowhere, so the shipped error model is unchanged.
-
-Recorded here rather than by rewriting the paragraph, because what we thought when only one
-translation unit needed this is the part worth keeping. A reviewer pointed out that this ADR used
-exactly that shape on ADR 0047, and that a first attempt at this note edited the sentence instead.

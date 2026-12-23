@@ -2,10 +2,13 @@
 """Fail the build on a call edge the architecture forbids.
 
 The layer rules in docs/03-architecture.md §3.3 are only real if something checks them, so this
-walks the include graph and rejects any edge the matrix below disallows. It works at contract
-granularity, which is why contracts are one interface per header: at aggregate-header granularity
-a manager calling another manager is indistinguishable from a manager implementing its own
-interface.
+walks the C++ includes and the page's imports and rejects any edge the matrix below disallows. It
+works at contract granularity, which is why contracts are one interface per header: at
+aggregate-header granularity a manager calling another manager is indistinguishable from a manager
+implementing its own interface.
+
+It also refuses the browser in the core (§3.5), which is what lets managers be tested natively and
+keeps the native and WebAssembly builds from drifting apart.
 
 Usage:  uv run tools/layer_check.py [repo_root]
 """
@@ -13,16 +16,14 @@ from __future__ import annotations
 
 import re
 import sys
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
 CONTRACT_ROOT = Path("contracts/cpp")
 CONTRACT_PACKAGE = "sphanorama"
 
-# Quoted includes are resolved against the includer's directory first, then these, mirroring the
-# include path the build actually uses. Root-relative resolution is what makes an edge like an
-# engine including "managers/capture_session_manager.h" visible: without it the include simply
-# would not resolve, and the check would report the wrong problem.
+# The include path the build uses. A quoted include tries the includer's own directory first.
 INCLUDE_ROOTS = (CONTRACT_ROOT, Path("core/src"), Path("bridge"))
 
 # Directory name under contracts/cpp/sphanorama/ and core/src/ -> layer.
@@ -33,29 +34,33 @@ LAYER_DIRS = {
     "resource_access": "resource_access",
 }
 
-# Source roots that are not layered by directory: everything under them is one layer.
-FLAT_ROOTS = {
-    "bench": "client",
-    "bridge": "client",
-    "shell/src/clients": "client",
+# Directory name under shell/src/ -> layer. Anything else there is shared, held to the shared rule.
+PAGE_LAYER_DIRS = {
+    "clients": "client",
+    "access": "resource_access",
+    "bridge": "bridge",
 }
 
 # Test trees are not layer-checked: a test may reach for whatever it needs to set up a scenario.
 EXCLUDED_PREFIXES = ("bridge/test",)
 
-# The composition root is exempt, and only it. Deciding which implementation each contract gets
-# means naming every concrete type, which is not a business dependency — every layer rule here is
-# about who may *call* whom. Listed as exact paths rather than a directory so the exemption
-# cannot quietly widen to the code around it. See ADR 0014.
-COMPOSITION_ROOTS = ("bridge/runtime.h", "bridge/runtime.cpp")
+# Exempt, because choosing the implementation of each contract means naming every concrete type
+# (ADR 0014). Exact paths, so the exemption cannot widen to the code around it. The page has two
+# halves to wire: its own thread, and the worker the core runs in with the stores it opens there.
+COMPOSITION_ROOTS = ("bridge/runtime.h", "bridge/runtime.cpp", "shell/src/main.ts",
+                     "shell/src/bridge/worker.ts", "shell/src/bridge/stores.ts")
 
-SOURCE_ROOTS = ("core/src", "contracts/cpp", "bench", "bridge", "shell/src")
-SOURCE_SUFFIXES = (".h", ".hpp", ".cpp", ".cc")
+SOURCE_ROOTS = ("core/src", "contracts/cpp", "bridge", "shell/src")
+CPP_SUFFIXES = (".h", ".hh", ".hpp", ".hxx", ".inl", ".ipp", ".tpp", ".inc",
+                ".c", ".cc", ".cpp", ".cxx")
+PAGE_SUFFIXES = (".ts", ".tsx", ".mts", ".js", ".mjs")
 
 # Which layers each layer may depend on. Same-layer edges are handled separately: they are legal
-# only when a component depends on itself.
+# only when a component depends on itself. "bridge" is the page's side of the boundary: the managers
+# as a client sees them, and the messages that carry an access's values to the worker.
 ALLOWED = {
-    "client":          {"manager", "shared", "utilities"},
+    "client":          {"manager", "bridge", "shared", "utilities"},
+    "bridge":          {"resource_access", "shared"},
     "manager":         {"engine", "resource_access", "shared", "utilities"},
     "engine":          {"shared", "utilities"},
     "resource_access": {"shared", "utilities"},
@@ -63,21 +68,26 @@ ALLOWED = {
     "shared":          {"shared"},
 }
 
-# The one sanctioned exception (docs/03 §3.3 rule 5): compute placement and pixel residency are
-# properties of the device, not of the algorithm, so threading them through every engine
-# signature would invert the dependency for no gain.
-ENGINE_RESOURCE_EXCEPTIONS = {"compute_device_access", "frame_store_access"}
+# The one resource access an engine or another port may reach (docs/03 §3.3 rules 5 and 6): where
+# pixels live is a property of the device, so threading it through every signature gains nothing,
+# and a port that produces pixels has to put them somewhere (ADR 0021).
+FRAME_STORE = "frame_store_access"
 
-# The same argument one layer down (ADR 0021). A port that produces pixels has to put them
-# somewhere, and `ICameraAccess::PeekPreviewFrame` returns a `FrameRef` — a handle into the frame
-# store — so reaching it is not an implementation's choice but the contract's requirement, for
-# every implementation including the fake. Where bytes live is V11's, universally.
-#
-# Narrow on purpose: the frame store is the only permitted target, so a port still may not reach
-# any other port. It is the pixel bar in the same sense that utilities is the utility bar.
-RESOURCE_ACCESS_EXCEPTIONS = {"frame_store_access"}
+INCLUDE_RE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*(?:"([^"]+)"|<([^>]+)>)', re.MULTILINE)
+IMPORT_RE = re.compile(
+    r"""(?:(?:^|;)[ \t]*(?:import|export)\b[^'"`;]*?\bfrom|(?:^|;)[ \t]*import"""
+    r"""|\b(?:import|require)\s*\(|\bnew\s+URL\s*\()\s*['"`]([^'"`]+)['"`]""", re.MULTILINE)
+# A string is matched so that the `//` of an address in it is not taken for a comment, and a regular
+# expression, where one can stand, for the `/*` that trims slashes.
+COMMENT_RE = re.compile(
+    r"""('(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`"""
+    r"""|(?:[(\[{,;:=!&|?]|\breturn\b|=>)\s*/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\[\n])+/)"""
+    r"""|//[^\n]*|/\*.*?\*/""", re.DOTALL)
 
-INCLUDE_RE = re.compile(r'^\s*#\s*include\s+"([^"]+)"', re.MULTILINE)
+# Everything but bridge/. A comment counts: "on Emscripten we do X" is the core reasoning about a
+# platform it is not supposed to know.
+NATIVE_ROOTS = ("core/src", "core/test", "contracts/cpp")
+BROWSER_RE = re.compile(r"(?i:emscripten)|EM_ASM|EM_JS|__wasm\w*__")
 
 
 @dataclass(frozen=True)
@@ -86,21 +96,16 @@ class Unit:
     layer: str
     component: str | None
 
-    def __str__(self) -> str:
-        return f"{self.layer}:{self.component}" if self.component else self.layer
-
 
 @dataclass(frozen=True)
 class Violation:
     path: str
     line: int
-    include: str
-    source: Unit
-    target: Unit | None
     reason: str
+    name: str
 
     def __str__(self) -> str:
-        return f"{self.path}:{self.line}: {self.reason} — #include \"{self.include}\""
+        return f"{self.path}:{self.line}: {self.reason}: {self.name}"
 
 
 def classify(rel: Path) -> Unit | None:
@@ -122,9 +127,15 @@ def classify(rel: Path) -> Unit | None:
         tail = parts[2:]
         return Unit(layer, Path(tail[0]).stem if len(tail) == 1 else tail[0])
 
-    for root, layer in FLAT_ROOTS.items():
-        if posix.startswith(root + "/"):
-            return Unit(layer, None)
+    if parts[:1] == ("bridge",):
+        return Unit("client", None)
+
+    if parts[:2] == ("shell", "src"):
+        if ".test." in rel.name:
+            return None
+        return Unit(PAGE_LAYER_DIRS.get(parts[2], "shared"), None)
+    if parts[:2] == ("contracts", "ts"):
+        return Unit("shared", None)
 
     tail: tuple[str, ...] | None = None
     if parts[:2] == ("core", "src"):
@@ -146,57 +157,83 @@ def classify(rel: Path) -> Unit | None:
     return Unit(layer, Path(tail[1]).stem if len(tail) == 2 else tail[1])
 
 
-def resolve(include: str, includer: Path, root: Path) -> Path | None:
-    """Resolve an include to a repo-relative path, quoted-include rules: local dir, then roots."""
-    local = (includer.parent / include).resolve()
-    try:
-        rel = local.relative_to(root.resolve())
-    except ValueError:
-        rel = None
-    if rel is not None and (root / rel).is_file():
-        return rel
-    for include_root in INCLUDE_ROOTS:
-        candidate = include_root / include
-        if (root / candidate).is_file():
-            return candidate
+def resolve(name: str, bases: Iterable[Path], endings: tuple[str, ...], root: Path) -> Path | None:
+    """The repo-relative path of the first file `name` finds, or None where it finds none here."""
+    root = root.resolve()
+    for base in bases:
+        for ending in endings:
+            candidate = (base / (name + ending)).resolve()
+            if candidate.is_file() and candidate.is_relative_to(root):
+                return candidate.relative_to(root)
     return None
+
+
+def edges(path: Path, root: Path) -> Iterator[tuple[int, str, Path | None]]:
+    """Each include or import that must be ours, as (line, name, target), or None for no target."""
+    text = path.read_text(errors="replace")
+    if path.suffix in CPP_SUFFIXES:
+        roots = [root / r for r in INCLUDE_ROOTS]
+        for m in INCLUDE_RE.finditer(text):
+            quoted = m[1] is not None
+            target = resolve(m[1] or m[2], [path.parent, *roots] if quoted else roots, ("",), root)
+            if quoted or target:
+                yield text.count("\n", 0, m.start()) + 1, m[1] or m[2], target
+    else:
+        # An apostrophe in a comment would end an import early. Blanked, so that lines keep their number.
+        text = COMMENT_RE.sub(lambda m: m[1] or re.sub(r"[^\n]", " ", m[0]), text)
+        for m in IMPORT_RE.finditer(text):
+            if m[1].startswith("."):
+                yield (text.count("\n", 0, m.start(1)) + 1, m[1],
+                       resolve(m[1].split("?")[0], [path.parent],
+                               ("", ".ts", ".d.ts", "/index.ts"), root))
+
+
+def sources(root: Path, trees: tuple[str, ...], suffixes: tuple[str, ...]) -> Iterator[Path]:
+    for tree in trees:
+        for path in sorted((root / tree).rglob("*")):
+            if path.suffix in suffixes and path.is_file():
+                yield path
 
 
 def check(root: Path) -> list[Violation]:
     root = Path(root)
     violations: list[Violation] = []
 
-    for source_root in SOURCE_ROOTS:
-        base = root / source_root
-        if not base.is_dir():
+    for path in sources(root, SOURCE_ROOTS, CPP_SUFFIXES + PAGE_SUFFIXES):
+        rel = path.relative_to(root)
+        unit = classify(rel)
+        if unit is None:
             continue
-        for path in sorted(base.rglob("*")):
-            if path.suffix not in SOURCE_SUFFIXES or not path.is_file():
-                continue
-            rel = path.relative_to(root)
-            unit = classify(rel)
-            if unit is None:
-                continue
-            text = path.read_text(errors="replace")
-            for m in INCLUDE_RE.finditer(text):
-                include = m.group(1)
-                line = text.count("\n", 0, m.start()) + 1
-                target_path = resolve(include, path, root)
-                if target_path is None:
-                    violations.append(Violation(
-                        rel.as_posix(), line, include, unit, None,
-                        "include does not resolve to a file in this repository"))
-                    continue
-                target = classify(target_path)
-                if target is None:
-                    continue
-                v = judge(unit, target, rel, line, include)
-                if v:
-                    violations.append(v)
+        for line, name, target in edges(path, root):
+            reason = judge(rel, unit, target)
+            if reason:
+                violations.append(Violation(rel.as_posix(), line, reason, name))
+
+    for path in sources(root, NATIVE_ROOTS, CPP_SUFFIXES):
+        for line, text in enumerate(path.read_text(errors="replace").splitlines(), start=1):
+            if BROWSER_RE.search(text):
+                violations.append(Violation(path.relative_to(root).as_posix(), line,
+                                            "only bridge/ may know about the browser", text.strip()))
     return violations
 
 
-def judge(source: Unit, target: Unit, rel: Path, line: int, include: str) -> Violation | None:
+def judge(rel: Path, source: Unit, target_path: Path | None) -> str | None:
+    """Why this edge is forbidden, or None if it is legal."""
+    if target_path is None:
+        return "does not resolve to a file in this repository"
+
+    target = classify(target_path)
+    if target is None:
+        # The bridge's entry points own the runtime. From anywhere else it is a way into every
+        # layer at once, and a file no rule reads is a way into any of them.
+        if (target_path.as_posix() in COMPOSITION_ROOTS and source.layer == "client"
+                and target_path.parent == rel.parent):
+            return None
+        return f"{source.layer} may not depend on a file that is in no layer"
+
+    if source.layer in ("engine", "resource_access") and target.component == FRAME_STORE:
+        return None
+
     if source.layer == target.layer:
         # A component may depend on itself — its own contract, its own private headers — and on
         # nothing else in its layer. This is what forbids manager-to-manager coupling.
@@ -204,24 +241,12 @@ def judge(source: Unit, target: Unit, rel: Path, line: int, include: str) -> Vio
             return None
         if source.layer == "utilities":
             return None   # the utilities bar is a bar, not a sequence; internal reuse is fine
-        if source.layer == "resource_access" and target.component in RESOURCE_ACCESS_EXCEPTIONS:
-            return None
-        return Violation(rel.as_posix(), line, include, source, target,
-                         f"{source.layer} '{source.component}' may not depend on "
-                         f"'{target.component}' in the same layer")
-
-    if source.layer == "engine" and target.layer == "resource_access":
-        if target.component in ENGINE_RESOURCE_EXCEPTIONS:
-            return None
-        return Violation(rel.as_posix(), line, include, source, target,
-                         f"engines may use only {sorted(ENGINE_RESOURCE_EXCEPTIONS)}, "
-                         f"not '{target.component}'")
+        return (f"{source.layer} '{source.component}' may not depend on '{target.component}' "
+                "in the same layer")
 
     if target.layer in ALLOWED[source.layer]:
         return None
-
-    return Violation(rel.as_posix(), line, include, source, target,
-                     f"{source.layer} may not depend on {target.layer}")
+    return f"{source.layer} may not depend on {target.layer}"
 
 
 def main(argv: list[str]) -> int:

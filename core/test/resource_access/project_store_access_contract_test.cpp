@@ -103,6 +103,15 @@ TYPED_TEST(ProjectStoreAccessContract, RejectsAnUnsetProjectOrEmptyKey) {
   EXPECT_EQ(this->store->WriteDocument(kProject, "", "x").code, StatusCode::InvalidArgument);
 }
 
+TYPED_TEST(ProjectStoreAccessContract, RefusesADocumentThatIsNotText) {
+  // The browser keeps a document as a JavaScript string, so there these bytes come back changed.
+  ASSERT_TRUE(this->store->WriteDocument(kProject, "plan", "caf\xC3\xA9").ok());
+  EXPECT_EQ(this->store->WriteDocument(kProject, "plan", "caf\xE9").code,
+            StatusCode::InvalidArgument);
+  EXPECT_EQ(this->store->ReadDocument(kProject, "plan").value, "caf\xC3\xA9")
+      << "a refusal leaves what was there";
+}
+
 TYPED_TEST(ProjectStoreAccessContract, AnIssuedIdIsOneNoProjectHolds) {
   ASSERT_TRUE(this->store->WriteDocument(kProject, "title", "a").ok());
   ASSERT_TRUE(this->store->WriteDocument(kOther, "title", "b").ok());

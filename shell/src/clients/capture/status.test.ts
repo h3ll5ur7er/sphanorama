@@ -3,13 +3,26 @@
 // wrong" is the difference between a user fixing their permissions and closing the tab.
 import { describe, expect, it } from 'vitest';
 
-import { err, ok } from '../../access/result';
+import type { Result, StatusCode } from '../../../../contracts/ts/contracts';
 import {
   CORE_FROM_ANOTHER_UPDATE, describeFailure, describeGuidanceFailure, describeLocks,
   formatCapabilities, panelToggleLabel,
 } from './status';
 
+const ok = <T>(value: T): Result<T> => ({ ok: true, value });
+const err = <T>(code: StatusCode, component: string, detail = ''): Result<T> =>
+  ({ ok: false, status: { code, component, detail } });
+
 describe('describeFailure', () => {
+  it('advises only what someone holding this app can do', () => {
+    // Nothing in the page deletes a capture or changes how big one is.
+    for (const code of ['StorageQuotaExceeded', 'FrameStoreExhausted'] as const) {
+      const message = describeFailure({ code, component: 'X', detail: 'the raw detail' });
+      expect(message).not.toMatch(/delete|smaller|sphere|raw detail/i);
+      expect(message).toMatch(/free some space|close other tabs/i);
+    }
+  });
+
   it('tells a user who declined the camera what to do about it', () => {
     const message = describeFailure({ code: 'SensorPermissionDenied', component: 'CameraAccess', detail: '' });
     expect(message).toMatch(/permission/i);
@@ -47,8 +60,6 @@ describe('a page and a core from different updates', () => {
 
 describe('formatCapabilities', () => {
   it('says plainly when the core is running single-threaded', () => {
-    // The default deployment has no threads (ADR 0011). Showing that is how a slow build gets
-    // diagnosed from a screenshot instead of a debugging session.
     const text = formatCapabilities({
       simd: true, threads: false, sharedMemory: false, hardwareConcurrency: 0,
     }, true, true);
@@ -272,12 +283,11 @@ describe('a tick that failed', () => {
 });
 
 describe('panelToggleLabel', () => {
-  it('names the press it offers, and says on the folded panel that nothing is being saved', () => {
-    // The panel folds away when a capture starts, and the capabilities row folds with it, so the
-    // one control left on screen is where a capture on a store that would not load is told that
-    // it is not being kept (ADR 0078).
+  it('names the press it offers, and says that nothing is being saved, folded or not', () => {
+    // The capabilities row says it too, inside a part of the panel that is closed until it is asked
+    // for. This is the one control on screen all the time (ADR 0078).
     expect(panelToggleLabel(true, true)).toBe('hide');
-    expect(panelToggleLabel(true, false)).toBe('hide');
+    expect(panelToggleLabel(true, false)).toBe('hide · not saving');
     expect(panelToggleLabel(false, true)).toBe('details');
     expect(panelToggleLabel(false, false)).toBe('details · not saving');
   });

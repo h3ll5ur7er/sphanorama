@@ -1,6 +1,7 @@
 # 0069 — OpenCV is cross-compiled for the browser, and the registration table is measured there
 
-**Status:** accepted; supersedes in part [ADR 0047](0047-opencv-is-fetched-pinned-and-trimmed-and-earns-its-place-on-a-cross-check.md)
+**Status:** accepted; the threaded build is superseded by [ADR 0088](0088-one-build-ships.md);
+supersedes in part [ADR 0047](0047-opencv-is-fetched-pinned-and-trimmed-and-earns-its-place-on-a-cross-check.md)
 (OpenCV linked natively only) and [ADR 0052](0052-opencv-enters-the-core-behind-a-build-flag.md)
 (the flag off for WebAssembly)
 

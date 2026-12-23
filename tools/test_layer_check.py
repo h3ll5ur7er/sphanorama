@@ -32,7 +32,7 @@ class Repo:
             self.write(f"contracts/cpp/sphanorama/managers/{name}.h")
         for name in ("pose_engine", "registration_engine", "composition_engine"):
             self.write(f"contracts/cpp/sphanorama/engines/{name}.h")
-        for name in ("camera_access", "compute_device_access", "frame_store_access",
+        for name in ("camera_access", "frame_store_access", "motion_sensor_access",
                      "project_store_access"):
             self.write(f"contracts/cpp/sphanorama/resource_access/{name}.h")
         for name in ("logger", "arena", "clock"):
@@ -41,7 +41,7 @@ class Repo:
         return self
 
 
-class LayerRuleTest(unittest.TestCase):
+class LayerFixture(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.repo = Repo(Path(self._tmp.name)).contracts()
@@ -62,6 +62,8 @@ class LayerRuleTest(unittest.TestCase):
         self.assertTrue(any(substring in str(x) for x in v),
                         f"expected a violation mentioning {substring!r}, got: {[str(x) for x in v]}")
 
+
+class LayerRuleTest(LayerFixture):
     # -- the rule that motivated splitting the contracts in the first place ------------------
     def test_manager_including_another_manager_is_a_violation(self):
         self.repo.write("core/src/managers/panorama_build_manager.cpp",
@@ -111,10 +113,9 @@ class LayerRuleTest(unittest.TestCase):
                         '#include "sphanorama/engines/registration_engine.h"\n')
         self.assertViolation(substring="registration_engine")
 
-    # -- the two sanctioned exceptions (docs/03 §3.3 rule 5) ---------------------------------
-    def test_engine_may_use_compute_and_frame_store(self):
+    # -- the one sanctioned exception (docs/03 §3.3 rule 5) ----------------------------------
+    def test_engine_may_use_the_frame_store(self):
         self.repo.write("core/src/engines/composition_engine.cpp",
-                        '#include "sphanorama/resource_access/compute_device_access.h"\n'
                         '#include "sphanorama/resource_access/frame_store_access.h"\n')
         self.assertClean()
 
@@ -123,22 +124,7 @@ class LayerRuleTest(unittest.TestCase):
                         '#include "sphanorama/resource_access/camera_access.h"\n')
         self.assertViolation(substring="camera_access")
 
-    # -- clients call managers only ----------------------------------------------------------
-    def test_client_including_an_engine_is_a_violation(self):
-        self.repo.write("bench/main.cpp", '#include "sphanorama/engines/pose_engine.h"\n')
-        self.assertViolation(substring="pose_engine")
-
-    def test_client_including_a_manager_is_fine(self):
-        self.repo.write("bench/main.cpp",
-                        '#include "sphanorama/managers/project_manager.h"\n')
-        self.assertClean()
-
-    def test_client_including_resource_access_is_a_violation(self):
-        self.repo.write("bench/main.cpp",
-                        '#include "sphanorama/resource_access/camera_access.h"\n')
-        self.assertViolation(substring="camera_access")
-
-    # -- the WASM bridge is a client -----------------------------------------------------------
+    # -- the WASM bridge is a client, and clients call managers only ---------------------------
     def test_the_bridge_may_call_managers(self):
         self.repo.write("bridge/facade.cpp",
                         '#include "sphanorama/managers/project_manager.h"\n')
@@ -149,6 +135,11 @@ class LayerRuleTest(unittest.TestCase):
         # doing so would put business logic in the one tree that cannot be tested natively.
         self.repo.write("bridge/facade.cpp", '#include "sphanorama/engines/pose_engine.h"\n')
         self.assertViolation(substring="pose_engine")
+
+    def test_the_bridge_may_not_call_resource_access(self):
+        self.repo.write("bridge/facade.cpp",
+                        '#include "sphanorama/resource_access/camera_access.h"\n')
+        self.assertViolation(substring="camera_access")
 
     def test_includes_resolve_through_the_bridge_root_too(self):
         # bridge/ is on the include path for the same reason core/src is, so a port including its
@@ -225,7 +216,7 @@ class LayerRuleTest(unittest.TestCase):
         for path in ("core/src/engines/pose_engine.cpp",
                      "core/src/managers/project_manager.cpp",
                      "core/src/resource_access/camera_access.cpp",
-                     "bench/main.cpp"):
+                     "bridge/facade.cpp"):
             self.repo.write(path, '#include "sphanorama/types.h"\n'
                                   '#include "sphanorama/utilities/logger.h"\n')
         self.assertClean()
@@ -273,15 +264,88 @@ class LayerRuleTest(unittest.TestCase):
         self.assertViolation(substring="does_not_exist")
 
 
-class ContractHeaderTest(unittest.TestCase):
+class EveryIncludeIsSeenTest(LayerFixture):
+    """The compiler accepts more spellings than the usual one, and so does an edge hidden in them."""
+
+    def test_an_angle_include_of_a_contract_is_judged(self):
+        self.repo.write("core/src/engines/pose_engine.cpp",
+                        "#include <sphanorama/managers/project_manager.h>\n")
+        self.assertViolation(substring="project_manager")
+
+    def test_an_angle_include_through_the_core_source_root_is_judged(self):
+        self.repo.write("core/src/managers/project_manager.h")
+        self.repo.write("core/src/engines/pose_engine.cpp",
+                        "#include <managers/project_manager.h>\n")
+        self.assertViolation(substring="project_manager")
+
+    def test_spaces_around_the_directive_change_nothing(self):
+        for line in ('#include"{}"', "#include<{}>", '#  include\t"{}"', '  # include "{}"'):
+            with self.subTest(line=line):
+                self.repo.write("core/src/engines/pose_engine.cpp",
+                                line.format("sphanorama/managers/project_manager.h") + "\n")
+                self.assertViolation(substring="project_manager")
+
+    def test_every_cpp_suffix_is_read(self):
+        for suffix in ("h", "hh", "hpp", "hxx", "inl", "ipp", "tpp", "inc", "c", "cc", "cpp", "cxx"):
+            with self.subTest(suffix=suffix):
+                path = self.repo.write(f"core/src/engines/pose_engine/detail.{suffix}",
+                                       '#include "sphanorama/managers/project_manager.h"\n')
+                self.assertViolation(substring=f"detail.{suffix}")
+                path.unlink()
+
+    def test_a_path_that_climbs_is_judged_by_where_it_lands(self):
+        self.repo.write("core/src/managers/capture_session_manager/detail.h")
+        self.repo.write("core/src/managers/project_manager/x.h")
+        self.repo.write("core/src/managers/project_manager.cpp",
+                        "#include <managers/project_manager/../capture_session_manager/detail.h>\n")
+        self.assertViolation(substring="capture_session_manager")
+
+    def test_the_line_reported_is_the_line_of_the_include(self):
+        self.repo.write("core/src/engines/pose_engine.cpp",
+                        '#include <cmath>\n\n\n#include "sphanorama/managers/project_manager.h"\n')
+        self.assertViolation(substring="pose_engine.cpp:4:")
+
+
+class NothingIsReachedThroughAnUnlayeredFileTest(LayerFixture):
+    """A file no rule reads would carry any edge at all, so layered code may not include one."""
+
+    def test_a_directory_of_the_core_that_is_no_layer(self):
+        self.repo.write("core/src/detail/shortcut.h",
+                        '#include "sphanorama/managers/project_manager.h"\n')
+        self.repo.write("core/src/engines/pose_engine.cpp", '#include "detail/shortcut.h"\n')
+        self.assertViolation(substring="shortcut.h")
+
+    def test_a_test_header(self):
+        self.repo.write("core/test/support/rig.h")
+        self.repo.write("core/src/engines/pose_engine.cpp",
+                        '#include "../../test/support/rig.h"\n')
+        self.assertViolation(substring="rig.h")
+
+    def test_a_bridge_test_header(self):
+        self.repo.write("bridge/test/rig.h")
+        self.repo.write("bridge/facade.cpp", '#include "test/rig.h"\n')
+        self.assertViolation(substring="rig.h")
+
+    def test_the_composition_root_from_the_core(self):
+        # It names every concrete type, so including it reaches every layer at once.
+        self.repo.write("bridge/runtime.h")
+        self.repo.write("core/src/engines/pose_engine.cpp", '#include "runtime.h"\n')
+        self.assertViolation(substring="runtime.h")
+
+    def test_the_composition_root_from_a_port(self):
+        self.repo.write("bridge/runtime.h")
+        self.repo.write("bridge/resource_access/camera_access/browser_camera.cpp",
+                        '#include "runtime.h"\n')
+        self.assertViolation(substring="runtime.h")
+
+    def test_the_bridge_itself_may_hold_the_runtime(self):
+        self.repo.write("bridge/runtime.h")
+        self.repo.write("bridge/module.cpp", '#include "runtime.h"\n')
+        self.assertClean()
+
+
+class ContractHeaderTest(LayerFixture):
     """Contract headers are subject to the same rules as the code implementing them."""
-
-    def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.repo = Repo(Path(self._tmp.name)).contracts()
-
-    def tearDown(self):
-        self._tmp.cleanup()
 
     def test_an_engine_contract_may_not_depend_on_a_manager_contract(self):
         self.repo.write("contracts/cpp/sphanorama/engines/pose_engine.h",
@@ -303,6 +367,146 @@ class ContractHeaderTest(unittest.TestCase):
         for path in ("core/src/engines/pose_engine/x.cpp", "core/src/managers/project_manager.cpp"):
             self.repo.write(path, '#include "sphanorama/types/frames.h"\n')
         self.assertEqual(layer_check.check(self.repo.root), [])
+
+
+class NoBrowserInTheCoreTest(LayerFixture):
+    """The core compiles without a browser; bridge/ is the one C++ tree that knows of one."""
+
+    def test_every_way_of_knowing_about_the_browser_is_refused(self):
+        for line in ("#include <emscripten/bind.h>", "#ifdef __EMSCRIPTEN__",
+                     "EM_ASM({ console.log(1); });", "MAIN_THREAD_EM_ASM({});",
+                     "EM_JS(int, f, (), { return 1; });", "#if defined(__wasm_simd128__)",
+                     "// on emscripten this differs"):
+            with self.subTest(line=line):
+                self.repo.write("core/src/engines/pose_engine.cpp", f"#include <cmath>\n{line}\n")
+                self.assertViolation(substring="pose_engine.cpp:2:")
+
+    def test_the_contracts_and_the_core_tests_are_held_to_it(self):
+        for path in ("contracts/cpp/sphanorama/engines/pose_engine.h", "core/test/pose_test.cpp",
+                     "core/src/engines/pose_engine/detail.inl"):
+            with self.subTest(path=path):
+                file = self.repo.write(path, "#ifdef __EMSCRIPTEN__\n#endif\n")
+                self.assertViolation(substring=path)
+                file.write_text("")
+
+    def test_the_bridge_may_know(self):
+        self.repo.write("bridge/module.cpp", "#include <emscripten/bind.h>\nEM_ASM({});\n")
+        self.assertClean()
+
+
+class PageTest(unittest.TestCase):
+    """shell/src: clients reach the core through the bridge, and never a resource access."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.repo = Repo(Path(self._tmp.name))
+        for path in ("contracts/ts/contracts.d.ts", "shell/src/access/camera.ts",
+                     "shell/src/access/result.ts", "shell/src/bridge/core.ts",
+                     "shell/src/bridge/stores.ts", "shell/src/bridge/worker.ts",
+                     "shell/src/clients/spherical.ts", "shell/src/clients/capture/status.ts",
+                     "shell/src/clients/capture/capture.css", "shell/src/text.ts",
+                     "shell/src/main.ts", "tools/helper.mjs"):
+            self.repo.write(path)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def judged(self, path, body):
+        self.repo.write(path, body + "\n")
+        return [str(v) for v in layer_check.check(self.repo.root)]
+
+    def assertRefused(self, path, body, substring):
+        found = self.judged(path, body)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn(substring, found[0])
+
+    CLIENT = "shell/src/clients/capture/resume.ts"
+
+    def test_a_client_may_not_import_a_resource_access(self):
+        self.assertRefused(self.CLIENT, "import { open } from '../../access/camera';", "camera")
+
+    def test_a_type_is_an_edge_too(self):
+        self.assertRefused(self.CLIENT, "import type { Status } from '../../access/result';",
+                           "result")
+
+    def test_every_spelling_of_an_import_is_judged(self):
+        for body in ("import '../../access/camera';",
+                     'import {\n  open,\n  close,\n} from "../../access/camera";',
+                     "export * from '../../access/camera';",
+                     "export type { Status } from '../../access/camera.ts';",
+                     "const c = await import('../../access/camera');",
+                     "const c = await import(/* @vite-ignore */ '../../access/camera');",
+                     "type C = import('../../access/camera').Camera;",
+                     "new Worker(new URL('../../access/camera.ts', import.meta.url));",
+                     "import a from './status'; import b from '../../access/camera';",
+                     "import {\n  a, // the page's half; not all\n} from '../../access/camera';",
+                     "/* why */ import { a } from '../../access/camera';",
+                     "const c = await import(\n  // the page's\n  '../../access/camera');",
+                     "import c = require('../../access/camera');",
+                     "const u = 'https://a.b'; import c from '../../access/camera';",
+                     "const b = u.replace(/\\/*$/, '');\nimport('../../access/camera');\n/** Next. */",
+                     "const s = /[/*]/.test(u);\nimport('../../access/camera');\n/** Next. */"):
+            with self.subTest(body=body):
+                self.assertRefused(self.CLIENT, body, "camera")
+
+    def test_an_import_in_a_comment_is_not_one(self):
+        self.assertEqual(self.judged(self.CLIENT, "/** As `import('./gone')` would. */\n"
+                                                  "// import '../../access/camera';"), [])
+        self.assertEqual(self.judged(self.CLIENT, "call(1, /* import('../../access/camera') */ 2);\n"
+                                                  "const half = (a) / 2; // import('./gone')"), [])
+
+    def test_a_client_may_import_what_it_needs(self):
+        self.assertEqual(self.judged(
+            self.CLIENT,
+            "import type { Result } from '../../../../contracts/ts/contracts';\n"
+            "import type { Core } from '../../bridge/core';\n"
+            "import { aim } from '../spherical';\n"
+            "import { say } from './status';\n"
+            "import { words } from '../../text';\n"
+            "import './capture.css';\n"
+            "import styles from './capture.css?inline';\n"
+            "import { test } from 'a-package';"), [])
+
+    def test_a_client_may_not_import_the_files_that_wire_the_page(self):
+        # Each holds the resource accesses, so importing one is a way round the rule above.
+        for name in ("../../main", "../../bridge/stores", "../../bridge/worker"):
+            with self.subTest(name=name):
+                self.assertRefused(self.CLIENT, f"import {{ x }} from '{name}';", name[6:])
+
+    def test_a_shared_module_may_not_carry_the_edge(self):
+        self.assertRefused("shell/src/text.ts", "export * from './access/result';", "result")
+
+    def test_nothing_reaches_out_of_the_page_but_to_the_contracts(self):
+        self.assertRefused(self.CLIENT, "import { x } from '../../../../tools/helper.mjs';",
+                           "helper")
+
+    def test_a_resource_access_may_not_reach_up(self):
+        for target in ("../clients/spherical", "../bridge/core"):
+            with self.subTest(target=target):
+                self.assertRefused("shell/src/access/motion.ts",
+                                   f"import {{ x }} from '{target}';", target[3:])
+
+    def test_a_resource_access_may_share_with_its_neighbours(self):
+        self.assertEqual(self.judged("shell/src/access/motion.ts",
+                                     "import { ok } from './result';"), [])
+
+    def test_the_bridge_may_hold_an_access_but_not_a_client(self):
+        self.assertEqual(self.judged("shell/src/bridge/protocol.ts",
+                                     "import type { Camera } from '../access/camera';"), [])
+        self.assertRefused("shell/src/bridge/protocol.ts",
+                           "import { aim } from '../clients/spherical';", "spherical")
+
+    def test_the_page_wiring_may_name_everything(self):
+        self.assertEqual(self.judged("shell/src/main.ts",
+                                     "import { open } from './access/camera';\n"
+                                     "import { aim } from './clients/spherical';"), [])
+
+    def test_a_unit_test_may_import_anything(self):
+        self.assertEqual(self.judged("shell/src/clients/capture/resume.test.ts",
+                                     "import { open } from '../../access/camera';"), [])
+
+    def test_an_import_that_resolves_nowhere_is_reported(self):
+        self.assertRefused(self.CLIENT, "import { x } from './gone';", "gone")
 
 
 class CommandLineTest(unittest.TestCase):

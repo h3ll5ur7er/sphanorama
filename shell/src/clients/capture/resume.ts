@@ -10,8 +10,7 @@
  * The functions here are decisions rather than rendering, which is why they are testable
  * separately from the page that calls them.
  */
-import type { ProjectId, ProjectSummary, Result } from '../../../../contracts/ts/contracts';
-import type { Status } from '../../access/result';
+import type { ProjectId, ProjectSummary, Result, Status } from '../../../../contracts/ts/contracts';
 import { describeFailure } from './status';
 
 /**
@@ -128,14 +127,66 @@ export function describeResumeRefusal(status: Status): ResumeRefusal {
 }
 
 /**
- * Whether the page holds a tier of its own, which is what `startOffer`'s hint is for: one that is
- * not the resident pair, and is a tier at all. A page with no tier is told apart, since it cannot
- * tell a device with no private file system from a failed fallback (ADR 0083).
+ * Where this page's photos go: the file a reload resumes from, one of the page's own that no later
+ * page reads (ADR 0063), or nowhere but memory. The last two both lose a capture when the page
+ * closes, and only the first of them is about another tab.
  */
-export function onFallbackTier(
+export type PhotoStorage = 'kept' | 'own' | 'none';
+
+export function photoStorage(
   tier: { canSpill(): boolean; holdsResidentTier(): boolean },
-): boolean {
-  return tier.canSpill() && !tier.holdsResidentTier();
+): PhotoStorage {
+  if (!tier.canSpill()) return 'none';
+  return tier.holdsResidentTier() ? 'kept' : 'own';
+}
+
+/** What starting a new capture would cost, and the two answers, asked in the page beforehand. */
+export interface StartQuestion {
+  text: string;
+  go: string;
+  stay: string;
+}
+
+/**
+ * The question a new capture has to be asked, or null where it costs nothing.
+ *
+ * A new capture empties the tier it writes to (ADR 0034). On a tier of the page's own that erases
+ * nothing stored, and what is lost instead is the new capture, since no later page reads that tier
+ * (ADR 0063).
+ */
+function questionBeforeNew(stored: 'none' | 'one' | 'unknown',
+                           photos: PhotoStorage): StartQuestion | null {
+  if (photos !== 'kept') {
+    return {
+      text: photos === 'own'
+        ? 'Close any other tab of this app and reload first, or this capture will be lost when '
+          + 'the page closes.'
+        : 'This browser gives the app no place to keep photos, so this capture will be lost when '
+          + 'the page closes. A private window can be the reason.',
+      go: 'Start anyway',
+      stay: 'Not now',
+    };
+  }
+  if (stored === 'none') return null;
+  return {
+    text: stored === 'one'
+      ? 'Starting a new capture erases the last one and its photos. There is no other copy.'
+      : 'There may be a capture stored on this phone. Starting a new one erases it.',
+    go: 'Erase and start new',
+    stay: 'Keep it',
+  };
+}
+
+/**
+ * The question while nothing is being saved, on top of what a new capture costs anyway: whoever erases
+ * the last one now has neither.
+ */
+export function askWhileNotSaving(question: StartQuestion | null): StartQuestion {
+  const lost = 'Nothing is being saved on this page, so a new capture will be lost when it closes. '
+    + 'Reload first.';
+  return question === null
+    ? { text: lost, go: 'Start anyway', stay: 'Not now' }
+    : { ...question, text: `${lost} ${question.text}` };
 }
 
 /**
@@ -148,7 +199,7 @@ export function onFallbackTier(
  * that keeps failing must not lock the user out of capturing anything, and the line says what it
  * would cost (ADR 0078).
  *
- * `fallbackTier` is a page whose worker took a tier of its own rather than the resident one: a
+ * `photos` is `'own'` for a page whose worker took a tier of its own rather than the resident one: a
  * second tab, or one opened while the last tab's worker was still letting go (ADR 0063). There a
  * capture in another tier may be the resident tier's, still on disk and offered by a reload that
  * gets the resident tier, so the line says one may be waiting. "May", because the page cannot tell
@@ -159,9 +210,10 @@ export function onFallbackTier(
  * another tier is one of those, and nothing is said (ADR 0083).
  */
 export function startOffer(listed: Result<ProjectSummary[]>, storageError: string | null,
-                           fallbackTier: boolean): {
+                           photos: PhotoStorage): {
   resume: ProjectId | null;
   message: string;
+  question: StartQuestion | null;
 } {
   // A store that would not load lists nothing and fails nothing: the worker's host starts empty and
   // keeps the app running, so an empty listing is all the core can report. Said as a failed
@@ -169,6 +221,7 @@ export function startOffer(listed: Result<ProjectSummary[]>, storageError: strin
   if (storageError !== null) {
     return {
       resume: null,
+      question: questionBeforeNew('unknown', photos),
       message:
         'core ready, but it could not tell whether a capture is waiting: the saved projects did ' +
         `not load (${storageError}) — reload to try again; a new capture would clear one ` +
@@ -178,6 +231,7 @@ export function startOffer(listed: Result<ProjectSummary[]>, storageError: strin
   if (!listed.ok) {
     return {
       resume: null,
+      question: questionBeforeNew('unknown', photos),
       message:
         'core ready, but it could not tell whether a capture is waiting: ' +
         `${describeFailure(listed.status)} — reload to try again; a new capture would clear one ` +
@@ -185,26 +239,28 @@ export function startOffer(listed: Result<ProjectSummary[]>, storageError: strin
     };
   }
   const resume = resumableProject(listed.value);
+  const question = questionBeforeNew(resume === null ? 'none' : 'one', photos);
   const readableOffered = listed.value.some(
     (project) => project.id === resume && !project.sessionUnreadable);
-  if (!readableOffered && fallbackTier
+  if (!readableOffered && photos === 'own'
       && listed.value.some((project) => project.hasSession && project.sessionInAnotherTier)) {
     // An unreadable capture is still offered, and the line names that press first, apart from the
     // hint, so the hint does not read as what the resume button reaches.
     return {
       resume,
+      question,
       message: resume === null
         ? 'core ready — a capture may be waiting in storage this page could not take: reload, ' +
-          'closing any other tab of this app, to find out; or enable the camera to start a new one'
-        : 'core ready — resume the last capture, or enable the camera to start a new one; a ' +
-          'capture this page could not take may also be waiting: reload, closing any other tab ' +
-          'of this app, to find out',
+          'closing any other tab of this app, to find out; or start a new one'
+        : 'core ready — resume the last capture, or start a new one; a capture this page could ' +
+          'not take may also be waiting: reload, closing any other tab of this app, to find out',
     };
   }
   return {
     resume,
+    question,
     message: resume === null
-      ? 'core ready — enable the camera to continue'
-      : 'core ready — resume the last capture, or enable the camera to start a new one',
+      ? 'core ready — start a new capture'
+      : 'core ready — resume the last capture, or start a new one',
   };
 }

@@ -66,6 +66,13 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(len(missing), 1)
         self.assertFalse(missing[0].within_budget)
 
+    def test_a_shipped_file_without_a_budget_is_reported(self):
+        make_artifact(self.build, "sphanorama-core.wasm", 1_000)
+        make_artifact(self.build, "sphanorama-core.js", 1_000)
+        make_artifact(self.build, "sphanorama-core.data", 1_000)
+        over = [r for r in size_budget.check(self.build, self.budgets) if not r.within_budget]
+        self.assertEqual([r.name for r in over], ["sphanorama-core.data"])
+
     def test_results_carry_the_headroom_so_a_creeping_budget_is_visible(self):
         make_artifact(self.build, "sphanorama-core.wasm", 1_000)
         make_artifact(self.build, "sphanorama-core.js", 1_000)
@@ -76,11 +83,6 @@ class CheckTest(unittest.TestCase):
 
 
 class BudgetFileTest(unittest.TestCase):
-    def test_the_committed_budget_file_declares_every_profile_ci_builds(self):
-        budgets = size_budget.load_budgets(Path(__file__).parent.parent)
-        self.assertIn("wasm-release", budgets)
-        self.assertIn("wasm-release-threaded", budgets)
-
     def test_the_core_budget_matches_the_documented_eight_megabytes(self):
         budgets = size_budget.load_budgets(Path(__file__).parent.parent)
         self.assertEqual(budgets["wasm-release"]["sphanorama-core.wasm"], 8 * 1024 * 1024)
@@ -102,6 +104,28 @@ class CommandLineTest(unittest.TestCase):
                            capture_output=True, text=True)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("not-a-profile", r.stdout + r.stderr)
+
+    def test_a_profile_that_measures_nothing_is_a_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "tools").mkdir()
+            (Path(tmp) / size_budget.BUDGET_FILE).write_text("[empty]\n")
+            r = subprocess.run([sys.executable, str(self.script()), "--root", tmp,
+                                "--profile", "empty", "--build-dir", tmp],
+                               capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("nothing was measured", r.stderr)
+
+    def test_an_oversized_artifact_fails_the_command(self):
+        # The exit status is all that CI reads.
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "tools").mkdir()
+            (Path(tmp) / size_budget.BUDGET_FILE).write_text('[small]\n"core.wasm" = 1000\n')
+            make_artifact(Path(tmp), "core.wasm", 5000)
+            command = [sys.executable, str(self.script()), "--root", tmp,
+                       "--profile", "small", "--build-dir", tmp]
+            self.assertEqual(subprocess.run(command, capture_output=True).returncode, 1)
+            make_artifact(Path(tmp), "core.wasm", 500)
+            self.assertEqual(subprocess.run(command, capture_output=True).returncode, 0)
 
 
 if __name__ == "__main__":

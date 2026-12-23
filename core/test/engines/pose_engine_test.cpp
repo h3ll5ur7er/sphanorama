@@ -726,17 +726,6 @@ TEST(PoseEngine, StabilityOfNothingIsUnknownRatherThanPerfect) {
   EXPECT_FALSE(engine.Stability({}).ok());
 }
 
-TEST(PoseEngine, VisualCorrectionIsNotAttemptedYet) {
-  OrientationPoseEngine engine;
-  PoseSample prior;
-  prior.orientation = FromAzimuthElevation(15.0, 0.0);
-  auto corrected = engine.Correct(FrameRef{}, FrameRef{}, prior);
-  ASSERT_TRUE(corrected.ok());
-  EXPECT_FALSE(corrected.value.visuallyCorrected);
-  EXPECT_NEAR(AngleBetween(corrected.value.orientation, prior.orientation), 0.0, 1e-12);
-}
-
-
 TEST(PoseEngine, ASwingingPhoneIsUnstableEvenWithNoRatesToReadIt) {
   // The browser reports an attitude and no rates at all, so every sample's angularVelocity is a
   // zero standing in for "not measured". Reading those zeros as a measurement made Stability

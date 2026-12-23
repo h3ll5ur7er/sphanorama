@@ -2,7 +2,6 @@
 
 #include <map>
 #include <optional>
-#include <set>
 #include <vector>
 
 #include "sphanorama/engines/coverage_planner_engine.h"
@@ -33,10 +32,8 @@ class CaptureSessionManager final : public ICaptureSessionManager {
   Result<SessionId> Begin(ProjectId project, const CapturePlanSpec& spec) override;
   Result<SessionId> Resume(ProjectId project) override;
   Result<CapturePlan> GetPlan() const override;
-  Result<CaptureGuidance> OnMotion(std::span<const ImuSample> samples) override;
+  Result<CaptureGuidance> OnMotion() override;
   Status ArmBurst(NodeId node, const BurstSpec& burst) override;
-  Result<FrameVerdict> OfferFrame(NodeId node, const FrameRef& frame,
-                                  const PoseSample& pose) override;
   Result<CameraCapabilities> CameraInUse() const override;
   Result<CoverageState> Coverage() const override;
   Result<std::vector<Candidate>> Candidates(NodeId node) const override;
@@ -54,8 +51,6 @@ class CaptureSessionManager final : public ICaptureSessionManager {
   void Checkpoint() const;
   // What `Checkpoint` writes, with the store's answer, for the caller whose answer depends on it.
   Status WriteSessionDocument() const;
-  // The candidates a document holds: the session's own bursts', never an offered frame's.
-  std::vector<Candidate> WrittenCandidates() const;
   // Everything both entry points do once a plan exists: the pose the session starts from, the
   // sensor, the preview. It closes the camera itself if the pose engine refuses, because by here
   // the camera is already open and a session that cannot start must not leave the indicator lit.
@@ -76,12 +71,8 @@ class CaptureSessionManager final : public ICaptureSessionManager {
   const CoverageNode* FindNode(NodeId node) const;
   std::vector<Candidate> AllCandidates() const;
   void Discard(std::vector<Candidate>& candidates);
-  // Sends a cell's own frames to whatever cheaper tier the store has. The session knows when a
-  // frame stops being looked at — that is what a sequence is — and the store knows what cheaper
-  // means; this is the one line where those two facts meet.
-  //
-  // "Its own" is the load-bearing word: a cell holds offered candidates too, and those belong to
-  // the caller.
+  // Sends a cell's frames to whatever cheaper tier the store has. The session knows when a frame
+  // stops being looked at, and the store knows what cheaper means.
   void Cool(const std::vector<Candidate>& candidates);
 
   // How far apart the armed burst's frames have to be, in nanoseconds: the larger of what the
@@ -97,9 +88,8 @@ class CaptureSessionManager final : public ICaptureSessionManager {
   // same two floors — a different quantity from the interval, and the camera's rate bounds it for
   // a different reason (ADR 0032).
   int64_t BurstSettleNs() const;
-  // Drops a cell's surplus candidates, best-first order assumed, and forgets the frames of the
-  // ones it drops — but never a frame the caller offered, and never one past `judged`, the length
-  // of the prefix `Reorder` says the ranking actually named (ADR 0037).
+  // Drops a cell's surplus candidates, best-first order assumed, and forgets their frames — but
+  // never one past `judged`, the length of the prefix the ranking actually named (ADR 0037).
   void Trim(std::vector<Candidate>& cell, size_t judged);
   // What one tick did to the armed burst, so OnMotion can say CellDone, and TooFast, exactly once.
   enum class BurstTick { Filling, Filled, Dropped };
@@ -141,18 +131,6 @@ class CaptureSessionManager final : public ICaptureSessionManager {
   std::map<uint64_t, std::vector<Candidate>> candidates_;
   Intrinsics lens_;
 
-  // Which candidates this manager's own bursts produced, by id.
-  //
-  // A cell is not an ownership boundary: `OfferFrame` appends the caller's candidates to the same
-  // vector, and their frames are the caller's handles — demoting one sends a frame somebody else
-  // is holding to a sink they do not know exists, so their next Pin faults from it or is refused
-  // at a ceiling they cannot see. The manager's note on `pending_` says the same thing about a
-  // rollback mark; this is the same vector and the same reason.
-  //
-  // Ids rather than a second vector of candidates, because what is needed is a membership test
-  // and a copy would be a second place for the truth to live.
-  std::set<uint64_t> burst_owned_;
-
   // What the camera reports it can do, whole rather than the one field a burst is timed by, and
   // refreshed at every `ArmBurst` (ADR 0045) rather than held from `Open`.
   //
@@ -176,13 +154,8 @@ class CaptureSessionManager final : public ICaptureSessionManager {
   Quat burst_aim_{};
   double burst_cone_deg_ = 0.0;
   BurstSpec burst_spec_;
-  // The frames this burst has taken, held apart from the cell until the whole burst ranks.
-  //
-  // They were in the cell, marked by an index, and that was wrong twice over. Coverage() counts a
-  // cell satisfied as soon as any candidate exists for it, so the first frame of a burst reported
-  // the cell complete while the burst could still roll back. And an index is not an ownership
-  // boundary: OfferFrame appends to the same vector, so a frame the caller still owned could land
-  // past the mark and be forgotten by a rollback that had no business touching it.
+  // The frames this burst has taken, held apart from the cell until the whole burst ranks: a cell
+  // with any candidate counts as covered, and this burst can still roll back.
   std::vector<Candidate> pending_;
   // When the next frame of the armed burst is due. Arming sets it a settle ahead and each frame
   // taken sets it an interval ahead, so the one comparison in AdvanceBurst serves both waits —

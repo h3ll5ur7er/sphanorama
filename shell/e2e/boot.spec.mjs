@@ -10,8 +10,6 @@ test('loads the core and reports its capabilities', async ({ page }) => {
   try {
     await page.goto(server.appUrl);
     await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
-    // The default deployment has no threads (ADR 0011). Showing it makes a slow build
-    // diagnosable from a screenshot.
     await expect(page.locator('#core-caps')).toContainText('single-threaded');
     await expect(page.locator('#core-caps')).toContainText('SIMD');
     // The spill tier is announced only when it is *missing* (ADR 0020), so its absence from this

@@ -161,9 +161,7 @@ TEST_F(FramePreviewEngine, StructureSurvivesTheReduction) {
 
 TEST_F(FramePreviewEngine, ABgraFrameComesBackWithItsChannelsInOrder) {
   // Red and blue are the two channels a byte-order mistake swaps, and a swap is invisible in a
-  // grey test frame. Within one capture every frame comes from one camera in one format, so this
-  // would not show up until OfferFrame put an imported frame in a cell — which is exactly the
-  // path a review client reads back.
+  // grey test frame.
   const FrameRef bgra = Flat(64, 64, {240, 10, 5}, PixelFormat::BGRA8);
 
   auto reduced = engine.Reduce(bgra, 32);
@@ -265,8 +263,6 @@ TEST_F(FramePreviewEngine, AFrameThinnerThanOneBlockIsNotReadPastItsEdge) {
   // not exist. Off the end of the allocation, which is a crash on a good day and somebody else's
   // pixels on a bad one, and the same failure the handle-versus-bytes check above guards the
   // other approach to.
-  //
-  // Not exotic: `OfferFrame` takes a frame the caller allocated, in whatever shape it liked.
   //
   // The colour is what makes this assert rather than merely execute. A flat frame reduces to its
   // own colour, so anything sampled from beyond the last row drags the average off it — and the

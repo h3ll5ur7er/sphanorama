@@ -16,7 +16,7 @@ namespace sphanorama {
 // for the job — taking every tenth pixel instead would alias a textured scene into moiré and make
 // two frames of the same wall look different from each other.
 //
-// It reads pixels, so it holds `IFrameStoreAccess`. That is one of the two resource accesses an
+// It reads pixels, so it holds `IFrameStoreAccess`. That is the one resource access an
 // engine may touch (docs/03 §3.3 rule 5): pixel residency is a property of the device rather than
 // of the algorithm.
 //

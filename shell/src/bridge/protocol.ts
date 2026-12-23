@@ -83,6 +83,8 @@ export type FromWorker =
     kind: 'booted'; seq: number; methods: string[]; spill: boolean; resident: boolean;
     /** Absent from a worker from before it was sent, which is a page from before it too. */
     motionSampleLayout?: number | null;
+    /** Whether the core and this page were generated from the same contracts. */
+    sameContracts: boolean;
     /** Why the document store would not load, if it would not (ADR 0078). Absent as above. */
     storageError?: string | null;
   }
@@ -104,8 +106,8 @@ export type FromWorker =
   /** The core wants the camera's locks back. Only the page can apply constraints to a track. */
   | { kind: 'releaseLocks' }
   /**
-   * Whether the document store is saving changed: why it is failing, or null once a persist goes
-   * through again, which after a lost database none does. Pushed, since the persist that fails is
+   * Whether the document store is saving changed: why it is failing, or null once everything is
+   * saved again, which after a lost database never comes. Pushed, since the persist that fails is
    * one nobody asked for (ADR 0079).
    */
   | { kind: 'persisting'; failing: string | null };

@@ -2,7 +2,8 @@
 
 **Status:** accepted; amended by
 [0087](0087-an-export-is-a-jpeg-the-core-writes-and-tags-as-a-sphere.md), which writes the image
-codec inside the core rather than as a TypeScript adapter
+codec inside the core rather than as a TypeScript adapter; and by
+[0089](0089-contracts-declare-only-what-is-called.md), which removed `IComputeDeviceAccess`
 
 ## Context
 Business logic must be fast and must not be rewritten per platform. Camera and motion sensors are

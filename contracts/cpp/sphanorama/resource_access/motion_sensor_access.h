@@ -13,13 +13,6 @@ namespace sphanorama {
 // Deliberately carries no boundary marker: this contract moves bytes through the shared heap
 // rather than through marshalled values, so its TypeScript adapter is written against the
 // shared-heap protocol rather than mirroring this signature. See ADR 0009.
-//
-// Worded without naming the marker, which is not fussiness. `tools/contract_gen.py` looks for the
-// marker as a substring of the preceding comment lines, so a sentence *about* not being marked
-// was read as the mark: this interface was mirrored into `contracts/ts/contracts.d.ts` as an
-// unused declaration, with the sentence that triggered it swallowed and the two around it joined
-// mid-clause. The generator's detection is the real defect and is worth its own change; this
-// stops the wrong file shipping in the meantime.
 class IMotionSensorAccess {
  public:
   virtual ~IMotionSensorAccess() = default;

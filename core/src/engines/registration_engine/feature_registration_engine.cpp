@@ -1627,10 +1627,9 @@ Result<GlobalSolution> FeatureRegistrationEngine::Solve(std::span<const Pairwise
     // No prior is `confidence` zero and nothing else — a direction relative to wherever the sensor
     // started (ADR 0041), which averaged with anchored priors would turn the whole answer toward
     // that accident, so the frame is placed through its pairs or dropped. `ArmBurst` refuses to fire
-    // on one, so a burst-captured frame has confidence when it is taken; an offered frame may not,
-    // and nor may a restored one whose pose `Resume` demoted. Any other way of looking absent is refused,
-    // here and at `OfferFrame` by the same predicate: read as no prior, a NaN from upstream
-    // arithmetic would leave `priorsUsed` one short and name no frame, or, on every prior at once,
+    // on one, so a captured frame has confidence when it is taken; a restored one whose
+    // pose `Resume` demoted may not. Any other way of looking absent is refused, by the predicate
+    // every door into the capture asks: read as no prior, a NaN from upstream arithmetic would leave `priorsUsed` one short and name no frame, or, on every prior at once,
     // send its caller to the sensor.
     if (const std::optional<std::string_view> defect = PoseSampleDefect(prior.pose)) {
       return Err<GlobalSolution>(StatusCode::InvalidArgument, kComponent,

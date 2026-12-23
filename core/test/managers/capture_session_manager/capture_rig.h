@@ -16,12 +16,9 @@
 #include <tuple>
 #include <vector>
 
-#include "engines/coverage_planner_engine/null_coverage_planner_engine.h"
 #include "engines/coverage_planner_engine/rings_coverage_planner_engine.h"
 #include "engines/frame_preview_engine/box_frame_preview_engine.h"
-#include "engines/frame_quality_engine/null_frame_quality_engine.h"
 #include "engines/frame_quality_engine/sharpness_frame_quality_engine.h"
-#include "engines/pose_engine/null_pose_engine.h"
 #include "engines/pose_engine/orientation_pose_engine.h"
 #include "managers/capture_session_manager/capture_session_manager.h"
 #include "managers/project_manager/project_manager.h"
@@ -32,8 +29,8 @@
 #include "support/fake_motion_sensor_access.h"
 #include "support/fake_project_store_access.h"
 #include "support/fake_spill_sink.h"
+#include "support/manual_clock.h"
 #include "support/recording_frame_store_access.h"
-#include "utilities/clock.h"
 #include "utilities/quaternion.h"
 #include "utilities/session_document.h"
 
@@ -53,7 +50,7 @@ inline Status FireBurstOn(ICaptureSessionManager& manager, ManualClock& clock, N
   // (ADR 0032), so the clock has to cross the settle before any of the intervals below matter.
   clock.AdvanceMs(burst.settleMs);
   for (int32_t tick = 0; tick < burst.frameCount * 4 + 8; ++tick) {
-    auto guidance = manager.OnMotion({});
+    auto guidance = manager.OnMotion();
     if (!guidance.ok()) return guidance.status;
     if (guidance.value.action == GuidanceAction::CellDone) return Status::Ok();
     clock.AdvanceMs(burst.intervalMs);
@@ -61,14 +58,38 @@ inline Status FireBurstOn(ICaptureSessionManager& manager, ManualClock& clock, N
   return Fail(StatusCode::Internal, "test", "the burst never finished");
 }
 
-// A pose engine a test can aim.
-//
-// `NullPoseEngine` pins the orientation to identity on every integrate, so with it the camera is
-// permanently looking straight ahead and no test can say "now the phone is pointing over there".
-// That was survivable while nothing read the pose; it stopped being survivable when arming a
-// burst started requiring the camera to be aimed at the cell, because the interesting cases —
-// arming at a cell that is elsewhere, drifting off a cell mid-burst — are all about where the
-// camera is looking.
+// One cell straight ahead whatever the lens, so a test fills its whole plan with one burst and
+// need not aim. Everything asked of that plan is answered by the real planner.
+class OneCellCoveragePlannerEngine final : public ICoveragePlannerEngine {
+ public:
+  Result<CapturePlan> Plan(const CapturePlanSpec& spec, const Intrinsics&) override {
+    CapturePlan plan;
+    plan.spec = spec;
+    CoverageNode node;
+    node.id = NodeId{1};
+    node.acceptanceConeDeg = spec.acceptanceConeDeg;
+    plan.nodes.push_back(node);
+    return Ok(std::move(plan));
+  }
+  Result<CaptureGuidance> Locate(const PoseSample& current, const CapturePlan& plan,
+                                 const CoverageState& coverage) override {
+    return rings_.Locate(current, plan, coverage);
+  }
+  Result<CoverageState> Evaluate(const CapturePlan& plan,
+                                 std::span<const Candidate> candidates) override {
+    return rings_.Evaluate(plan, candidates);
+  }
+  Result<std::vector<CoverageGap>> FindGaps(const CapturePlan& plan,
+                                            std::span<const PlacedFrame> frames,
+                                            const Intrinsics& fillLens) override {
+    return rings_.FindGaps(plan, frames, fillLens);
+  }
+
+ private:
+  RingsCoveragePlannerEngine rings_;
+};
+
+// A pose engine a test can aim: a phone whose sensor works, looking wherever it is told to.
 class AimablePoseEngine final : public IPoseEngine {
  public:
   void LookAt(const Quat& orientation) { looking_ = orientation; }
@@ -76,61 +97,65 @@ class AimablePoseEngine final : public IPoseEngine {
   void Claim(double confidence) { confidence_ = confidence; }
 
   Result<PoseState> Initial(PoseMode mode, MotionCapability capability) override {
-    auto state = inner_.Initial(mode, capability);
-    if (state.ok()) Aim(state.value);
-    return state;
+    PoseState state;
+    state.mode = mode;
+    state.capability = capability;
+    Aim(state);
+    return Ok(state);
   }
   Result<PoseState> Integrate(const PoseState& prior,
                               std::span<const ImuSample> samples) override {
-    auto state = inner_.Integrate(prior, samples);
-    if (state.ok()) Aim(state.value);
-    return state;
+    PoseState state = prior;
+    if (!samples.empty()) {
+      state.pose.timestampNs = samples.back().timestampNs;
+      state.pose.angularVelocity = samples.back().angularVelocity;
+    }
+    Aim(state);
+    return Ok(state);
   }
-  Result<PoseSample> Correct(const FrameRef& current, const FrameRef& reference,
-                             const PoseSample& prior) override {
-    return inner_.Correct(current, reference, prior);
-  }
-  Result<double> Stability(std::span<const ImuSample> samples) override {
-    return inner_.Stability(samples);
+  Result<double> Stability(std::span<const ImuSample>) override {
+    return Err<double>(StatusCode::Unsupported, "test", "judges no stability");
   }
 
  private:
-  // All three fields, because they are one claim. `NullPoseEngine` reports an unobserved identity
-  // at confidence zero — "nothing produced this" — and callers are entitled to act on it:
-  // `ArmBurst` skips its aim check against an orientation nobody measured, which is what keeps a
-  // sensorless phone able to capture. A test that says where the camera is looking is asserting a
-  // measurement, so it has to report one, or it is testing the sensorless path while believing it
-  // is testing aim.
-  //
-  // Observed from `Initial` onwards, and that is not a shortcut: a phone with an absolute
-  // orientation sensor has a reading before any rate sample arrives, which is exactly the device
-  // this stands in for.
+  // Every field, because they are one claim: a state that is confident and not anchored is one the
+  // real engine cannot produce (ADR 0042). From `Initial` onwards, because a phone with an absolute
+  // orientation sensor has a reading before the first tick.
   void Aim(PoseState& state) const {
     state.pose.orientation = looking_;
     state.pose.confidence = confidence_;
     state.observed = true;
-    // All four, because they are one claim and a fake that sets three of them is describing a
-    // state the real engine cannot produce. `anchored` is what confidence is derived from
-    // (ADR 0042); leaving it false while claiming confidence 1.0 is exactly the incoherence the
-    // split was made to stop.
     state.anchored = true;
     state.absolute = true;
   }
 
-  NullPoseEngine inner_;
   Quat looking_{};
   double confidence_ = 1.0;
 };
 
-// Turns the camera to face a cell, and makes the manager notice.
-//
-// `LookAt` alone changes nothing the manager can see: the pose is only re-integrated when a sample
-// arrives, so a test that aims without ticking is still pointing wherever it began. One empty
-// sample is enough to make the batch non-empty and run the integrate.
-inline void TurnTo(ICaptureSessionManager& manager, AimablePoseEngine& aiming, const Quat& orientation) {
+// Scores every frame alike and ranks a burst in the order it was taken, for the tests whose
+// subject is not which frame is best.
+class CaptureOrderQualityEngine final : public IFrameQualityEngine {
+ public:
+  Result<QualityScore> Score(const FrameRef&, const PoseSample&, const NodeContext&) override {
+    return Ok(QualityScore{});
+  }
+  Result<std::vector<CandidateId>> Rank(std::span<const Candidate> candidates,
+                                        const SelectionPolicy&) override {
+    std::vector<CandidateId> ranked;
+    ranked.reserve(candidates.size());
+    for (const Candidate& candidate : candidates) ranked.push_back(candidate.id);
+    return Ok(std::move(ranked));
+  }
+};
+
+// Turns the camera to face a cell, and makes the manager notice: the pose is only re-integrated
+// when a reading arrives, so `LookAt` alone changes nothing the manager can see.
+inline void TurnTo(ICaptureSessionManager& manager, FakeMotionSensorAccess& sensor,
+                   AimablePoseEngine& aiming, const Quat& orientation) {
   aiming.LookAt(orientation);
-  const ImuSample sample{};
-  auto guidance = manager.OnMotion(std::span<const ImuSample>(&sample, 1));
+  sensor.Enqueue(ImuSample{});
+  auto guidance = manager.OnMotion();
   EXPECT_TRUE(guidance.ok()) << guidance.status.detail;
 }
 
@@ -139,7 +164,7 @@ inline void TurnTo(ICaptureSessionManager& manager, AimablePoseEngine& aiming, c
 // has no reason to be the one under the camera, so a test whose subject is not aim takes whichever
 // cell guidance names.
 inline NodeId AimedNode(ICaptureSessionManager& manager) {
-  auto guidance = manager.OnMotion({});
+  auto guidance = manager.OnMotion();
   if (!guidance.ok()) {
     ADD_FAILURE() << "there is no aimed cell, guidance was refused: " << guidance.status.detail;
     return NodeId{};
@@ -243,17 +268,10 @@ class CaptureSession : public ::testing::Test {
     return found;
   }
 
-  NullCoveragePlannerEngine planner;
+  OneCellCoveragePlannerEngine planner;
   // A phone that can say where it is pointing, looking straight ahead.
-  //
-  // `NullPoseEngine` was here, and it reports confidence zero — the contract's word for "nothing
-  // estimated this". That used to be a neutral choice; since ADR 0042 it is not, because `Locate`
-  // targets by coverage alone when there is no aim and `ArmBurst` skips its cone check. A fixture
-  // built on it is a *sensorless* device, so every test above would have been exercising the UC-4
-  // path while reading as though it exercised the normal one. Sensor absence gets one test that
-  // says so by name instead.
   AimablePoseEngine pose;
-  NullFrameQualityEngine quality;
+  CaptureOrderQualityEngine quality;
   RefusingFramePreviewEngine preview;
   std::shared_ptr<MemoryFrameStoreAccess> store;
   std::unique_ptr<FakeCameraAccess> camera;
@@ -263,7 +281,7 @@ class CaptureSession : public ::testing::Test {
   std::unique_ptr<CaptureSessionManager> manager;
 };
 
-// A planner that hands out cells nothing can be measured against, which both shipped ones refuse
+// A planner that hands out cells nothing can be measured against, which the shipped one refuses
 // to produce. A manager does not get to assume every implementation of a contract validates its
 // own output, so `Begin` is driven with one that does not.
 class CarelessCoveragePlannerEngine final : public ICoveragePlannerEngine {
@@ -286,10 +304,7 @@ class CarelessCoveragePlannerEngine final : public ICoveragePlannerEngine {
     CaptureGuidance guidance;
     guidance.targetNode = plan.nodes.front().id;
     guidance.action = GuidanceAction::Seek;
-    // Carelessly, which is the fake's whole job. `heldFraction` is the manager's answer — the
-    // number the page draws the ring from — and an engine has no business filling it in. Both
-    // shipped engines leave it at zero, so a manager that simply passed `Locate`'s struct through
-    // published the right value by their good manners rather than by deciding anything.
+    // Not the engine's to fill in, so a manager that passed it through publishes this.
     guidance.heldFraction = 7.0;
     return Ok(guidance);
   }
@@ -299,10 +314,6 @@ class CarelessCoveragePlannerEngine final : public ICoveragePlannerEngine {
     state.nodesTotal = static_cast<int32_t>(plan.nodes.size());
     if (shot_) state.nodesSatisfied = state.nodesTotal;
     return Ok(state);
-  }
-  Result<std::vector<NodeId>> SuggestRetakes(const CapturePlan&, const CoverageState&,
-                                             const GhostReport&) override {
-    return Ok(std::vector<NodeId>{});
   }
   Result<std::vector<CoverageGap>> FindGaps(const CapturePlan&, std::span<const PlacedFrame>,
                                             const Intrinsics&) override {
@@ -331,8 +342,7 @@ class CarelessCoveragePlannerEngine final : public ICoveragePlannerEngine {
   bool shot_ = false;
 };
 
-// A quality engine that refuses, so the manager's handling of that refusal can be tested. The
-// null one succeeds with a default score, which is why nothing caught this.
+// A quality engine that refuses, so the manager's handling of that refusal can be tested.
 class RefusingFrameQualityEngine final : public IFrameQualityEngine {
  public:
   Result<QualityScore> Score(const FrameRef&, const PoseSample&, const NodeContext&) override {
@@ -389,7 +399,7 @@ class CaptureSessionUnderPressure : public ::testing::Test {
   FakeSpillSink sink;
   RingsCoveragePlannerEngine rings;
   AimablePoseEngine aiming;   // several cells to shoot, so the camera has to be able to turn
-  NullFrameQualityEngine quality;
+  CaptureOrderQualityEngine quality;
   RefusingFramePreviewEngine preview;
   std::shared_ptr<MemoryFrameStoreAccess> store;
   std::unique_ptr<FakeCameraAccess> camera;

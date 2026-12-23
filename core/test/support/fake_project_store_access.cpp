@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "utilities/utf8.h"
+
 namespace sphanorama {
 namespace {
 constexpr const char* kComponent = "FakeProjectStoreAccess";
@@ -45,6 +47,7 @@ Status FakeProjectStoreAccess::WriteDocument(ProjectId project, std::string_view
     return Fail(StatusCode::InvalidArgument, kComponent, "project id is unset");
   }
   if (key.empty()) return Fail(StatusCode::InvalidArgument, kComponent, "document key is empty");
+  if (!IsUtf8(value)) return Fail(StatusCode::InvalidArgument, kComponent, "document is not UTF-8");
   if (!unwritable_.empty() && key == unwritable_) {
     return Fail(unwritable_code_, kComponent, "this document cannot be written");
   }

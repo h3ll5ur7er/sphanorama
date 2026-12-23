@@ -33,7 +33,7 @@ here?"* to be answered before there is an implementation to rationalise around.
 | Layer | The test you write first | Why this shape |
 | ----- | ------------------------ | -------------- |
 | **Engines** | A native GoogleTest with explicit inputs and an asserted output or invariant | They are pure functions by contract. There is no excuse available |
-| **Managers** | A sequence test driving the real manager against **fake** resource accesses — a folder of frames and a recorded IMU log | This is what the resource-access contracts are *for*. If a manager is hard to test, a dependency has leaked past the contract |
+| **Managers** | A sequence test driving the real manager against the **fake** resource accesses in `core/test/support/` | This is what the resource-access contracts are *for*. If a manager is hard to test, a dependency has leaked past the contract |
 | **ResourceAccess** | A case in the shared contract suite (`core/test/resource_access/`), plus a fake in `core/test/support/` | The interesting property is that every implementation agrees, not that the browser works (ADR 0010) |
 | **Boundary** | A round-trip test per value type: C++ → wire → TS → wire → C++ | Generated code, so these are cheap and catch drift immediately |
 | **Clients** | Tests over the logic (which reticle, what guidance, what state), never the pixels | Visual output is reviewed by eye; the decisions behind it are not |
@@ -42,23 +42,22 @@ here?"* to be answered before there is an implementation to rationalise around.
 
 Usually false, and worth pushing on, because this is the sentence that kills TDD in numerical code.
 You may not know the output, but you know the **invariant**. These are the ones worth encoding
-here, and several of them are load-bearing for features:
+here. The last three wait for stages that are not built yet, and are the tests to write first when
+they are:
 
 - A quaternion round-tripped through a rotation matrix comes back unchanged.
 - Every direction on the sphere falls inside at least one cell's **field of view**, for a frame
-  aimed anywhere in its cell's cone — and tested over a spread of lenses rather than taken as
-  following from the spacing, since a plan complete for one lens by rounding was not for the next
-  (ADR 0075). The planner now checks its own plan as well (ADR 0076). (Not the acceptance cone,
-  which is how close you have to aim, not what the frame captures. Writing the test is what showed
-  the difference: an acceptance cone of 4° against a cell spacing of 46° would have made the
-  invariant unsatisfiable and the claim meaningless.)
+  aimed anywhere in its cell's cone. Test it over a spread of lenses: a plan that was complete for
+  one lens by rounding was not for the next (ADR 0075), which is why the planner also checks its own
+  plan (ADR 0076). Field of view, not acceptance cone: the cone is how close you have to aim, not
+  what the frame captures.
 - Registering a frame against itself yields identity rotation with all points as inliers.
+- Selection is deterministic: the same candidates and policy produce the same ranking.
 - Blending a single frame yields that frame.
 - Exposure compensation over frames with equal exposure is a no-op.
-- Selection is deterministic: the same candidates and policy produce the same ranking.
-- **An incremental rebuild equals a full rebuild.** Invalidate any set of nodes, rebuild, and the
-  output is bit-identical to building from scratch. This one test is the safety net under the
-  entire retake feature, and it should exist before the incremental path does.
+- **An incremental rebuild equals a full rebuild.** Mark any set of cells as changed, rebuild, and the
+  output is bit-identical to building from scratch. This one test is the safety net under a retake,
+  and it should exist before the incremental path does.
 
 Where genuinely only accuracy matters, the test-first artefact is the **harness**: a synthetic
 dataset with ground truth and an asserted error bound. Write the bound first, generously, then
@@ -75,9 +74,9 @@ TDD is the default, not a ritual. It does not apply to:
 - **Browser adapter plumbing.** A test that asserts `getUserMedia` works is testing the browser.
   Test the adaptation — format conversion, error mapping, capability reporting — and cover the rest
   with the end-to-end suite.
-- **Visual output.** Nobody writes an assertion for whether a blend looks right. Cover it with a
-  perceptual-difference check against a stored render so *changes* are caught, and review the image
-  by eye.
+- **Visual output.** Nobody writes an assertion for whether a blend looks right. Measure the picture
+  against one whose truth is known, as the preview is measured against the photograph its frames were
+  rendered from (ADR 0068), and review it by eye.
 
 ## 0.3 Documentation and architecture are deliverables
 
@@ -102,19 +101,15 @@ Write one in `docs/adr/` when you:
 - take an exception to a layer rule;
 - reverse or amend an earlier ADR — supersede it, never edit it into agreement with the present.
   The record of what we thought at the time is the point;
-- withdraw a measured figure this repository has published. The retraction goes in the record and
-  the document that carried the number keeps the live one and a pointer (ADR 0057). The reason it
-  is a trigger rather than an edit is that a roadmap corrected in place grows a paragraph of dead
-  weight per correction, and there will be more than one.
+- withdraw a measured figure this repository has published. The retraction goes in the record, and
+  the document that carried the number keeps only the live one and a pointer (ADR 0057).
 
-**This list is the one the others point at.** `CLAUDE.md`, the engineering skill and the review
-skill's docs lens all name it rather than restating it, because a trigger list held in four places
-drifts — which is exactly what happened: when the withdrawal trigger was added it went into one of
-the four, and two of the remaining three were already a trigger behind on reversal.
+This is the only copy of the list. The other documents point here.
 
-An ADR is four short sections: context, decision, consequences, and the alternative rejected and
-why. The rejected alternative is the part that pays off later, when someone asks "why didn't we
-just…".
+An ADR is four short sections, under 400 words together: context, decision, consequences, and the
+alternative rejected and why. The rejected alternative is the part that pays off later, when someone
+asks "why didn't we just…". ADR [0003](adr/0003-candidate-sets-not-frames.md) is the model. How the
+decision was reviewed, and what an earlier draft said, stay in the pull request.
 
 ### Contracts are prose
 
@@ -138,11 +133,9 @@ A change is done when all of these hold. They are cheap to check and expensive t
 - [ ] An ADR exists if the change qualifies (§0.3).
 - [ ] `tools/gate.sh` is green.
 
-The gate is one command on purpose. It mirrors `.github/workflows/ci.yml` step for step — the
-layer and contract-drift rules, the checkers' own test suites, native and sanitizer builds, both
-WASM builds, the size budgets, the shell units and the browser suite — because a change that runs
-only the checks it expects to be affected by is a change that finds out in CI. The mirror in
-`contracts/ts` is generated, never edited: change the C++ header and regenerate.
+The gate is one command on purpose. It runs what `.github/workflows/ci.yml` runs
+([05 §5.3](05-toolchain-and-testing.md) lists it), because a change that runs only the checks it
+expects to be affected by is a change that finds out in CI.
 
 ## 0.5 Adding something new
 
@@ -164,29 +157,29 @@ analysis missed an axis. That is real information — record it.
 ## 0.6 Repo structure
 
 ```
-contracts/cpp/        the include root — the interface headers, consumed directly, never mirrored
-core/                 C++: managers, engines, resource-access implementations, native adapters
+contracts/cpp/        the include root: the interface headers, used directly, never copied
+contracts/ts/         the TypeScript mirror, generated from them
+core/                 C++: no browser code, builds and runs on a desktop
   src/{managers,engines,resource_access,utilities}/
-  test/               GoogleTest — mirrors src/ one file per unit; fakes in test/support/
-  test/data/          synthetic-ring-4, a format fixture for the loader (ADR 0053), and
-                      panoramas/, the licensed world accuracy is measured in (ADR 0059).
-                      Both carry a sources.json; a binary with none named in the
-                      nearest one above it fails the build
-bridge/               the WASM boundary: a C ABI over the shared heap, and the only tree
-                      permitted to reference Emscripten. Layer-wise a client
-bench/                native CLI client: runs the core on datasets, prints timings
-                      — **planned, not written**; nothing in the repository builds it yet
-shell/                TypeScript PWA
-  src/clients/{capture,review}/
-  src/access/         browser resource-access adapters
-  src/bridge/         core loader; the generated facade lands here
-  e2e/                Playwright, against the built bundle in dist/
-tools/                Python: codegen, layer check, size budget, no-browser check, datasets
-docs/                 principles, architecture, ADRs
+  test/               GoogleTest, laid out like src/; fakes and scoring in test/support/
+  test/data/          a small dataset that pins the file format (ADR 0053), and the photograph
+                      accuracy is measured in (ADR 0059)
+bridge/               the WebAssembly boundary: a C ABI, and the only tree that may use
+                      Emscripten. A client in the layer rules, except resource_access/, which
+                      holds the ports backed by the browser. runtime.* chooses every
+                      implementation and is exempt from the layer rules by name (ADR 0014)
+shell/                the page, in TypeScript
+  src/clients/        the screens: capture, review, panorama
+  src/access/         camera, sensors and storage, over the browser's APIs
+  src/bridge/         the worker the core runs in, and the generated calls into it
+  e2e/                Playwright, against the built app in dist/
+tools/                Python and Node: generators, checkers, the dataset renderer, gate.sh
+third_party/notices/  the licences of the code that ships inside the app
+docs/                 these documents, and the decision records in adr/
 ```
 
 An implementation lives in a directory named for the contract it implements —
-`core/src/engines/pose_engine/null_pose_engine.cpp` — so that "component" means "the thing that
+`core/src/engines/pose_engine/orientation_pose_engine.cpp` — so that "component" means "the thing that
 implements a contract". That is what makes the one legitimate same-layer dependency (a component
 including its own contract) distinguishable from a component reaching sideways, and it is why two
 implementations of the same interface share a directory: they are one component, not two.

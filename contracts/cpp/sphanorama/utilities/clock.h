@@ -9,7 +9,6 @@ class IClock {
  public:
   virtual ~IClock() = default;
   virtual int64_t MonotonicNs() = 0;
-  virtual int64_t WallMs() = 0;
 };
 
 }  // namespace sphanorama

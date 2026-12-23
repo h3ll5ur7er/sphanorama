@@ -1,447 +1,149 @@
+# Every job but the last runs one part of tools/gate.sh, which runs the same on your own machine.
+# The last one publishes the bundle those jobs passed (ADR 0088).
 name: ci
 
 on:
-  push:
-    branches: ["**"]
   pull_request:
+  push:
+    branches: [main]
+  # Deploys again. A re-run of all jobs cannot: it uploads a second bundle, and Pages wants one.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A push to a pull request replaces the run before it. On main, runs wait for each other, so they
+# deploy in order and none is cut off halfway.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  UV_VERSION: 0.11.32
+  CCACHE_MAXSIZE: 500M
 
 jobs:
-  contracts:
-    name: architecture and contract rules
-    runs-on: ubuntu-latest
+  rules:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      # uv rather than a bare interpreter: the version and any dependency come from pyproject.toml
-      # and uv.lock, so this job and a developer's machine resolve the same environment.
-      - uses: astral-sh/setup-uv@v5
-        with: { enable-cache: true }
-      # The checker has its own suite: a broken checker that passes everything is worse than no
-      # checker, because it reads as a green light.
-      - name: layer checker tests
-        run: uv run --locked tools/test_layer_check.py
-      - name: layer rules
-        run: uv run --locked tools/layer_check.py
-      - name: contract generator tests
-        run: uv run --locked tools/test_contract_gen.py
-      - name: codec generator tests
-        run: uv run --locked tools/test_codec_gen.py
-      # Covers the TypeScript mirror and both halves of the wire codec: a header change that was
-      # not regenerated is a red build rather than a boundary that disagrees with itself.
-      - name: generated files are not stale
-        run: uv run --locked tools/contract_gen.py --check
-      - name: size budget checker tests
-        run: uv run --locked tools/test_size_budget.py
-      - name: no-browser checker tests
-        run: uv run --locked tools/test_no_browser_check.py
-      - name: no browser assumptions in the core
-        run: uv run --locked tools/no_browser_check.py
-      - name: conflict marker checker tests
-        run: uv run --locked tools/test_conflict_marker_check.py
-      - name: no conflict markers left behind
-        run: uv run --locked tools/conflict_marker_check.py
-      - name: table checker tests
-        run: uv run --locked tools/test_markdown_table_check.py
-      - name: no markdown table broken open
-        run: uv run --locked tools/markdown_table_check.py
-      - name: listing checker tests
-        run: uv run --locked tools/test_tracked.py
-      - name: reader tests
-        run: uv run --locked tools/test_reading.py
-      - name: provenance checker tests
-        run: uv run --locked tools/test_asset_provenance.py
-      - name: fused build checker tests
-        run: uv run --locked tools/test_fused_build_check.py
-      - name: every committed asset says where it came from
-        run: uv run --locked tools/asset_provenance.py
-      # The only tooling step with a dependency, and it names the group that carries it rather than
-      # putting numpy in every job's environment (ADR 0050).
-      - name: dataset renderer tests
-        run: uv run --locked --group datasets tools/test_synth_dataset.py
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with: { version: "${{ env.UV_VERSION }}" }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: tools/gate.sh rules
 
   native:
-    name: native build and tests
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      # **The registration accuracy measurement shells out to the Python renderer and skips without
-      # it.** `uv` is not on the runner by default, so this job ran that test's `GTEST_SKIP` on every
-      # push while ctest reported "100% tests passed, 0 tests failed" — the exact shape of a
-      # measurement nobody is taking and everybody believes is green.
-      - uses: astral-sh/setup-uv@v5
-      - name: install ninja
-        run: sudo apt-get update && sudo apt-get install -y ninja-build
-      # OpenCV is fetched and built from source (ADR 0047), so without a cache every job on every push
-      # rebuilds it. Keyed on `cmake/opencv.cmake`, which carries the pinned commit, so a version bump
-      # misses deliberately; and on the preset, so the debug and sanitizer trees do not overwrite each
-      # other's objects.
-      #
-      # `.ninja_log` is in the path deliberately and the cache did nothing without it. Ninja marks any
-      # output with no log entry dirty, and the log lives beside the build directory rather than
-      # inside `_deps` — so the first version of this cached 946 MB of OpenCV objects and then rebuilt
-      # all 244 of its edges anyway. Restoring the log is safe: ninja still stats every input, so our
-      # own sources, whose objects are not cached, rebuild exactly as they should.
-      #
-      # **Nor was the log enough**, and a reviewer measured it: 268 of OpenCV's edges still rebuilt on
-      # a hit. `.ninja_deps` holds the headers each object was compiled against, and five of those are
-      # generated by configure into the build root — outside `_deps` — so a runner without them writes
-      # them fresh, newer than every cached object. With both, a hit rebuilds two edges. `v2` in the
-      # keys because a primary-key hit is never saved over, so the old, incomplete caches would
-      # otherwise be restored forever.
-      #
-      # Which is also why `runner.os` alone was not enough to key it. Restoring the log restores
-      # ninja's belief that those objects are current, and ninja decides that from timestamps rather
-      # than from who compiled them — so a runner image rotating to a different compiler would hand
-      # back objects nothing can notice are stale, and link them. The identity file is the compiler,
-      # ninja and cmake versions, so the miss happens exactly when the toolchain changes and not
-      # weekly on an image number.
-      - name: record the toolchain identity
-        run: |
-          { c++ --version; ninja --version; cmake --version; } > .toolchain-identity
-          cat .toolchain-identity
-      - name: cache the OpenCV build
-        uses: actions/cache@v4
-        with:
-          path: |
-            build/native-debug/_deps
-            build/native-debug/.ninja_log
-            build/native-debug/.ninja_deps
-            build/native-debug/cvconfig.h
-            build/native-debug/cv_cpu_config.h
-            build/native-debug/custom_hal.hpp
-            build/native-debug/opencv_data_config.hpp
-            build/native-debug/opencv2
-          key: opencv-v2-native-debug-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cmake/opencv.cmake', '.toolchain-identity') }}
-      - name: configure
-        run: cmake --preset native-debug
-      - name: build
-        run: cmake --build build/native-debug
-      - name: test
-        run: ctest --test-dir build/native-debug --output-on-failure
-      # And say so if it skipped anyway. `ctest` reports a skipped test as a pass, so the step above
-      # is green whether the measurement ran or not — which is the failure this job just had. Run
-      # the accuracy cases on their own and fail on gtest's skip count, because the only thing worse
-      # than an unmeasured number is an unmeasured number nobody can tell from a measured one.
-      # **Green on zero tests was the first version's hole**, and a reviewer found it: a filter that
-      # matches nothing prints "0 tests ran", contains no SKIPPED, and exits 0 — so renaming the
-      # suite, deleting it, or building without OpenCV all reported the measurement as taken. The
-      # check is therefore for the measurement's own output line, one per detector, rather than for
-      # the absence of a bad word.
-      - name: the accuracy measurement actually ran
-        run: |
-          log=$(mktemp)
-          # `set +e` from here on: under `bash -e` a failing command aborts the step, and a step that
-          # dies before `cat "$log"` is a red tick with no output — the failure this guard exists to
-          # make visible. It covers the `expected=` line too, which CI was relying on to abort.
-          set +e
-          filter='EveryDetector/Accuracy.*:Acceptance.*:CompositionAccuracy.*:EveryDetector/RegisteredComposition.*:EveryDetector/PanoramaBuildAccuracy.*'
-          # How many `[accuracy]` lines a complete run prints, asked of the binary rather than
-          # written down, so a fourth detector cannot go unmeasured.
-          expected=$(./build/native-debug/bin/sphanorama_tests --gtest_list_tests \
-            --gtest_filter='EveryDetector/Accuracy.ConsecutiveFrames*' | grep -c 'ConsecutiveFrames')
-          ./build/native-debug/bin/sphanorama_tests --gtest_filter="$filter" >"$log" 2>&1
-          status=$?
-          set -e
-          cat "$log"
-          measured=$(grep -c '^\[accuracy\]' "$log" || true)
-          # **Both counts go to zero together when the suite is renamed away**, so comparing them is
-          # not enough — the first version of this check was green on a binary with no measurement in
-          # it at all, which is precisely the hole it was written to close. The floor is what makes
-          # the comparison mean something.
-          if [ "$expected" -lt 1 ]; then
-            echo "the binary contains no accuracy measurement to run" >&2
-            status=1
-          fi
-          # `Acceptance` is the other half of the filter and prints no `[accuracy]` line, so the
-          # count above cannot see it — rename it away and this step stays green on a run that lost
-          # the only test reading `PairwiseResult::correspondences`. Its own floor, asked of the
-          # binary the same way.
-          acceptance=$(./build/native-debug/bin/sphanorama_tests --gtest_list_tests \
-            --gtest_filter='Acceptance.*' | grep -c 'AnAnswerWithAMinority')
-          if [ "$acceptance" -lt 1 ]; then
-            echo "the binary contains no acceptance test to run" >&2
-            status=1
-          fi
-          # The preview's round trip prints one `[composition]` line, which neither count above
-          # sees; without this a rename would leave it out of the filter and the skip check alike.
-          composed=$(grep -c '^\[composition\]' "$log" || true)
-          if [ "$composed" -ne 1 ]; then
-            echo "the preview round trip printed $composed measurements rather than one" >&2
-            status=1
-          fi
-          # And a registered ring composed per detector, one `[registered]` line each: the same
-          # detector count as `[accuracy]`, since both suites are instantiated over every detector.
-          registered=$(grep -c '^\[registered\]' "$log" || true)
-          if [ "$registered" -ne "$expected" ]; then
-            echo "the registered preview ran $registered detectors and the binary has $expected" >&2
-            status=1
-          fi
-          # And the same ring built through the build manager, one `[built]` line a detector.
-          built=$(grep -c '^\[built\]' "$log" || true)
-          if [ "$built" -ne "$expected" ]; then
-            echo "the build manager built with $built detectors and the binary has $expected" >&2
-            status=1
-          fi
-          if [ "$measured" -ne "$expected" ]; then
-            echo "the measurement ran $measured detectors and the binary has $expected" >&2
-            status=1
-          fi
-          if grep -q SKIPPED "$log"; then
-            echo "something skipped, and a skip is not a pass" >&2
-            status=1
-          fi
-          rm -f "$log"
-          exit $status
-
-  sanitizers:
-    name: address and undefined behaviour
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      # **The registration accuracy measurement shells out to the Python renderer and skips without
-      # it.** `uv` is not on the runner by default, so this job ran that test's `GTEST_SKIP` on every
-      # push while ctest reported "100% tests passed, 0 tests failed" — the exact shape of a
-      # measurement nobody is taking and everybody believes is green.
-      - uses: astral-sh/setup-uv@v5
-      - name: install ninja
-        run: sudo apt-get update && sudo apt-get install -y ninja-build
-      # OpenCV is fetched and built from source (ADR 0047), so without a cache every job on every push
-      # rebuilds it. Keyed on `cmake/opencv.cmake`, which carries the pinned commit, so a version bump
-      # misses deliberately; and on the preset, so the debug and sanitizer trees do not overwrite each
-      # other's objects.
-      #
-      # `.ninja_log` is in the path deliberately and the cache did nothing without it. Ninja marks any
-      # output with no log entry dirty, and the log lives beside the build directory rather than
-      # inside `_deps` — so the first version of this cached 946 MB of OpenCV objects and then rebuilt
-      # all 244 of its edges anyway. Restoring the log is safe: ninja still stats every input, so our
-      # own sources, whose objects are not cached, rebuild exactly as they should.
-      #
-      # **Nor was the log enough**, and a reviewer measured it: 268 of OpenCV's edges still rebuilt on
-      # a hit. `.ninja_deps` holds the headers each object was compiled against, and five of those are
-      # generated by configure into the build root — outside `_deps` — so a runner without them writes
-      # them fresh, newer than every cached object. With both, a hit rebuilds two edges. `v2` in the
-      # keys because a primary-key hit is never saved over, so the old, incomplete caches would
-      # otherwise be restored forever.
-      #
-      # Which is also why `runner.os` alone was not enough to key it. Restoring the log restores
-      # ninja's belief that those objects are current, and ninja decides that from timestamps rather
-      # than from who compiled them — so a runner image rotating to a different compiler would hand
-      # back objects nothing can notice are stale, and link them. The identity file is the compiler,
-      # ninja and cmake versions, so the miss happens exactly when the toolchain changes and not
-      # weekly on an image number.
-      - name: record the toolchain identity
-        run: |
-          { c++ --version; ninja --version; cmake --version; } > .toolchain-identity
-          cat .toolchain-identity
-      - name: cache the OpenCV build
-        uses: actions/cache@v4
-        with:
-          path: |
-            build/native-asan/_deps
-            build/native-asan/.ninja_log
-            build/native-asan/.ninja_deps
-            build/native-asan/cvconfig.h
-            build/native-asan/cv_cpu_config.h
-            build/native-asan/custom_hal.hpp
-            build/native-asan/opencv_data_config.hpp
-            build/native-asan/opencv2
-          key: opencv-v2-native-asan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cmake/opencv.cmake', '.toolchain-identity') }}
-      - name: configure
-        run: cmake --preset native-asan
-      - name: build
-        run: cmake --build build/native-asan
-      - name: test
-        run: ctest --test-dir build/native-asan --output-on-failure
-      # The same guard as the native job's, against the same tree. This job gained `uv` and not this
-      # step, while the commit message that added them said both jobs got both — so the sanitizer
-      # run has been skipping the measurement silently, which is the exact failure the native step
-      # exists to stop. Under ASan it is the more valuable of the two: the branch that added it also
-      # changed pitch arithmetic and `cv::Mat` strides over pinned spans.
-      - name: the accuracy measurement actually ran
-        run: |
-          log=$(mktemp)
-          # `set +e` from here on: under `bash -e` a failing command aborts the step, and a step that
-          # dies before `cat "$log"` is a red tick with no output — the failure this guard exists to
-          # make visible. It covers the `expected=` line too, which CI was relying on to abort.
-          set +e
-          filter='EveryDetector/Accuracy.*:Acceptance.*:CompositionAccuracy.*:EveryDetector/RegisteredComposition.*:EveryDetector/PanoramaBuildAccuracy.*'
-          # How many `[accuracy]` lines a complete run prints, asked of the binary rather than
-          # written down, so a fourth detector cannot go unmeasured.
-          expected=$(./build/native-asan/bin/sphanorama_tests --gtest_list_tests \
-            --gtest_filter='EveryDetector/Accuracy.ConsecutiveFrames*' | grep -c 'ConsecutiveFrames')
-          ./build/native-asan/bin/sphanorama_tests --gtest_filter="$filter" >"$log" 2>&1
-          status=$?
-          set -e
-          cat "$log"
-          measured=$(grep -c '^\[accuracy\]' "$log" || true)
-          # **Both counts go to zero together when the suite is renamed away**, so comparing them is
-          # not enough — the first version of this check was green on a binary with no measurement in
-          # it at all, which is precisely the hole it was written to close. The floor is what makes
-          # the comparison mean something.
-          if [ "$expected" -lt 1 ]; then
-            echo "the binary contains no accuracy measurement to run" >&2
-            status=1
-          fi
-          # `Acceptance` is the other half of the filter and prints no `[accuracy]` line, so the
-          # count above cannot see it — rename it away and this step stays green on a run that lost
-          # the only test reading `PairwiseResult::correspondences`. Its own floor, asked of the
-          # binary the same way.
-          acceptance=$(./build/native-asan/bin/sphanorama_tests --gtest_list_tests \
-            --gtest_filter='Acceptance.*' | grep -c 'AnAnswerWithAMinority')
-          if [ "$acceptance" -lt 1 ]; then
-            echo "the binary contains no acceptance test to run" >&2
-            status=1
-          fi
-          # The preview's round trip prints one `[composition]` line, which neither count above
-          # sees; without this a rename would leave it out of the filter and the skip check alike.
-          composed=$(grep -c '^\[composition\]' "$log" || true)
-          if [ "$composed" -ne 1 ]; then
-            echo "the preview round trip printed $composed measurements rather than one" >&2
-            status=1
-          fi
-          # And a registered ring composed per detector, one `[registered]` line each: the same
-          # detector count as `[accuracy]`, since both suites are instantiated over every detector.
-          registered=$(grep -c '^\[registered\]' "$log" || true)
-          if [ "$registered" -ne "$expected" ]; then
-            echo "the registered preview ran $registered detectors and the binary has $expected" >&2
-            status=1
-          fi
-          # And the same ring built through the build manager, one `[built]` line a detector.
-          built=$(grep -c '^\[built\]' "$log" || true)
-          if [ "$built" -ne "$expected" ]; then
-            echo "the build manager built with $built detectors and the binary has $expected" >&2
-            status=1
-          fi
-          if [ "$measured" -ne "$expected" ]; then
-            echo "the measurement ran $measured detectors and the binary has $expected" >&2
-            status=1
-          fi
-          if grep -q SKIPPED "$log"; then
-            echo "something skipped, and a skip is not a pass" >&2
-            status=1
-          fi
-          rm -f "$log"
-          exit $status
-
-  contracting:
-    name: optimised, with fused floating point
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-      - name: install ninja
-        run: sudo apt-get update && sudo apt-get install -y ninja-build
-      # The two jobs above compile at -O0, where nothing is inlined and every evaluation of an
-      # expression is the one compiled copy of it. A gate that tests a norm and a divisor that reads
-      # the same norm again cannot disagree there — and twice on PR #80 a fix that was green on
-      # both of them stored a zero quaternion or an identity on a build that fused one copy and not
-      # the other. This job is that build, and it is clang: gcc fuses as readily and never split the
-      # two copies, which the preset's description measures. The flags are CMake's to choose per
-      # architecture (`SPHANORAMA_FUSED_ARITHMETIC`), not the preset's, after `-march=native` met a
-      # runner with AVX10 and a clang that warns about it. No OpenCV, so no cache: the question is
-      # about the core's own arithmetic.
-      - name: configure
-        run: cmake --preset native-contracting
-      - name: build
-        run: cmake --build build/native-contracting
-      # A build that lost the flag passes every test below for the same reason the -O0 jobs do,
-      # and reads as this job having looked. The checker asks two things: that the last flag
-      # setting contraction on every compile says `fast`, and that the averager's object actually
-      # holds fused instructions — which catches a lost `-march` or a `-frounding-math` that the
-      # flags alone do not. Its docstring has the measurements.
-      - name: the build contracts
-        run: uv run --locked tools/fused_build_check.py build/native-contracting
-      - name: test
-        run: ctest --test-dir build/native-contracting --output-on-failure
-
-  wasm:
-    name: wasm builds, size budget and browser tests
-    # Pinned rather than ubuntu-latest: the browser suite installs Playwright's chromium, and
-    # ubuntu-latest moved to 26.04 before the pinned Playwright had a build for it. Moving this is a
-    # Playwright bump in the same commit.
+    name: ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [native, asan]
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-        with: { enable-cache: true }
-      - name: install ninja
-        run: sudo apt-get update && sudo apt-get install -y ninja-build
-      - uses: mymindstorm/setup-emsdk@v14
-        with:
-          # Pinned to match tools/setup_emsdk.sh. A toolchain that moves under us turns an
-          # unrelated upstream release into a red build on a day nobody touched this repo.
-          version: 6.0.9
-          actions-cache-folder: emsdk-cache
-
-      # OpenCV is cross-compiled in both (ADR 0069), and cached for the reasons the native job's
-      # cache gives — `.ninja_log` included, keyed on the pin and the toolchain. The toolchain here is
-      # emcc, which the step records, since `c++` is not what compiles these objects. **A hit here
-      # still rebuilds OpenCV**: every object also depends on Emscripten's sysroot headers, which
-      # this runner's toolchain writes on first use, newer than anything restored (ADR 0069).
-      - name: record the toolchain identity
-        run: |
-          { emcc --version; ninja --version; cmake --version; } > .toolchain-identity
-          cat .toolchain-identity
-      - name: cache the single-threaded OpenCV build
-        uses: actions/cache@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with: { version: "${{ env.UV_VERSION }}" }
+      # The sources this build pins, OpenCV above all.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
-            build/wasm-release/_deps
-            build/wasm-release/.ninja_log
-            build/wasm-release/.ninja_deps
-            build/wasm-release/cvconfig.h
-            build/wasm-release/cv_cpu_config.h
-            build/wasm-release/custom_hal.hpp
-            build/wasm-release/opencv_data_config.hpp
-            build/wasm-release/opencv2
-          key: opencv-v2-wasm-release-${{ runner.os }}-${{ hashFiles('cmake/opencv.cmake', 'CMakePresets.json', '.toolchain-identity') }}
-      - name: cache the threaded OpenCV build
-        uses: actions/cache@v4
+            build/*/_deps/*-src
+            build/*/_deps/*-subbuild
+          key: sources-${{ matrix.part }}-${{ hashFiles('cmake/*.cmake', 'core/test/CMakeLists.txt') }}
+      # A cache is never saved over, so each has a key of its own and a run starts from the newest.
+      - id: ccache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ matrix.part }}-${{ github.sha }}
+          restore-keys: ccache-${{ matrix.part }}-
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ccache ninja-build && ccache --zero-stats
+      - run: tools/gate.sh ${{ matrix.part }}
+      - run: ccache --show-stats
+      # Pull requests read what main saved. One saves its own only when there was nothing to read.
+      - if: github.ref == 'refs/heads/main' || !steps.ccache.outputs.cache-matched-key
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ matrix.part }}-${{ github.sha }}
+
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      # Pages serves a project's site under its repository's name. The bundle is built for that path
+      # and the browser tests serve it there.
+      SPHANORAMA_BASE: /${{ github.event.repository.name }}/
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with: { version: "${{ env.UV_VERSION }}" }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 22, cache: npm }
+      - id: emsdk
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/emsdk
+          key: emsdk-${{ hashFiles('tools/setup_emsdk.sh') }}
+      - if: steps.emsdk.outputs.cache-hit != 'true'
+        run: tools/setup_emsdk.sh
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
-            build/wasm-release-threaded/_deps
-            build/wasm-release-threaded/.ninja_log
-            build/wasm-release-threaded/.ninja_deps
-            build/wasm-release-threaded/cvconfig.h
-            build/wasm-release-threaded/cv_cpu_config.h
-            build/wasm-release-threaded/custom_hal.hpp
-            build/wasm-release-threaded/opencv_data_config.hpp
-            build/wasm-release-threaded/opencv2
-          key: opencv-v2-wasm-release-threaded-${{ runner.os }}-${{ hashFiles('cmake/opencv.cmake', 'CMakePresets.json', '.toolchain-identity') }}
-
-      # Both artifacts are supported configurations, not a build and a fallback (ADR 0011).
-      - name: build single-threaded core
-        run: cmake --preset wasm-release && cmake --build build/wasm-release
-      - name: build threaded core
-        run: cmake --preset wasm-release-threaded && cmake --build build/wasm-release-threaded
-
-      - name: size budget
-        run: |
-          uv run --locked tools/size_budget.py --profile wasm-release \
-            --build-dir build/wasm-release/bridge
-          uv run --locked tools/size_budget.py --profile wasm-release-threaded \
-            --build-dir build/wasm-release-threaded/bridge
-
-      - uses: actions/setup-node@v4
+            build/*/_deps/*-src
+            build/*/_deps/*-subbuild
+          key: sources-web-${{ hashFiles('cmake/*.cmake') }}
+      - id: ccache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          node-version: 22
-          cache: npm
-      - name: install deps
-        run: npm ci && npx playwright install --with-deps chromium
-      # The registration table measured in both builds, under node (ADR 0069). The same script the
-      # gate runs, which fails a run that measured nothing.
-      - name: registration accuracy in WebAssembly
-        run: tools/wasm_accuracy.sh build/wasm-release build/wasm-release-threaded
-      - name: shell unit tests
-        run: npm test
-      - name: build the shell
-        run: npm run build
-      # Serves each artifact with and without COOP/COEP, which is the only way to find out what
-      # the deployment target actually does with it — and runs the shell end to end against the
-      # built bundle rather than a dev server.
-      - name: browser tests
-        run: npx playwright test
+          path: ~/.cache/ccache
+          key: ccache-web-${{ github.sha }}
+          restore-keys: ccache-web-
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ccache ninja-build && ccache --zero-stats
+      - run: npm ci && npx playwright install --with-deps chromium
+      - run: tools/gate.sh web
+      - run: ccache --show-stats
+      - if: github.ref == 'refs/heads/main' || !steps.ccache.outputs.cache-matched-key
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-web-${{ github.sha }}
+      # The bundle the browser tests just ran against, as it is.
+      - if: github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4.0.0
+        with: { path: dist }
 
-# Not yet wired, and deliberately absent rather than stubbed green:
-#   - FlatBuffers schema generation (needs the boundary runtime)
-#   - time-to-first-viewfinder budget (needs the PWA shell)
-# See docs/06-roadmap.md Phase 0.
+  deploy:
+    needs: [rules, native, web]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      # A re-run keeps its commit, which main may have moved past since.
+      - id: outdated
+        if: github.run_attempt > 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "::notice::main has moved on, so this older commit is not deployed"
+            echo "yes=true" >> "$GITHUB_OUTPUT"
+          fi
+      - id: pages
+        if: steps.outdated.outputs.yes != 'true'
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5

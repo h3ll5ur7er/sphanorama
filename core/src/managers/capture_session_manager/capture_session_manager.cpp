@@ -93,7 +93,7 @@ constexpr double kRadToDeg = 180.0 / std::numbers::pi;
 
 // Puts a cell's candidates into the order the quality engine named.
 //
-// Quadratic in the size of a cell, which is a burst plus whatever was offered — single digits.
+// Quadratic in the size of a cell, which is single digits.
 // The alternative is a map keyed by candidate id, which costs more to build than this costs to
 // walk at that size and would have to be rebuilt on every change.
 //
@@ -204,32 +204,15 @@ void CaptureSessionManager::Discard(std::vector<Candidate>& candidates) {
   // Releasing is not optional housekeeping: a full sphere of bursts is around 15 GB, so a
   // replace-retake that leaked would exhaust the device inside one session.
   //
-  // A refusal keeps the candidate, exactly as `Trim` keeps one — and for the same reason, which
-  // this had not learned. `Forget` leaves its entry in place when it says no and goes on charging
-  // the budget for those bytes, so clearing the vector threw away the last handle to a frame the
-  // store was still accounting for: an orphan nothing can name, free, checkpoint or resume.
-  // Keeping it means the cell still shows a frame the user asked to discard, which is honest —
-  // the bytes are still there — and the next retake tries again.
-  //
-  // What reaches it today is a pinned frame: `Pin` promises its span until `Release`, so the
-  // store refuses to erase the entry underneath one. An earlier version of this comment blamed
-  // `OpfsSpillSink::Drop` instead and was wrong on both platforms — the browser host's `drop`
-  // answers true on every path by contract, and natively `Forget` does not reach a sink at all.
-  // The rule stands on `Forget`'s own contract rather than on any one sink's behaviour, which is
-  // the right thing for it to stand on.
-  //
-  // `NotFound` is not a refusal: the store is not holding it, so there is nothing left to keep a
-  // handle to and the candidate would be a row pointing at nothing.
+  // A refusal keeps the candidate: `Forget` goes on charging the budget for a frame it would not
+  // let go of, so dropping the row would lose the last handle to it. The next retake tries again.
+  // `NotFound` is not a refusal, since the store holds nothing to keep a handle to.
   std::vector<Candidate> stuck;
   for (const auto& candidate : candidates) {
     const Status forgotten = frames_.Forget(candidate.frame);
     if (!forgotten.ok() && forgotten.code != StatusCode::NotFound) {
       stuck.push_back(candidate);
-      continue;
     }
-    // Forgotten, so no longer this manager's to cool. Left behind, the ids would accumulate for
-    // the length of a session that retook a lot of cells and mean nothing.
-    burst_owned_.erase(candidate.id.value);
   }
   candidates.swap(stuck);
 }
@@ -342,7 +325,6 @@ Result<SessionId> CaptureSessionManager::Begin(ProjectId project, const CaptureP
   session_ = SessionId{next_session_++};
   next_candidate_ = next.value;
   candidates_.clear();
-  burst_owned_.clear();
   lens_ = lens;
   pose_state_ = initialPose.value;
   active_ = true;
@@ -554,18 +536,13 @@ Result<SessionId> CaptureSessionManager::Resume(ProjectId project) {
   // candidate under a different cell. That is the failure this whole line exists to prevent, seeded
   // one field at a time.
   //
-  // No planner reads `motion` today (`docs/03-architecture.md` says so, and says it has never
-  // been true that one does), so the overwrite was harmless in this build. It would not have
+  // No planner reads `motion` today (`docs/03-architecture.md` says so), so the overwrite was harmless in this build. It would not have
   // stayed harmless, and a defect that waits for a feature is the expensive kind. It is the plan's
   // own spec, set from the document on both paths above.
   lens_ = stored.lens;
   candidates_.clear();
-  burst_owned_.clear();
   for (const Candidate& candidate : stored.candidates) {
     candidates_[candidate.node.value].push_back(candidate);
-    // Everything in the document is this session's own — that is the only thing it holds — so
-    // cooling and discarding treat a restored frame exactly as they would the burst that made it.
-    burst_owned_.insert(candidate.id.value);
   }
   // Stepped past what the document already used, or the next burst of this session would issue
   // candidate ids that name restored frames — and past every pick, since one an earlier build's
@@ -594,14 +571,6 @@ void CaptureSessionManager::ResetDwell() {
   dwell_marked_ns_ = clock_.MonotonicNs();
 }
 
-std::vector<Candidate> CaptureSessionManager::WrittenCandidates() const {
-  std::vector<Candidate> written;
-  for (const Candidate& candidate : AllCandidates()) {
-    if (burst_owned_.count(candidate.id.value) != 0) written.push_back(candidate);
-  }
-  return written;
-}
-
 Status CaptureSessionManager::WriteSessionDocument() const {
   // Which tier these frames are in, asked at the moment the claim is written down rather than
   // remembered from the start of the session. The answer belongs to the tier, and this is the
@@ -621,13 +590,13 @@ Status CaptureSessionManager::WriteSessionDocument() const {
   stored.spec = plan_.spec;
   stored.lens = lens_;
   stored.nodes = plan_.nodes;
-  stored.candidates = WrittenCandidates();
+  stored.candidates = AllCandidates();
   return projects_.WriteDocument(project_, kSessionDocumentKey, EncodeSessionDocument(stored));
 }
 
 void CaptureSessionManager::Checkpoint() const {
-  // Not reported, and there is nobody to report it to: this runs on the way out of a burst, a
-  // discarding retake or an offer the caller has already been told about. A write that fails costs
+  // Not reported, and there is nobody to report it to: this runs on the way out of a burst or
+  // a discarding retake the caller has already been told about. A write that fails costs
   // the resume and the build — a build refuses a document naming frames a retake has since let go
   // of, until the next write lands — but not the capture: the frames are still in the store and
   // the session is still live.
@@ -639,41 +608,24 @@ Result<CapturePlan> CaptureSessionManager::GetPlan() const {
   return Ok(plan_);
 }
 
-Result<CaptureGuidance> CaptureSessionManager::OnMotion(std::span<const ImuSample> samples) {
+Result<CaptureGuidance> CaptureSessionManager::OnMotion() {
   if (auto status = RequireSession(); !status.ok()) return status;
 
-  // A client that already holds samples passes them; one that does not lets the manager pull.
-  // Both exist for real: the browser drains its own event buffer in JavaScript, while the bench
-  // replays a recorded log through the port. Accepting only pushed samples would leave
-  // IMotionSensorAccess::Drain unimplementable on the browser and unused everywhere else, which
-  // is a contract with a limb nothing can reach.
-  //
-  // Never both in one call — draining underneath a client that pushed would integrate every
-  // sample twice and advance the pose at double rate.
   std::array<ImuSample, kDrainBatch> pulled{};
-  std::span<const ImuSample> batch = samples;
-  if (samples.empty()) {
-    if (auto drained = sensor_.Drain(std::span<ImuSample>(pulled)); drained.ok()) {
-      // Clamped to what was actually offered. `Drain` answers a count and the contract says it is
-      // at most the span's size, but this is a *port* — the manager distrusts `IClock`,
-      // `ICoveragePlannerEngine` and `Rank` by name a few lines either side of here, and a count
-      // it took on faith would build a span over this stack array and read past it. A reviewer
-      // noticed the inconsistency before it was anything else.
-      const int64_t count = std::clamp<int64_t>(drained.value, 0, kDrainBatch);
-      batch = std::span<const ImuSample>(pulled.data(), static_cast<size_t>(count));
-    }
-    // A port that cannot be pulled is not a failure. It means the client is the push kind, and
-    // this call is the empty-batch case below.
+  std::span<const ImuSample> batch;
+  // A port that cannot be read has nothing new to say, which is the empty batch below.
+  if (auto drained = sensor_.Drain(std::span<ImuSample>(pulled)); drained.ok()) {
+    // Clamped to what was offered, since a count taken on faith would read past this array.
+    const int64_t count = std::clamp<int64_t>(drained.value, 0, kDrainBatch);
+    batch = std::span<const ImuSample>(pulled.data(), static_cast<size_t>(count));
   }
 
-  // An empty batch is the common case, not an error: the capture loop calls this every frame
-  // whether or not the sensor produced anything since the last one.
+  // An empty batch is the common case, not an error: the loop calls this every frame whether or
+  // not the sensor produced anything.
   //
-  // Note what every failure below goes through. A burst is advanced at the end of this call, so a
-  // pose or planner failure returns before it — and SPH_TRY here would leave the burst armed with
-  // the exposure locked. A client may stop ticking once calls fail — the page does after three
-  // that never reach the manager — and then nothing would ever reach the cleanup: the lock would
-  // outlive the session.
+  // Every failure below goes through `Abandon`. A burst is advanced at the end of this call and a
+  // client may stop ticking once calls fail, so a plain return would leave it armed with the
+  // exposure locked and nothing to release it.
   if (!batch.empty()) {
     auto advanced = pose_.Integrate(pose_state_, batch);
     if (!advanced.ok()) return Abandon(advanced.status);
@@ -755,41 +707,17 @@ Result<CaptureGuidance> CaptureSessionManager::OnMotion(std::span<const ImuSampl
     // Only a tick that carried a sample adds time. The mark moves on every tick either way, so a
     // stalled stretch is skipped rather than banked and charged to the next sample.
     //
-    // `batch`, not `samples`: a client that pushes passes them and a client that pulls does not,
-    // and the browser is the second kind — it drains its own event buffer into the resident port
-    // and calls this with nothing. Asking `samples` made the dwell dead in the only client there
-    // is, while every native test passed because they all push. The e2e is what found it.
-    //
-    // Clamped below as well as above, and this is the only place a bad delta can enter. Both ends
-    // of it come from `clock_.MonotonicNs()`, so a negative one means a clock that broke the
-    // promise in its own name — but `IClock` is a contract, and a manager does not get to assume
-    // every implementation of one keeps its word. The harm is worse than an out-of-range number:
-    // an un-banked stretch takes back dwell the user really did hold, so the ring runs backwards
-    // and the burst never fires, with nothing on screen to say why.
-    //
-    // It is also the whole reason `heldFraction` needs no lower bound of its own: `dwell_ns_` is
-    // non-negative by construction from here, so a second clamp downstream would be a guard no
-    // input could reach. One guard, where the value arrives.
+    // Clamped below as well, because a clock that stepped back would otherwise take away dwell the
+    // user really did hold. This is the only place a bad delta can enter, so it is also why
+    // `heldFraction` needs no lower bound.
     dwell_ns_ += std::clamp(now - dwell_marked_ns_, int64_t{0}, kMaxDwellCreditNs);
   }
   dwell_marked_ns_ = now;
-  // Written on every tick, not only on held ones, because this field is the manager's answer and
-  // not the engine's. `guidance` is whatever `Locate` returned, and until this line was moved out
-  // of the `if` below, a `Seek`, `Firing`, `CellDone`, `AlreadyCaptured` or `SphereDone` tick —
-  // most ticks of a capture — shipped whatever the planner had left in it. Both engines leave it
-  // default-constructed, so the published value was 0 and the promise in `types.h` was kept by
-  // every implementation happening to behave, which is not what a promise is. `aimKnown` sixty
-  // lines above is re-derived unconditionally for exactly this reason, and there is no argument
-  // that covers one and not the other.
+  // Written on every tick, not only on held ones: the fraction is the manager's answer, and
+  // `Locate` may leave anything in it.
   //
-  // Capped, because the contract says `[0,1]` and the page draws an arc from it: `RingMark.fill`
-  // and `OverlayInput.holding` both promise the range, and a fraction past 1 sends
-  // `strokeDashoffset` the wrong side of the circumference. The overshoot is ordinary rather
-  // than theoretical — one tick can credit up to `kMaxDwellCreditNs`, so the tick that completes
-  // a dwell can be holding 2.3 seconds of a 2 second dwell, which is 1.15.
-  //
-  // Capped only above. The floor is held by the accumulation instead, where a negative delta
-  // would have to arrive; asserting it a second time here would be a guard no input can reach.
+  // Capped, because the page draws an arc from it and one tick can credit up to
+  // `kMaxDwellCreditNs`, so the tick that completes a dwell can hold more than a whole one.
   guidance.heldFraction = held ? std::min(1.0, static_cast<double>(dwell_ns_) / kDwellNs) : 0.0;
   if (held) {
     if (dwell_ns_ >= kDwellNs) {
@@ -1070,8 +998,7 @@ int64_t CaptureSessionManager::BurstSettleNs() const {
 Status CaptureSessionManager::Disarm(bool rollBack) {
   if (!firing_) return Status::Ok();
   if (rollBack) {
-    // Only this burst's frames, and they were never in the cell — which is what makes this
-    // exact rather than an index into a vector somebody else can also append to.
+    // Only this burst's frames, and they were never in the cell.
     for (const auto& candidate : pending_) (void)frames_.Forget(candidate.frame);
   }
   pending_.clear();
@@ -1108,22 +1035,9 @@ Status CaptureSessionManager::Abandon(const Status& cause) {
 
 void CaptureSessionManager::Cool(const std::vector<Candidate>& candidates) {
   for (const auto& candidate : candidates) {
-    // Only what a burst here produced. An offered frame is the caller's, and changing the
-    // residency of a borrowed handle is a surprise the borrower has no way to expect.
-    if (burst_owned_.count(candidate.id.value) == 0) continue;
-    // Not reported, and the reason is the same for every way this can fail: the cell is already
-    // captured by the time this runs. A store with no sink answers Unsupported, which is the
-    // native build and any browser whose OPFS handle did not open — a supported configuration
-    // that caps a sphere at what fits in RAM rather than a fault. A sink that refuses the write
-    // is a phone out of quota, and it leaves the frame exactly where it was: still in the heap,
-    // still readable, still this cell's evidence.
-    //
-    // What is lost by discarding it is the cause rather than the consequence. The heap keeps
-    // bytes it hoped to give back, and the next allocation that does not fit is refused — but
-    // FrameStoreExhausted names the ceiling and nothing else, so a sink out of quota looks
-    // exactly like a capture too large for the device. Carrying the reason that far means the
-    // store remembering a refused spill and saying so when it runs out, which is a diagnostic it
-    // does not have yet (ADR 0023).
+    // Not reported: the cell is captured whatever this answers. A store with no sink says
+    // `Unsupported`, which caps a sphere at what fits in RAM, and a sink out of quota leaves the
+    // frame in the heap, still readable (ADR 0023).
     (void)frames_.Demote(candidate.frame, Residency::Spilled);
   }
 }
@@ -1131,56 +1045,24 @@ void CaptureSessionManager::Cool(const std::vector<Candidate>& candidates) {
 void CaptureSessionManager::Trim(std::vector<Candidate>& cell, size_t judged) {
   if (cell.size() <= kMostCandidatesPerCell) return;
 
-  // Best-first by the time this runs, so the surplus is the tail. Walked rather than truncated,
-  // because what may go is not simply "everything past the cut", for two reasons.
-  //
-  // An offered frame belongs to the caller, who still holds the handle, and forgetting it would
-  // take the bytes out from under somebody who has every right to read them. `Cool` declines to
-  // change their residency for the same reason; this declines to end them.
-  //
-  // And a candidate the ranking never named is not one it called worst. `Reorder` appends those
-  // after everything the engine placed, which puts them exactly where this reaches — so position
-  // alone cannot tell "judged and last" from "not judged at all", and `judged` is the prefix that
-  // can. Only inside it is a candidate this manager's to end.
-  //
-  // What is counted is what the cell keeps, not what this manager owns: ranking reads every
-  // candidate's pixels whoever allocated them, so an offered frame takes a place under the cap
-  // like any other — it is never ended here, but it is not free either. Counting only what could
-  // be forgotten would allow the cap plus every offered frame, which is more heap during a rank
-  // than the number allows for.
-  //
-  // So a cell can still exceed the cap: by being offered more frames than it, which is the
-  // caller's arithmetic to do, or by having an engine that leaves candidates out of its ranking,
-  // which is the state before this cap existed rather than a new one. `Allocate` still refuses at
-  // the ceiling underneath both.
+  // Best-first by the time this runs, so the surplus is the tail. But a candidate the ranking never
+  // named is appended there too, and it is not one the engine called worst: only inside `judged` is
+  // a candidate this manager's to end. So an engine that leaves some out can leave a cell over the
+  // cap, and `Allocate` still refuses at the ceiling underneath.
   std::vector<Candidate> kept;
   kept.reserve(cell.size());
   for (size_t position = 0; position < cell.size(); ++position) {
     Candidate& candidate = cell[position];
-    const bool ours = burst_owned_.count(candidate.id.value) != 0;
-    if (kept.size() < kMostCandidatesPerCell || !ours || position >= judged) {
+    if (kept.size() < kMostCandidatesPerCell || position >= judged) {
       kept.push_back(candidate);
       continue;
     }
     // Forgotten rather than cooled: a candidate nothing will rank again is not evidence, and
-    // leaving it spilled would bound the cell and not the disk. Not reported, for the reason
-    // every cleanup here is not — the cell is captured, and a store that will not let go of a
-    // frame is a diagnostic about the store rather than about this capture.
+    // leaving it spilled would bound the cell and not the disk. A refusal keeps it, as in `Discard`.
     const Status forgotten = frames_.Forget(candidate.frame);
-    // But a refusal keeps the candidate. `Forget` leaves its entry in place when it says no —
-    // a pin it promised a span to, a sink that would not drop the copy — and says so precisely
-    // because the budget goes on accounting for those bytes. Dropping the candidate anyway would
-    // throw away the last handle to a frame the store is still charging for: an orphan nothing
-    // can name, free, checkpoint or resume. Keeping it costs a place under the cap for memory
-    // that is being spent either way, and the next trim tries again.
-    //
-    // `NotFound` is the exception and not a refusal at all: the store is not holding it, so there
-    // is nothing left to keep a handle to and the candidate would be a row pointing at nothing.
     if (!forgotten.ok() && forgotten.code != StatusCode::NotFound) {
       kept.push_back(candidate);
-      continue;
     }
-    burst_owned_.erase(candidate.id.value);
   }
   cell.swap(kept);
 }
@@ -1262,24 +1144,15 @@ Result<CaptureSessionManager::BurstTick> CaptureSessionManager::AdvanceBurst() {
   // engine had already failed on, with the burst reporting success.
   auto ranked = quality_.Rank(cell, SelectionPolicy{});
   if (!ranked.ok()) {
-    // Back to exactly what was there before this line, which may include a frame offered while
-    // the burst was in flight. Disarm forgets the pending frames; it must not touch that one.
+    // Back to what was there before this burst. `Abandon` forgets the pending frames.
     cell.resize(before);
     return Abandon(ranked.status);
   }
-  // Kept rather than discarded, which it was. Deciding what "best" means is V6's and the answer
-  // was being computed and thrown away, so `Candidates` handed back the order the shutter fired
-  // in — an order that is not an opinion about anything, and that a client wanting a better one
-  // could only improve by doing the engine's job itself.
+  // Kept, because `Candidates` answers best-first.
   const size_t judged = Reorder(cell, ranked.value);
 
-  // Ranked, so these frames are the manager's evidence rather than a burst that might roll back,
-  // and cooling them is now its business. Disarm is what does it, on this path and every other.
-  for (const auto& taken : pending_) burst_owned_.insert(taken.id.value);
-
-  // After the ownership above, which is what tells a trim which frames are its to end. A cell
-  // that kept every retake would have a ranking that grows with it, and ranking is what faults
-  // the whole set back into the heap (ADR 0037).
+  // A cell that kept every retake would have a ranking that grows with it, and ranking is what
+  // faults the whole set back into the heap (ADR 0037).
   Trim(cell, judged);
 
   // Committed, so the rollback is off the table: Disarm keeps the frames and only unlocks. If the
@@ -1299,71 +1172,6 @@ bool CaptureSessionManager::OnArmedCell() const {
   return !(offBy > burst_cone_deg_);
 }
 
-Result<FrameVerdict> CaptureSessionManager::OfferFrame(NodeId node, const FrameRef& frame,
-                                                       const PoseSample& pose) {
-  if (auto status = RequireSession(); !status.ok()) return status;
-  if (!HasNode(node)) {
-    return Err<FrameVerdict>(StatusCode::NotFound, kComponent, "no such cell in the plan");
-  }
-  // Refused before anything is scored or kept. Accepted, such a pose would be covered and ranked,
-  // and would refuse any `Refine` built from this session's candidates, blaming its caller rather
-  // than the door it came in by.
-  if (const std::optional<std::string_view> defect = PoseSampleDefect(pose)) {
-    return Err<FrameVerdict>(StatusCode::InvalidArgument, kComponent,
-                             "the pose offered has " + std::string(*defect));
-  }
-
-  std::vector<Candidate>& cell = candidates_[node.value];
-  Candidate candidate;
-  candidate.id = CandidateId{next_candidate_++};
-  candidate.node = node;
-  candidate.frame = frame;
-  candidate.pose = pose;
-
-  NodeContext context;
-  context.siblings = cell;
-  // From here on the cell has to be cooled on every way out, refusals included. `Score` measures
-  // each sibling for exposure agreement and every measurement `Pin`s, which faults a `Spilled`
-  // frame back into the heap and leaves it `HeapEncoded` — so scoring an offer re-heats a cell
-  // that a burst already sent down. `Disarm` cools for exactly this reason and this path never
-  // reaches it: `OfferFrame` arms nothing, so `Disarm` returns at its first line. That made an
-  // offer into a captured cell the one route that skipped the policy ADR 0023 exists for.
-  //
-  // `Cool` touches only what a burst here took, so the offered frame stays where the caller left
-  // it — which is the same reason it is not forgotten below.
-  auto scored = quality_.Score(frame, pose, context);
-  if (!scored.ok()) {
-    // Same reasoning as CaptureCell, minus the release: this frame came from the caller, who
-    // still owns it. Forgetting someone else's handle would be the worse bug.
-    Cool(cell);
-    return scored.status;
-  }
-  candidate.quality = scored.value;
-  cell.push_back(candidate);
-
-  // Ranked with the rest, because an imported frame is evidence like any other and may be the
-  // best of the set — appending it unranked would hold a better frame behind worse ones for the
-  // rest of the session. Rolled back when nobody can rank it, symmetrically with the burst path:
-  // a cell holding a candidate the selection engine has already failed on is worse than a
-  // rejected offer, because the failure is invisible and the strip is in an order nothing chose.
-  auto ranked = quality_.Rank(cell, SelectionPolicy{});
-  if (!ranked.ok()) {
-    cell.pop_back();
-    Cool(cell);
-    return ranked.status;
-  }
-  const size_t judged = Reorder(cell, ranked.value);
-  // An offer can push a burst's frame below the cut, so the cell is trimmed here too. The frame
-  // just offered is not this manager's to end and Trim knows it.
-  Trim(cell, judged);
-  // After the trim, so nothing forgotten is demoted on its way out.
-  Cool(cell);
-  // The offered frame is not written down (its bytes are not in the tier), but the reordering and
-  // whatever the trim pushed out are, for the same reason a discarding retake is.
-  Checkpoint();
-  return Ok(FrameVerdict::Accepted);
-}
-
 Result<CameraCapabilities> CaptureSessionManager::CameraInUse() const {
   if (auto status = RequireSession(); !status.ok()) return status;
   // The copy the session is pacing bursts by, refreshed at `ArmBurst` (ADR 0045) — not a fresh
@@ -1380,7 +1188,7 @@ Result<CoverageState> CaptureSessionManager::Coverage() const {
 
 Result<std::vector<Candidate>> CaptureSessionManager::Candidates(NodeId node) const {
   if (auto status = RequireSession(); !status.ok()) return status;
-  // NotFound rather than an empty success, matching CaptureCell and RequestRetake: a cell that
+  // NotFound rather than an empty success, matching RequestRetake: a cell that
   // is not in the plan and a cell nobody has captured yet are different answers.
   if (!HasNode(node)) {
     return Err<std::vector<Candidate>>(StatusCode::NotFound, kComponent,
@@ -1419,8 +1227,7 @@ Result<FramePreview> CaptureSessionManager::CandidatePreview(NodeId node, Candid
   // a spilled frame into the heap and leaves it there, so a user opening cell after cell would
   // fill the heap by browsing — the caller with no natural finished moment that ADR 0023 named
   // and left open. Here the moment is exact: the reduced copy exists, and nothing wants the frame
-  // again. Restoring what was found rather than imposing a tier is what keeps this safe for an
-  // offered frame, whose residency is the caller's business and not this manager's.
+  // again.
   //
   // Asked as a Result rather than for its value, because a `Result`'s value on a failure is
   // whatever `T{}` is — here `HeapPinned`, the first enumerator, which happens to mean "do not
@@ -1488,10 +1295,8 @@ Result<CapturePlan> CaptureSessionManager::FillGaps(const FoundGaps& found) {
   // A build of a capture with cells still to shoot finds their directions open, and the guide
   // already leads there; filled now, each would get a second cell beside it, and filled after they
   // were shot, cells at directions already taken. The plan's own fill cells count too, which is
-  // what keeps a second press from filling the same gaps again. Shot as a build can see it: an
-  // offered frame is never written down, so a cell it alone covers is open to every build, and
-  // its gap would be filled on top of it.
-  SPH_TRY(const CoverageState coverage, planner_.Evaluate(plan_, WrittenCandidates()));
+  // what keeps a second press from filling the same gaps again.
+  SPH_TRY(const CoverageState coverage, planner_.Evaluate(plan_, AllCandidates()));
   if (const int32_t unshot = coverage.nodesTotal - coverage.nodesSatisfied; unshot > 0) {
     return Err<CapturePlan>(StatusCode::FailedPrecondition, kComponent,
                             unshot == 1 ? "1 cell of the plan is still to shoot; fill once it is"
@@ -1585,7 +1390,6 @@ Status CaptureSessionManager::End() {
   active_ = false;
   camera_capabilities_ = CameraCapabilities{};
   candidates_.clear();
-  burst_owned_.clear();
   plan_ = CapturePlan{};
   // Beside the rest of this session's state, and the only place that does it.
   //

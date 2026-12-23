@@ -26,7 +26,8 @@ TEST_F(CaptureSession, TheHeldFractionIsTheManagersAnswerRatherThanWhateverThePl
   ImuSample sample;
   sample.hasOrientation = true;
   sample.timestampNs = clock.MonotonicNs();
-  auto guided = manager.OnMotion(std::span<const ImuSample>(&sample, 1));
+  sensor->Enqueue(sample);
+  auto guided = manager.OnMotion();
   ASSERT_TRUE(guided.ok()) << guided.status.detail;
   ASSERT_EQ(guided.value.action, GuidanceAction::Seek) << "the fake reports Seek on every tick";
   EXPECT_DOUBLE_EQ(guided.value.heldFraction, 0.0)
@@ -80,7 +81,7 @@ TEST_F(CaptureSession, ARateOnlyStreamNeverMaturesADwell) {
       sample.hasAngularVelocity = true;
       sensor->Enqueue(sample);
     }
-    auto guidance = manager.OnMotion({});
+    auto guidance = manager.OnMotion();
     ASSERT_TRUE(guidance.ok()) << guidance.status.detail;
     EXPECT_NE(guidance.value.action, GuidanceAction::HoldStill)
         << "a stream that anchored nothing was read as an aim on tick " << tick;
@@ -93,8 +94,8 @@ TEST_F(CaptureSession, ARateOnlyStreamNeverMaturesADwell) {
 
 TEST_F(CaptureSession, OnMotionReturnsGuidanceForACell) {
   Begin();
-  std::vector<ImuSample> samples(4);
-  auto guidance = manager->OnMotion(samples);
+  sensor->EnqueueSpin(4, 10'000'000, 0.5);
+  auto guidance = manager->OnMotion();
   ASSERT_TRUE(guidance.ok()) << guidance.status.detail;
   EXPECT_TRUE(guidance.value.targetNode.valid());
   EXPECT_GE(guidance.value.angularErrorDeg, 0.0);
@@ -116,10 +117,6 @@ class BlindClaimingPlannerEngine final : public ICoveragePlannerEngine {
                                  std::span<const Candidate> taken) override {
     return inner_.Evaluate(plan, taken);
   }
-  Result<std::vector<NodeId>> SuggestRetakes(const CapturePlan& plan, const CoverageState& coverage,
-                                             const GhostReport& ghosts) override {
-    return inner_.SuggestRetakes(plan, coverage, ghosts);
-  }
   Result<std::vector<CoverageGap>> FindGaps(const CapturePlan& plan,
                                             std::span<const PlacedFrame> frames,
                                             const Intrinsics& fillLens) override {
@@ -127,14 +124,14 @@ class BlindClaimingPlannerEngine final : public ICoveragePlannerEngine {
   }
 
  private:
-  NullCoveragePlannerEngine inner_;
+  OneCellCoveragePlannerEngine inner_;
 };
 
-// One tick with a sample in it, which is what makes the manager re-integrate the pose and is
-// therefore what the dwell counts. An empty batch is a tick on which nothing arrived.
-CaptureGuidance Tick(ICaptureSessionManager& manager) {
-  const ImuSample sample{};
-  auto guided = manager.OnMotion(std::span<const ImuSample>(&sample, 1));
+// One tick with a reading in it, which is what makes the manager re-integrate the pose and is
+// therefore what the dwell counts.
+CaptureGuidance Tick(ICaptureSessionManager& manager, FakeMotionSensorAccess& sensor) {
+  sensor.Enqueue(ImuSample{});
+  auto guided = manager.OnMotion();
   EXPECT_TRUE(guided.ok()) << guided.status.detail;
   return guided.ok() ? guided.value : CaptureGuidance{};
 }
@@ -146,11 +143,12 @@ CaptureGuidance Tick(ICaptureSessionManager& manager) {
 // suspended tab used to come back and fire on its first frame, having banked however long the
 // user was away. A test that advanced a second and ticked once was the same shape as that bug,
 // and passed only because nothing distinguished them. This is what the phone actually does.
-CaptureGuidance Hold(ICaptureSessionManager& manager, ManualClock& clock, int64_t ms) {
+CaptureGuidance Hold(ICaptureSessionManager& manager, FakeMotionSensorAccess& sensor,
+                     ManualClock& clock, int64_t ms) {
   CaptureGuidance last{};
   for (int64_t served = 0; served < ms; served += 16) {
     clock.AdvanceMs(16);
-    last = Tick(manager);
+    last = Tick(manager, sensor);
     // Stops on `Fire`, because a client does: it arms, and the dwell's counter restarts under it.
     // Ticking past the edge and returning the last frame instead would report whatever had
     // accumulated *since* the fire, which is how the first version of this helper turned a served
@@ -166,25 +164,25 @@ TEST_F(CaptureSession, HoldingOnACellFiresABurstWithoutAnyonePressingAnything) {
   // client's ticks (ADR 0018).
   Begin();
 
-  auto first = Tick(*manager);
+  auto first = Tick(*manager, *sensor);
   ASSERT_EQ(first.action, GuidanceAction::HoldStill);
   EXPECT_DOUBLE_EQ(first.heldFraction, 0.0) << "the first tick has served no time yet";
 
   // Holding, but not long enough: the fraction climbs and the action stays `HoldStill`.
-  auto part = Hold(*manager, clock, 1'000);
+  auto part = Hold(*manager, *sensor, clock, 1'000);
   EXPECT_EQ(part.action, GuidanceAction::HoldStill);
   EXPECT_GT(part.heldFraction, 0.0);
   EXPECT_LT(part.heldFraction, 1.0);
 
   // And past it: a tick says `Fire`, with the ring full.
-  auto fires = Hold(*manager, clock, 1'500);
+  auto fires = Hold(*manager, *sensor, clock, 1'500);
   EXPECT_EQ(fires.action, GuidanceAction::Fire);
   EXPECT_DOUBLE_EQ(fires.heldFraction, 1.0);
 
   // Once, not on every tick after. `Fire` is an edge — a client that armed on it would otherwise
   // arm again on the next frame, and `ArmBurst` would refuse with a burst already in flight.
-  clock.AdvanceNs(100'000'000);
-  EXPECT_NE(Tick(*manager).action, GuidanceAction::Fire);
+  clock.AdvanceMs(100);
+  EXPECT_NE(Tick(*manager, *sensor).action, GuidanceAction::Fire);
 }
 
 TEST_F(CaptureSession, ADwellDoesNotBankTimeNobodyWasTicking) {
@@ -204,7 +202,8 @@ TEST_F(CaptureSession, ADwellDoesNotBankTimeNobodyWasTicking) {
   sample.hasOrientation = true;
   const auto tick = [&]() {
     sample.timestampNs = clock.MonotonicNs();
-    return manager->OnMotion(std::span<const ImuSample>(&sample, 1));
+    sensor->Enqueue(sample);
+    return manager->OnMotion();
   };
 
   auto first = tick();
@@ -240,7 +239,8 @@ TEST_F(CaptureSession, TheHeldFractionNeverLeavesTheRangeItPromises) {
   sample.hasOrientation = true;
   const auto tick = [&]() {
     sample.timestampNs = clock.MonotonicNs();
-    auto guided = manager->OnMotion(std::span<const ImuSample>(&sample, 1));
+    sensor->Enqueue(sample);
+    auto guided = manager->OnMotion();
     EXPECT_TRUE(guided.ok()) << guided.status.detail;
     return guided.ok() ? guided.value : CaptureGuidance{};
   };
@@ -279,17 +279,11 @@ TEST_F(CaptureSession, TheHeldFractionNeverLeavesTheRangeItPromises) {
   EXPECT_TRUE(fired) << "the dwell never completed, so the overshoot was never reached";
 }
 
-// A clock that goes backwards, which `ManualClock` will not do — `AdvanceNs` drops a negative
-// step, so nothing already in the tree can produce the delta the dwell's floor exists for.
-//
-// Writing one is the same move `CarelessCoveragePlannerEngine` makes for the acceptance cone: the
-// manager holds a reference to a contract, and a test that only ever hands it well behaved
-// implementations cannot say what happens when one misbehaves. `MonotonicNs`'s name is a promise
-// and nothing enforces it.
+// A clock that goes backwards, which `ManualClock` will not do. `MonotonicNs`'s name is a promise
+// and nothing enforces it, so the dwell keeps a floor and this is what reaches it.
 class RewindingClock final : public IClock {
  public:
   int64_t MonotonicNs() override { return now_ns_; }
-  int64_t WallMs() override { return now_ns_ / 1'000'000; }
   void Set(int64_t ns) { now_ns_ = ns; }
 
  private:
@@ -306,9 +300,9 @@ TEST(CaptureSessionClock, TimeRunningBackwardsDoesNotTakeBackDwellTheUserHeld) {
   FakeMotionSensorAccess sensor;
   FakeProjectStoreAccess projects;
   (void)projects.WriteDocument(kProject, "title", "test project");
-  NullCoveragePlannerEngine planner;
+  OneCellCoveragePlannerEngine planner;
   AimablePoseEngine pose;
-  NullFrameQualityEngine quality;
+  CaptureOrderQualityEngine quality;
   RefusingFramePreviewEngine preview;
   RewindingClock clock;
   CaptureSessionManager manager(planner, pose, quality, preview, camera, sensor, *store, projects,
@@ -323,7 +317,8 @@ TEST(CaptureSessionClock, TimeRunningBackwardsDoesNotTakeBackDwellTheUserHeld) {
   sample.hasOrientation = true;
   const auto tick = [&]() {
     sample.timestampNs = clock.MonotonicNs();
-    auto guided = manager.OnMotion(std::span<const ImuSample>(&sample, 1));
+    sensor.Enqueue(sample);
+    auto guided = manager.OnMotion();
     EXPECT_TRUE(guided.ok()) << guided.status.detail;
     return guided.ok() ? guided.value : CaptureGuidance{};
   };
@@ -356,7 +351,8 @@ TEST_F(CaptureSession, ANewSessionDoesNotInheritTheLastOnesDwell) {
   ImuSample sample;
   sample.hasOrientation = true;
   sample.timestampNs = clock.MonotonicNs();
-  ASSERT_TRUE(manager->OnMotion(std::span<const ImuSample>(&sample, 1)).ok());
+  sensor->Enqueue(sample);
+  ASSERT_TRUE(manager->OnMotion().ok());
   ASSERT_TRUE(manager->End().ok());
 
   // A minute between captures: the user put the phone down, then started a new sphere.
@@ -364,7 +360,8 @@ TEST_F(CaptureSession, ANewSessionDoesNotInheritTheLastOnesDwell) {
 
   Begin();
   sample.timestampNs = clock.MonotonicNs();
-  auto opening = manager->OnMotion(std::span<const ImuSample>(&sample, 1));
+  sensor->Enqueue(sample);
+  auto opening = manager->OnMotion();
   ASSERT_TRUE(opening.ok()) << opening.status.detail;
   // The fraction, not the action, and the difference is worth stating rather than asserting both
   // and calling it thorough. With the credit bound in place one tick can never bank more than a
@@ -398,7 +395,8 @@ TEST_F(CaptureSession, AFireNobodyActedOnComesRoundAgainWhileTheCellIsStillHeld)
     ImuSample sample;
     sample.timestampNs = clock.MonotonicNs();
     sample.hasOrientation = true;
-    auto guidance = manager->OnMotion(std::span<const ImuSample>(&sample, 1));
+    sensor->Enqueue(sample);
+    auto guidance = manager->OnMotion();
     clock.AdvanceMs(ms);
     return guidance;
   };
@@ -455,7 +453,8 @@ TEST_F(CaptureSession, OneTickCannotBankMoreThanABoundedSliceOfADwell) {
   sample.hasOrientation = true;
   const auto tick = [&]() {
     sample.timestampNs = clock.MonotonicNs();
-    auto guided = manager->OnMotion(std::span<const ImuSample>(&sample, 1));
+    sensor->Enqueue(sample);
+    auto guided = manager->OnMotion();
     EXPECT_TRUE(guided.ok()) << guided.status.detail;
     return guided.ok() ? guided.value : CaptureGuidance{};
   };
@@ -495,7 +494,7 @@ TEST_F(CaptureSession, ABurstInFlightDoesNotServeTheDwellThatFiredIt) {
 
   bool done = false;
   for (int tick = 0; tick < 60 && !done; ++tick) {
-    auto guidance = Tick(*manager);
+    auto guidance = Tick(*manager, *sensor);
     EXPECT_NE(guidance.action, GuidanceAction::Fire)
         << "the dwell went on serving under a burst it had already fired, on tick " << tick;
     done = guidance.action == GuidanceAction::CellDone;
@@ -510,7 +509,7 @@ TEST_F(CaptureSession, TheDwellStartsAgainWhenTheCellChangesEvenIfTheActionDoesN
   // accumulates across three cells and fires into whichever one it lands on — the shape of the bug
   // ADR 0041 exists to stop.
   //
-  // The rings planner, because the fixture's null one has a single cell at identity and there is no
+  // The rings planner, because the fixture's lays a single cell at identity and there is no
   // elsewhere to aim at.
   RingsCoveragePlannerEngine rings;
   AimablePoseEngine aiming;
@@ -526,12 +525,12 @@ TEST_F(CaptureSession, TheDwellStartsAgainWhenTheCellChangesEvenIfTheActionDoesN
   auto plan = aimed.GetPlan();
   ASSERT_TRUE(plan.ok());
 
-  auto opening = Tick(aimed);
+  auto opening = Tick(aimed, *sensor);
   ASSERT_EQ(opening.action, GuidanceAction::HoldStill) << "the camera starts on a cell";
   // Held frame by frame rather than by jumping the clock, because the dwell stopped banking
   // intervals no tick covered — a single tick 1.9 seconds later is the shape of a suspended tab
   // and now counts as one, which is the point of that change.
-  auto nearly = Hold(aimed, clock, 1'900);
+  auto nearly = Hold(aimed, *sensor, clock, 1'900);
   ASSERT_EQ(nearly.action, GuidanceAction::HoldStill);
   ASSERT_GT(nearly.heldFraction, 0.5) << "the fixture needs the dwell nearly served";
 
@@ -542,8 +541,8 @@ TEST_F(CaptureSession, TheDwellStartsAgainWhenTheCellChangesEvenIfTheActionDoesN
   }
   ASSERT_NE(elsewhere, nullptr) << "the fixture needs more than one cell";
   clock.AdvanceMs(16);
-  TurnTo(aimed, aiming, elsewhere->targetOrientation);
-  auto moved = Tick(aimed);
+  TurnTo(aimed, *sensor, aiming, elsewhere->targetOrientation);
+  auto moved = Tick(aimed, *sensor);
   ASSERT_NE(moved.targetNode.value, nearly.targetNode.value) << "the fixture needs a new cell";
   ASSERT_EQ(moved.action, GuidanceAction::HoldStill) << "and the action must not be what changed";
   EXPECT_LT(moved.heldFraction, nearly.heldFraction)
@@ -551,8 +550,8 @@ TEST_F(CaptureSession, TheDwellStartsAgainWhenTheCellChangesEvenIfTheActionDoesN
 
   // And the total would have been past the dwell had it carried over: 1.9 s plus 0.2 s plus this
   // one. Nothing fires.
-  clock.AdvanceNs(200'000'000);
-  EXPECT_NE(Tick(aimed).action, GuidanceAction::Fire);
+  clock.AdvanceMs(200);
+  EXPECT_NE(Tick(aimed, *sensor).action, GuidanceAction::Fire);
 }
 
 TEST_F(CaptureSession, ADwellDoesNotRunOnATickNoPoseArrivedFor) {
@@ -561,28 +560,25 @@ TEST_F(CaptureSession, ADwellDoesNotRunOnATickNoPoseArrivedFor) {
   // a cell the phone may have left — and fires into it. Here the clock jumps a long way with no
   // sample behind it, and the dwell does not move.
   Begin();
-  Tick(*manager);
+  Tick(*manager, *sensor);
 
-  clock.AdvanceNs(10'000'000'000);
-  auto stalled = manager->OnMotion({});
+  clock.AdvanceMs(10'000);
+  auto stalled = manager->OnMotion();
   ASSERT_TRUE(stalled.ok()) << stalled.status.detail;
   EXPECT_NE(stalled.value.action, GuidanceAction::Fire)
       << "ten seconds of wall clock with no pose behind it is not ten seconds of aiming";
   EXPECT_DOUBLE_EQ(stalled.value.heldFraction, 0.0);
 
-  // And a *pulled* sample counts, which is the half every test in this file used to miss. A client
-  // that pushes passes its samples; a client that pulls calls with nothing and the manager drains
-  // the port — and the browser is the second kind. A dwell that asked the argument rather than the
-  // batch was dead in the only client there is while every test here passed.
+  // And a reading does move it.
   sensor->Enqueue(ImuSample{});
-  clock.AdvanceNs(500'000'000);
-  auto pulled = manager->OnMotion({});
-  ASSERT_TRUE(pulled.ok()) << pulled.status.detail;
-  EXPECT_GT(pulled.value.heldFraction, 0.0) << "a drained sample is a sample";
+  clock.AdvanceMs(500);
+  auto moved = manager->OnMotion();
+  ASSERT_TRUE(moved.ok()) << moved.status.detail;
+  EXPECT_GT(moved.value.heldFraction, 0.0);
 }
 
 TEST_F(CaptureSession, WhetherThereIsAnAimIsTheManagersAnswerRatherThanTheEngines) {
-  // Three places derive "is there an aim" from `PoseSample.confidence`: each planner engine, to
+  // Three places derive "is there an aim" from `PoseSample.confidence`: the planner engine, to
   // choose between aiming and covering; `ArmBurst`, to decide whether to enforce an acceptance
   // cone; and the guidance the page reads, to decide whether to offer a capture at all. They have
   // one source and they must not be able to disagree about it.
@@ -596,7 +592,7 @@ TEST_F(CaptureSession, WhetherThereIsAnAimIsTheManagersAnswerRatherThanTheEngine
                                 clock);
   ASSERT_TRUE(manager.Begin(kProject, Spec()).ok());
 
-  auto guided = manager.OnMotion({});
+  auto guided = manager.OnMotion();
   ASSERT_TRUE(guided.ok()) << guided.status.detail;
   EXPECT_TRUE(guided.value.aimKnown)
       << "the pose engine reports a measured pose, so the published answer says so";
@@ -605,19 +601,17 @@ TEST_F(CaptureSession, WhetherThereIsAnAimIsTheManagersAnswerRatherThanTheEngine
 TEST_F(CaptureSession, GuidanceStopsAskingForACellOnceItIsCaptured) {
   // The engine decides what "still needed" means, but only if the manager actually hands it the
   // coverage — and a manager that passed a default-constructed state would look identical from
-  // the engine's own tests. The null planner lays a single cell, so filling it leaves nothing
+  // the engine's own tests. The fixture's planner lays a single cell, so filling it leaves nothing
   // missing, and a sphere with nothing missing says so.
   Begin();
   const NodeId node = FirstNode();
-  // Aimed at it already — the null plan's one cell sits at identity and so does the starting
+  // Aimed at it already — the plan's one cell sits at identity and so does the starting
   // pose — so the answer before capturing is to hold still, not to go looking.
-  EXPECT_EQ(manager->OnMotion({}).value.action, GuidanceAction::HoldStill);
+  EXPECT_EQ(manager->OnMotion().value.action, GuidanceAction::HoldStill);
 
-  auto frame = store->Allocate(4, 4, PixelFormat::RGBA8);
-  ASSERT_TRUE(frame.ok());
-  ASSERT_TRUE(manager->OfferFrame(node, frame.value, PoseSample{}).ok());
+  ASSERT_TRUE(FireBurst(node, BurstSpec{}).ok());
 
-  auto guidance = manager->OnMotion({});
+  auto guidance = manager->OnMotion();
   ASSERT_TRUE(guidance.ok());
   EXPECT_EQ(guidance.value.action, GuidanceAction::SphereDone);
 }
@@ -628,7 +622,7 @@ TEST_F(CaptureSession, GuidanceTargetsTheArmedCellWhileFiring) {
   // drops the burst when its next frame falls due (ADR 0075); until then, which is every tick this
   // test makes, the burst is still the armed cell's and guidance names it.
   //
-  // This one needs the real tessellation. The null planner makes a one-cell plan, where "the cell
+  // This one needs the real tessellation. The fixture's planner makes a one-cell plan, where "the cell
   // being fired at" and "the nearest cell" are the same answer and the assertion cannot fail —
   // which it did not, until a deliberate sabotage of the line under test failed to turn it red.
   RingsCoveragePlannerEngine rings;
@@ -646,7 +640,7 @@ TEST_F(CaptureSession, GuidanceTargetsTheArmedCellWhileFiring) {
   // then the phone drifts. Drift after arming is the case this test was always about — arming
   // somewhere else was a way of staging it that the aim rule has since made impossible, and a
   // worse one, since no user can arm a cell they are not pointing at.
-  auto aimed = real.OnMotion({});
+  auto aimed = real.OnMotion();
   ASSERT_TRUE(aimed.ok()) << aimed.status.detail;
   const NodeId armedAt = aimed.value.targetNode;
   const auto& home = *std::find_if(nodes.begin(), nodes.end(), [&](const CoverageNode& n) {
@@ -663,19 +657,19 @@ TEST_F(CaptureSession, GuidanceTargetsTheArmedCellWhileFiring) {
   // "the armed cell" and "the nearest cell" were the same answer again — the exact degeneracy the
   // comment above records having already been fixed once. If this first assertion stops holding,
   // the one at the end is measuring nothing.
-  TurnTo(real, aiming, drifted.targetOrientation);
-  auto retargeted = real.OnMotion({});
+  TurnTo(real, *sensor, aiming, drifted.targetOrientation);
+  auto retargeted = real.OnMotion();
   ASSERT_TRUE(retargeted.ok()) << retargeted.status.detail;
   ASSERT_EQ(retargeted.value.targetNode.value, drifted.id.value)
       << "guidance does not follow the camera, so this test cannot see a drift";
-  TurnTo(real, aiming, home.targetOrientation);
+  TurnTo(real, *sensor, aiming, home.targetOrientation);
 
   BurstSpec burst;
   burst.frameCount = 3;
   ASSERT_TRUE(real.ArmBurst(armedAt, burst).ok());
 
-  TurnTo(real, aiming, drifted.targetOrientation);
-  auto firing = real.OnMotion({});
+  TurnTo(real, *sensor, aiming, drifted.targetOrientation);
+  auto firing = real.OnMotion();
   ASSERT_TRUE(firing.ok()) << firing.status.detail;
   EXPECT_EQ(firing.value.targetNode.value, armedAt.value);
   EXPECT_EQ(firing.value.action, GuidanceAction::Firing);
@@ -691,12 +685,12 @@ TEST_F(CaptureSession, ACameraThatStopsProducingFramesAbandonsTheBurstRatherThan
   const NodeId node = FirstNode();
   ASSERT_TRUE(manager->ArmBurst(node, burst).ok());
   clock.AdvanceMs(burst.settleMs);   // past the settle, so the tick below takes a frame
-  ASSERT_TRUE(manager->OnMotion({}).ok());
+  ASSERT_TRUE(manager->OnMotion().ok());
   ASSERT_EQ(camera->FramesTaken(), 1);
 
   ASSERT_TRUE(camera->StopPreview().ok());
   clock.AdvanceMs(burst.intervalMs);
-  EXPECT_EQ(manager->OnMotion({}).status.code, StatusCode::FailedPrecondition);
+  EXPECT_EQ(manager->OnMotion().status.code, StatusCode::FailedPrecondition);
 
   EXPECT_FALSE(camera->ExposureLocked());
   EXPECT_TRUE(manager->Candidates(node).value.empty()) << "the half-burst was rolled back";

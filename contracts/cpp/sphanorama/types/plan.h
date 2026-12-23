@@ -60,8 +60,7 @@ struct CoverageGap {
 // two equal ones have taken no frame since; a replace-retake lets frames go without stepping it,
 // and a cell it empties is unshot. A fill may step it past a pick, and its cells are unshot until
 // a frame does. A build's gaps are fillable only while the capture is still the one it read
-// (ADR 0086). An offered frame steps it too but is never written down, which is why a fill does
-// not count a cell it alone covers as shot.
+// (ADR 0086).
 struct CaptureRevision {
   ProjectId project;
   SessionId session;

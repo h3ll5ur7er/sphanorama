@@ -186,7 +186,7 @@ bool DecodeSessionDocument(const std::string& text, SessionDocument& out) {
           || !candidate.frame.buffer.valid()) {
         return false;
       }
-      // A pose `OfferFrame` would refuse at the door keeps its frame and loses its claim: it comes
+      // A pose `Refine` would refuse keeps its frame and loses its claim: it comes
       // back unanchored, which is what a pose nobody measured already is. Restored as it stands, it
       // would be written back by every checkpoint and refuse every `Refine` built from the capture;
       // refusing the document instead cost the whole sphere, since the page reads a refusal here

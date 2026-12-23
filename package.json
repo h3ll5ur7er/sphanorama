@@ -15,10 +15,10 @@
     "build:sw": "node tools/build_sw.mjs"
   },
   "devDependencies": {
-    "@playwright/test": "1.56.1",
-    "happy-dom": "^20.13.2",
+    "@playwright/test": "1.63.0",
+    "happy-dom": "^21.0.4",
     "typescript": "^5.9.3",
-    "vite": "^6.4.3",
+    "vite": "^6.4.6",
     "vitest": "^5.0.0"
   }
 }

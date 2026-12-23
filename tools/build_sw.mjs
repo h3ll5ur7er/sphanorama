@@ -15,7 +15,7 @@ const base = process.env.SPHANORAMA_BASE ?? '/';
 
 // Everything the app needs to start with no network. Source maps and the worker itself are not
 // on it: one is a debugging aid and the other is what is doing the caching.
-const PRECACHE_EXTENSIONS = ['.html', '.css', '.js', '.wasm', '.webmanifest', '.png', '.svg'];
+const PRECACHE_EXTENSIONS = ['.html', '.css', '.js', '.wasm', '.webmanifest', '.png', '.svg', '.txt'];
 const EXCLUDED = new Set(['sw.js']);
 
 async function walk(directory) {

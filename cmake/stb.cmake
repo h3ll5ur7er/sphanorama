@@ -11,8 +11,8 @@
 
 include(FetchContent)
 
-set(SPHANORAMA_STB_COMMIT "fede005abaf93d9d7f3a679d1999b2db341b360f"
-    CACHE STRING "Exact stb commit to build against")
+# Plain, not a cache variable, so that a bump reaches an existing build tree.
+set(SPHANORAMA_STB_COMMIT "fede005abaf93d9d7f3a679d1999b2db341b360f")
 
 FetchContent_Declare(stb
   GIT_REPOSITORY https://github.com/nothings/stb.git

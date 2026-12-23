@@ -45,8 +45,8 @@ OS crash and the page cache keeps what a killed worker wrote.
 
 **The right to the resident pair is a Web Lock, held by a page for its whole life, and handed to
 the page that replaces its holder.** The files stay the lock that matters to the worker; the Web
-Lock decides who may ask for them. Page side it is `bridge/tier-claim.ts`; the worker is told the
-outcome with `boot` and never touches the pair without it.
+Lock decides who may ask for them. Page side it is `shell/src/bridge/tier-claim.ts`; the worker is
+told the outcome with `boot` and never touches the pair without it.
 
 - **The holder's successor queues for the right.** A lock is granted to the first waiter the moment
   its holder goes, so the successor is next without having to be quick. Its worker then polls the
@@ -111,7 +111,7 @@ it had issued is ordered by IndexedDB itself — a read opened while it is in fl
 Nor is the page's `pagehide` flush rescued by anything here on a reload: Chromium never delivers
 that write at all — 0 of about 50 reloads on a minimal page, and the last pick was lost in 3 of 11
 reloads of the real app without the explicit `flush()` the browser test makes. The loss predates
-this ADR and is tracked in issue #83. (A navigation the back/forward cache keeps does deliver it —
+this ADR and is tracked in issue #83, which is fixed: a save no longer waits for a timer. (A navigation the back/forward cache keeps does deliver it —
 3 of 3 on a minimal page — which letting the right go on `pagehide` makes possible again.) The
 departure stamps are synchronous `sessionStorage` and
 `localStorage` writes, and those do land: a successor is recognised only when both are there and

@@ -1,0 +1,302 @@
+#include "support/scene.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <limits>
+#include <memory>
+#include <numbers>
+#include <random>
+#include <span>
+#include <utility>
+#include <vector>
+
+#include "utilities/quaternion.h"
+
+namespace sphanorama::test {
+namespace {
+
+constexpr double kDegPerRad = 180.0 / std::numbers::pi;
+
+// Uniform in [0, 1). Over the engine's raw draws, since what the standard's distributions make of
+// them is each library's own and a scene has to be the same picture on every toolchain.
+class Draws {
+ public:
+  explicit Draws(uint32_t seed) : engine_(seed) {}
+  double Next() { return static_cast<double>(engine_()) / 4294967296.0; }
+
+ private:
+  std::mt19937 engine_;
+};
+
+// A grey picture, its pixel centres at a half, read between them; its edge goes on for ever.
+struct Picture {
+  int width = 0;
+  int height = 0;
+  std::vector<float> luma;
+
+  double At(double x, double y) const {
+    x = std::clamp(x - 0.5, 0.0, width - 1.0);
+    y = std::clamp(y - 0.5, 0.0, height - 1.0);
+    const int left = static_cast<int>(x);
+    const int top = static_cast<int>(y);
+    const int right = std::min(left + 1, width - 1);
+    const double fx = x - left;
+    const double fy = y - top;
+    const float* upper = luma.data() + static_cast<size_t>(top) * width;
+    const float* lower = luma.data() + static_cast<size_t>(std::min(top + 1, height - 1)) * width;
+    return (upper[left] * (1 - fx) + upper[right] * fx) * (1 - fy) +
+           (lower[left] * (1 - fx) + lower[right] * fx) * fy;
+  }
+};
+
+Picture Plain(int width, int height, double luma) {
+  return {width, height,
+          std::vector<float>(static_cast<size_t>(width) * height, static_cast<float>(luma))};
+}
+
+// What a cluttered picture is made of: `count` overlapping slabs and discs, from `smallest` to
+// `largest` pixels across, many small ones for each large one as in a photograph.
+struct Clutter {
+  int count = 0;
+  double smallest = 0;
+  double largest = 0;
+  double darkest = 20;
+  double brightest = 235;
+};
+
+Picture Cluttered(int width, int height, uint32_t seed, const Clutter& clutter) {
+  Picture picture = Plain(width, height, (clutter.darkest + clutter.brightest) / 2);
+  Draws draws(seed);
+  const double many = 1 / (clutter.smallest * clutter.smallest);
+  const double few = 1 / (clutter.largest * clutter.largest);
+  for (int i = 0; i < clutter.count; ++i) {
+    const double size = 1 / std::sqrt(few + (many - few) * draws.Next());
+    const double cx = draws.Next() * width;
+    const double cy = draws.Next() * height;
+    const double aspect = 0.4 + 1.6 * draws.Next();
+    const auto luma = static_cast<float>(
+        clutter.darkest + (clutter.brightest - clutter.darkest) * draws.Next());
+    const bool disc = draws.Next() < 0.4;
+    const double turn = draws.Next() * std::numbers::pi;
+    const double c = std::cos(turn), s = std::sin(turn);
+    const double halfWidth = size * aspect / 2, halfHeight = size / aspect / 2;
+    const double reach = std::hypot(halfWidth, halfHeight) + 1;
+    const int x0 = std::max(0, static_cast<int>(cx - reach));
+    const int x1 = std::min(width - 1, static_cast<int>(cx + reach));
+    const int y1 = std::min(height - 1, static_cast<int>(cy + reach));
+    for (int y = std::max(0, static_cast<int>(cy - reach)); y <= y1; ++y) {
+      float* row = picture.luma.data() + static_cast<size_t>(y) * width;
+      for (int x = x0; x <= x1; ++x) {
+        const double u = (c * (x - cx) + s * (y - cy)) / halfWidth;
+        const double v = (c * (y - cy) - s * (x - cx)) / halfHeight;
+        if (disc ? u * u + v * v < 1 : u * u < 1 && v * v < 1) row[x] = luma;
+      }
+    }
+  }
+  return picture;
+}
+
+void Hang(Picture& wall, const Picture& picture, int left, int top) {
+  for (int y = std::max(0, -top); y < picture.height && y + top < wall.height; ++y) {
+    for (int x = std::max(0, -left); x < picture.width && x + left < wall.width; ++x) {
+      wall.luma[static_cast<size_t>(y + top) * wall.width + x + left] =
+          picture.luma[static_cast<size_t>(y) * picture.width + x];
+    }
+  }
+}
+
+// A box, a picture to a face, each seen upright from inside.
+struct Room {
+  double halfWidth = 0, halfHeight = 0, halfDepth = 0;   // along x, y and z, in metres
+  double texelsPerMetre = 0;
+  Picture ahead{}, behind{}, left{}, right{}, floor{}, ceiling{};   // ahead is -z, right +x
+
+  double operator()(const Vec3& from, const Vec3& along) const {
+    double nearest = std::numeric_limits<double>::infinity();
+    const Picture* face = &ahead;
+    double u = 0, v = 0;
+    const double down = halfHeight - from.y;
+    if (along.z != 0) {
+      nearest = ((along.z < 0 ? -halfDepth : halfDepth) - from.z) / along.z;
+      face = along.z < 0 ? &ahead : &behind;
+      const double x = from.x + nearest * along.x;
+      u = along.z < 0 ? halfWidth + x : halfWidth - x;
+      v = down - nearest * along.y;
+    }
+    if (along.x != 0) {
+      const double t = ((along.x < 0 ? -halfWidth : halfWidth) - from.x) / along.x;
+      if (t < nearest) {
+        nearest = t;
+        face = along.x < 0 ? &left : &right;
+        const double z = from.z + t * along.z;
+        u = along.x < 0 ? halfDepth - z : halfDepth + z;
+        v = down - t * along.y;
+      }
+    }
+    if (along.y != 0) {
+      const double t = ((along.y < 0 ? -halfHeight : halfHeight) - from.y) / along.y;
+      if (t < nearest) {
+        nearest = t;
+        face = along.y < 0 ? &floor : &ceiling;
+        u = halfWidth + from.x + t * along.x;
+        v = halfDepth + from.z + t * along.z;
+      }
+    }
+    return face->At(u * texelsPerMetre, v * texelsPerMetre);
+  }
+};
+
+Scene Inside(Room room) {
+  auto shared = std::make_shared<const Room>(std::move(room));
+  return [shared](const Vec3& from, const Vec3& along) { return (*shared)(from, along); };
+}
+
+// The sensor's noise as a table of standard Gaussian draws, by Box-Muller over the engine's raw
+// ones for the reason `Draws` gives.
+const std::vector<float>& GaussianDraws() {
+  static const std::vector<float> table = [] {
+    Draws draws(20);
+    std::vector<float> made(1 << 16);
+    for (float& value : made) {
+      const double radius = std::sqrt(-2 * std::log(1 - draws.Next()));
+      value = static_cast<float>(radius * std::cos(2 * std::numbers::pi * draws.Next()));
+    }
+    return made;
+  }();
+  return table;
+}
+
+void Smear(std::vector<float>& luma, int32_t width, int32_t smearPx) {
+  std::vector<float> row(static_cast<size_t>(width));
+  for (size_t start = 0; start < luma.size(); start += row.size()) {
+    for (int32_t x = 0; x < width; ++x) {
+      float sum = 0;
+      for (int32_t i = 0; i < smearPx; ++i) {
+        sum += luma[start + static_cast<size_t>(std::clamp(x + i - smearPx / 2, 0, width - 1))];
+      }
+      row[static_cast<size_t>(x)] = sum / static_cast<float>(smearPx);
+    }
+    std::copy(row.begin(), row.end(), luma.begin() + static_cast<std::ptrdiff_t>(start));
+  }
+}
+
+}  // namespace
+
+Scene SparseOffice() {
+  Room room{.halfWidth = 4, .halfHeight = 1.35, .halfDepth = 3, .texelsPerMetre = 170};
+  const auto texels = [&](double metres) { return static_cast<int>(metres * room.texelsPerMetre); };
+  room.ahead = Plain(texels(8), texels(2.7), 190);
+  room.behind = Plain(texels(8), texels(2.7), 188);
+  room.left = Plain(texels(6), texels(2.7), 180);
+  room.right = Plain(texels(6), texels(2.7), 182);
+  room.floor = Cluttered(texels(8), texels(6), 77, {30000, 2, 30, 90, 112});
+  room.ceiling = Plain(texels(8), texels(6), 225);
+  uint32_t seed = 100;
+  const auto hang = [&](Picture& wall, double left, double top, double width, double height) {
+    const Picture thing = Cluttered(texels(width), texels(height), ++seed,
+                                    {static_cast<int>(width * height * 900), 3, 60});
+    Hang(wall, thing, texels(left), texels(top));
+  };
+  for (Picture* wall : {&room.ahead, &room.behind}) {
+    for (const double left : {1.0, 3.4, 5.8}) hang(*wall, left, 0.6, 1.2, 1.3);
+  }
+  for (Picture* wall : {&room.left, &room.right}) {
+    hang(*wall, 0.8, 0.7, 0.9, 2.0);
+    hang(*wall, 3.6, 0.9, 1.0, 1.8);
+  }
+  for (const double left : {1.6, 5.2}) {
+    for (const double top : {1.4, 4.0}) hang(room.ceiling, left, top, 1.2, 0.6);
+  }
+  return Inside(std::move(room));
+}
+
+Scene FurnishedRoom() {
+  Room room{.halfWidth = 2.5, .halfHeight = 1.3, .halfDepth = 2, .texelsPerMetre = 200};
+  uint32_t seed = 11;
+  const auto covered = [&](double width, double height) {
+    return Cluttered(static_cast<int>(width * room.texelsPerMetre),
+                     static_cast<int>(height * room.texelsPerMetre), seed++,
+                     {static_cast<int>(width * height * 600), 3, 250});
+  };
+  room.ahead = covered(5, 2.6);
+  room.behind = covered(5, 2.6);
+  room.left = covered(4, 2.6);
+  room.right = covered(4, 2.6);
+  room.floor = covered(5, 4);
+  room.ceiling = covered(5, 4);
+  return Inside(std::move(room));
+}
+
+Scene HallWithTwoPictures(bool same) {
+  // Every direction rather than every wall: `x` runs once round the horizon, `y` from zenith to
+  // nadir, so nothing in it is near enough to shift.
+  constexpr double kTexelsPerDeg = 10;
+  const auto texels = [](double degrees) { return static_cast<int>(degrees * kTexelsPerDeg); };
+  Picture hall = Cluttered(texels(360), texels(180), 21, {60000, 3, 350});
+  Hang(hall, Plain(texels(88), texels(64), 185), texels(180 - 62), texels(90 - 32));
+  const Clutter clutter{700, 3, 45};
+  const Picture first = Cluttered(texels(12), texels(16), 3, clutter);
+  const Picture second = Cluttered(texels(12), texels(16), 4, clutter);
+  const auto hang = [&](const Picture& picture, double azimuth) {
+    Hang(hall, picture, texels(180 + azimuth) - picture.width / 2,
+         texels(90) - picture.height / 2);
+  };
+  hang(first, 0);
+  hang(same ? first : second, -36);
+  auto shared = std::make_shared<const Picture>(std::move(hall));
+  return [shared](const Vec3&, const Vec3& along) {
+    const double azimuth = std::atan2(along.x, -along.z) * kDegPerRad;
+    const double elevation = std::atan2(along.y, std::hypot(along.x, along.z)) * kDegPerRad;
+    return shared->At((180 + azimuth) * kTexelsPerDeg, (90 - elevation) * kTexelsPerDeg);
+  };
+}
+
+Scene FineStripes() {
+  return [](const Vec3&, const Vec3& along) {
+    const double azimuth = std::atan2(along.x, -along.z) * kDegPerRad;
+    const double stripe = azimuth / 0.16;
+    return kFineStripesMean + (stripe - std::floor(stripe) < 0.5 ? 100 : -100);
+  };
+}
+
+Result<FrameRef> Photograph(IFrameStoreAccess& store, const Scene& scene, const Intrinsics& lens,
+                            const Shot& shot) {
+  const Vec3 right = Rotate(shot.orientation, Vec3{1, 0, 0});
+  const Vec3 up = Rotate(shot.orientation, Vec3{0, 1, 0});
+  const Vec3 back = Rotate(shot.orientation, Vec3{0, 0, 1});
+  std::vector<float> luma;
+  luma.reserve(static_cast<size_t>(lens.width) * static_cast<size_t>(lens.height));
+  for (int32_t y = 0; y < lens.height; ++y) {
+    const double rise = (lens.cy - (y + 0.5)) / lens.fy;
+    for (int32_t x = 0; x < lens.width; ++x) {
+      const double run = (x + 0.5 - lens.cx) / lens.fx;
+      luma.push_back(static_cast<float>(
+          scene(shot.position, Vec3{run * right.x + rise * up.x - back.x,
+                                    run * right.y + rise * up.y - back.y,
+                                    run * right.z + rise * up.z - back.z})));
+    }
+  }
+  if (shot.smearPx > 1) Smear(luma, lens.width, shot.smearPx);
+
+  Result<FrameRef> frame = store.Allocate(lens.width, lens.height, PixelFormat::RGBA8);
+  if (!frame.ok()) return frame;
+  const Result<std::span<uint8_t>> pinned = store.Pin(frame.value);
+  if (!pinned.ok()) return pinned.status;
+  const std::vector<float>& gaussian = GaussianDraws();
+  uint32_t draw = shot.seed * 2654435761u;
+  for (int32_t y = 0; y < lens.height; ++y) {
+    uint8_t* out = pinned.value.data() + static_cast<size_t>(y) * frame.value.stride;
+    for (int32_t x = 0; x < lens.width; ++x, out += 4) {
+      draw = draw * 1664525u + 1013904223u;
+      const double level = luma[static_cast<size_t>(y) * lens.width + x] * shot.exposure +
+                           gaussian[draw >> 16] * shot.noise;
+      out[0] = out[1] = out[2] = static_cast<uint8_t>(std::clamp(std::lround(level), 0L, 255L));
+      out[3] = 255;
+    }
+  }
+  if (Status released = store.Release(frame.value); !released.ok()) return released;
+  return frame;
+}
+
+}  // namespace sphanorama::test

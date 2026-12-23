@@ -5,6 +5,7 @@ about field order or widths. What is worth testing is the shape of what it emits
 the contract mirror — what it refuses, since a type it silently skipped is one that crosses the
 boundary as garbage.
 """
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -21,27 +22,60 @@ def parse(body: str):
 
 
 class WireTypeTest(unittest.TestCase):
-    def test_scalars_map_onto_fixed_wire_kinds(self):
-        self.assertEqual(contract_gen.wire_kind('bool', 'x'), 'bool')
-        self.assertEqual(contract_gen.wire_kind('int32_t', 'x'), 'i32')
-        self.assertEqual(contract_gen.wire_kind('double', 'x'), 'f64')
-        self.assertEqual(contract_gen.wire_kind('std::string', 'x'), 'string')
+    """What each C++ type crosses as, read off the calls both codecs make."""
 
-    def test_a_64_bit_hash_gets_its_own_kind(self):
-        # Widening a content hash into a double loses the low bits, which are exactly the ones
-        # that decide whether a build stage is reused.
-        self.assertEqual(contract_gen.wire_kind('uint64_t', 'x'), 'u64')
+    def codecs(self, field):
+        module = parse(f"struct Item {{ double at = 0; }};\nstruct S {{ {field} }};\n")
+        cpp, ts = contract_gen.emit_cpp_codec(module), contract_gen.emit_ts_codec(module)
+        return (cpp[cpp.index("inline void Encode(Writer& out, const S&"):],
+                ts[ts.index("function encodeS("):])
 
-    def test_byte_sequences_are_a_kind_of_their_own(self):
-        self.assertEqual(contract_gen.wire_kind('std::vector<uint8_t>', 'x'), 'bytes')
+    def test_every_scalar_crosses_as_the_kind_both_sides_name(self):
+        # An int32_t is a double on the wire, as every number JavaScript has is. A uint64_t is not:
+        # a double drops the low bits of a content hash, which decide whether a build stage is reused.
+        for cpp_type, put, get, written, read in (
+                ("bool", "PutBool", "GetBool()", "bool", "bool"),
+                ("double", "PutF64", "GetF64()", "f64", "f64"),
+                ("int32_t", "PutF64", "GetInteger<int32_t>()", "f64", "f64"),
+                ("int64_t", "PutF64", "GetInt64()", "f64", "f64"),
+                ("uint64_t", "PutU64", "GetU64()", "u64", "u64"),
+                ("std::string", "PutString", "GetString()", "string", "string"),
+                ("std::vector<uint8_t>", "PutBytes", "GetBytes()", "bytes", "bytes")):
+            with self.subTest(cpp_type=cpp_type):
+                cpp, ts = self.codecs(f"{cpp_type} x;")
+                self.assertIn(f"out.{put}(", cpp)
+                self.assertIn(f"in.{get}", cpp)
+                self.assertIn(f"out.{written}(value.x);", ts)
+                self.assertIn(f"x: input.{read}(),", ts)
 
     def test_vectors_and_spans_agree(self):
-        self.assertEqual(contract_gen.wire_kind('std::vector<Candidate>', 'x'),
-                         contract_gen.wire_kind('std::span<const Candidate>', 'x'))
+        self.assertEqual(self.codecs("std::vector<Item> x;"),
+                         self.codecs("std::span<const Item> x;"))
 
     def test_an_unencodable_type_is_refused(self):
         with self.assertRaises(contract_gen.ContractSyntaxError):
-            contract_gen.wire_kind('std::map<int,int>', 'x')
+            parse("struct S { std::map<int,int> x; };\n")
+
+    def test_a_float_that_would_cross_is_refused(self):
+        # A double on the wire, so reading one back is a narrowing: 1e300 is undefined, and an
+        # infinity in practice, which passes any check for a positive number.
+        method = ("// @boundary @facade\nclass IX {{\n public:\n"
+                  "  virtual Status Go({}) = 0;\n}};\n")
+        for header, line in (("struct S {\n  double a = 0;\n  float b = 0;\n};\n"
+                              + method.format("const S& s"), 3),
+                             (method.format("float ratio"), 4),
+                             (method.format("const float ratio"), 4)):
+            with self.subTest(header=header), \
+                    self.assertRaises(contract_gen.ContractSyntaxError) as refused:
+                contract_gen.emit_cpp_codec(contract_gen.parse(header, "types/s.h"))
+            self.assertTrue(str(refused.exception).startswith(f"types/s.h:{line}: "),
+                            str(refused.exception))
+
+    def test_a_float_that_stays_in_the_core_is_not(self):
+        module = parse("struct PixelMatch { float ax = 0; };\n"
+                       "// @boundary @facade\nclass IX {\n public:\n"
+                       "  virtual Status Go(double ratio) = 0;\n};\n")
+        self.assertNotIn("PixelMatch", contract_gen.emit_cpp_codec(module))
 
 
 class CodecTest(unittest.TestCase):
@@ -107,7 +141,6 @@ class MinimumWireSizeTest(unittest.TestCase):
 
     def test_scalars_are_their_encoded_width(self):
         self.assertEqual(self.size("bool"), 1)
-        self.assertEqual(self.size("i32"), 4)
         self.assertEqual(self.size("f64"), 8)
 
     def test_variable_length_kinds_are_their_length_prefix(self):
@@ -134,6 +167,7 @@ class MethodTableTest(unittest.TestCase):
         # TypeScript, @facade also generates dispatch for it. Only managers carry both.
         self.module = parse(
             "using ProjectId = Id<ProjectTag>;\n"
+            "struct CoverageState { int32_t nodesSatisfied = 0; };\n"
             "// @boundary @facade\n"
             "class IProjectManager {\n"
             " public:\n"
@@ -182,6 +216,58 @@ class MethodTableTest(unittest.TestCase):
         cpp = contract_gen.emit_cpp_facade(self.module)
         self.assertIn('sph_facade_method_name', cpp)
         self.assertIn('"ProjectManager.create"', cpp)
+
+    def test_both_sides_carry_one_number_for_the_contracts(self):
+        # The page and the core are cached separately, so each has to be able to say what it was
+        # generated from before it reads the other.
+        number = str(contract_gen.contract_fingerprint(self.module))
+        self.assertIn(f'sph_contract_fingerprint() {{ return {number}; }}',
+                      contract_gen.emit_cpp_facade(self.module))
+        self.assertIn(f'CONTRACT_FINGERPRINT = {number};', contract_gen.emit_ts_facade(self.module))
+
+    def test_the_number_moves_with_what_crosses_and_not_with_a_comment(self):
+        header = ('struct Report {{ {field} seen = 0; }};{comment}\n'
+                  '// @boundary @facade\n'
+                  'class IProjectManager {{\n public:\n'
+                  '  virtual Result<Report> Look({params}) = 0;\n}};\n')
+        def number(field='int32_t', params='int32_t at', comment=''):
+            return contract_gen.contract_fingerprint(
+                parse(header.format(field=field, params=params, comment=comment)))
+        self.assertEqual(number(), number(comment=' // What was seen.'))
+        # An argument dropped, a field of another width, and an argument of another type.
+        self.assertEqual(len({number(), number(params=''), number(field='double'),
+                              number(params='bool at')}), 4)
+        # Two of one type that changed places.
+        self.assertNotEqual(number(params='int32_t left, int32_t top'),
+                            number(params='int32_t top, int32_t left'))
+
+    def test_the_number_moves_with_a_function_the_core_calls_in_the_page(self):
+        # Written by hand on both sides, and a missing one ends the core (ADR 0091).
+        port = ('#include "x.h"\n'
+                'EM_JS(int32_t, host_open, (), {\n'
+                '  // Why it is asked.\n'
+                '  const host = Module.sphHost;\n'
+                '  return host.open ? 1 : 0;\n'
+                '});\n'
+                'EM_JS(void, host_close, (), {\n  Module.sphHost.close();\n});\n'
+                'int unrelated() { return 1; }\n')
+        def number(source):
+            module = parse('')
+            module.host_calls = contract_gen.host_calls(source)
+            return contract_gen.contract_fingerprint(module)
+        for change in (('host.open ?', 'host.opened ?'), ('.close()', '.stop()')):
+            self.assertNotEqual(number(port), number(port.replace(*change)), change)
+        for change in (('Why it is asked', 'Another reason'), ('return 1; }', 'return 2; }')):
+            self.assertEqual(number(port), number(port.replace(*change)), change)
+
+    def test_every_function_the_core_calls_in_the_page_is_in_the_number(self):
+        bridge = Path(__file__).parent.parent / 'bridge'
+        declared = [name for path in bridge.rglob('*.cpp')
+                    for name in re.findall(r'^\s*EM_\w+\(\w+, (\w+)', path.read_text(), re.M)]
+        self.assertGreater(len(declared), 10)
+        counted = contract_gen._parse_contracts(bridge.parent).host_calls
+        for name in declared:
+            self.assertIn(f' {name},', counted)
 
     def test_the_dispatcher_covers_every_method(self):
         cpp = contract_gen.emit_cpp_facade(self.module)
@@ -257,6 +343,7 @@ class MethodTableTest(unittest.TestCase):
         # contract — a pixel count, a tile index — could not cross at all. The subset is meant to
         # fail the build on what it cannot represent, and this it can.
         module = parse(
+            "struct CoverageState { int32_t nodesSatisfied = 0; };\n"
             "// @boundary @facade\n"
             "class ICaptureSessionManager {\n"
             " public:\n"
@@ -271,8 +358,9 @@ class MethodTableTest(unittest.TestCase):
         # A table lookup on the raw spelling therefore misses `const int32_t`, falls back to the
         # mirror's `double`, and quietly reinstates the narrowing the test above exists to stop —
         # in the one place nobody would look again, because the plain spelling still works.
-        for spelling in ("const int32_t maxEdge", "const int32_t& maxEdge", "int32_t& maxEdge"):
+        for spelling in ("const int32_t maxEdge", "const int32_t& maxEdge"):
             module = parse(
+                "struct CoverageState { int32_t nodesSatisfied = 0; };\n"
                 "// @boundary @facade\n"
                 "class ICaptureSessionManager {\n"
                 " public:\n"
@@ -288,6 +376,7 @@ class MethodTableTest(unittest.TestCase):
         # `GetId` exists for, one door along. The reader has to refuse those rather than convert
         # them, or a malformed message becomes whatever the cast happened to produce.
         module = parse(
+            "struct CoverageState { int32_t nodesSatisfied = 0; };\n"
             "// @boundary @facade\n"
             "class ICaptureSessionManager {\n"
             " public:\n"
@@ -334,6 +423,7 @@ class MethodTableTest(unittest.TestCase):
         # The other half again: an angle is not a count, and routing one through an integer read
         # would refuse every fraction the contract exists to carry.
         module = parse(
+            "struct CoverageState { int32_t nodesSatisfied = 0; };\n"
             "// @boundary @facade\n"
             "class ICaptureSessionManager {\n"
             " public:\n"
@@ -346,6 +436,7 @@ class MethodTableTest(unittest.TestCase):
         # contracts are angles and fractions, and rounding one at the boundary would be a
         # reticle in the wrong place rather than a compile error.
         module = parse(
+            "struct CoverageState { int32_t nodesSatisfied = 0; };\n"
             "// @boundary @facade\n"
             "class ICaptureSessionManager {\n"
             " public:\n"

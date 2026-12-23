@@ -2,8 +2,8 @@
 
 `main` at 099c64a, 2026-12-22. [REVIEW.md](REVIEW.md) asked whether each part does what it says. This
 one asks what a stranger with high standards asks: does it work when you use it, is it right for the
-job, is it fast enough, and would I want to maintain it? Strike findings as they are dealt with, and
-delete the file when it is empty.
+job, is it fast enough, and would I want to maintain it? [FIX-PLAN.md](FIX-PLAN.md) says which findings are
+closed. Delete the file when all are.
 
 Most of these commits are Claude's, so much of the bad mood is aimed at home.
 

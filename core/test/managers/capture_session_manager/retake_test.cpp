@@ -21,7 +21,7 @@ TEST_F(CaptureSession, ARetakeOfTheCellBeingFiredAtAbandonsThatBurst) {
   const NodeId node = FirstNode();
   ASSERT_TRUE(manager->ArmBurst(node, burst).ok());
   clock.AdvanceMs(burst.settleMs);   // past the settle, so the tick below takes a frame
-  ASSERT_TRUE(manager->OnMotion({}).ok());
+  ASSERT_TRUE(manager->OnMotion().ok());
   const int64_t held = store->Budget().value.heapUsedBytes;
   ASSERT_GT(held, 0);
 
@@ -126,10 +126,8 @@ TEST_F(CaptureSession, DiscardedFramesAreReleasedFromTheStore) {
 //
 // Ranks by identity, newest first, whatever order the cell happens to be in.
 //
-// `ReversedQualityEngine` reverses the *current* vector, so a candidate's place oscillates as the
-// cell is reordered — an offered frame sank to the back after one burst and came back to the
-// middle after the next. That is fine for asserting that ranking happened and useless for
-// asserting what a trim reaches for, which needs a candidate to stay at the bottom.
+// `ReversedQualityEngine` reverses the *current* vector, so a candidate's place moves with every
+// burst. What a trim reaches for needs a candidate that stays at the bottom.
 class NewestFirstQualityEngine final : public IFrameQualityEngine {
  public:
   Result<QualityScore> Score(const FrameRef&, const PoseSample&, const NodeContext&) override {
@@ -341,56 +339,6 @@ TEST_F(CaptureSessionRetakes, WhatTheRankingDidNotNameIsNotWhatItCalledWorst) {
       << "the ranked candidates were all dropped, so the assertions above proved nothing";
 }
 
-TEST_F(CaptureSessionRetakes, TheCapCountsFramesRatherThanOwnership) {
-  // What the cap bounds is how many frames a ranking faults back into the heap, and `Rank` reads
-  // every candidate's pixels regardless of who allocated them. So a frame the caller offered
-  // takes a place under the cap like any other — it is not forgotten, because it is not this
-  // manager's to end, but it does not come free either.
-  //
-  // Stated as a comparison rather than against the constant: what has to hold is that offering a
-  // frame into a cell already at the cap does not make the cell bigger.
-  auto manager = Rebuilt();
-  ASSERT_TRUE(manager->Begin(kProject, Spec()).ok());
-  const NodeId node = AimedNode(*manager);
-
-  BurstSpec burst;
-  burst.frameCount = 5;
-  for (int retake = 0; retake < 3; ++retake) {
-    ASSERT_TRUE(FireBurstOn(*manager, clock, node, burst).ok()) << "retake " << retake;
-  }
-  const std::vector<Candidate> atTheCap = manager->Candidates(node).value;
-  ASSERT_LT(atTheCap.size(), 15u) << "the cell never reached the cap, so this asserts nothing";
-
-  // Offered last, so it takes the highest identity and this engine ranks it first — the position
-  // where a slot is actually contested.
-  auto imported = store->Allocate(32, 24, PixelFormat::RGBA8);
-  ASSERT_TRUE(imported.ok());
-  ASSERT_EQ(manager->OfferFrame(node, imported.value, PoseSample{}).value, FrameVerdict::Accepted);
-
-  auto kept = manager->Candidates(node);
-  ASSERT_TRUE(kept.ok()) << kept.status.detail;
-  EXPECT_EQ(kept.value.size(), atTheCap.size())
-      << "the offered frame was added on top of the cap rather than taking a place under it";
-  EXPECT_TRUE(std::any_of(kept.value.begin(), kept.value.end(), [&](const Candidate& candidate) {
-    return candidate.frame.id.value == imported.value.id.value;
-  })) << "the offered frame is what should have survived";
-
-  // And the burst candidate it displaced left properly: dropped from the cell and its frame
-  // forgotten, which is the same treatment any other surplus gets.
-  int displaced = 0;
-  for (const Candidate& was : atTheCap) {
-    const bool still = std::any_of(kept.value.begin(), kept.value.end(),
-                                   [&was](const Candidate& now) {
-                                     return now.id.value == was.id.value;
-                                   });
-    if (still) continue;
-    ++displaced;
-    EXPECT_EQ(store->ResidencyOf(was.frame).status.code, StatusCode::NotFound)
-        << "candidate " << was.id.value << " left the cell but its frame stayed in the store";
-  }
-  EXPECT_EQ(displaced, 1) << "exactly one candidate should have made room for the offered frame";
-}
-
 TEST_F(CaptureSessionRetakes, ADiscardedFrameTheStoreWouldNotLetGoOfKeepsItsCandidateToo) {
   // The same rule as the trim below, in the other place that forgets. `Discard` — which is what a
   // replacing retake runs — called `Forget` and threw the status away, then cleared the vector.
@@ -435,14 +383,7 @@ TEST_F(CaptureSessionRetakes, ADiscardedFrameTheStoreWouldNotLetGoOfKeepsItsCand
   EXPECT_EQ(kept.value.size(), 1u)
       << "the candidates whose frames were forgotten should have left the cell";
 
-  // Still the manager's, which is the half that makes keeping it worth anything — and the half a
-  // reviewer found unpinned: dropping only the `continue`, so a kept candidate loses its
-  // `burst_owned_` entry, passed the whole suite. Ownership is what `Checkpoint` writes down,
-  // what `Cool` demotes and what `Trim` counts against the cap, so a frame kept without it is
-  // the orphan this test is about, deferred to the next reload rather than avoided.
-  //
-  // Read through the document, because that is where the loss shows: `Checkpoint` writes only
-  // candidates this session owns.
+  // And it is written down, or the frame it holds is one no later session could name or free.
   ASSERT_TRUE(manager->End().ok());
   auto document = projects->ReadDocument(kProject, "session");
   ASSERT_TRUE(document.ok()) << document.status.detail;
@@ -564,37 +505,6 @@ TEST_F(CaptureSessionRetakes, AFrameTheStoreNoLongerHasLosesItsCandidateAnyway) 
   EXPECT_FALSE(std::any_of(kept.value.begin(), kept.value.end(), [&](const Candidate& now) {
     return now.id.value == vanished.id.value;
   })) << "a candidate whose frame the store does not have was kept as evidence";
-}
-
-TEST_F(CaptureSessionRetakes, AFrameSomebodyElseOwnsIsNeverTrimmed) {
-  // `Cool` already refuses to touch an offered frame, because changing the residency of a
-  // borrowed handle is a surprise the borrower cannot expect. Forgetting one outright is the
-  // same mistake with nothing left to recover — the caller still holds the handle, and the
-  // bytes under it would be gone.
-  auto manager = Rebuilt();
-  ASSERT_TRUE(manager->Begin(kProject, Spec()).ok());
-  const NodeId node = AimedNode(*manager);
-
-  auto imported = store->Allocate(32, 24, PixelFormat::RGBA8);
-  ASSERT_TRUE(imported.ok());
-  ASSERT_EQ(manager->OfferFrame(node, imported.value, PoseSample{}).value, FrameVerdict::Accepted);
-
-  // Offered first, so it has the lowest identity and every burst frame outranks it for good.
-  // It sits at the bottom of the cell, which is exactly where a trim reaches — and the only
-  // thing that saves it is that this manager did not take it.
-  BurstSpec burst;
-  burst.frameCount = 5;
-  for (int retake = 0; retake < 3; ++retake) {
-    ASSERT_TRUE(FireBurstOn(*manager, clock, node, burst).ok()) << "retake " << retake;
-  }
-
-  auto kept = manager->Candidates(node);
-  ASSERT_TRUE(kept.ok());
-  EXPECT_TRUE(std::any_of(kept.value.begin(), kept.value.end(), [&](const Candidate& candidate) {
-    return candidate.frame.id.value == imported.value.id.value;
-  })) << "the offered frame was trimmed out of the cell";
-  EXPECT_TRUE(store->ResidencyOf(imported.value).ok())
-      << "the caller's frame was forgotten out from under it";
 }
 
 //

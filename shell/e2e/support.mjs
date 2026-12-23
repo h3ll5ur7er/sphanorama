@@ -235,3 +235,40 @@ export async function commitNewerDatabase(page, server) {
     request.onerror = () => reject(request.error);
   }));
 }
+
+/** Starts a capture on a freshly loaded page, shoots one cell and writes it to disk. */
+export async function captureOneCell(page) {
+  await page.locator('#enable').click();
+  await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
+  await aimAtACell(page);
+  await viewfinderIsLive(page);
+  expect(await page.evaluate(() => window.sphanoramaCapture())).toBe(true);
+  await expect(page.locator('#guidance')).toContainText(/captured/, { timeout: 15000 });
+  await page.evaluate(() => window.sphanoramaHost.flush());
+}
+
+/**
+ * Fails unless a person could read the element: it has a size, it is wholly on the screen, and
+ * nothing is painted over it. Playwright's `toBeVisible` checks only the first of the three.
+ */
+export async function expectReadable(locator) {
+  const seen = await locator.evaluate((element) => {
+    // The page's own layers let presses through, and `elementFromPoint` looks through those. A
+    // constructed sheet, because the page's policy refuses a `<style>`.
+    const solid = new CSSStyleSheet();
+    solid.replaceSync('* { pointer-events: auto !important; }');
+    document.adoptedStyleSheets.push(solid);
+    const box = element.getBoundingClientRect();
+    const covered = [[0.1, 0.5], [0.5, 0.2], [0.5, 0.5], [0.5, 0.8], [0.9, 0.5]].some(([x, y]) => {
+      const top = document.elementFromPoint(box.left + x * box.width, box.top + y * box.height);
+      return top === null || !element.contains(top);
+    });
+    document.adoptedStyleSheets.pop();
+    return {
+      hasSize: box.width > 0 && box.height > 0,
+      onScreen: box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight,
+      covered,
+    };
+  });
+  expect(seen).toEqual({ hasSize: true, onScreen: true, covered: false });
+}

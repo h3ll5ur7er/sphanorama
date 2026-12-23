@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 
 import { quaternionFromDeviceOrientation } from '../src/access/orientation.ts';
 import {
-  aimAtACell, deviceOrientationLookingAt, dist, serve, viewfinderIsLive,
+  aimAtACell, deviceOrientationLookingAt, dist, expectReadable, serve, viewfinderIsLive,
 } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
@@ -474,6 +474,94 @@ test('the markers go when guidance stops working', async ({ page }) => {
     await expect(reticle).toHaveAttribute('r', '44.0');
     // And the horizon, which was reporting a roll nothing measured this tick.
     await expect(horizon).toHaveAttribute('transform', 'rotate(0 50 50)');
+  } finally {
+    await server.close();
+  }
+});
+
+test('the guidance line can be read while capturing, and says when the sphere is done',
+  async ({ page }) => {
+  const server = await serve();
+  try {
+    await page.setViewportSize({ width: 412, height: 838 });
+    await page.goto(server.appUrl);
+    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await page.locator('#enable').click();
+    await expect(page.locator('#stage')).toContainText(/\d+ cells planned/, { timeout: 15000 });
+    await expect(page.locator('#panel-toggle')).toHaveText('details');
+    await aimAtACell(page);
+
+    const line = page.locator('#guidance');
+    const cells = await page.evaluate(async () =>
+      (await window.sphanoramaCore.captureSession.getPlan()).value.nodes.length);
+    await expect(line).toContainText(`0/${cells} done`);
+    for (const [width, height] of [[412, 838], [838, 412], [320, 568]]) {
+      await page.setViewportSize({ width, height });
+      await expectReadable(line);
+      // Beside the circle to aim with, not over it.
+      const apart = await page.evaluate(() => {
+        const circle = document.querySelector('#horizon-group circle').getBoundingClientRect();
+        const text = document.getElementById('guidance').getBoundingClientRect();
+        return Math.max(circle.top - text.bottom, text.top - circle.bottom);
+      });
+      expect(apart).toBeGreaterThan(0);
+      expect(apart).toBeLessThan(60);
+    }
+
+    // The last cell of 38 is minutes of aiming away, so the core's answer is given for it.
+    await page.evaluate(() => {
+      const session = window.sphanoramaCore.captureSession;
+      const real = session.onMotion;
+      session.onMotion = async (samples) => {
+        const answer = await real(samples);
+        return answer.ok ? { ok: true, value: { ...answer.value, action: 'SphereDone' } } : answer;
+      };
+    });
+    await expect(line).toContainText('sphere complete', { timeout: 15000 });
+    await expectReadable(line);
+  } finally {
+    await server.close();
+  }
+});
+
+test('a screen reader hears what changed in the guidance, not every degree', async ({ page }) => {
+  // The angle to the cell moves on every tick. Inside the live region it would be read out for as
+  // long as the phone moves, over everything worth hearing.
+  const server = await serve();
+  try {
+    await page.goto(server.appUrl);
+    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await page.locator('#enable').click();
+    await expect(page.locator('#stage')).toContainText(/\d+ cells planned/, { timeout: 15000 });
+    const aimed = await aimAtACell(page, { offAxis: true });
+    const line = page.locator('#guidance');
+    expect(await line.evaluate((element) => ({
+      live: element.getAttribute('aria-live'), hidden: element.closest('[aria-hidden="true"]') !== null,
+    }))).toEqual({ live: 'polite', hidden: false });
+
+    const lookPast = (degrees) => page.evaluate(({ alpha, beta, gamma }) => {
+      window.dispatchEvent(new DeviceOrientationEvent('deviceorientation', { alpha, beta, gamma }));
+    }, { ...aimed, beta: aimed.beta + degrees });
+    // Off the cell and still nearest to it.
+    await lookPast(7);
+    await expect(page.locator('#aim-off')).toHaveText(/^\d+° off$/, { timeout: 15000 });
+    const settled = await line.textContent();
+    await line.evaluate((element) => {
+      window.__said = 0;
+      window.__angles = new Set();
+      new MutationObserver((changes) => { window.__said += changes.length; })
+        .observe(element, { childList: true, characterData: true, subtree: true });
+      const off = document.getElementById('aim-off');
+      new MutationObserver(() => window.__angles.add(off.textContent))
+        .observe(off, { childList: true, characterData: true, subtree: true });
+    });
+    for (const degrees of [8, 9, 10, 9, 8, 7, 8, 9, 10]) {
+      await lookPast(degrees);
+      await page.waitForTimeout(60);
+    }
+    expect(await page.evaluate(() => window.__angles.size)).toBeGreaterThan(1);
+    expect(await line.textContent()).toBe(settled);
+    expect(await page.evaluate(() => window.__said)).toBe(0);
   } finally {
     await server.close();
   }

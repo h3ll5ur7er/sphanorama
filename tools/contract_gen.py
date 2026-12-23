@@ -13,6 +13,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import re
 import sys
 from dataclasses import dataclass, field
@@ -20,6 +21,11 @@ from pathlib import Path
 
 BOUNDARY_MARKER = "@boundary"
 FACADE_MARKER = "@facade"
+
+# A marker begins a line that starts with `//`, `///` or `//!`. Anywhere else it is refused, because
+# whichever way it was read, an interface would cross or not cross without a word.
+MARKER_LINE_RE = re.compile(r"[/!]?\s*(?:@boundary|@facade)\b")
+STRAY_MARKER_RE = re.compile(r"@(?:boundary|facade)\b")
 
 # The scalar subset. Anything else is a hard error rather than a guess.
 SCALARS = {
@@ -77,6 +83,16 @@ class ContractSyntaxError(Exception):
 
 
 @dataclass
+class _Place:
+    """The line being read, which is what a refusal has to name."""
+    header: str
+    line: int = 0
+
+    def __str__(self) -> str:
+        return f"{self.header}:{self.line}"
+
+
+@dataclass
 class IdAlias:
     name: str
     doc: list[str] = field(default_factory=list)
@@ -101,6 +117,7 @@ class Field:
     type: str
     cpp: str = "double"
     doc: list[str] = field(default_factory=list)
+    place: str = ""
 
 
 @dataclass
@@ -123,6 +140,7 @@ class Param:
     name: str
     ts: str
     cpp: str
+    place: str = ""
 
 
 @dataclass
@@ -146,6 +164,8 @@ class Interface:
 @dataclass
 class Module:
     declarations: list[object] = field(default_factory=list)
+    # The text of the functions the core calls in the page, for `contract_fingerprint`.
+    host_calls: str = ""
 
 
 # ---------------------------------------------------------------------------- type mapping
@@ -206,12 +226,23 @@ SKIPPABLE = re.compile(
 
 
 def _collect_doc(pending: list[str]) -> list[str]:
-    doc = [line for line in pending
-           if BOUNDARY_MARKER not in line and FACADE_MARKER not in line]
-    return [d for d in doc if d.strip()]
+    return [line for line in pending if line.strip() and not MARKER_LINE_RE.match(line)]
 
 
-def parse(text: str) -> Module:
+def _markers(pending: list[str]) -> set[str]:
+    return {marker for line in pending if MARKER_LINE_RE.match(line)
+            for marker in (BOUNDARY_MARKER, FACADE_MARKER) if marker in line}
+
+
+def parse(text: str, header: str = "header") -> Module:
+    at = _Place(header)
+    try:
+        return _parse(text, at)
+    except ContractSyntaxError as refusal:
+        raise ContractSyntaxError(f"{at}: {refusal}") from None
+
+
+def _parse(text: str, at: _Place) -> Module:
     module = Module()
     lines = text.splitlines()
     i = 0
@@ -220,16 +251,28 @@ def parse(text: str) -> Module:
 
     while i < len(lines):
         line = lines[i]
+        at.line = i + 1
 
         if line.strip().startswith("#") or "namespace" in line:
             i += 1
             continue
 
         doc_match = DOC_RE.match(line)
+        if STRAY_MARKER_RE.search(line) and not (
+                doc_match and MARKER_LINE_RE.match(doc_match.group(1))):
+            raise ContractSyntaxError(
+                f"{line.strip()!r}: a marker begins its comment line, and the comment is a `//` one. "
+                f"To write about one, leave out the @")
         if doc_match:
             pending.append(doc_match.group(1))
             i += 1
             continue
+
+        markers = _markers(pending)
+        if markers and not CLASS_RE.match(line):
+            raise ContractSyntaxError(
+                f"{' '.join(sorted(markers))} marks {(line.strip() or 'a blank line')!r}, which is "
+                f"not the `class Name {{` the generator reads, so nothing would cross")
 
         if not line.strip():
             pending.clear()
@@ -245,7 +288,7 @@ def parse(text: str) -> Module:
         m = ENUM_RE.match(line)
         if m:
             body, i = _read_body(lines, i)
-            module.declarations.append(Enum(m.group(1), _parse_enum_members(body, m.group(1)),
+            module.declarations.append(Enum(m.group(1), _parse_enum_members(body, m.group(1), at),
                                             _collect_doc(pending)))
             pending = []
             continue
@@ -256,7 +299,7 @@ def parse(text: str) -> Module:
             if templated:
                 pending, templated = [], False
                 continue
-            struct = Struct(m.group(1), _parse_fields(body, m.group(1)), _collect_doc(pending))
+            struct = Struct(m.group(1), _parse_fields(body, m.group(1), at), _collect_doc(pending))
             if struct.fields:
                 module.declarations.append(struct)
             pending = []
@@ -265,12 +308,15 @@ def parse(text: str) -> Module:
         m = CLASS_RE.match(line)
         if m:
             body, i = _read_body(lines, i)
-            is_boundary = any(BOUNDARY_MARKER in d for d in pending)
-            if is_boundary:
-                name = m.group(1)
+            name = m.group(1)
+            if markers == {FACADE_MARKER}:
+                raise ContractSyntaxError(
+                    f"interface {name}: {FACADE_MARKER} dispatches what {BOUNDARY_MARKER} mirrors, "
+                    f"so it needs both")
+            if markers:
                 module.declarations.append(Interface(
-                    name, _parse_methods(body, name), _collect_doc(pending),
-                    facade=any(FACADE_MARKER in d for d in pending)))
+                    name, _parse_methods(body, name, at), _collect_doc(pending),
+                    facade=FACADE_MARKER in markers))
             pending = []
             continue
 
@@ -326,19 +372,25 @@ def _read_body(lines: list[str], start: int) -> tuple[str, int]:
     return "\n".join(body), i
 
 
-def _parse_enum_members(body: str, name: str) -> list[str]:
-    members = []
-    # Comments are cut per line before the lines are joined: joined first, a trailing comment on one
-    # member ran to the end of the body and swallowed the members after it.
-    code = " ".join(_split_comment(line)[0] for line in body.splitlines())
-    for raw in code.split(","):
-        item = raw.strip()
-        if not item:
-            continue
-        m = re.fullmatch(r"(\w+)(?:\s*=\s*[^,]+)?", item)
-        if not m:
-            raise ContractSyntaxError(f"enum {name}: cannot parse member {item!r}")
-        members.append(m.group(1))
+def _parse_enum_members(body: str, name: str, at: _Place) -> list[str]:
+    members: list[str] = []
+    first = at.line
+    # Comments are cut per line, so that a trailing one cannot swallow the members after it.
+    for index, line in enumerate(body.splitlines()):
+        at.line = first + index
+        for item in (piece.strip() for piece in _split_comment(line)[0].split(",")):
+            if not item:
+                continue
+            m = re.fullmatch(r"(\w+)(?:\s*=\s*(.+))?", item)
+            if not m:
+                raise ContractSyntaxError(f"enum {name}: cannot parse member {item!r}")
+            # C++ sends the value and TypeScript reads an index into this list, so any other value
+            # would arrive as another member's name, or as none.
+            if m.group(2) not in (None, str(len(members))):
+                raise ContractSyntaxError(
+                    f"enum {name}: {item!r} is member {len(members)}, and a value other than that "
+                    f"would cross as the wrong name")
+            members.append(m.group(1))
     return members
 
 
@@ -381,11 +433,13 @@ def _split_top_level_commas(declarators: str) -> list[str]:
     return pieces
 
 
-def _parse_fields(body: str, name: str) -> list[Field]:
+def _parse_fields(body: str, name: str, at: _Place) -> list[Field]:
     fields: list[Field] = []
     pending: list[str] = []
+    first = at.line
 
-    for raw in body.splitlines():
+    for index, raw in enumerate(body.splitlines()):
+        at.line = first + index
         line = raw.strip()
         if not line:
             pending.clear()
@@ -433,17 +487,20 @@ def _parse_fields(body: str, name: str) -> list[Field]:
                     raise ContractSyntaxError(
                         f"struct {name}: cannot parse declarator {piece!r}")
                 fields.append(Field(piece, map_type(cpp_type, f"struct {name}.{piece}"),
-                                    _canonical_cpp(cpp_type), _collect_doc(pending)))
+                                    _canonical_cpp(cpp_type), _collect_doc(pending), str(at)))
         pending = []
     return fields
 
 
-def _parse_methods(body: str, name: str) -> list[Method]:
+def _parse_methods(body: str, name: str, at: _Place) -> list[Method]:
     methods: list[Method] = []
     pending: list[str] = []
     buffer = ""
+    first = at.line
 
-    for raw in body.splitlines():
+    for index, raw in enumerate(body.splitlines()):
+        if not buffer:
+            at.line = first + index
         code, trailing = _split_comment(raw)
         stripped = code.strip()
         doc = DOC_RE.match(raw)
@@ -480,7 +537,7 @@ def _parse_methods(body: str, name: str) -> list[Method]:
         returns, method_name, params = m.group(1), m.group(2), m.group(3)
         methods.append(Method(
             method_name,
-            _parse_params(params, f"{name}::{method_name}"),
+            _parse_params(params, f"{name}::{method_name}", at),
             map_type(returns, f"{name}::{method_name} return", as_return=True),
             _collect_doc(pending)))
         pending = []
@@ -491,7 +548,7 @@ def _parse_methods(body: str, name: str) -> list[Method]:
     return methods
 
 
-def _parse_params(params: str, context: str) -> list[Param]:
+def _parse_params(params: str, context: str, at: _Place) -> list[Param]:
     out: list[Param] = []
     if not params.strip():
         return out
@@ -503,7 +560,12 @@ def _parse_params(params: str, context: str) -> list[Param]:
                 f"{context}: parameter {piece!r} has no name — an unnamed parameter cannot be "
                 f"mirrored, and a guessed name would document nothing")
         name, cpp = m.group(2), m.group(1).strip()
-        out.append(Param(name, map_type(cpp, f"{context} parameter {name}"), cpp))
+        writable_reference = cpp.endswith("&") and not re.search(r"^const\b|\bconst\s*&$", cpp)
+        if writable_reference or re.search(r"\bspan<(?!\s*const\b)", cpp):
+            raise ContractSyntaxError(
+                f"{context}: the method can write through parameter {name}, and arguments cross one "
+                f"way: take it as const and return what is written")
+        out.append(Param(name, map_type(cpp, f"{context} parameter {name}"), cpp, str(at)))
     return out
 
 
@@ -531,18 +593,6 @@ def _split_params(params: str) -> list[str]:
 # order or widths — the failure that would otherwise decode into plausible nonsense rather than
 # failing. Little-endian throughout: every platform this runs on is.
 
-WIRE_KINDS = {
-    "bool": "bool",
-    "int8_t": "i32", "int16_t": "i32", "int32_t": "i32",
-    "uint8_t": "i32", "uint16_t": "i32", "uint32_t": "i32",
-    "int64_t": "f64",     # counts and timestamps; stays a JS number, as the mirror documents
-    "uint64_t": "u64",    # a content hash, or an equality-compared counter kept exact
-    "double": "f64", "float": "f64",
-    "std::string": "string", "std::string_view": "string",
-    "void": "void",
-}
-
-
 @dataclass(frozen=True)
 class BoundaryMethod:
     id: int
@@ -554,32 +604,6 @@ class BoundaryMethod:
     returns: str
 
 
-def wire_kind(cpp: str, context: str) -> str:
-    """Map a C++ type onto a wire kind, or raise. Named types resolve to struct/enum at emit."""
-    t = re.sub(r"\bconst\b", "", cpp).strip().rstrip("&").strip()
-
-    if "*" in t:
-        raise ContractSyntaxError(f"{context}: pointers have no wire representation: {cpp!r}")
-
-    m = re.fullmatch(r"(?:std::)?(?:vector|span)<(.+)>", t)
-    if m:
-        inner = re.sub(r"\bconst\b", "", m.group(1)).strip()
-        return "bytes" if inner == "uint8_t" else f"list:{inner}"
-
-    m = re.fullmatch(r"Result<(.+)>", t)
-    if m:
-        return wire_kind(m.group(1), context)
-
-    if t == "Status":
-        return "void"
-    if t in WIRE_KINDS:
-        return WIRE_KINDS[t]
-    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", t):
-        return f"named:{t}"
-
-    raise ContractSyntaxError(f"{context}: no wire representation for {cpp!r}")
-
-
 def _index(module: Module) -> tuple[dict[str, Struct], dict[str, Enum], set[str]]:
     structs = {d.name: d for d in module.declarations if isinstance(d, Struct)}
     enums = {d.name: d for d in module.declarations if isinstance(d, Enum)}
@@ -589,7 +613,7 @@ def _index(module: Module) -> tuple[dict[str, Struct], dict[str, Enum], set[str]
 
 # Smallest number of bytes a value of each wire kind can occupy. Strings, byte runs and lists
 # carry a 4-byte length prefix, so their minimum is that prefix with nothing after it.
-_MIN_WIRE_BYTES = {"bool": 1, "i32": 4, "f64": 8, "u64": 8, "string": 4, "bytes": 4}
+_MIN_WIRE_BYTES = {"bool": 1, "f64": 8, "u64": 8, "string": 4, "bytes": 4}
 
 
 def min_wire_size(kind: str, structs: dict[str, Struct], enums: set[str], ids: set[str],
@@ -615,9 +639,6 @@ def min_wire_size(kind: str, structs: dict[str, Struct], enums: set[str], ids: s
         # so rather than recursing until the stack runs out.
         if name in seen:
             raise ContractSyntaxError(f"{name} contains itself; that cannot be encoded")
-        # Field types are already mapped into the mirror's vocabulary by the parser, so this is
-        # wire_kind_from_ts and not wire_kind — the C++ mapper reads "number" as an unknown name
-        # and quietly returns the one-byte fallback, which is the bound this exists to replace.
         return sum(min_wire_size(wire_kind_from_ts(field.type), structs, enums, ids, seen + (name,))
                    for field in structs[name].fields)
     # A type the mirror does not know: assume nothing, and bound it by the smallest field there is.
@@ -726,8 +747,17 @@ def _parse_contracts(root: Path) -> Module:
         path = base / rel
         if not path.is_file():
             continue
-        module.declarations.extend(parse(path.read_text()).declarations)
+        module.declarations.extend(
+            parse(path.read_text(), str(path.relative_to(root))).declarations)
+    module.host_calls = "\n".join(host_calls(path.read_text())
+                                  for path in sorted((root / "bridge").rglob("*.cpp")))
     return module
+
+
+def host_calls(source: str) -> str:
+    """The `EM_JS` functions in a source file, without the comments that have a line of their own."""
+    calls = "\n".join(HOST_CALL_RE.findall(source))
+    return re.sub(r"^\s*//.*\n", "", calls, flags=re.M)
 
 
 def generate(root: Path) -> str:
@@ -815,6 +845,15 @@ import { Reader, Writer } from './wire';
 """
 
 
+def _refuse_float(what: str, declared: Field | Param) -> None:
+    # Everything with a fraction crosses as a double, so a float would be decoded by a narrowing
+    # that is undefined for 1e300 and in practice an infinity, which passes a check for `> 0`.
+    if _canonical_cpp(declared.cpp) == "float":
+        raise ContractSyntaxError(
+            f"{declared.place}: {what} {declared.name} is a float, which cannot be read back "
+            f"from the double it crosses as; declare it double")
+
+
 def _reachable_types(module: Module, methods: list[BoundaryMethod]) -> list[str]:
     """Names of every value type a boundary call can carry, in declaration order."""
     structs, enums, ids = _index(module)
@@ -836,11 +875,13 @@ def _reachable_types(module: Module, methods: list[BoundaryMethod]) -> list[str]
             raise ContractSyntaxError(f"boundary references unknown type {name!r}")
         wanted.add(name)
         for field in struct.fields:
+            _refuse_float(f"{name} field", field)
             visit(_field_wire_kind(struct, field))
 
     for method in methods:
         visit(wire_kind_from_ts(method.returns))
         for param in method.params:
+            _refuse_float(f"{method.wire_name} parameter", param)
             visit(wire_kind_from_ts(param.ts))
 
     order = [d.name for d in module.declarations
@@ -853,11 +894,7 @@ def _field_wire_kind(struct: Struct, field: Field) -> str:
 
 
 def wire_kind_from_ts(ts: str) -> str:
-    """Wire kind for an already-mapped TypeScript type.
-
-    Fields and method signatures are mapped to TypeScript during parsing, so this is the mapper
-    the emitters use; wire_kind() maps raw C++ and is what the strictness tests exercise.
-    """
+    """What a type crosses as, from the TypeScript type the parser mapped it to."""
     ts = ts.strip()
     m = re.fullmatch(r"Result<(.+)>", ts)
     if m:
@@ -883,8 +920,6 @@ def wire_kind_from_ts(ts: str) -> str:
 def _cpp_put(kind: str, expr: str, enums: set[str], ids: set[str], qualifier: str = "") -> str:
     if kind == "bool":
         return f"out.PutBool({expr});"
-    if kind == "i32":
-        return f"out.PutI32(static_cast<int32_t>({expr}));"
     if kind == "f64":
         return f"out.PutF64(static_cast<double>({expr}));"
     if kind == "u64":
@@ -910,8 +945,6 @@ def _cpp_get(kind: str, target: str, enums: set[str], ids: set[str], qualifier: 
              on_fail: str = "return false;", structs: dict[str, Struct] | None = None) -> str:
     if kind == "bool":
         return f"{target} = in.GetBool();"
-    if kind == "i32":
-        return f"{target} = static_cast<decltype({target})>(in.GetI32());"
     if kind == "f64":
         return f"{target} = static_cast<decltype({target})>(in.GetF64());"
     if kind == "u64":
@@ -1012,8 +1045,6 @@ def _ts_put(kind: str, expr: str, enums: dict[str, Enum], ids: set[str],
             writer: str = "out", qualifier: str = "") -> str:
     if kind == "bool":
         return f"{writer}.bool({expr});"
-    if kind in ("i32",):
-        return f"{writer}.i32({expr});"
     if kind == "f64":
         return f"{writer}.f64({expr});"
     if kind == "u64":
@@ -1039,8 +1070,6 @@ def _ts_get(kind: str, enums: dict[str, Enum], ids: set[str],
             reader: str = "input", qualifier: str = "") -> str:
     if kind == "bool":
         return f"{reader}.bool()"
-    if kind == "i32":
-        return f"{reader}.i32()"
     if kind == "f64":
         return f"{reader}.f64()"
     if kind == "u64":
@@ -1154,6 +1183,23 @@ def _cpp_result_encode(kind: str, enums: set[str], ids: set[str]) -> str:
     return _cpp_put(kind, "result.value", enums, ids, qualifier="codec::")
 
 
+# From the macro to the first `});` that begins a line, which is how each one here is laid out.
+HOST_CALL_RE = re.compile(r"^EM_JS\(.*?^\}\);", re.M | re.S)
+
+
+def contract_fingerprint(module: Module) -> int:
+    """A number for what crosses and how, which a page and a core compare before either reads the
+    other. Taken from the wire, the signatures and the functions the core calls in the page, so a
+    comment does not change it."""
+    # With the arguments' names, since two of one type can change places.
+    calls = [f"{m.wire_name}({', '.join(f'{p.name}: {p.ts}' for p in m.params)}): {m.returns}"
+             for m in method_table(module)]
+    crossing = "\n".join([emit_cpp_codec(module), emit_ts_codec(module), *calls,
+                          module.host_calls])
+    # 31 bits, so that it is the same number as an int32_t and in JavaScript.
+    return int(hashlib.sha256(crossing.encode()).hexdigest()[:8], 16) & 0x7FFFFFFF
+
+
 def emit_cpp_facade(module: Module) -> str:
     structs, enum_map, id_set = _index(module)
     enums = set(enum_map)
@@ -1171,6 +1217,9 @@ def emit_cpp_facade(module: Module) -> str:
     out.append("}  // namespace")
     out.append("")
     out.append("extern \"C\" {")
+    out.append("")
+    out.append("SPH_EXPORT int32_t sph_contract_fingerprint() { return "
+               f"{contract_fingerprint(module)}; }}")
     out.append("")
     out.append("SPH_EXPORT int32_t sph_facade_method_count() { return kMethodCount; }")
     out.append("")
@@ -1316,15 +1365,15 @@ def emit_ts_facade(module: Module) -> str:
         by_interface.setdefault(method.interface, []).append(method)
 
     out = [TS_FACADE_PREAMBLE]
+    out.append("/** What this side was generated from, compared with the core's own at boot. */")
+    out.append(f"export const CONTRACT_FINGERPRINT = {contract_fingerprint(module)};")
+    out.append("")
     for interface, group in by_interface.items():
         out.append(f"export function create{interface}Proxy(call: FacadeCall) {{")
         out.append("  return {")
         for method in group:
             params = ", ".join(f"{p.name}: {_ts_param_type(p.ts)}" for p in method.params)
-            ret = method.returns
-            out.append(f"    async {lower_camel(method.method)}({params}): "
-                       f"Promise<C.{ret[7:-1]}> {{" if False else
-                       f"    async {lower_camel(method.method)}({params}) {{")
+            out.append(f"    async {lower_camel(method.method)}({params}) {{")
             out.append("      const args = new Writer();")
             for param in method.params:
                 kind = wire_kind_from_ts(param.ts)

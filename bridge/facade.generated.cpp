@@ -37,7 +37,6 @@ const char* const kMethodNames[] = {
     "CaptureSessionManager.getPlan",
     "CaptureSessionManager.onMotion",
     "CaptureSessionManager.armBurst",
-    "CaptureSessionManager.offerFrame",
     "CaptureSessionManager.cameraInUse",
     "CaptureSessionManager.coverage",
     "CaptureSessionManager.candidates",
@@ -61,11 +60,13 @@ const char* const kMethodNames[] = {
     "ProjectManager.export",
 };
 
-constexpr int32_t kMethodCount = 27;
+constexpr int32_t kMethodCount = 26;
 
 }  // namespace
 
 extern "C" {
+
+SPH_EXPORT int32_t sph_contract_fingerprint() { return 966475325; }
 
 SPH_EXPORT int32_t sph_facade_method_count() { return kMethodCount; }
 
@@ -126,17 +127,7 @@ SPH_EXPORT int32_t sph_facade_call(int32_t methodId, const uint8_t* args,
       break;
     }
     case 3: {  // CaptureSessionManager.onMotion
-      std::vector<ImuSample> samples;
-      { const size_t count = in.GetCount(123);
-    samples.clear();
-    samples.resize(count);
-    for (auto& item : samples) { (void)codec::Decode(in, item); } }
-      if (!in.ok()) {
-        PutStatus(out, Fail(StatusCode::InvalidArgument, "facade",
-                            "malformed arguments"));
-        break;
-      }
-      auto result = runtime.captureSession().OnMotion(std::span<const ImuSample>(samples));
+      auto result = runtime.captureSession().OnMotion();
       PutStatus(out, result.status);
       if (result.ok()) {
         codec::Encode(out, result.value);
@@ -157,26 +148,7 @@ SPH_EXPORT int32_t sph_facade_call(int32_t methodId, const uint8_t* args,
       PutStatus(out, status);
       break;
     }
-    case 5: {  // CaptureSessionManager.offerFrame
-      NodeId node{};
-      node.value = in.GetId();
-      FrameRef frame{};
-      (void)codec::Decode(in, frame);
-      PoseSample pose{};
-      (void)codec::Decode(in, pose);
-      if (!in.ok()) {
-        PutStatus(out, Fail(StatusCode::InvalidArgument, "facade",
-                            "malformed arguments"));
-        break;
-      }
-      auto result = runtime.captureSession().OfferFrame(node, frame, pose);
-      PutStatus(out, result.status);
-      if (result.ok()) {
-        out.PutI32(static_cast<int32_t>(result.value));
-      }
-      break;
-    }
-    case 6: {  // CaptureSessionManager.cameraInUse
+    case 5: {  // CaptureSessionManager.cameraInUse
       auto result = runtime.captureSession().CameraInUse();
       PutStatus(out, result.status);
       if (result.ok()) {
@@ -184,7 +156,7 @@ SPH_EXPORT int32_t sph_facade_call(int32_t methodId, const uint8_t* args,
       }
       break;
     }
-    case 7: {  // CaptureSessionManager.coverage
+    case 6: {  // CaptureSessionManager.coverage
       auto result = runtime.captureSession().Coverage();
       PutStatus(out, result.status);
       if (result.ok()) {
@@ -192,7 +164,7 @@ SPH_EXPORT int32_t sph_facade_call(int32_t methodId, const uint8_t* args,
       }
       break;
     }
-    case 8: {  // CaptureSessionManager.candidates
+    case 7: {  // CaptureSessionManager.candidates
       NodeId node{};
       node.value = in.GetId();
       if (!in.ok()) {
@@ -208,7 +180,7 @@ SPH_EXPORT int32_t sph_facade_call(int32_t methodId, const uint8_t* args,
       }
       break;
     }
-    case 9: {  // CaptureSessionManager.candidatePreview
+    case 8: {  // CaptureSessionManager.candidatePreview
       NodeId node{};
       node.value = in.GetId();
       CandidateId candidate{};
@@ -227,7 +199,7 @@ SPH_EXPORT int32_t sph_facade_call(int32_t methodId, const uint8_t* args,
       }
       break;
     }
-    case 10: {  // CaptureSessionManager.requestRetake
+    case 9: {  // CaptureSessionManager.requestRetake
       NodeId node{};
       node.value = in.GetId();
       bool replace{};
@@ -241,7 +213,7 @@ SPH_EXPORT int32_t sph_facade_call(int32_t methodId, const uint8_t* args,
       PutStatus(out, status);
       break;
     }
-    case 11: {  // CaptureSessionManager.fillGaps
+    case 10: {  // CaptureSessionManager.fillGaps
       FoundGaps found{};
       (void)codec::Decode(in, found);
       if (!in.ok()) {
@@ -256,12 +228,12 @@ SPH_EXPORT int32_t sph_facade_call(int32_t methodId, const uint8_t* args,
       }
       break;
     }
-    case 12: {  // CaptureSessionManager.end
+    case 11: {  // CaptureSessionManager.end
       const Status status = runtime.captureSession().End();
       PutStatus(out, status);
       break;
     }
-    case 13: {  // PanoramaBuildManager.start
+    case 12: {  // PanoramaBuildManager.start
       ProjectId project{};
       project.value = in.GetId();
       BuildSpec spec{};
@@ -278,7 +250,7 @@ SPH_EXPORT int32_t sph_facade_call(int32_t methodId, const uint8_t* args,
       }
       break;
     }
-    case 14: {  // PanoramaBuildManager.poll
+    case 13: {  // PanoramaBuildManager.poll
       BuildId build{};
       build.value = in.GetId();
       if (!in.ok()) {
@@ -293,7 +265,7 @@ SPH_EXPORT int32_t sph_facade_call(int32_t methodId, const uint8_t* args,
       }
       break;
     }
-    case 15: {  // PanoramaBuildManager.panorama
+    case 14: {  // PanoramaBuildManager.panorama
       BuildId build{};
       build.value = in.GetId();
       if (!in.ok()) {
@@ -308,7 +280,7 @@ SPH_EXPORT int32_t sph_facade_call(int32_t methodId, const uint8_t* args,
       }
       break;
     }
-    case 16: {  // PanoramaBuildManager.panoramaPreview
+    case 15: {  // PanoramaBuildManager.panoramaPreview
       BuildId build{};
       build.value = in.GetId();
       if (!in.ok()) {
@@ -323,7 +295,7 @@ SPH_EXPORT int32_t sph_facade_call(int32_t methodId, const uint8_t* args,
       }
       break;
     }
-    case 17: {  // PanoramaBuildManager.ghosts
+    case 16: {  // PanoramaBuildManager.ghosts
       BuildId build{};
       build.value = in.GetId();
       if (!in.ok()) {
@@ -338,7 +310,7 @@ SPH_EXPORT int32_t sph_facade_call(int32_t methodId, const uint8_t* args,
       }
       break;
     }
-    case 18: {  // PanoramaBuildManager.gaps
+    case 17: {  // PanoramaBuildManager.gaps
       BuildId build{};
       build.value = in.GetId();
       if (!in.ok()) {
@@ -353,7 +325,7 @@ SPH_EXPORT int32_t sph_facade_call(int32_t methodId, const uint8_t* args,
       }
       break;
     }
-    case 19: {  // PanoramaBuildManager.invalidate
+    case 18: {  // PanoramaBuildManager.invalidate
       BuildId build{};
       build.value = in.GetId();
       std::vector<NodeId> dirty;
@@ -370,7 +342,7 @@ SPH_EXPORT int32_t sph_facade_call(int32_t methodId, const uint8_t* args,
       PutStatus(out, status);
       break;
     }
-    case 20: {  // PanoramaBuildManager.cancel
+    case 19: {  // PanoramaBuildManager.cancel
       BuildId build{};
       build.value = in.GetId();
       if (!in.ok()) {
@@ -382,7 +354,7 @@ SPH_EXPORT int32_t sph_facade_call(int32_t methodId, const uint8_t* args,
       PutStatus(out, status);
       break;
     }
-    case 21: {  // ProjectManager.list
+    case 20: {  // ProjectManager.list
       auto result = runtime.project().List();
       PutStatus(out, result.status);
       if (result.ok()) {
@@ -391,7 +363,7 @@ SPH_EXPORT int32_t sph_facade_call(int32_t methodId, const uint8_t* args,
       }
       break;
     }
-    case 22: {  // ProjectManager.create
+    case 21: {  // ProjectManager.create
       std::string title{};
       title = in.GetString();
       if (!in.ok()) {
@@ -406,7 +378,7 @@ SPH_EXPORT int32_t sph_facade_call(int32_t methodId, const uint8_t* args,
       }
       break;
     }
-    case 23: {  // ProjectManager.delete
+    case 22: {  // ProjectManager.delete
       ProjectId project{};
       project.value = in.GetId();
       if (!in.ok()) {
@@ -418,7 +390,7 @@ SPH_EXPORT int32_t sph_facade_call(int32_t methodId, const uint8_t* args,
       PutStatus(out, status);
       break;
     }
-    case 24: {  // ProjectManager.setSelection
+    case 23: {  // ProjectManager.setSelection
       ProjectId project{};
       project.value = in.GetId();
       NodeId node{};
@@ -434,7 +406,7 @@ SPH_EXPORT int32_t sph_facade_call(int32_t methodId, const uint8_t* args,
       PutStatus(out, status);
       break;
     }
-    case 25: {  // ProjectManager.getSelection
+    case 24: {  // ProjectManager.getSelection
       ProjectId project{};
       project.value = in.GetId();
       NodeId node{};
@@ -451,7 +423,7 @@ SPH_EXPORT int32_t sph_facade_call(int32_t methodId, const uint8_t* args,
       }
       break;
     }
-    case 26: {  // ProjectManager.export
+    case 25: {  // ProjectManager.export
       ProjectId project{};
       project.value = in.GetId();
       PanoramaRef panorama{};

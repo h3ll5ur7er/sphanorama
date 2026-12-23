@@ -14,6 +14,7 @@ import { createCaptureHost } from '../access/capture-host';
 import type { DocumentHost } from '../access/document-host';
 import type { ResidentAccess, SpillHost } from '../access/spill-host';
 import { loadCoreRuntime, type CoreRuntime } from './core';
+import { CoreStopped } from './facade';
 import type { FromWorker, ToWorker } from './protocol';
 import { openStores } from './stores';
 
@@ -38,6 +39,18 @@ function fail(seq: number, cause: unknown): void {
   scope.postMessage({ kind: 'failed', seq, detail: String(cause) });
 }
 
+/**
+ * Ends this worker, since nothing may enter the module again. An uncaught error is how the page
+ * learns that: it fails every call waiting on the worker, this one with them, and terminates it.
+ *
+ * What the core last wrote is saved first, because termination would take it. Not waited for
+ * long: until the page hears, the call that stopped the core has no answer.
+ */
+async function stop(cause: CoreStopped): Promise<void> {
+  await Promise.race([documents?.flush(), new Promise((done) => setTimeout(done, 1000))]);
+  reportError(cause);
+}
+
 async function boot(seq: number, coreUrl: string, access: ResidentAccess): Promise<void> {
   // Before the module, because the core reads documents through a synchronous port and a store
   // that is still loading would answer "no such project" to a session it should resume.
@@ -45,9 +58,8 @@ async function boot(seq: number, coreUrl: string, access: ResidentAccess): Promi
   ({ spill, documents } = stores);
   stores.documents.onPersistChange((failing) => scope.postMessage({ kind: 'persisting', failing }));
 
-  // Imported at runtime rather than bundled: the module is an artifact of the C++ build, and the
-  // two builds (ADR 0011) are selected by which one the deploy copied in. The page resolved the
-  // URL, because it is the side that knows the base path.
+  // Imported at runtime rather than bundled: the module is an artifact of the C++ build. The page
+  // resolved the URL, because it is the side that knows the base path.
   const factory = (await import(/* @vite-ignore */ coreUrl)).default;
   const host = { ...documents, ...captureHost };
   runtime = await loadCoreRuntime(async () => factory({ sphHost: host, sphSpill: spill }));
@@ -55,6 +67,7 @@ async function boot(seq: number, coreUrl: string, access: ResidentAccess): Promi
   scope.postMessage({
     kind: 'booted', seq, methods: runtime.methods(), spill: spill !== null, resident: stores.resident,
     motionSampleLayout: runtime.motionSampleLayout(),
+    sameContracts: runtime.sameContracts(),
     storageError: stores.documents.loadError(),
   });
 }
@@ -151,6 +164,10 @@ scope.onmessage = (event: MessageEvent<ToWorker>) => {
           return;
       }
     } catch (cause) {
+      if (cause instanceof CoreStopped) {
+        await stop(cause);
+        return;
+      }
       // Only requests have somewhere to report to. A push that threw would be a bug here rather
       // than something the page asked for, and swallowing it silently is worse than logging it.
       if ('seq' in message) fail(message.seq, cause);

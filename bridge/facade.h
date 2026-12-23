@@ -14,6 +14,10 @@
 // hard-coding ids that shift the day a method is inserted above them.
 extern "C" {
 
+// Which contracts this core was generated from. A page that has another number must not call it: the
+// two are cached separately, and each reads the other's bytes by position (ADR 0092).
+int32_t sph_contract_fingerprint();
+
 int32_t sph_facade_method_count();
 
 // Name of method `id`, or nullptr if out of range.
