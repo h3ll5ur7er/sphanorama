@@ -105,6 +105,27 @@ test('a capture this version cannot read says so, is kept, and leaves a new one 
   await aimAtACell(page);
 });
 
+test('a new capture says how much room is missing first, and starts all the same if told to',
+  async ({ page, server }) => {
+  await page.addInitScript(() => {
+    navigator.storage.estimate = async () => ({ quota: 500e6, usage: 100e6 });
+  });
+  await openPage(page, server);
+  await page.locator('#enable').click();
+  await expect(page.locator('#ask-text')).toContainText(/room for 400 MB: \d+ MB are missing/, {
+    timeout: 15000,
+  });
+  await expectReadable(page.locator('#ask-text'));
+  // Nothing waits with it: no light on the camera, no session and no project.
+  expect(await page.evaluate(async () => ({
+    camera: document.querySelector('video').srcObject,
+    plan: (await window.sphanoramaCore.captureSession.getPlan()).ok,
+    projects: (await window.sphanoramaCore.project.list()).value,
+  }))).toEqual({ camera: null, plan: false, projects: [] });
+  await page.locator('#ask-go').click();
+  await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
+});
+
 test('a layer that lets presses through still counts as painted over', async ({ page, server }) => {
   // The rings, the horizon and the arrow are such layers, and `expectReadable` is what says that
   // none of them covers the text.

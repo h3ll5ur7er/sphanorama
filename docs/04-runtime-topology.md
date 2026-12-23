@@ -41,6 +41,9 @@ Frames are most of the memory, so one component decides where their bytes are: t
   capture they belong to (ADR 0030, ADR 0035). One tab owns the file. A second tab gets one of its own,
   and what it captures cannot be continued after a reload (ADR 0063). There is room for one capture: starting a new one empties the
   file (ADR 0034).
+- **The page looks for room before a new capture.** It compares every photo of the plan, uncompressed, with
+  what the browser says is left, and asks whether to start where that is less. It does not refuse, because
+  the browser's number is an estimate. It also asks the browser not to clear what is stored.
 - **A browser without that kind of file still captures,** up to what fits in memory, but cannot build a
   panorama from it (ADR 0070). The native build is the same, with a fixed ceiling.
 

@@ -61,6 +61,20 @@ test('a capture is listed with how far it is, and deleted only after a yes', asy
   await startCapturing(page);
 });
 
+test('deleting a capture takes back the question that it answers', async ({ page, server }) => {
+  await page.addInitScript(() => {
+    navigator.storage.estimate = async () => ({ quota: 500e6, usage: 100e6 });
+  });
+  await openPage(page, server);
+  await page.evaluate(() => window.sphanoramaCore.project.create('in the way'));
+  await reload(page);
+  await page.locator('#enable').click();
+  await expect(page.locator('#ask-text')).toContainText('Delete a capture below', { timeout: 15000 });
+  await deleteRow(page, rows(page));
+  await expect(page.locator('#ask')).toBeHidden();
+  await expect(page.locator('#enable')).toBeEnabled();
+});
+
 test('deleting the capture that is running ends it, and nothing writes it back',
   async ({ page, server }) => {
   await openPage(page, server);

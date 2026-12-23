@@ -4,7 +4,7 @@ import type {
 } from '../../../../contracts/ts/contracts';
 import { createCameraHold } from './camera-hold';
 import { fakeDevice, held, ok, planOf, refused, settle } from './fakes';
-import { createQuestion } from '../question';
+import { createQuestion, type Question } from '../question';
 import { createSession } from './session';
 
 const STORED = 5 as ProjectId;
@@ -44,6 +44,8 @@ function rig() {
     photosKept: true,
     /** How many times the loop still says that it is writing photos. */
     unwritten: 0,
+    /** What is asked where there is no room for a plan. */
+    short: null as Question | null,
     sensor: 'GyroAccel',
     startMotion: async (): Promise<Result<void>> => ok(undefined),
     stopMotion: () => {},
@@ -65,6 +67,9 @@ function rig() {
     loop: [] as string[],
     running: false,
     plans: [] as CapturePlan[],
+    /** The plans that the phone was asked for room for, and how often it was asked to keep things. */
+    measured: [] as CapturePlan[],
+    kept: 0,
   };
   const session = createSession({
     core: {
@@ -100,6 +105,8 @@ function rig() {
     },
     saving: () => world.saving,
     photosKept: () => world.photosKept,
+    shortOfRoom: async (plan) => { seen.measured.push(plan); return world.short; },
+    keepStorage: () => { seen.kept += 1; },
     began: (project) => { seen.began.push(project); },
     leaving: async () => { did.push('leaving'); },
     left: () => { did.push('left'); },
@@ -148,6 +155,7 @@ describe('starting a capture', () => {
     r.session.offer({ resume: null, question: null });
     r.ui.start.click();
     expect(r.did).toEqual(['motion']);
+    expect(r.seen.kept).toBe(1);
   });
 
   it('starts once, however often the button is pressed', async () => {
@@ -402,6 +410,44 @@ describe('the question before a new capture', () => {
   });
 });
 
+describe('a new capture that there is no room for', () => {
+  const SHORT = { text: '530 MB are missing.', go: 'Start anyway', stay: 'Not now' };
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    r.world.short = SHORT;
+    r.session.offer({ resume: STORED, question: null });
+    await r.press(r.ui.start);
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('is asked about with nothing left on, open or stored while the answer is awaited', async () => {
+    expect(r.ask.text.textContent).toBe(SHORT.text);
+    expect(r.seen.measured).toEqual([PLAN]);
+    expect(r.did.slice(-3)).toEqual(['begin', 'end', `delete ${MADE}`]);
+    expect(r.session.current()).toBeNull();
+    expect(r.on()).toEqual(ALL_OFF);
+    expect(r.seen.began).toEqual([]);
+    expect(r.seen.panel).toBe(true);
+    await r.press(r.ask.stay);
+    expect(r.offered()).toEqual(['Resume', 'Start']);
+  });
+
+  it('starts all the same where the answer is yes, and is not asked twice', async () => {
+    await vi.advanceTimersByTimeAsync(600);
+    await r.press(r.ask.go);
+    expect(r.seen.measured).toHaveLength(1);
+    expect(r.stage()).toMatch(/^capturing/);
+    expect(r.on()).toEqual(ALL_ON);
+  });
+
+  it('is not asked about one that goes on, which has much of its room already', async () => {
+    await r.press(r.ask.stay);
+    await r.press(r.ui.resume);
+    expect(r.seen.measured).toHaveLength(1);
+    expect(r.stage()).toMatch(/^resumed/);
+  });
+});
+
 describe('a capture that stops', () => {
   beforeEach(async () => {
     r.session.offer({ resume: STORED, question: QUESTION });
@@ -518,6 +564,16 @@ describe('changing to another capture', () => {
     expect(r.seen.began).toEqual([OTHER]);
     expect(r.session.current()).toBe(OTHER);
     expect(r.stage()).toBe('resumed — 3 cells planned');
+  });
+
+  it('takes away a question about another start', async () => {
+    r.session.offer({ resume: STORED, question: QUESTION });
+    await r.press(r.ui.start);
+    r.session.open(OTHER);
+    await settle();
+    r.session.ended('camera');
+    expect(r.ask.box.hidden).toBe(true);
+    expect(r.offered()).toEqual(['Go on', 'Start']);
   });
 
   it('ends the open one first, with its last photos written', async () => {

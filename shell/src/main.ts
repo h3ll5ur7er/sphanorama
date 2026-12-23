@@ -9,7 +9,10 @@ import type { BuildId, CapturePlan, ProjectId } from '../../contracts/ts/contrac
 import { createCameraAccess } from './access/camera';
 import { createMotionSensorAccess } from './access/motion';
 import { coreReadsThisPagesMotion, flattenImuSamples } from './access/capture-host';
-import { canvasDrawTarget, createFrameGrabber, GRAB_MAX_EDGE } from './access/preview-frame';
+import {
+  canvasDrawTarget, createFrameGrabber, fitWithin, GRAB_MAX_EDGE,
+} from './access/preview-frame';
+import { createStorageRoom } from './access/storage-room';
 import { toImuSample } from './access/orientation';
 import { describeAttitude } from './clients/capture/attitude';
 import { createBurstArmer } from './clients/capture/burst-armer';
@@ -17,6 +20,7 @@ import { createCameraHold } from './clients/capture/camera-hold';
 import { createCaptureLoop, type CaptureLoop } from './clients/capture/capture-loop';
 import { createGuidanceView } from './clients/capture/guidance-view';
 import { photoStorage, startOffer } from './clients/capture/resume';
+import { askForRoom, roomFor } from './clients/capture/room';
 import { createSession, type Session } from './clients/capture/session';
 import {
   CORE_FROM_ANOTHER_UPDATE, describeFailure, formatCapabilities, panelToggleLabel,
@@ -87,11 +91,13 @@ function startCore(tier: TierAccess) {
 
 /**
  * The capture: the camera, the sensor, the loop over them, and what the page offers to press.
- * `changed` hears that the open capture is another one, or has stopped.
+ * `list` is the captures there are, read again when the open one is another, or has stopped.
  */
-function wireCapture(core: SphanoramaCore, remote: RemoteCore, changed: () => void) {
+function wireCapture(core: SphanoramaCore, remote: RemoteCore,
+                     list: { refresh(): void; count(): number }) {
   const device = createCameraAccess(navigator.mediaDevices);
   const motion = createMotionSensorAccess(window);
+  const storage = createStorageRoom(navigator.storage);
   // Drawing the viewfinder and reading it back is the only way from a <video> to bytes that works
   // in every browser (ADR 0021).
   const grabFrame = createFrameGrabber(canvasDrawTarget(document.createElement('canvas')));
@@ -170,7 +176,7 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore, changed: () => vo
     failed: callFailed,
     ended(why) {
       session.ended(why);
-      changed();
+      list.refresh();
     },
     clock: {
       now: () => performance.now(),
@@ -205,6 +211,13 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore, changed: () => vo
     loop,
     saving: () => saving,
     photosKept: () => photosKept,
+    async shortOfRoom(plan) {
+      // Zero from a camera that does not say how large its pictures are, which needs no room.
+      const { maxWidth, maxHeight } = device.capabilities();
+      const photo = fitWithin(maxWidth, maxHeight, GRAB_MAX_EDGE);
+      return askForRoom(roomFor(plan, photo), await storage.free(), list.count());
+    },
+    keepStorage: () => storage.keep(),
     began(project) {
       review = createReviewPanel(
         {
@@ -220,7 +233,7 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore, changed: () => vo
         },
         paintPreviewOnCanvas);
       buildFor(project);
-      changed();
+      list.refresh();
     },
     async leaving() {
       review?.close();
@@ -230,7 +243,7 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore, changed: () => vo
     left() {
       photosKept = true;
       openPanel(true);
-      changed();
+      list.refresh();
     },
     openPanel,
     pause: () => new Promise((resolve) => { setTimeout(resolve, 50); }),
@@ -312,8 +325,10 @@ function wireLibrary(core: SphanoramaCore, remote: RemoteCore, session: Session)
    * Reads what is stored and puts up what can be done with it (ADR 0036). `say` is for a page with
    * nothing open and nothing more important on its stage line.
    */
+  let count = 0;
   const read = async (say: boolean) => {
     const listed = await core.project.list();
+    count = listed.ok ? listed.value.length : 0;
     const storageError = remote.storageError();
     const offer = startOffer(listed, storageError, photoStorage(remote));
     session.offer(offer);
@@ -342,6 +357,7 @@ function wireLibrary(core: SphanoramaCore, remote: RemoteCore, session: Session)
     });
   return {
     read,
+    count: () => count,
     /** After something changed. A core that is gone lists nothing, and is reported elsewhere. */
     refresh() { read(false).catch(() => library.show([], null)); },
   };
@@ -359,8 +375,9 @@ async function main() {
     window.addEventListener('pagehide', () => tier.depart());
     window.addEventListener('pageshow', (event) => { if (event.persisted) tier.resume(); });
     const { core, remote } = await startCore(tier);
-    let refresh = () => {};
-    const session = wireCapture(core, remote, () => refresh());
+    let library: ReturnType<typeof wireLibrary> | null = null;
+    const list = { refresh: () => library?.refresh(), count: () => library?.count() ?? 0 };
+    const session = wireCapture(core, remote, list);
 
     // On the way out, because a phone drops a background tab without warning. On the way back too:
     // whoever left to free some space should see saving resume now, not at the next retry.
@@ -399,7 +416,7 @@ async function main() {
     // Known from the boot, so nothing is asked of a core that this page would misread, and nothing
     // is offered: its own refusal would come after the camera was opened (ADR 0074).
     if (core.sameContracts() && coreReadsThisPagesMotion(core.motionSampleLayout())) {
-      const library = wireLibrary(core, remote, session);
+      library = wireLibrary(core, remote, session);
       const listed = await library.read(true);
       // How many methods and projects the core has: a call that went there and back. An empty listing
       // from a store that would not load is not a count of nothing (ADR 0078).
@@ -408,10 +425,9 @@ async function main() {
         : storageError !== null
           ? `${core.methods().length} methods · projects not loaded`
           : `${core.methods().length} methods · ${listed.value.length} projects`;
-      refresh = library.refresh;
       // Its counts are as old as the last look at it.
       panelToggle.addEventListener('click', () => {
-        if (panel.dataset.open === 'true') refresh();
+        if (panel.dataset.open === 'true') list.refresh();
       });
     } else {
       el('enable').hidden = true;

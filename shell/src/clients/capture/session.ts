@@ -48,6 +48,10 @@ export interface SessionPorts {
   saving(): boolean;
   /** Whether the photos taken so far are reaching the disk, which can fill up and be freed again. */
   photosKept(): boolean;
+  /** What to ask before a new capture of this plan, where there is no room for all of it. */
+  shortOfRoom(plan: CapturePlan): Promise<Question | null>;
+  /** Asks the browser not to clear what is stored. */
+  keepStorage(): void;
   /** A session is under way on this project, and its loop is about to start. */
   began(project: ProjectId): void;
   /** The session is about to end: takes it off the page, and settles once nothing here uses it. */
@@ -57,7 +61,7 @@ export interface SessionPorts {
   /** The panel is folded while the picture is the interface, and open when there is something to press. */
   openPanel(open: boolean): void;
   /** Asks in place of the two buttons. */
-  question: Pick<Asking, 'ask'>;
+  question: Asking;
   /** Resolves a moment later. */
   pause(): Promise<void>;
   ui: SessionElements;
@@ -290,8 +294,24 @@ export function createSession(ports: SessionPorts): Session {
     put({});
   };
 
-  /** A session, and the loop over its plan. No `pressed` is a press in the list of captures. */
-  const begin = async (pressed: Button | null, resume: ProjectId | null) => {
+  /**
+   * Asks whether to start all the same. Nothing is open and nothing is switched on until the answer,
+   * which may never come.
+   */
+  const askAboutRoom = async (short: Question, made: ProjectId) => {
+    switchOff();
+    await core.end();
+    project = null;
+    await core.deleteProject(made);
+    offerAgain();
+    ports.question.ask(short, () => change('start', null, true), () => ui.start.focus());
+  };
+
+  /**
+   * A session, and the loop over its plan. No `pressed` is a press in the list of captures, and `anyway`
+   * a new capture that has been told that there is little room.
+   */
+  const begin = async (pressed: Button | null, resume: ProjectId | null, anyway: boolean) => {
     // Already on after a resume that the core refused.
     const missing = camera.held() ? null : await switchOn();
     if (missing !== null) {
@@ -309,6 +329,12 @@ export function createSession(ports: SessionPorts): Session {
     const planned = await core.getPlan();
     if (!planned.ok) {
       giveUp(`${describeFailure(planned.status)} Reload to start again.`);
+      return;
+    }
+    // Only the core lays a plan, and only for a session, so this cannot be asked before one begins.
+    const short = resume !== null || anyway ? null : await ports.shortOfRoom(planned.value);
+    if (short !== null) {
+      await askAboutRoom(short, begun);
       return;
     }
     plan = planned.value;
@@ -382,11 +408,16 @@ export function createSession(ports: SessionPorts): Session {
   };
 
   /** Starts a new capture, or goes on with `resume`, in place of the one that is open. */
-  const change = (pressed: Button | null, resume: ProjectId | null) => attempt(pressed, async () => {
-    // Without a wait where there is nothing to leave: `begin` asks for the sensor inside the press.
-    if (project !== null) await leave();
-    await begin(pressed, resume);
-  });
+  const change = (pressed: Button | null, resume: ProjectId | null, anyway = false) => {
+    // A press in the list goes past it.
+    ports.question.drop();
+    attempt(pressed, async () => {
+      // Without a wait where there is nothing to leave: `begin` asks for the sensor inside the press.
+      if (project !== null) await leave();
+      await begin(pressed, resume, anyway);
+    });
+    ports.keepStorage();
+  };
 
   /** Says what a press would cost before it does it. */
   const askFirst = (question: Question | null, from: HTMLElement | null, go: () => void) => {
