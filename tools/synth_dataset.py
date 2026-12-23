@@ -376,8 +376,7 @@ def unproject(lens: Intrinsics, pixels: np.ndarray) -> tuple[np.ndarray, np.ndar
     yn = yd.copy()
 
     # Pull the starting guess in until it is somewhere the map is defined. Without this a pincushion
-    # lens starts outside its own answer and the first step leaps the fold — ADR 0046 records the
-    # core refusing pixels its own `Project` had just produced for exactly that reason.
+    # lens starts outside its own answer, and the first step leaps the fold (ADR 0046).
     for _ in range(BACKTRACK_STEPS):
         outside = ~defined_at(lens, xn, yn)
         if not outside.any():

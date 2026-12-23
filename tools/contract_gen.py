@@ -335,9 +335,8 @@ def _parse(text: str, at: _Place) -> Module:
 
 
 def _split_comment(line: str) -> tuple[str, str]:
-    """A line's code, and its `//` comment. The one place that says where code stops: three
-    readers each said it their own way, and the method reader did not say it at all, so a comment
-    on one method hid its `;` and the next method was read into the same declaration and lost."""
+    """A line's code, and its `//` comment. Every reader asks here where code stops: one that took a
+    comment for code would miss a `;` and read two methods as one."""
     code, _, comment = line.partition("//")
     return code, comment
 
@@ -513,7 +512,7 @@ def _parse_methods(body: str, name: str, at: _Place) -> list[Method]:
             pending.append(doc.group(1))
             continue
         # Inside a declaration a comment has no member of its own to document, and the mirror
-        # carries doc per member (ADR 0009): refused, as it was while comments reached the matcher.
+        # carries doc per member (ADR 0009).
         if buffer and trailing.strip() and not stripped:
             raise ContractSyntaxError(
                 f"interface {name}: a comment inside the declaration {buffer!r}")
@@ -1017,12 +1016,9 @@ def emit_cpp_codec(module: Module) -> str:
         for field in struct.fields:
             kind = _field_wire_kind(struct, field)
             if _canonical_cpp(field.cpp) == "int64_t":
-                # The same rule as the narrow integers below, through the one predicate that can
-                # express a 64-bit bound. `GetInteger` refuses to instantiate for `int64_t` —
-                # `IsRepresentableInteger` static_asserts `sizeof(T) <= 4`, because converting
-                # `INT64_MAX` to a double rounds up and the range test would then accept a value
-                # one past the end — so these fields were cast straight off `GetF64` instead.
-                # Every timestamp in these contracts is one of them.
+                # The same rule as for the narrow integers below. `GetInteger` cannot be asked for
+                # 64 bits: `INT64_MAX` rounds up as a double, and its range test would accept a
+                # value one past the end.
                 out.append(f"  value.{field.name} = in.GetInt64();")
                 continue
             if field.cpp in NARROW_INTEGERS:

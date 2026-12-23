@@ -189,8 +189,7 @@ class MethodTableTest(unittest.TestCase):
     def test_ids_are_dense_and_stable_under_reparse(self):
         first = [m.wire_name for m in contract_gen.method_table(self.module)]
         second = [m.wire_name for m in contract_gen.method_table(self.module)]
-        # Asserted before the comparisons, because every one of them holds for an empty table —
-        # which is exactly how this suite went green against a generator that emitted nothing.
+        # Asserted before the comparisons, because every one of them holds for an empty table.
         self.assertEqual(len(first), 3)
         self.assertEqual(first, second)
         self.assertEqual([m.id for m in contract_gen.method_table(self.module)],
@@ -387,9 +386,7 @@ class MethodTableTest(unittest.TestCase):
         self.assertNotIn("static_cast<decltype(maxEdge)>(in.GetF64())", cpp)
 
     def test_an_int64_parameter_is_read_as_an_integer_too(self):
-        # The same rule as the fields, which got it one round earlier. A parameter is the door a
-        # facade client knocks on directly, so if either half deserved the check first it was this
-        # one — it was simply the half that had no predicate to call.
+        # The same rule as for fields.
         module = parse(
             "// @boundary @facade\n"
             "class ICaptureSessionManager {\n"
@@ -401,11 +398,8 @@ class MethodTableTest(unittest.TestCase):
         self.assertNotIn("static_cast<int64_t>(in.GetF64())", cpp)
 
     def test_an_int64_field_is_read_as_an_integer_too(self):
-        # The third door. `int32_t` fields went through `GetInteger` and `int64_t` ones did not,
-        # because `IsRepresentableInteger` static_asserts `sizeof(T) <= 4` — a 32-bit type's
-        # bounds are exactly representable as doubles and a 64-bit one's are not. So every
-        # timestamp in these contracts was cast straight off `GetF64`, which is undefined for a
-        # NaN, an infinity or a 1e300, and every one of those is a value the far side can present.
+        # Through a reader of its own, because a 64-bit type's bounds are not exact as doubles. A
+        # cast of a NaN, an infinity or 1e300 is undefined, and the page can send each of them.
         module = parse(
             "struct ImuSample {\n"
             "  int64_t timestampNs = 0;\n"

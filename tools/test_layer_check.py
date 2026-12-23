@@ -64,7 +64,7 @@ class LayerFixture(unittest.TestCase):
 
 
 class LayerRuleTest(LayerFixture):
-    # -- the rule that motivated splitting the contracts in the first place ------------------
+    # -- one interface to a header is what lets the checker see this (ADR 0008) ----------------
     def test_manager_including_another_manager_is_a_violation(self):
         self.repo.write("core/src/managers/panorama_build_manager.cpp",
                         '#include "sphanorama/managers/capture_session_manager.h"\n')

@@ -78,7 +78,7 @@ inline Status Fail(StatusCode code, const char* component, std::string detail = 
 #define SPH_CONCAT_INNER(a, b) a##b
 #define SPH_CONCAT(a, b) SPH_CONCAT_INNER(a, b)
 
-// Usage: SPH_TRY(auto plan, planner.Plan(spec, lens));
+// Usage: SPH_TRY(auto plan, planner.Plan(spec));
 // Works in any function returning Status or Result<U>.
 #define SPH_TRY(decl, expr)                                                               \
   auto SPH_CONCAT(sph_try_, __LINE__) = (expr);                                           \
