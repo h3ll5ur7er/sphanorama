@@ -55,9 +55,8 @@ TEST(WholeCaptureBurst, OneSharpFrameAmongTheOthers) {
     const Result<QualityScore> score = engine.Score(candidate.frame, candidate.pose, context);
     ASSERT_TRUE(score.ok()) << score.status.detail;
     candidate.quality = score.value;
-    std::printf("[burst] %s: sharpness %.0f, exposure agreement %.2f, motion blur %.2f\n",
-                taken.what, score.value.sharpness, score.value.exposureAgreement,
-                score.value.motionBlur);
+    std::printf("[burst] %s: sharpness %.0f, mean brightness %.0f\n", taken.what,
+                score.value.sharpness, score.value.meanLuma);
     burst.push_back(candidate);
   }
   const Result<std::vector<CandidateId>> ranked = engine.Rank(burst, SelectionPolicy{});
@@ -66,11 +65,10 @@ TEST(WholeCaptureBurst, OneSharpFrameAmongTheOthers) {
   const auto kept = static_cast<size_t>(ranked.value.front().value - 1);
   std::printf("[burst] kept: %s\n", kBurst[kept].what);
 
-  // The sharp frame should be the one kept. It is not today: sharpness goes with the square of the
-  // brightness, which is worth more to the smeared frame than the smear costs it, and the turn rate
-  // is not read. Relative to the brightness the ratio should be about 0.6.
-  EXPECT_LT(burst[2].quality.sharpness, 1.45 * burst[1].quality.sharpness);
-  // To hold as that changes: divided by its brightness, a dark frame's noise reads as detail.
+  // The smeared frame has the most edge energy of the four, for being the brightest, and the dark
+  // one has the most for its brightness, all of it noise. The first is the sharp one again, taken
+  // while the phone turned.
+  EXPECT_EQ(ranked.value.front(), burst[1].id);
   EXPECT_EQ(ranked.value.back(), burst[3].id);
 }
 

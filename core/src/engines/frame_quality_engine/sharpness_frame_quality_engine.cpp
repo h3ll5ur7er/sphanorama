@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include "utilities/pixel_format.h"
 
@@ -18,6 +19,16 @@ constexpr const char* kComponent = "SharpnessFrameQualityEngine";
 // the opposite of the answer. Averaging into larger pixels first suppresses that and leaves the
 // structure, and it makes the cost independent of what the camera happened to hand over.
 constexpr int32_t kMeasureEdge = 256;
+
+// How dark a frame may be, as a share of the brightest beside it, and still have its sharpness taken
+// for its brightness. Below this the division would count noise as detail. A share rather than a
+// level, because in a dim room every frame is dark and the smeared one is still the bright one.
+constexpr double kDarkestShare = 0.5;
+
+// The turn that slides the picture by one of `Measure`'s pixels, a 256th of a phone's 66 degrees,
+// while a shutter is open for 1/60 s. The exposure time is a guess, because the camera port does not
+// report one. What ADR 0066 takes for hand shake, 3 to 10 degrees a second, is below this.
+constexpr double kSmearingTurnRadPerS = 0.27;
 
 /**
  * How a format carries its luma, and the one place that is decided.
@@ -99,6 +110,47 @@ double LumaAt(std::span<const uint8_t> bytes, PixelFormat format, int64_t stride
 }
 
 bool HasReadableLuma(PixelFormat format) { return LumaKindOf(format) != LumaKind::None; }
+
+/**
+ * 1 for a frame as bright as the `others` it was compared with, falling by its mean difference from
+ * them over the 0 to 255 range. 1 with nothing to compare it with.
+ */
+double ExposureAgreement(double totalDifference, size_t others) {
+  if (others == 0) return 1.0;
+  return std::max(0.0, 1.0 - totalDifference / static_cast<double>(others) / 255.0);
+}
+
+/**
+ * Between 0 and 1: 1 for a phone held still, a half at `kSmearingTurnRadPerS`. A phone that measures
+ * no rate reports zero with every frame, which favours none of them.
+ */
+double Stillness(const PoseSample& pose) {
+  const Vec3& rate = pose.angularVelocity;
+  const double turn = std::hypot(rate.x, rate.y, rate.z) / kSmearingTurnRadPerS;
+  return 1.0 / (1.0 + turn * turn);
+}
+
+/**
+ * Each candidate's mean luma. One written down before brightness was measured holds a zero, and is
+ * taken to be as bright as the rest are on average, so that a retake is judged beside it.
+ */
+std::vector<double> Brightness(std::span<const Candidate> candidates) {
+  double total = 0.0;
+  size_t measured = 0;
+  for (const Candidate& candidate : candidates) {
+    if (candidate.quality.meanLuma <= 0) continue;
+    total += candidate.quality.meanLuma;
+    ++measured;
+  }
+  const double usual = measured > 0 ? total / static_cast<double>(measured) : 1.0;
+  std::vector<double> brightness;
+  brightness.reserve(candidates.size());
+  for (const Candidate& candidate : candidates) {
+    const double meanLuma = candidate.quality.meanLuma;
+    brightness.push_back(meanLuma > 0 ? meanLuma : usual);
+  }
+  return brightness;
+}
 
 }  // namespace
 
@@ -260,7 +312,7 @@ Result<SharpnessFrameQualityEngine::Measured> SharpnessFrameQualityEngine::Measu
   // The four-neighbour Laplacian, and its variance over the interior. Variance rather than mean
   // magnitude because a smooth gradient — a wall, a sky — has a large first derivative and almost
   // no second one, so the mean would rank a photograph of a gradient above a photograph of a
-  // texture. Edges are what change the response frame to frame; brightness is not.
+  // texture. It grows with the square of the exposure, which `Rank` takes out again.
   double sum = 0.0;
   double sumSquares = 0.0;
   int64_t count = 0;
@@ -292,86 +344,57 @@ Result<QualityScore> SharpnessFrameQualityEngine::Score(const FrameRef& frame, c
 
   QualityScore score;
   score.sharpness = measured.value.sharpness;
+  score.meanLuma = measured.value.meanLuma;
 
-  // Agreement with the rest of this burst. Where the camera can hold an exposure lock across the
-  // burst this should be near-perfect; it is measured anyway, because a lock is what a camera
-  // *offers* rather than what it guarantees, and a device with no manual mode captures with the
-  // exposure moving between frames. This is the number that says which happened.
-  //
-  // The siblings are re-measured rather than read off their stored scores, because QualityScore
-  // has nowhere to carry a mean luma. That is n(n-1)/2 reads over a burst — ten for the default
-  // five — and it is worth stating rather than hiding: if a burst ever grows past a handful of
-  // frames, this wants the mean carried on the candidate instead.
-  double agreement = 1.0;
-  int32_t compared = 0;
-  double drift = 0.0;
+  double difference = 0.0;
+  size_t compared = 0;
   for (const Candidate& sibling : context.siblings) {
-    if (sibling.frame.id.value == frame.id.value) continue;
-    auto other = Measure(sibling.frame);
-    if (!other.ok()) continue;   // a sibling that cannot be read is not this frame's failure
-    drift += std::abs(measured.value.meanLuma - other.value.meanLuma);
+    if (sibling.frame.id.value == frame.id.value || sibling.quality.meanLuma <= 0) continue;
+    difference += std::abs(score.meanLuma - sibling.quality.meanLuma);
     ++compared;
   }
-  if (compared > 0) {
-    // Over the full 0–255 range, so a frame that agrees exactly scores 1 and one at the opposite
-    // end of the range scores 0. Linear because the thing it feeds is a weighted sum, and a curve
-    // here would be a second tuning knob hidden inside a measurement.
-    agreement = std::max(0.0, 1.0 - (drift / compared) / 255.0);
-  }
-  score.exposureAgreement = agreement;
-
-  // A per-frame summary, and **not** the number Rank sorts on. Rank normalises sharpness across
-  // the candidate set before weighting it, and the set is the only place that range can be known —
-  // so a value computed here from one frame cannot be on the same scale as one computed there.
-  // The contract calls this "the single number selection sorts on", which was written before that
-  // tension was visible; Rank takes the policy and Score does not, so Rank has to be the
-  // authority and this is a readout beside it.
-  //
-  // The weights come from a default-constructed policy rather than being written out again, so
-  // there is one place a default lives and this cannot drift away from it.
-  const SelectionPolicy defaults;
-  score.aggregate = defaults.weightSharpness * score.sharpness +
-                    defaults.weightExposure * score.exposureAgreement;
+  score.exposureAgreement = ExposureAgreement(difference, compared);
   return Ok(score);
 }
 
 Result<std::vector<CandidateId>> SharpnessFrameQualityEngine::Rank(
     std::span<const Candidate> candidates, const SelectionPolicy& policy) {
-  std::vector<CandidateId> ranked;
-  ranked.reserve(candidates.size());
-  for (const Candidate& candidate : candidates) ranked.push_back(candidate.id);
-  if (candidates.empty()) return Ok(std::move(ranked));
+  // Every reading is brought to between 0 and 1 before it is weighed. Sharpness runs into the
+  // thousands on no scale of its own, so weighed as it comes it would let the units decide.
+  const std::vector<double> brightness = Brightness(candidates);
+  double brightest = 0.0;
+  for (const double meanLuma : brightness) brightest = std::max(brightest, meanLuma);
 
-  // Sharpness has no natural scale — it depends on contrast and on how much texture the scene
-  // happens to contain — so weighting it against a [0,1] agreement would let the units decide the
-  // answer instead of the policy. Normalising across the set is what makes the weights mean what
-  // they say, and the set is the only place the range can be known.
+  std::vector<double> sharpness;
+  sharpness.reserve(candidates.size());
   double sharpest = 0.0;
-  for (const Candidate& candidate : candidates) {
-    sharpest = std::max(sharpest, candidate.quality.sharpness);
+  for (size_t at = 0; at < candidates.size(); ++at) {
+    const double divisor = std::max(brightness[at], kDarkestShare * brightest);
+    sharpness.push_back(candidates[at].quality.sharpness / (divisor * divisor));
+    sharpest = std::max(sharpest, sharpness.back());
   }
-
-  const auto merit = [&](const Candidate& candidate) {
-    const double sharpness = sharpest > 0.0 ? candidate.quality.sharpness / sharpest : 0.0;
-    return policy.weightSharpness * sharpness +
-           policy.weightExposure * candidate.quality.exposureAgreement;
-  };
 
   std::vector<std::pair<double, uint64_t>> order;
   order.reserve(candidates.size());
-  for (const Candidate& candidate : candidates) {
-    order.emplace_back(merit(candidate), candidate.id.value);
+  for (size_t at = 0; at < candidates.size(); ++at) {
+    double difference = 0.0;
+    for (const double other : brightness) difference += std::abs(brightness[at] - other);
+    const double merit =
+        policy.weightSharpness * (sharpest > 0.0 ? sharpness[at] / sharpest : 0.0) +
+        policy.weightExposure * ExposureAgreement(difference, candidates.size() - 1) +
+        policy.weightStillness * Stillness(candidates[at].pose);
+    order.emplace_back(merit, candidates[at].id.value);
   }
-  // Best first, and equal merit falls back to the identity. Stable order matters more than which
-  // of two equals wins: the build graph is keyed on the selection, so a ranking that reordered
-  // them between runs would invalidate cached stages for nothing.
+  // Best first, and equal merit falls back to the identity, so that the same candidates always make
+  // the same choice.
   std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) {
     if (a.first != b.first) return a.first > b.first;
     return a.second < b.second;
   });
 
-  ranked.clear();
-  for (const auto& [score, id] : order) ranked.push_back(CandidateId{id});
+  std::vector<CandidateId> ranked;
+  ranked.reserve(order.size());
+  for (const auto& [merit, id] : order) ranked.push_back(CandidateId{id});
   return Ok(std::move(ranked));
 }
 

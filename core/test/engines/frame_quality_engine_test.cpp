@@ -186,13 +186,48 @@ class FrameQuality : public ::testing::Test {
     return scored.value.sharpness;
   }
 
-  Candidate CandidateOf(uint64_t id, const FrameRef& frame, double sharpness) {
+  /** One picture at `gain` times the exposure. Its levels stay whole at 0.5, 1 and 1.5. */
+  FrameRef Exposed(double gain) {
+    return Frame([gain](int32_t x, int32_t y) -> uint8_t {
+      return static_cast<uint8_t>(((x / 4) + (y / 4)) % 2 == 0 ? 40 * gain : 120 * gain);
+    });
+  }
+
+  /** The frames as one burst, each scored on arrival beside those before it, as a capture does. */
+  std::vector<Candidate> Burst(const std::vector<FrameRef>& frames) {
+    std::vector<Candidate> burst;
+    for (const FrameRef& frame : frames) {
+      NodeContext context;
+      context.siblings = burst;
+      const Result<QualityScore> scored = engine.Score(frame, PoseSample{}, context);
+      EXPECT_TRUE(scored.ok()) << scored.status.detail;
+      Candidate candidate;
+      candidate.id = CandidateId{burst.size() + 1};
+      candidate.frame = frame;
+      candidate.quality = scored.value;
+      burst.push_back(candidate);
+    }
+    return burst;
+  }
+
+  /** A candidate as `Rank` sees it: numbers, and no frame. */
+  static Candidate Scored(uint64_t id, double sharpness, double meanLuma,
+                          double turningRadPerS = 0) {
     Candidate candidate;
     candidate.id = CandidateId{id};
-    candidate.frame = frame;
     candidate.quality.sharpness = sharpness;
-    candidate.quality.exposureAgreement = 1.0;
+    candidate.quality.meanLuma = meanLuma;
+    candidate.pose.angularVelocity = Vec3{0, turningRadPerS, 0};
     return candidate;
+  }
+
+  std::vector<uint64_t> Ranked(const std::vector<Candidate>& candidates,
+                               const SelectionPolicy& policy = {}) {
+    const Result<std::vector<CandidateId>> ranked = engine.Rank(candidates, policy);
+    EXPECT_TRUE(ranked.ok()) << ranked.status.detail;
+    std::vector<uint64_t> ids;
+    for (const CandidateId& id : ranked.value) ids.push_back(id.value);
+    return ids;
   }
 };
 
@@ -489,42 +524,45 @@ TEST_F(FrameQuality, GreyFramesAreScoredWithoutNeedingColour) {
 
 // ------------------------------------------------------------------ exposure agreement
 
-TEST_F(FrameQuality, TheFirstFrameOfABurstAgreesWithItselfPerfectly) {
-  // Nothing to disagree with. Reporting anything less would penalise the frame that happened to
-  // be taken first, which is a property of the burst rather than of the picture.
-  auto scored = engine.Score(Checkerboard(), PoseSample{}, NodeContext{});
-  ASSERT_TRUE(scored.ok());
-  EXPECT_DOUBLE_EQ(scored.value.exposureAgreement, 1.0);
+TEST_F(FrameQuality, AFrameWithNothingToDisagreeWithAgrees) {
+  EXPECT_DOUBLE_EQ(Burst({Checkerboard()}).back().quality.exposureAgreement, 1.0);
 }
 
 TEST_F(FrameQuality, FramesOfTheSameBrightnessAgree) {
-  const FrameRef sibling = Flat(128);
-  std::vector<Candidate> siblings{CandidateOf(1, sibling, 0.0)};
-  NodeContext context;
-  context.siblings = siblings;
-
-  auto scored = engine.Score(Flat(128), PoseSample{}, context);
-  ASSERT_TRUE(scored.ok());
-  EXPECT_GT(scored.value.exposureAgreement, 0.99);
+  EXPECT_DOUBLE_EQ(Burst({Flat(128), Flat(128)}).back().quality.exposureAgreement, 1.0);
 }
 
-TEST_F(FrameQuality, AFrameThatDriftedInBrightnessDisagreesWithItsBurst) {
-  // What a burst captured without an exposure lock produces, and the reason the field exists: a
-  // frame metered differently from its siblings does not belong in the same blend as them.
-  const FrameRef sibling = Flat(40);
-  std::vector<Candidate> siblings{CandidateOf(1, sibling, 0.0)};
+TEST_F(FrameQuality, AgreementIsTheAverageOverEverySibling) {
+  const std::vector<Candidate> burst = Burst({Flat(100), Flat(130), Flat(160), Flat(100)});
+  EXPECT_DOUBLE_EQ(burst.back().quality.meanLuma, 100.0);
+  EXPECT_DOUBLE_EQ(burst.back().quality.exposureAgreement, 1.0 - 30.0 / 255.0);
+}
+
+TEST_F(FrameQuality, ASiblingIsNotReadAgain) {
+  // Its frame is gone from the store, so only its score can say how bright it was.
+  std::vector<Candidate> siblings = Burst({Flat(40)});
+  ASSERT_TRUE(store.Forget(siblings.front().frame).ok());
   NodeContext context;
   context.siblings = siblings;
 
-  auto agreeing = engine.Score(Flat(40), PoseSample{}, context);
-  auto drifted = engine.Score(Flat(220), PoseSample{}, context);
-  ASSERT_TRUE(agreeing.ok() && drifted.ok());
-  EXPECT_LT(drifted.value.exposureAgreement, agreeing.value.exposureAgreement);
+  const Result<QualityScore> scored = engine.Score(Flat(220), PoseSample{}, context);
+  ASSERT_TRUE(scored.ok()) << scored.status.detail;
+  EXPECT_DOUBLE_EQ(scored.value.exposureAgreement, 1.0 - 180.0 / 255.0);
+}
+
+TEST_F(FrameQuality, ASiblingWhoseBrightnessNobodyMeasuredIsNotCompared) {
+  // One written down before brightness was: zero there is not black.
+  const std::vector<Candidate> siblings{Scored(1, 900, 0)};
+  NodeContext context;
+  context.siblings = siblings;
+
+  const Result<QualityScore> scored = engine.Score(Flat(220), PoseSample{}, context);
+  ASSERT_TRUE(scored.ok()) << scored.status.detail;
+  EXPECT_DOUBLE_EQ(scored.value.exposureAgreement, 1.0);
 }
 
 TEST_F(FrameQuality, ABgraFrameIsReadInItsOwnChannelOrder) {
-  // The same picture in the two byte orders has the same luma, so the two frames must agree on
-  // exposure. Reading BGRA as if it were RGBA swaps the red and blue coefficients — 0.299 against
+  // The same picture in the two byte orders is as bright. Reading BGRA as if it were RGBA swaps the red and blue coefficients — 0.299 against
   // 0.114 — so a blue frame read the wrong way looks two and a half times brighter than it is.
   const int32_t width = 32;
   const int32_t height = 32;
@@ -547,30 +585,68 @@ TEST_F(FrameQuality, ABgraFrameIsReadInItsOwnChannelOrder) {
 
   const FrameRef asRgba = paint(PixelFormat::RGBA8, 0, 0, 255);
   const FrameRef asBgra = paint(PixelFormat::BGRA8, 0, 0, 255);
-  std::vector<Candidate> siblings{CandidateOf(1, asRgba, 0.0)};
-  NodeContext context;
-  context.siblings = siblings;
-
-  auto scored = engine.Score(asBgra, PoseSample{}, context);
-  ASSERT_TRUE(scored.ok()) << scored.status.detail;
-  EXPECT_GT(scored.value.exposureAgreement, 0.999)
+  const std::vector<Candidate> both = Burst({asRgba, asBgra});
+  EXPECT_DOUBLE_EQ(both[0].quality.meanLuma, both[1].quality.meanLuma)
       << "the same blue in two byte orders was read as two different brightnesses";
 }
 
 // ------------------------------------------------------------------ ranking
 
 TEST_F(FrameQuality, RanksTheSharpestFirst) {
-  const FrameRef blurry = SoftCheckerboard();
-  const FrameRef sharp = Checkerboard();
-  std::vector<Candidate> candidates{
-      CandidateOf(1, blurry, Sharpness(blurry)),
-      CandidateOf(2, sharp, Sharpness(sharp)),
-  };
+  EXPECT_EQ(Ranked(Burst({SoftCheckerboard(), Checkerboard()})), (std::vector<uint64_t>{2, 1}));
+}
 
-  auto ranked = engine.Rank(candidates, SelectionPolicy{});
-  ASSERT_TRUE(ranked.ok());
-  ASSERT_EQ(ranked.value.size(), 2u);
-  EXPECT_EQ(ranked.value.front().value, 2u);
+TEST_F(FrameQuality, AnExposureOutlierTakenFirstDoesNotRankFirst) {
+  // Five takes of one picture, equally sharp, and the first at half as much exposure again.
+  const std::vector<uint64_t> ranked =
+      Ranked(Burst({Exposed(1.5), Exposed(1), Exposed(1), Exposed(1), Exposed(1)}));
+  EXPECT_EQ(ranked, (std::vector<uint64_t>{2, 3, 4, 5, 1}));
+}
+
+TEST_F(FrameQuality, TheOrderTheyWereTakenInChangesNothing) {
+  // Two equally sharp and two flat, so that agreement decides within each pair.
+  std::vector<FrameRef> frames{Exposed(1), Exposed(1.5), Flat(80), Flat(70)};
+  std::vector<uint64_t> bestFirst;
+  for (const FrameRef& frame : frames) bestFirst.push_back(frame.id.value);
+  const auto byId = [](const FrameRef& a, const FrameRef& b) { return a.id.value < b.id.value; };
+  do {
+    const std::vector<Candidate> burst = Burst(frames);
+    std::vector<uint64_t> ranked;
+    for (const uint64_t id : Ranked(burst)) ranked.push_back(burst[id - 1].frame.id.value);
+    EXPECT_EQ(ranked, bestFirst) << "with frame " << frames.front().id.value << " taken first";
+  } while (std::next_permutation(frames.begin(), frames.end(), byId));
+}
+
+TEST_F(FrameQuality, NeitherABrighterSmearNorADarkFramesNoiseIsDetail) {
+  // A sharp frame, one smeared at half as much exposure again, and one so dark that what it holds is
+  // mostly noise. Again with half the light on all three, since a dim room is no reason to choose
+  // otherwise.
+  for (const double light : {1.0, 0.5}) {
+    const double squared = light * light;
+    EXPECT_EQ(Ranked({Scored(1, 763 * squared, 150 * light), Scored(2, 130 * squared, 30 * light),
+                      Scored(3, 687 * squared, 100 * light)}),
+              (std::vector<uint64_t>{3, 1, 2}))
+        << "in light " << light;
+  }
+}
+
+TEST_F(FrameQuality, AFrameTakenWhileTurningRanksBelowOneHeldStill) {
+  EXPECT_EQ(Ranked({Scored(1, 700, 100, -0.5), Scored(2, 700, 100)}),
+            (std::vector<uint64_t>{2, 1}));
+}
+
+TEST_F(FrameQuality, AHandsTremorDoesNotOutweighASharperFrame) {
+  EXPECT_EQ(Ranked({Scored(1, 700, 100), Scored(2, 770, 100, 0.05)}),
+            (std::vector<uint64_t>{2, 1}));
+}
+
+TEST_F(FrameQuality, ABrightnessNobodyMeasuredIsTakenToBeUsual) {
+  // A cell from an older document, taken again: its frame is judged beside the new ones, neither
+  // ahead of them nor behind.
+  EXPECT_EQ(Ranked({Scored(1, 700, 90), Scored(2, 800, 0), Scored(3, 900, 90)}),
+            (std::vector<uint64_t>{3, 2, 1}));
+  // And with no brightness at all, sharpness alone.
+  EXPECT_EQ(Ranked({Scored(1, 700, 0), Scored(2, 800, 0)}), (std::vector<uint64_t>{2, 1}));
 }
 
 TEST_F(FrameQuality, RankingIsAPermutationOfWhatItWasGiven) {
@@ -578,80 +654,44 @@ TEST_F(FrameQuality, RankingIsAPermutationOfWhatItWasGiven) {
   // retake feature is built on, and one that invented an id would name a frame nothing holds.
   std::vector<Candidate> candidates;
   for (uint64_t id = 1; id <= 5; ++id) {
-    candidates.push_back(CandidateOf(id, Flat(static_cast<uint8_t>(50 + id * 20)), id * 1.5));
+    const double step = static_cast<double>(id);
+    candidates.push_back(Scored(id, step * 1.5, 50 + step * 20));
   }
-
-  auto ranked = engine.Rank(candidates, SelectionPolicy{});
-  ASSERT_TRUE(ranked.ok());
-  std::vector<uint64_t> got;
-  for (const auto& id : ranked.value) got.push_back(id.value);
+  std::vector<uint64_t> got = Ranked(candidates);
   std::sort(got.begin(), got.end());
   EXPECT_EQ(got, (std::vector<uint64_t>{1, 2, 3, 4, 5}));
 }
 
 TEST_F(FrameQuality, TiesBreakOnIdentitySoTheSameCandidatesBuildTheSameSphere) {
-  // Determinism is the property that matters here rather than which of two equals wins: the
-  // build graph is keyed on the selection, so a ranking that reordered equal candidates between
-  // runs would invalidate cached stages for nothing.
-  std::vector<Candidate> candidates{
-      CandidateOf(7, Flat(), 4.0), CandidateOf(3, Flat(), 4.0), CandidateOf(5, Flat(), 4.0),
-  };
-
-  auto ranked = engine.Rank(candidates, SelectionPolicy{});
-  ASSERT_TRUE(ranked.ok());
-  ASSERT_EQ(ranked.value.size(), 3u);
-  EXPECT_EQ(ranked.value[0].value, 3u);
-  EXPECT_EQ(ranked.value[1].value, 5u);
-  EXPECT_EQ(ranked.value[2].value, 7u);
+  EXPECT_EQ(Ranked({Scored(7, 4, 128), Scored(3, 4, 128), Scored(5, 4, 128)}),
+            (std::vector<uint64_t>{3, 5, 7}));
 }
 
 TEST_F(FrameQuality, ThePolicyDecidesWhatBestMeans) {
-  // The reason SelectionPolicy is a parameter rather than a compiled-in weighting. One candidate
-  // is sharper, the other agrees better on exposure; which wins is the caller's to say.
-  std::vector<Candidate> candidates(2);
-  candidates[0].id = CandidateId{1};
-  candidates[0].quality.sharpness = 10.0;
-  candidates[0].quality.exposureAgreement = 0.0;
-  candidates[1].id = CandidateId{2};
-  candidates[1].quality.sharpness = 0.0;
-  candidates[1].quality.exposureAgreement = 1.0;
+  // One is the sharpest, one was held still, and one is nearest to the others in brightness.
+  const std::vector<Candidate> candidates{Scored(1, 4000, 200, 1.0), Scored(2, 100, 100),
+                                          Scored(3, 100, 110, 1.0)};
+  SelectionPolicy nothing;
+  nothing.weightSharpness = nothing.weightExposure = nothing.weightStillness = 0;
 
-  SelectionPolicy sharpnessMatters;
-  sharpnessMatters.weightSharpness = 1.0;
-  sharpnessMatters.weightExposure = 0.0;
-  auto bySharpness = engine.Rank(candidates, sharpnessMatters);
-  ASSERT_TRUE(bySharpness.ok());
-  EXPECT_EQ(bySharpness.value.front().value, 1u);
-
-  SelectionPolicy exposureMatters;
-  exposureMatters.weightSharpness = 0.0;
-  exposureMatters.weightExposure = 1.0;
-  auto byExposure = engine.Rank(candidates, exposureMatters);
-  ASSERT_TRUE(byExposure.ok());
-  EXPECT_EQ(byExposure.value.front().value, 2u);
+  SelectionPolicy sharpness = nothing;
+  sharpness.weightSharpness = 1;
+  EXPECT_EQ(Ranked(candidates, sharpness).front(), 1u);
+  SelectionPolicy stillness = nothing;
+  stillness.weightStillness = 1;
+  EXPECT_EQ(Ranked(candidates, stillness).front(), 2u);
+  SelectionPolicy exposure = nothing;
+  exposure.weightExposure = 1;
+  EXPECT_EQ(Ranked(candidates, exposure).front(), 3u);
 }
 
 TEST_F(FrameQuality, SharpnessIsWeighedAgainstExposureRatherThanDrowningIt) {
-  // Sharpness has no natural scale — it is a variance in luma units and runs into the hundreds —
-  // while agreement is a fraction. Weighting them as they come would let the units decide instead
-  // of the policy: every exposure weight short of a hundred would be arithmetically irrelevant,
-  // and `SelectionPolicy` would be a set of knobs where only one of them turned anything.
-  //
-  // So a frame that is a little less sharp but agrees with its burst beats one that is marginally
-  // sharper and does not — which is the trade the default weights describe, and is also the right
-  // answer: a frame metered differently from its neighbours shows up as a seam.
-  std::vector<Candidate> candidates(2);
-  candidates[0].id = CandidateId{1};
-  candidates[0].quality.sharpness = 100.0;
-  candidates[0].quality.exposureAgreement = 0.0;
-  candidates[1].id = CandidateId{2};
-  candidates[1].quality.sharpness = 80.0;
-  candidates[1].quality.exposureAgreement = 1.0;
-
-  auto ranked = engine.Rank(candidates, SelectionPolicy{});
-  ASSERT_TRUE(ranked.ok());
-  EXPECT_EQ(ranked.value.front().value, 2u)
-      << "raw sharpness swamped the exposure term, so the policy's weights mean nothing";
+  // Sharpness runs into the thousands and agreement is a fraction, so weighing them as they come
+  // would let the units decide. The first is a little sharper for its brightness and stands alone in
+  // it, which shows as a seam.
+  EXPECT_EQ(Ranked({Scored(1, 6250, 250), Scored(2, 1250, 50), Scored(3, 1250, 50),
+                    Scored(4, 1250, 50)}),
+            (std::vector<uint64_t>{2, 3, 4, 1}));
 }
 
 TEST_F(FrameQuality, AFrameRefThatLiesAboutItsSizeIsRefusedRatherThanRead) {
@@ -699,9 +739,7 @@ TEST_F(FrameQuality, AStrideNarrowerThanARowIsRefused) {
 TEST_F(FrameQuality, RankingNothingIsNotAFailure) {
   // A cell with no candidates is a cell nobody has captured yet, which the manager asks about
   // routinely. Refusing would make "empty" and "broken" the same answer.
-  auto ranked = engine.Rank({}, SelectionPolicy{});
-  ASSERT_TRUE(ranked.ok());
-  EXPECT_TRUE(ranked.value.empty());
+  EXPECT_TRUE(Ranked({}).empty());
 }
 
 }  // namespace

@@ -281,27 +281,24 @@ export interface FoundGaps {
   judged: CaptureRevision;
 }
 
+/**
+ * What was measured of one frame. None of it is the order a burst comes out in, which only
+ * `IFrameQualityEngine::Rank` knows, because it sees the whole set.
+ */
 export interface QualityScore {
-  /** higher is better */
+  /** higher is better at one exposure; grows with the brightness */
   sharpness: number;
-  /** estimated px of smear, lower is better */
+  /** px of smear. Not measured, and 0 */
   motionBlur: number;
+  /** with the cell's frames before this one, up to 1 */
   exposureAgreement: number;
-  /** px, vs the cell's other candidates */
+  /** px, vs the cell's other candidates. Not measured, and 0 */
   alignmentResidual: number;
-  /** from intra-cell disagreement */
+  /** from intra-cell disagreement. Not measured, and 0 */
   moverPenalty: number;
-  /**
-   * A per-frame readout, **not** the number selection sorts on — which this line claimed until a
-   * reviewer read it against the engine that fills it. `IFrameQualityEngine::Rank` normalises
-   * sharpness across the candidate set before weighting it, and the set is the only place that
-   * range can be known, so a value computed here from one frame is not on the same scale as the one
-   * Rank orders by. `SharpnessFrameQualityEngine` says so in its own comment; the contract was
-   * written before that tension was visible. Rank takes the policy and `Score` does not, so Rank is
-   * the authority and this is a number to look at beside it.
-   */
+  /** not filled, and 0 */
   aggregate: number;
-  /** mean brightness, 0 to 255 */
+  /** mean brightness, 0 to 255. 0 is also "not measured" */
   meanLuma: number;
 }
 
@@ -567,13 +564,16 @@ export interface PoseState {
   screenAngleDeg: number;
 }
 
+/**
+ * What each reading is worth when a cell's candidates are ranked. `IFrameQualityEngine::Rank` brings
+ * each to between 0 and 1 before it weighs them, so the weights compare.
+ */
 export interface SelectionPolicy {
   weightSharpness: number;
-  weightMotionBlur: number;
+  /** for being as bright as the other candidates */
   weightExposure: number;
-  weightAlignment: number;
-  weightMover: number;
-  preferPoseAccuracy: boolean;
+  /** for how slowly the phone was turning */
+  weightStillness: number;
 }
 
 export interface NodeContext {
