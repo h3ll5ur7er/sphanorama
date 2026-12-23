@@ -24,6 +24,12 @@ std::vector<FrameRef> FramesOnDisk(FakeProjectStoreAccess& projects) {
   return named;
 }
 
+size_t UnsavedOnDisk(FakeProjectStoreAccess& projects) {
+  SessionDocument document;
+  EXPECT_TRUE(DecodeSessionDocument(projects.ReadDocument(kProject, kSessionDocumentKey).value, document));
+  return document.unsaved.size();
+}
+
 // The fixture's document store, checking each session document as it lands.
 class WatchedProjects final : public IProjectStoreAccess {
  public:
@@ -251,6 +257,7 @@ TEST_F(SavingCapture, AFullDiskIsSaidAndSavingResumesOnceThereIsRoom) {
   // Captured all the same, and named, so that a build in this tab has the photos.
   EXPECT_EQ(capture.Candidates(node).value.size(), 5u);
   EXPECT_EQ(FramesOnDisk(*projects).size(), 5u);
+  EXPECT_EQ(UnsavedOnDisk(*projects), 5u);
   EXPECT_EQ(sink.HeldCount(), 0u);
 
   // Not offered megabytes on every tick meanwhile.
@@ -265,8 +272,13 @@ TEST_F(SavingCapture, AFullDiskIsSaidAndSavingResumesOnceThereIsRoom) {
 
   sink.FailWrites(false);
   clock.AdvanceMs(10'000);
-  EXPECT_EQ(Idle(capture, 6).saveState, SaveState::Saved);
+  // The document follows each photo, since the tab may be killed before the next.
+  EXPECT_EQ(Idle(capture, 2).saveState, SaveState::NotSaving);
+  EXPECT_EQ(sink.HeldCount() + UnsavedOnDisk(*projects), 5u);
+  EXPECT_EQ(sink.HeldCount(), 1u);
+  EXPECT_EQ(Idle(capture, 8).saveState, SaveState::Saved);
   EXPECT_EQ(sink.HeldCount(), 5u);
+  EXPECT_EQ(UnsavedOnDisk(*projects), 0u);
 }
 
 TEST_F(SavingCapture, ADocumentTheStoreWillNotTakeIsSaidAndTriedAgain) {

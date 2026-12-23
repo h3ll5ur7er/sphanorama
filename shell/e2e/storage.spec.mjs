@@ -216,6 +216,7 @@ test('a cell whose photos found no room is open again after a reload', async ({ 
     await reload(page);
     await cdp.send('Storage.overrideQuotaForOrigin', { origin });
     expect(warnings).toEqual([]);
+    await expect(page.locator('#library-list li')).toContainText('1 of');
     await expect(page.locator('#stage')).toContainText('Resume');
     await page.locator('#resume').click();
     await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });

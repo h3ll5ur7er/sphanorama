@@ -84,10 +84,12 @@ Result<std::vector<ProjectSummary>> ProjectManager::List() {
     summary.sessionUnreadable = document.ok() && !capture.ok();
     if (capture.ok()) {
       std::set<uint64_t> filled;
-      for (const Candidate& candidate : capture.value.candidates) filled.insert(candidate.node.value);
+      for (const Candidate& candidate : capture.value.candidates) {
+        if (!capture.value.unsaved.contains(candidate.frame.id.value)) filled.insert(candidate.node.value);
+      }
       summary.nodesTotal = static_cast<int32_t>(capture.value.nodes.size());
       summary.nodesSatisfied = static_cast<int32_t>(filled.size());
-      if (!filled.empty()) {
+      if (!capture.value.candidates.empty()) {
         // One that cannot be looked for is not gone, and must not take the other captures off the list.
         // Whoever opens it is told why.
         const auto has = frames_.HasPhotosOf(id);

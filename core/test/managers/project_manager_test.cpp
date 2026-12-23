@@ -330,6 +330,22 @@ TEST_F(Projects, AListingSaysHowManyCellsOfACaptureHoldAPhoto) {
   EXPECT_EQ(listed().nodesTotal, 5);
   EXPECT_EQ(listed().nodesSatisfied, 2);
 
+  // A photo that the disk never took is not there after a reload. One is enough for the cell.
+  capture.unsaved = {1, 2, 4};
+  ASSERT_TRUE(
+      store.WriteDocument(created.value, kSessionDocumentKey, EncodeSessionDocument(capture)).ok());
+  EXPECT_EQ(listed().nodesSatisfied, 2);
+  capture.unsaved = {2, 4, 5};
+  ASSERT_TRUE(
+      store.WriteDocument(created.value, kSessionDocumentKey, EncodeSessionDocument(capture)).ok());
+  EXPECT_EQ(listed().nodesSatisfied, 1);
+  // Of none at all `Resume` says that they are gone, and so does this.
+  capture.unsaved = {1, 2, 3, 4, 5};
+  ASSERT_TRUE(
+      store.WriteDocument(created.value, kSessionDocumentKey, EncodeSessionDocument(capture)).ok());
+  EXPECT_EQ(listed().nodesSatisfied, 0);
+  EXPECT_TRUE(listed().photosMissing);
+
   // One this build cannot read has not been counted, which is not the same as holding none.
   ASSERT_TRUE(store.WriteDocument(created.value, kSessionDocumentKey, filled + "gains 1\n").ok());
   EXPECT_TRUE(listed().sessionUnreadable);

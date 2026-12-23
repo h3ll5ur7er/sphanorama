@@ -196,7 +196,7 @@ not built. [04 §4.8](04-runtime-topology.md) says what was left room for.
 Owns projects across sessions: list, create, delete, and export. Not resume — picking a capture back
 up means holding a live session, and that is `CaptureSessionManager`'s (ADR 0029). A project is one
 that has a title (ADR 0094), and `nodesSatisfied` of `nodesTotal` says how many of its capture's cells
-hold a photo. It does report
+hold a photo, not counting one that the disk did not take (ADR 0097). It does report
 *that* there is one: `ProjectSummary.hasSession` says a session document exists, which is metadata
 about a project rather than a session anybody can be handed, and it is what lets a client offer a
 resume instead of discovering one by attempting it (ADR 0036). `photosMissing` says that
