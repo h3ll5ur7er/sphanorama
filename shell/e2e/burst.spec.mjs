@@ -52,6 +52,17 @@ test('holding a cell shoots it once, with nobody pressing anything', async ({ pa
   expect(candidates[0].frame.width).toBeGreaterThan(0);
   expect(candidates[0].frame.height).toBeGreaterThan(0);
   expect(new Set(candidates.map((c) => c.frame.id)).size).toBe(5);
+  // And not one picture five times: this camera draws a pattern that moves. Two in a row may show the
+  // same one when the machine is busy.
+  const drawn = await page.evaluate(async ([node, ids]) => {
+    const previews = [];
+    for (const id of ids) {
+      const got = await window.sphanoramaCore.captureSession.candidatePreview(node, id, 160);
+      previews.push(got.ok ? got.value.pixels.join() : got.status.detail);
+    }
+    return new Set(previews).size;
+  }, [aim.id, candidates.map((c) => c.id)]);
+  expect(drawn, 'pictures that differ').toBeGreaterThan(1);
 });
 
 test('a burst runs on a locked camera, paced by what the locks left it, and gives them back',

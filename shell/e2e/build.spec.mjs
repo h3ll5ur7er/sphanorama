@@ -2,7 +2,7 @@ import { test, expect } from './phone.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 
 import {
-  aimAtACell, dist, openPage, rotate, serve, shoot, shootACell, startCapturing, untilSaved,
+  aimAtACell, dist, hold, openPage, rotate, serve, shoot, shootACell, startCapturing, untilSaved,
   viewfinderIsLive,
 } from './support.mjs';
 
@@ -212,6 +212,40 @@ test('a sphere from before the last capture cannot come back as this one', async
     expect(afterAnotherCapture.ok).toBe(false);
     expect(afterAnotherCapture.status.code).toBe('FailedPrecondition');
     expect(afterAnotherCapture.status.detail).toContain('spill tier');
+  } finally {
+    await server.close();
+  }
+});
+
+test('gaps added to the plan are cells the guide leads to', async ({ page }) => {
+  const server = await serve();
+  try {
+    await openPage(page, server);
+    // A real one needs every cell of a sphere. So the page is told of a plan of one cell, which it then
+    // finishes, and the core's own plan stands in for the one that a fill answers.
+    await page.evaluate(() => {
+      const capture = window.sphanoramaCore.captureSession;
+      const ask = capture.getPlan;
+      capture.getPlan = async () => {
+        const got = await ask.call(capture);
+        return { ...got, value: { ...got.value, nodes: got.value.nodes.slice(0, 1) } };
+      };
+      capture.fillGaps = () => ask.call(capture);
+    });
+    await startCapturing(page);
+    const { alpha, beta, gamma } = await shootACell(page);
+    await untilSaved(page);
+    await page.locator('#panel-toggle').click();
+    await page.locator('#build-button').click();
+    await expect(page.locator('#build-fill')).toBeVisible({ timeout: 60000 });
+    const rings = page.locator('#cell-layer .cell-ring:not([hidden])');
+    await hold(page, { alpha, beta, gamma });
+    await expect(rings).toHaveCount(1);
+
+    await page.locator('#build-fill').click();
+    await expect(page.locator('#build-status')).toContainText('follow the guide to them');
+    await hold(page, { alpha, beta, gamma });
+    await expect.poll(() => rings.count()).toBeGreaterThan(1);
   } finally {
     await server.close();
   }

@@ -53,7 +53,8 @@ describe('arming a burst', () => {
     expect(writes).toEqual([ALL]);
     expect(seen.core).toEqual(['locks 3', 'refresh', 'arm']);
     expect(seen.armed[0]).toMatchObject({
-      frameCount: 5, lockExposure: true, lockWhiteBalance: true, lockFocus: true,
+      frameCount: 5, intervalMs: 80, settleMs: 150,
+      lockExposure: true, lockWhiteBalance: true, lockFocus: true,
     });
     expect(armer.state()).toMatchObject({ arming: false, armed: true });
   });
@@ -65,13 +66,20 @@ describe('arming a burst', () => {
     expect(seen.said).toEqual([]);
   });
 
-  it('captures without a lock the camera would not give, and says so', async () => {
-    const { armer, seen, device, last } = await rig();
-    device.setLocks = async () => ok({ ...ALL, whiteBalance: false });
-    expect(await armer.arm(CELL)).toBe(true);
-    expect(seen.armed[0]).toMatchObject({ lockExposure: true, lockWhiteBalance: false });
-    expect(last()).toBe('capturing without white balance lock');
-  });
+  // The core refuses a burst that wants a lock it was not told of, so asking for one that the camera
+  // turned down would leave such a camera without a single photo.
+  it.each([['exposure', 'exposure'], ['whiteBalance', 'white balance'], ['focus', 'focus']] as const)(
+    'captures without the %s lock when the camera would not give it, and says so',
+    async (lock, named) => {
+      const { armer, seen, device, last } = await rig();
+      device.setLocks = async () => ok({ ...ALL, [lock]: false });
+      expect(await armer.arm(CELL)).toBe(true);
+      expect(seen.armed[0]).toMatchObject({
+        lockExposure: lock !== 'exposure', lockWhiteBalance: lock !== 'whiteBalance',
+        lockFocus: lock !== 'focus',
+      });
+      expect(last()).toBe(`capturing without ${named} lock`);
+    });
 
   it('arms one burst at a time, and says so to the second', async () => {
     // Applying the locks again would meter a burst that is running, which nothing could see later.

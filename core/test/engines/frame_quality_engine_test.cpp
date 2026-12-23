@@ -485,6 +485,9 @@ TEST_F(FrameQuality, NeitherABrighterSmearNorADarkFramesNoiseIsDetail) {
 TEST_F(FrameQuality, AFrameTakenWhileTurningRanksBelowOneHeldStill) {
   EXPECT_EQ(Ranked({Scored(1, 700, 100, -0.5), Scored(2, 700, 100, 0.01)}),
             (std::vector<uint64_t>{2, 1}));
+  // Also where chance gave it a little more detail.
+  EXPECT_EQ(Ranked({Scored(1, 735, 100, 0.5), Scored(2, 700, 100, 0.01)}),
+            (std::vector<uint64_t>{2, 1}));
 }
 
 TEST_F(FrameQuality, AHandsTremorDoesNotOutweighASharperFrame) {

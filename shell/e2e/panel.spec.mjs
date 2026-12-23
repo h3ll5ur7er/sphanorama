@@ -107,7 +107,9 @@ test('the panel and the guidance can be read against a bright sky, and the panel
   await page.locator('#coverage-map .cell[data-state="covered"]').first().click();
   await expect(page.locator('#strip-heading')).toContainText(/best first|photos/i,
                                                             { timeout: 15000 });
-  await page.locator('#strip button').first().click();
+  // The pick draws the strip again, so the colours are read once the new one is there.
+  await page.locator('#strip button').nth(1).click();
+  await expect(page.locator('#strip button').nth(1)).toHaveAttribute('aria-pressed', 'true');
   for (const selector of ['#panel-toggle', '#stage', '#review-heading', '#strip-heading',
     '#strip button[aria-pressed="false"]', '#strip button[aria-pressed="true"]', '#build-heading',
     '#build-button', '#build-status', '#diagnostics summary', '#licences']) {

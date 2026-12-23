@@ -1,6 +1,7 @@
 #include "managers/capture_session_manager/capture_rig.h"
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <memory>
 #include <numbers>
@@ -589,6 +590,38 @@ TEST_F(CaptureSession, ASlowTickIsNotABreakInTheReadings) {
   EXPECT_EQ(guided.action, GuidanceAction::CellDone);
 }
 
+TEST_F(CaptureSession, APhotoIsFiledWithHowFastThePhoneTurned) {
+  // The ranking puts a photo that a turn smeared below a still one, and reads it from here.
+  RingsCoveragePlannerEngine rings;
+  OrientationPoseEngine attitude;
+  CaptureSessionManager real = Manager({.planner = &rings, .pose = &attitude});
+  ASSERT_TRUE(real.Begin(kProject, Spec()).ok());
+  const CoverageNode home = real.GetPlan().value.nodes.front();
+  sensor->Stream(false);
+  const auto read = [&] {
+    ImuSample reading;
+    reading.timestampNs = clock.MonotonicNs();
+    reading.hasOrientation = true;
+    reading.orientation = home.targetOrientation;
+    reading.hasAngularVelocity = true;
+    reading.angularVelocity = Vec3{0.0, 0.4, 0.0};
+    sensor->Enqueue(reading);
+    return real.OnMotion();
+  };
+  ASSERT_TRUE(read().ok());
+  ASSERT_TRUE(real.ArmBurst(home.id, BurstSpec{}).ok());
+  for (int ms = 0; ms < 1000 && real.Candidates(home.id).value.empty(); ms += 20) {
+    clock.AdvanceMs(20);
+    ASSERT_TRUE(read().ok());
+  }
+  const auto kept = real.Candidates(home.id).value;
+  ASSERT_EQ(kept.size(), 5u);
+  for (const Candidate& candidate : kept) {
+    const Vec3& rate = candidate.pose.angularVelocity;
+    EXPECT_DOUBLE_EQ(std::hypot(rate.x, rate.y, rate.z), 0.4);
+  }
+}
+
 TEST_F(CaptureSession, NoBurstIsArmedOnASilentSensor) {
   Begin();
   ASSERT_TRUE(manager->OnMotion().ok());
@@ -679,6 +712,19 @@ std::unique_ptr<AimedSession> BeginAimed(const ManagerParts& rest) {
 // `degrees` off `from`, turned about the camera's own vertical axis.
 Quat TurnedBy(const Quat& from, double degrees) {
   return Multiply(from, FromAxisAngle(Vec3{0.0, 1.0, 0.0}, degrees * std::numbers::pi / 180.0));
+}
+
+TEST_F(CaptureSession, APhotoIsFiledWithTheDirectionItWasTakenIn) {
+  // Not with its cell's: it can be a whole cone off, and a build starts from what is written here.
+  const auto session = BeginAimed(Parts());
+  const Quat held = TurnedBy(session->home.targetOrientation, 4.0);
+  TurnTo(*session->manager, *sensor, session->aiming, held);
+  ASSERT_TRUE(FireBurstOn(*session->manager, clock, session->home.id, BurstSpec{}).ok());
+  const auto kept = session->manager->Candidates(session->home.id).value;
+  ASSERT_EQ(kept.size(), 5u);
+  for (const Candidate& candidate : kept) {
+    EXPECT_LT(AngleBetween(candidate.pose.orientation, held) * 180.0 / std::numbers::pi, 0.01);
+  }
 }
 
 TEST_F(CaptureSession, ABurstWhoseCameraLeavesTheCellIsDroppedRatherThanFiledThere) {
