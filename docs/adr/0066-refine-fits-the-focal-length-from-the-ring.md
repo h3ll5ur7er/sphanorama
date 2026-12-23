@@ -305,6 +305,9 @@ that reaches it, and a bundle adjustment brings a nonlinear solver this core doe
 the question of whether a rotation-only ring constrains distortion at all. It stays the route for
 distortion, and the carried matches are the input it would need.
 
+> **Correction, 2026-12-23.** The build already had one: `cv::LMSolver`, in OpenCV's `calib3d`. The
+> decision stands on its other reason: a search over one parameter was the smallest change needed.
+
 **Estimate the focal length per pair.** The table's last column is the argument against: the pair
 residual does not move at 2%, and is not even minimised at the truth for ORB.
 
