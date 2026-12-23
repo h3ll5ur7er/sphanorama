@@ -58,6 +58,7 @@ SessionDocument Full() {
   candidate.frame.contentHash = 18446744073709551615u;
   candidate.pose.timestampNs = 9000000002;
   candidate.pose.orientation = Quat{k2, k4, -k1, k10};
+  candidate.pose.angularVelocity = Vec3{-0.5, 0.25, 0.125};
   candidate.pose.confidence = 0.75;
   candidate.quality.sharpness = 1145.5;
   candidate.quality.meanLuma = 117.25;
@@ -81,10 +82,10 @@ constexpr const char* kText =
     "cell 12 3 0.36363636363636365 -0.90909090909090906 0.090909090909090912 -0.18181818181818182 5.5\n"
     "candidate 31 12 101 202 4 1280 960 5120 -7000000001 18446744073709551615 9000000002"
     " 0.18181818181818182 0.36363636363636365 -0.090909090909090912 0.90909090909090906"
-    " 0 0 0 0.75 0 1145.5 117.25 0.625 0 0 0\n"
+    " -0.5 0.25 0.125 0.75 0 1145.5 117.25 0.625 0 0 0\n"
     "candidate 29 11 103 202 4 1280 960 5120 -7000000001 18446744073709551615 9000000002"
     " 0.18181818181818182 0.36363636363636365 -0.090909090909090912 0.90909090909090906"
-    " 0 0 0 0 0 1145.5 117.25 0.625 0 0 0\n";
+    " -0.5 0.25 0.125 0 0 1145.5 117.25 0.625 0 0 0\n";
 
 void ExpectSame(const Quat& read, const Quat& written) {
   EXPECT_EQ(read.w, written.w);
@@ -129,6 +130,9 @@ void ExpectSame(const SessionDocument& read, const SessionDocument& written) {
     EXPECT_EQ(back.frame.contentHash, was.frame.contentHash) << i;
     EXPECT_EQ(back.pose.timestampNs, was.pose.timestampNs) << i;
     ExpectSame(back.pose.orientation, was.pose.orientation);
+    EXPECT_EQ(back.pose.angularVelocity.x, was.pose.angularVelocity.x) << i;
+    EXPECT_EQ(back.pose.angularVelocity.y, was.pose.angularVelocity.y) << i;
+    EXPECT_EQ(back.pose.angularVelocity.z, was.pose.angularVelocity.z) << i;
     EXPECT_EQ(back.pose.confidence, was.pose.confidence) << i;
     EXPECT_EQ(back.quality.sharpness, was.quality.sharpness) << i;
     EXPECT_EQ(back.quality.meanLuma, was.quality.meanLuma) << i;
@@ -166,13 +170,13 @@ TEST(SessionDocument, GivesADoubleBackBitForBit) {
   ExpectSame(read, written);
 }
 
-// What a build before this one wrote, with a value in every place: seven of them are read by nothing, and
-// the one after the sharpness was a blur no build measured, so it is where the brightness goes.
+// What a build before this one wrote, with a value in every place: four of them are read by nothing, and
+// the one after the sharpness was a blur no build measured. That is where the brightness goes, so an
+// older photo reads as zero, which is "nobody measured it".
 TEST(SessionDocument, ReadsAnEarlierBuildsDocument) {
   const std::string older = Replaced(
-      Replaced(kText, " 0 0 0 0.75 0 1145.5 117.25 0.625 0 0 0\n",
-               " 1.5 2.5 3.5 0.75 1 1145.5 0 0.625 4.5 5.5 6.5\n"),
-      " 0 0 0 0 0 1145.5 117.25 0.625 0 0 0\n", " nan inf -inf 0 1 1145.5 0 0.625 nan inf -inf\n");
+      Replaced(kText, " 0.75 0 1145.5 117.25 0.625 0 0 0\n", " 0.75 1 1145.5 0 0.625 4.5 5.5 6.5\n"),
+      " 0 0 1145.5 117.25 0.625 0 0 0\n", " 0 1 1145.5 0 0.625 nan inf -inf\n");
   SessionDocument read;
   ASSERT_TRUE(DecodeSessionDocument(older, read));
   SessionDocument expected = Full();
@@ -190,42 +194,57 @@ TEST(SessionDocument, ReadsAVersionTwoDocumentWithoutCells) {
   ExpectSame(read, expected);
 }
 
-// A document is all or nothing, so a number that is not one must not be what makes it nothing. The frame
-// is kept, and what the number claimed is not.
-TEST(SessionDocument, ACandidateWithANumberThatIsNotOneKeepsItsFrame) {
-  const std::vector<std::function<void(Candidate&, double)>> places = {
-      [](Candidate& c, double v) { c.pose.orientation.w = v; },
-      [](Candidate& c, double v) { c.pose.orientation.x = v; },
-      [](Candidate& c, double v) { c.pose.orientation.y = v; },
-      [](Candidate& c, double v) { c.pose.orientation.z = v; },
-      [](Candidate& c, double v) { c.pose.confidence = v; },
-      [](Candidate& c, double v) { c.pose.angularVelocity.x = v; },
-      [](Candidate& c, double v) { c.pose.angularVelocity.y = v; },
-      [](Candidate& c, double v) { c.pose.angularVelocity.z = v; },
-      [](Candidate& c, double v) { c.quality.sharpness = v; },
-      [](Candidate& c, double v) { c.quality.meanLuma = v; },
-      [](Candidate& c, double v) { c.quality.exposureAgreement = v; },
-      [](Candidate& c, double v) { c.quality.motionBlur = v; },
-      [](Candidate& c, double v) { c.quality.alignmentResidual = v; },
-      [](Candidate& c, double v) { c.quality.moverPenalty = v; },
-      [](Candidate& c, double v) { c.quality.aggregate = v; },
+constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
+constexpr double kInfinity = std::numeric_limits<double>::infinity();
+
+// A document is all or nothing, so one photo's pose must not be what makes it nothing. The frame is
+// kept, and what the pose claimed is not.
+TEST(SessionDocument, APoseThatIsNotOneKeepsItsFrame) {
+  const std::vector<std::function<double&(Candidate&)>> places = {
+      [](Candidate& c) -> double& { return c.pose.orientation.w; },
+      [](Candidate& c) -> double& { return c.pose.orientation.x; },
+      [](Candidate& c) -> double& { return c.pose.orientation.y; },
+      [](Candidate& c) -> double& { return c.pose.orientation.z; },
+      [](Candidate& c) -> double& { return c.pose.confidence; },
   };
-  constexpr double kInfinity = std::numeric_limits<double>::infinity();
   for (size_t i = 0; i < places.size(); ++i) {
-    for (const double value : {std::numeric_limits<double>::quiet_NaN(), kInfinity, -kInfinity}) {
+    for (const double value : {kNaN, kInfinity, -kInfinity}) {
       SessionDocument written = Full();
-      places[i](written.candidates[0], value);
+      places[i](written.candidates[0]) = value;
       SessionDocument read;
       ASSERT_TRUE(DecodeSessionDocument(EncodeSessionDocument(written), read))
           << "place " << i << ", " << value;
       ASSERT_EQ(read.candidates.size(), 2u);
-      const Candidate& back = read.candidates[0];
-      EXPECT_EQ(back.frame.id, FrameId{101});
-      EXPECT_EQ(back.pose.confidence, i < 5 ? 0.0 : 0.75) << "place " << i << ", " << value;
-      // A ranking sorted on a NaN has no order.
-      EXPECT_TRUE(std::isfinite(back.quality.sharpness) && std::isfinite(back.quality.meanLuma)
-                  && std::isfinite(back.quality.exposureAgreement)) << "place " << i << ", " << value;
-      EXPECT_EQ(back.quality.sharpness, i == 8 ? 0.0 : 1145.5) << "place " << i << ", " << value;
+      EXPECT_EQ(read.candidates[0].frame.id, FrameId{101});
+      EXPECT_EQ(read.candidates[0].pose.confidence, 0.0) << "place " << i << ", " << value;
+      EXPECT_EQ(read.candidates[0].quality.sharpness, 1145.5);
+    }
+  }
+}
+
+// What a burst is ranked by. A NaN there leaves the ranking with no order, so a document that holds one
+// is refused, and for that reason none is written: it goes down as a zero, which is "not measured".
+TEST(SessionDocument, AMeasurementThatIsNotANumberIsNeitherWrittenNorRead) {
+  const std::vector<std::pair<const char*, std::function<double&(Candidate&)>>> places = {
+      {" -0.5 ", [](Candidate& c) -> double& { return c.pose.angularVelocity.x; }},
+      {" 0.25 ", [](Candidate& c) -> double& { return c.pose.angularVelocity.y; }},
+      {" 0.125 ", [](Candidate& c) -> double& { return c.pose.angularVelocity.z; }},
+      {" 1145.5 ", [](Candidate& c) -> double& { return c.quality.sharpness; }},
+      {" 117.25 ", [](Candidate& c) -> double& { return c.quality.meanLuma; }},
+      {" 0.625 ", [](Candidate& c) -> double& { return c.quality.exposureAgreement; }},
+  };
+  for (const auto& [text, place] : places) {
+    for (const double value : {kNaN, kInfinity, -kInfinity}) {
+      SessionDocument written = Full();
+      place(written.candidates[0]) = value;
+      SessionDocument expected = Full();
+      place(expected.candidates[0]) = 0.0;
+      SessionDocument read;
+      ASSERT_TRUE(DecodeSessionDocument(EncodeSessionDocument(written), read)) << text << value;
+      ExpectSame(read, expected);
+    }
+    for (const char* damage : {" nan ", " -nan ", " inf ", " -inf ", " infinity ", " 1e999 "}) {
+      EXPECT_FALSE(Reads(Replaced(kText, text, damage))) << text << "as" << damage;
     }
   }
 }

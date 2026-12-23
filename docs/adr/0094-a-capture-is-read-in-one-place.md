@@ -11,8 +11,8 @@ has a title, one when it has any document, and one did not ask. So a capture cou
 resumed in a project that every build, pick and export called missing. Whether the stored frames were this
 capture's was written three ways, and a store's failure was sometimes reported as an absence.
 
-The document itself had no test. Eight of the numbers it kept for each photo had no reader, and a NaN in one
-of them made the whole capture unreadable.
+The document itself had no test. Five of the numbers it kept for each photo had no reader, and a NaN in any
+number of a live capture was written down and made the whole of it unreadable.
 
 ## Decision
 
@@ -29,6 +29,9 @@ A utility may not call a store, so each question is asked with what the store an
 **The document keeps what somebody reads,** and its text is pinned by a test. The unread numbers are written as
 zero in the places they had, and skipped when read. The brightness of a photo takes the place of a blur that
 was never measured, so it is zero in every older document, which is what "not measured" is.
+
+**A measurement that is not a number is not written.** It goes down as zero, and a document that holds one is
+refused, because photos cannot be ranked by it (ADR 0096).
 
 ## Consequences
 

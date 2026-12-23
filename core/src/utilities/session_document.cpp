@@ -27,8 +27,11 @@ std::string Digits(double value) {
   return out.str();
 }
 
-// Whatever `Digits` writes. `>>` refuses a NaN and an infinity, and in a candidate that would refuse
-// every other candidate with it.
+// A photo is ranked by its measurements, and a NaN among them leaves the ranking with no order. So one
+// that is not a number is written as zero, which is "not measured", and is damage where it is read.
+std::string Measurement(double value) { return Digits(std::isfinite(value) ? value : 0.0); }
+
+// Whatever `Digits` writes, a NaN and an infinity too, which `>>` would refuse.
 bool ReadDouble(std::istringstream& in, double& out) {
   std::string token;
   if (!(in >> token)) return false;
@@ -40,6 +43,11 @@ bool ReadDouble(std::istringstream& in, double& out) {
 template <std::same_as<double>... Doubles>
 bool ReadDoubles(std::istringstream& in, Doubles&... out) {
   return (ReadDouble(in, out) && ...);
+}
+
+template <std::same_as<double>... Doubles>
+bool ReadMeasurements(std::istringstream& in, Doubles&... out) {
+  return ((ReadDouble(in, out) && std::isfinite(out)) && ...);
 }
 
 bool Skip(std::istringstream& in, int fields) {
@@ -84,10 +92,9 @@ std::string EncodeSessionDocument(const SessionDocument& stored) {
         << ' ' << Digits(node.acceptanceConeDeg) << '\n';
   }
 
-  // Seven places hold a zero that nothing reads: a turn rate, a flag and three scores no reader wanted.
-  // Kept, so that this build and the one before it can open each other's captures. The brightness has
-  // the place after the sharpness, which every earlier build wrote as zero: the blur it was for was
-  // never measured. Zero is also what a brightness nobody measured reads as.
+  // Four places hold a zero that nothing reads: a flag and three scores no reader wanted. Kept, so that
+  // this build and the one before it can open each other's captures. The brightness has the place after
+  // the sharpness, which every earlier build wrote as zero: the blur it was for was never measured.
   for (const Candidate& candidate : stored.candidates) {
     const FrameRef& frame = candidate.frame;
     const PoseSample& pose = candidate.pose;
@@ -100,9 +107,10 @@ std::string EncodeSessionDocument(const SessionDocument& stored) {
         << ' ' << pose.timestampNs
         << ' ' << Digits(pose.orientation.w) << ' ' << Digits(pose.orientation.x)
         << ' ' << Digits(pose.orientation.y) << ' ' << Digits(pose.orientation.z)
-        << " 0 0 0 " << Digits(pose.confidence) << " 0"
-        << ' ' << Digits(quality.sharpness) << ' ' << Digits(quality.meanLuma)
-        << ' ' << Digits(quality.exposureAgreement) << " 0 0 0\n";
+        << ' ' << Measurement(pose.angularVelocity.x) << ' ' << Measurement(pose.angularVelocity.y)
+        << ' ' << Measurement(pose.angularVelocity.z) << ' ' << Digits(pose.confidence) << " 0"
+        << ' ' << Measurement(quality.sharpness) << ' ' << Measurement(quality.meanLuma)
+        << ' ' << Measurement(quality.exposureAgreement) << " 0 0 0\n";
   }
   return out.str();
 }
@@ -195,10 +203,12 @@ bool DecodeSessionDocument(const std::string& text, SessionDocument& out) {
         return false;
       }
       Quat& orientation = candidate.pose.orientation;
+      Vec3& rate = candidate.pose.angularVelocity;
       QualityScore& quality = candidate.quality;
       if (!ReadDoubles(in, orientation.w, orientation.x, orientation.y, orientation.z)
-          || !Skip(in, 3) || !ReadDoubles(in, candidate.pose.confidence) || !Skip(in, 1)
-          || !ReadDoubles(in, quality.sharpness, quality.meanLuma, quality.exposureAgreement)
+          || !ReadMeasurements(in, rate.x, rate.y, rate.z)
+          || !ReadDoubles(in, candidate.pose.confidence) || !Skip(in, 1)
+          || !ReadMeasurements(in, quality.sharpness, quality.meanLuma, quality.exposureAgreement)
           || !Skip(in, 3)) {
         return false;
       }
@@ -220,10 +230,6 @@ bool DecodeSessionDocument(const std::string& text, SessionDocument& out) {
       // A pose `Refine` would refuse keeps its frame and loses its claim, since one such pose would
       // fail every build of the capture, and refusing the document would lose the sphere (ADR 0065).
       if (PoseSampleDefect(candidate.pose)) candidate.pose.confidence = 0.0;
-      // A score the same: a ranking sorted on a NaN has no order.
-      for (double* score : {&quality.sharpness, &quality.meanLuma, &quality.exposureAgreement}) {
-        if (!std::isfinite(*score)) *score = 0.0;
-      }
       if (!exhausted(in)) return false;
       out.candidates.push_back(candidate);
     } else {
