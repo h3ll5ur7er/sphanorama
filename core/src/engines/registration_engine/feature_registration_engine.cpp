@@ -853,19 +853,18 @@ Result<cv::Mat> ReadDescriptors(const FeatureSet& set, std::span<uint8_t> rows, 
   if (set.count <= 0 || rows.empty()) {
     return Err<cv::Mat>(StatusCode::InvalidArgument, kComponent, "no descriptor rows to read");
   }
-  // **The frame's own stride, for the reason `ReadBearings` takes the keypoint frame's.** This
-  // divided the whole pinned span by the row count, which is the row width only when the pin hands
-  // back exactly the rows the set claims — and `FeatureSet` is a value its caller fills in, so the
-  // two can disagree. A set naming half the rows its frame holds made every descriptor twice as
-  // wide, assembled from the bytes of two, and the only thing that noticed was the width comparison
-  // against the other set. Falling back to the division is still right when a store leaves the
-  // stride unset, which is what `MemoryFrameStoreAccess` did before it carried one.
+  // The frame's own stride, since a set may name fewer rows than its frame holds. The division is for
+  // a store that leaves the stride unset.
   const int64_t pitch = set.descriptors.stride > 0
                             ? set.descriptors.stride
                             : static_cast<int64_t>(rows.size() / static_cast<size_t>(set.count));
   if (pitch <= 0) {
     return Err<cv::Mat>(StatusCode::InvalidArgument, kComponent,
                         "the descriptor frame holds fewer bytes than one row per feature");
+  }
+  if (pitch < set.descriptors.width) {
+    return Err<cv::Mat>(StatusCode::InvalidArgument, kComponent,
+                        "the descriptor frame's stride is narrower than one row");
   }
   // By division, so the product cannot wrap before the check that would have refused it — `size_t`
   // is 32 bits on wasm32, where `count * pitch` overflows at a plausible count and a wrapped
