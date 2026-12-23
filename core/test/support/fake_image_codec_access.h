@@ -9,14 +9,12 @@
 
 namespace sphanorama {
 
-// A codec that round-trips through a trivial container rather than a real image format. Manager
-// tests care that bytes survive encode/decode and that the GPano request is honoured, not that
-// the result is a valid JPEG — decoding a real one would be testing libjpeg.
+// A codec that writes a trivial container rather than a real image format. Manager tests care that
+// the frame's bytes and the GPano request reach the encoder, not that the result is a JPEG.
 class FakeImageCodecAccess final : public IImageCodecAccess {
  public:
   explicit FakeImageCodecAccess(std::shared_ptr<IFrameStoreAccess> store = nullptr);
 
-  Result<FrameRef> Decode(std::span<const uint8_t> bytes) override;
   Result<std::vector<uint8_t>> Encode(const FrameRef& frame, const EncodeSpec& spec) override;
 
   // The spec of the last encode written, so a caller is seen to pass on what it was asked for.

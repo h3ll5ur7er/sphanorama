@@ -40,24 +40,6 @@ TEST(FakeExport, RejectsAnEmptyFilename) {
             StatusCode::InvalidArgument);
 }
 
-TEST(FakeCodec, RoundTripsPixelsThroughEncodeAndDecode) {
-  auto store = std::make_shared<MemoryFrameStoreAccess>(1 << 22);
-  FakeImageCodecAccess codec(store);
-
-  auto frame = store->Allocate(4, 1, PixelFormat::RGBA8);
-  ASSERT_TRUE(frame.ok());
-  auto pinned = store->Pin(frame.value);
-  ASSERT_TRUE(pinned.ok());
-  std::fill(pinned.value.begin(), pinned.value.end(), 0x7E);
-  ASSERT_TRUE(store->Release(frame.value).ok());
-
-  auto encoded = codec.Encode(frame.value, EncodeSpec{});
-  ASSERT_TRUE(encoded.ok());
-  auto decoded = codec.Decode(encoded.value);
-  ASSERT_TRUE(decoded.ok());
-  EXPECT_EQ(store->ContentHash(decoded.value).value, store->ContentHash(frame.value).value);
-}
-
 TEST(FakeCodec, RemembersWhetherGPanoMetadataWasRequested) {
   // Without the GPano block an export is a wide photo, not a sphere — the difference between
   // the product working and not, and invisible in the pixels.
@@ -72,28 +54,6 @@ TEST(FakeCodec, RemembersWhetherGPanoMetadataWasRequested) {
   ASSERT_TRUE(codec.Encode(frame.value, spec).ok());
   EXPECT_TRUE(codec.LastEncodeCarriedGPano());
   EXPECT_EQ(codec.LastFormat(), EncodeFormat::Avif);
-}
-
-TEST(FakeCodec, RefusesAPayloadThatIsNotAWholeNumberOfPixels) {
-  // The magic matches, so the length is the only thing standing between the copy and the end of
-  // the buffer: floor(size/4) pixels are allocated and size bytes are written into them. ASan
-  // catches it the moment a test tries, which is exactly what a fake is for.
-  auto store = std::make_shared<MemoryFrameStoreAccess>(1 << 22);
-  FakeImageCodecAccess codec(store);
-  auto frame = store->Allocate(4, 1, PixelFormat::RGBA8);
-  ASSERT_TRUE(frame.ok());
-  auto encoded = codec.Encode(frame.value, EncodeSpec{});
-  ASSERT_TRUE(encoded.ok());
-
-  std::vector<uint8_t> ragged = encoded.value;
-  ragged.push_back(0xFF);   // one byte more than a whole pixel
-  EXPECT_EQ(codec.Decode(ragged).status.code, StatusCode::CodecFailure);
-}
-
-TEST(FakeCodec, RefusesBytesItDidNotProduce) {
-  FakeImageCodecAccess codec;
-  const std::vector<uint8_t> junk{0, 1, 2, 3, 4};
-  EXPECT_EQ(codec.Decode(junk).status.code, StatusCode::CodecFailure);
 }
 
 }  // namespace

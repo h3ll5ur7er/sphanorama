@@ -183,20 +183,6 @@ Result<CoverageState> NullCoveragePlannerEngine::Evaluate(const CapturePlan& pla
   return Ok(std::move(state));
 }
 
-Result<std::vector<NodeId>> NullCoveragePlannerEngine::SuggestRetakes(const CapturePlan&,
-                                                                      const CoverageState& state,
-                                                                      const GhostReport& ghosts) {
-  // Holes first, then anything ghosted: both are cells a user would want to re-shoot, and it is
-  // the order a real planner would start from too.
-  std::vector<NodeId> suggestions = state.holes;
-  for (const auto& region : ghosts.regions) {
-    const bool already = std::any_of(suggestions.begin(), suggestions.end(),
-                                     [&](NodeId id) { return id.value == region.node.value; });
-    if (!already) suggestions.push_back(region.node);
-  }
-  return Ok(std::move(suggestions));
-}
-
 // One cell is no tessellation to judge the sphere against, so this says so rather than answering a
 // sphere it never laid.
 Result<std::vector<CoverageGap>> NullCoveragePlannerEngine::FindGaps(const CapturePlan&,

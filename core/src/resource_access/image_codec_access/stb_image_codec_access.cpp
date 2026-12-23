@@ -89,10 +89,6 @@ Result<std::vector<uint8_t>> Write(const FrameRef& frame, std::span<const uint8_
 
 }  // namespace
 
-Result<FrameRef> StbImageCodecAccess::Decode(std::span<const uint8_t>) {
-  return Err<FrameRef>(StatusCode::Unsupported, kComponent, "nothing reads an image file yet");
-}
-
 Result<std::vector<uint8_t>> StbImageCodecAccess::Encode(const FrameRef& frame,
                                                          const EncodeSpec& spec) {
   if (spec.format != EncodeFormat::Jpeg) {

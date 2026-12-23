@@ -129,33 +129,18 @@ TEST_F(CaptureSession, TheCellAtTheUnmeasuredIdentityIsRefusedToo) {
 // testing one and assuming the other is how the second stays broken.
 class UnintegrablePoseEngine final : public IPoseEngine {
  public:
-  // A phone whose sensor works and whose integrate then fails, which is what this fake is for. The
-  // starting state has to say so: built on `NullPoseEngine` it reported confidence zero, and since
-  // ADR 0042 that means "no aim", which would quietly move every test using it onto the sensorless
-  // path — testing UC-4 while reading as though it tested a failing integrate.
   Result<PoseState> Initial(PoseMode mode, MotionCapability capability) override {
-    auto state = inner_.Initial(mode, capability);
-    if (state.ok()) {
-      state.value.observed = true;
-      state.value.anchored = true;
-      state.value.absolute = true;
-      state.value.pose.confidence = 1.0;
-    }
-    return state;
+    return inner_.Initial(mode, capability);
   }
   Result<PoseState> Integrate(const PoseState&, std::span<const ImuSample>) override {
     return Err<PoseState>(StatusCode::ComputeUnavailable, "test", "cannot integrate");
-  }
-  Result<PoseSample> Correct(const FrameRef& current, const FrameRef& reference,
-                             const PoseSample& prior) override {
-    return inner_.Correct(current, reference, prior);
   }
   Result<double> Stability(std::span<const ImuSample> samples) override {
     return inner_.Stability(samples);
   }
 
  private:
-  NullPoseEngine inner_;
+  AimablePoseEngine inner_;
 };
 
 // Plans fine and then refuses to locate, which is what makes an OnMotion that fails *before* the
@@ -173,10 +158,6 @@ class UnlocatablePlannerEngine final : public ICoveragePlannerEngine {
   Result<CoverageState> Evaluate(const CapturePlan& plan,
                                  std::span<const Candidate> candidates) override {
     return inner_.Evaluate(plan, candidates);
-  }
-  Result<std::vector<NodeId>> SuggestRetakes(const CapturePlan& plan, const CoverageState& state,
-                                             const GhostReport& ghosts) override {
-    return inner_.SuggestRetakes(plan, state, ghosts);
   }
   Result<std::vector<CoverageGap>> FindGaps(const CapturePlan& plan,
                                             std::span<const PlacedFrame> frames,

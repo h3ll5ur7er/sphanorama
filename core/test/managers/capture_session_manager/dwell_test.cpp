@@ -116,10 +116,6 @@ class BlindClaimingPlannerEngine final : public ICoveragePlannerEngine {
                                  std::span<const Candidate> taken) override {
     return inner_.Evaluate(plan, taken);
   }
-  Result<std::vector<NodeId>> SuggestRetakes(const CapturePlan& plan, const CoverageState& coverage,
-                                             const GhostReport& ghosts) override {
-    return inner_.SuggestRetakes(plan, coverage, ghosts);
-  }
   Result<std::vector<CoverageGap>> FindGaps(const CapturePlan& plan,
                                             std::span<const PlacedFrame> frames,
                                             const Intrinsics& fillLens) override {
@@ -183,7 +179,7 @@ TEST_F(CaptureSession, HoldingOnACellFiresABurstWithoutAnyonePressingAnything) {
 
   // Once, not on every tick after. `Fire` is an edge — a client that armed on it would otherwise
   // arm again on the next frame, and `ArmBurst` would refuse with a burst already in flight.
-  clock.AdvanceNs(100'000'000);
+  clock.AdvanceMs(100);
   EXPECT_NE(Tick(*manager).action, GuidanceAction::Fire);
 }
 
@@ -279,17 +275,11 @@ TEST_F(CaptureSession, TheHeldFractionNeverLeavesTheRangeItPromises) {
   EXPECT_TRUE(fired) << "the dwell never completed, so the overshoot was never reached";
 }
 
-// A clock that goes backwards, which `ManualClock` will not do — `AdvanceNs` drops a negative
-// step, so nothing already in the tree can produce the delta the dwell's floor exists for.
-//
-// Writing one is the same move `CarelessCoveragePlannerEngine` makes for the acceptance cone: the
-// manager holds a reference to a contract, and a test that only ever hands it well behaved
-// implementations cannot say what happens when one misbehaves. `MonotonicNs`'s name is a promise
-// and nothing enforces it.
+// A clock that goes backwards, which `ManualClock` will not do. `MonotonicNs`'s name is a promise
+// and nothing enforces it, so the dwell keeps a floor and this is what reaches it.
 class RewindingClock final : public IClock {
  public:
   int64_t MonotonicNs() override { return now_ns_; }
-  int64_t WallMs() override { return now_ns_ / 1'000'000; }
   void Set(int64_t ns) { now_ns_ = ns; }
 
  private:
@@ -308,7 +298,7 @@ TEST(CaptureSessionClock, TimeRunningBackwardsDoesNotTakeBackDwellTheUserHeld) {
   (void)projects.WriteDocument(kProject, "title", "test project");
   NullCoveragePlannerEngine planner;
   AimablePoseEngine pose;
-  NullFrameQualityEngine quality;
+  CaptureOrderQualityEngine quality;
   RefusingFramePreviewEngine preview;
   RewindingClock clock;
   CaptureSessionManager manager(planner, pose, quality, preview, camera, sensor, *store, projects,
@@ -551,7 +541,7 @@ TEST_F(CaptureSession, TheDwellStartsAgainWhenTheCellChangesEvenIfTheActionDoesN
 
   // And the total would have been past the dwell had it carried over: 1.9 s plus 0.2 s plus this
   // one. Nothing fires.
-  clock.AdvanceNs(200'000'000);
+  clock.AdvanceMs(200);
   EXPECT_NE(Tick(aimed).action, GuidanceAction::Fire);
 }
 
@@ -563,7 +553,7 @@ TEST_F(CaptureSession, ADwellDoesNotRunOnATickNoPoseArrivedFor) {
   Begin();
   Tick(*manager);
 
-  clock.AdvanceNs(10'000'000'000);
+  clock.AdvanceMs(10'000);
   auto stalled = manager->OnMotion({});
   ASSERT_TRUE(stalled.ok()) << stalled.status.detail;
   EXPECT_NE(stalled.value.action, GuidanceAction::Fire)
@@ -575,7 +565,7 @@ TEST_F(CaptureSession, ADwellDoesNotRunOnATickNoPoseArrivedFor) {
   // the port — and the browser is the second kind. A dwell that asked the argument rather than the
   // batch was dead in the only client there is while every test here passed.
   sensor->Enqueue(ImuSample{});
-  clock.AdvanceNs(500'000'000);
+  clock.AdvanceMs(500);
   auto pulled = manager->OnMotion({});
   ASSERT_TRUE(pulled.ok()) << pulled.status.detail;
   EXPECT_GT(pulled.value.heldFraction, 0.0) << "a drained sample is a sample";

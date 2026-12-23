@@ -202,10 +202,6 @@ class TurnedCoveragePlannerEngine final : public ICoveragePlannerEngine {
                                  std::span<const Candidate> candidates) override {
     return inner_.Evaluate(plan, candidates);
   }
-  Result<std::vector<NodeId>> SuggestRetakes(const CapturePlan& plan, const CoverageState& state,
-                                             const GhostReport& ghosts) override {
-    return inner_.SuggestRetakes(plan, state, ghosts);
-  }
   Result<std::vector<CoverageGap>> FindGaps(const CapturePlan& plan,
                                             std::span<const PlacedFrame> frames,
                                             const Intrinsics& fillLens) override {
@@ -581,10 +577,6 @@ class EmptyCoveragePlannerEngine final : public ICoveragePlannerEngine {
   Result<CoverageState> Evaluate(const CapturePlan&, std::span<const Candidate>) override {
     return Ok(CoverageState{});
   }
-  Result<std::vector<NodeId>> SuggestRetakes(const CapturePlan&, const CoverageState&,
-                                             const GhostReport&) override {
-    return Ok(std::vector<NodeId>{});
-  }
   Result<std::vector<CoverageGap>> FindGaps(const CapturePlan&, std::span<const PlacedFrame>,
                                             const Intrinsics&) override {
     return Err<std::vector<CoverageGap>>(StatusCode::Unsupported, "test", "judges no gaps");
@@ -763,10 +755,6 @@ class SpecRewritingCoveragePlannerEngine final : public ICoveragePlannerEngine {
                                  std::span<const Candidate> candidates) override {
     return inner_.Evaluate(plan, candidates);
   }
-  Result<std::vector<NodeId>> SuggestRetakes(const CapturePlan& plan, const CoverageState& state,
-                                             const GhostReport& ghosts) override {
-    return inner_.SuggestRetakes(plan, state, ghosts);
-  }
   Result<std::vector<CoverageGap>> FindGaps(const CapturePlan& plan,
                                             std::span<const PlacedFrame> frames,
                                             const Intrinsics& fillLens) override {
@@ -860,10 +848,6 @@ class WideningCoveragePlannerEngine final : public ICoveragePlannerEngine {
   Result<CoverageState> Evaluate(const CapturePlan& plan,
                                  std::span<const Candidate> candidates) override {
     return inner_.Evaluate(plan, candidates);
-  }
-  Result<std::vector<NodeId>> SuggestRetakes(const CapturePlan& plan, const CoverageState& state,
-                                             const GhostReport& ghosts) override {
-    return inner_.SuggestRetakes(plan, state, ghosts);
   }
   Result<std::vector<CoverageGap>> FindGaps(const CapturePlan& plan,
                                             std::span<const PlacedFrame> frames,
@@ -1261,10 +1245,6 @@ class RenumberingCoveragePlannerEngine final : public ICoveragePlannerEngine {
   Result<CoverageState> Evaluate(const CapturePlan& plan,
                                  std::span<const Candidate> candidates) override {
     return inner_.Evaluate(plan, candidates);
-  }
-  Result<std::vector<NodeId>> SuggestRetakes(const CapturePlan& plan, const CoverageState& state,
-                                             const GhostReport& ghosts) override {
-    return inner_.SuggestRetakes(plan, state, ghosts);
   }
   Result<std::vector<CoverageGap>> FindGaps(const CapturePlan& plan,
                                             std::span<const PlacedFrame> frames,

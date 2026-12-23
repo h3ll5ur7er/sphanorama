@@ -49,10 +49,6 @@ class ScatteredCoveragePlannerEngine final : public ICoveragePlannerEngine {
                                  std::span<const Candidate> candidates) override {
     return inner_.Evaluate(plan, candidates);
   }
-  Result<std::vector<NodeId>> SuggestRetakes(const CapturePlan& plan, const CoverageState& state,
-                                             const GhostReport& ghosts) override {
-    return inner_.SuggestRetakes(plan, state, ghosts);
-  }
   Result<std::vector<CoverageGap>> FindGaps(const CapturePlan& plan,
                                             std::span<const PlacedFrame> frames,
                                             const Intrinsics& fillLens) override {

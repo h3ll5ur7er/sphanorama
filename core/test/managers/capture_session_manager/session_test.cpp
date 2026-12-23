@@ -208,10 +208,6 @@ class RefusingCoveragePlannerEngine final : public ICoveragePlannerEngine {
   Result<CoverageState> Evaluate(const CapturePlan&, std::span<const Candidate>) override {
     return Err<CoverageState>(StatusCode::Unsupported, "test", "cannot evaluate");
   }
-  Result<std::vector<NodeId>> SuggestRetakes(const CapturePlan&, const CoverageState&,
-                                             const GhostReport&) override {
-    return Err<std::vector<NodeId>>(StatusCode::Unsupported, "test", "cannot suggest");
-  }
   Result<std::vector<CoverageGap>> FindGaps(const CapturePlan&, std::span<const PlacedFrame>,
                                             const Intrinsics&) override {
     return Err<std::vector<CoverageGap>>(StatusCode::Unsupported, "test", "judges no gaps");

@@ -923,41 +923,6 @@ TEST(CoveragePlanner, ShootingACellSatisfiesItAndOnlyIt) {
   EXPECT_EQ(state.value.holes.size(), plan.nodes.size() - 1);
 }
 
-TEST(CoveragePlanner, RetakesAreSuggestedForHolesAndGhostsAlike) {
-  RingsCoveragePlannerEngine planner;
-  const CapturePlan plan = Plan(Spec());
-
-  CoverageState state;
-  state.holes.push_back(plan.nodes[1].id);
-  GhostReport ghosts;
-  GhostRegion region;
-  region.node = plan.nodes[2].id;
-  ghosts.regions.push_back(region);
-
-  auto suggestions = planner.SuggestRetakes(plan, state, ghosts);
-  ASSERT_TRUE(suggestions.ok());
-  ASSERT_EQ(suggestions.value.size(), 2u);
-  EXPECT_EQ(suggestions.value[0].value, plan.nodes[1].id.value);
-  EXPECT_EQ(suggestions.value[1].value, plan.nodes[2].id.value);
-}
-
-TEST(CoveragePlanner, ACellThatIsBothAHoleAndGhostedIsSuggestedOnce) {
-  RingsCoveragePlannerEngine planner;
-  const CapturePlan plan = Plan(Spec());
-
-  CoverageState state;
-  state.holes.push_back(plan.nodes[1].id);
-  GhostReport ghosts;
-  GhostRegion region;
-  region.node = plan.nodes[1].id;
-  ghosts.regions.push_back(region);
-
-  auto suggestions = planner.SuggestRetakes(plan, state, ghosts);
-  ASSERT_TRUE(suggestions.ok());
-  EXPECT_EQ(suggestions.value.size(), 1u);
-}
-
-
 TEST(RingsCoveragePlanner, CoverPolesFalseLeavesTheCapsOut) {
   // The spec option exists because a sphere shot indoors is mostly ceiling and floor nobody
   // wants, and asking for a band should not silently return a full sphere: the plan would echo

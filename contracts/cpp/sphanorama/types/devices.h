@@ -68,22 +68,4 @@ struct FrameStoreBudget {
   int64_t spilledBytes = 0;
 };
 
-struct ComputeCapabilities {
-  bool webgpu = false;
-  bool simd = false;
-  int32_t threads = 0;         // 0 == single-threaded; a supported mode, not a failure
-  int64_t gpuMaxBufferBytes = 0;
-};
-
-enum class Kernel : uint16_t {
-  WarpEquirect, GaussianPyramid, LaplacianPyramid, MultibandBlend,
-  Downsample, AbsDiffMask, GainMap
-};
-
-struct KernelArgs {
-  std::vector<FrameRef> inputs;
-  std::vector<FrameRef> outputs;
-  std::vector<double> scalars;
-};
-
 }  // namespace sphanorama

@@ -447,20 +447,6 @@ Result<CoverageState> RingsCoveragePlannerEngine::Evaluate(const CapturePlan& pl
   return Ok(std::move(state));
 }
 
-Result<std::vector<NodeId>> RingsCoveragePlannerEngine::SuggestRetakes(const CapturePlan&,
-                                                                       const CoverageState& state,
-                                                                       const GhostReport& ghosts) {
-  // Holes first, then anything ghosted: a cell with no frames at all is a worse problem than one
-  // whose frames disagree, and a cell that is both should only be suggested once.
-  std::vector<NodeId> suggestions = state.holes;
-  for (const auto& region : ghosts.regions) {
-    const bool already = std::any_of(suggestions.begin(), suggestions.end(),
-                                     [&](NodeId id) { return id.value == region.node.value; });
-    if (!already) suggestions.push_back(region.node);
-  }
-  return Ok(std::move(suggestions));
-}
-
 Result<std::vector<CoverageGap>> RingsCoveragePlannerEngine::FindGaps(
     const CapturePlan& plan, std::span<const PlacedFrame> frames, const Intrinsics& fillLens) {
   if (plan.nodes.empty()) {

@@ -208,8 +208,6 @@ TEST_F(StbImageCodec, WhatThisCodecDoesNotWriteIsUnsupported) {
     spec.format = format;
     EXPECT_EQ(codec.Encode(frame, spec).status.code, StatusCode::Unsupported);
   }
-  const std::vector<uint8_t> bytes{0xFF, 0xD8, 0xFF, 0xD9};
-  EXPECT_EQ(codec.Decode(bytes).status.code, StatusCode::Unsupported);
 }
 
 // Rows padded past the frame's width are packed before they are written: a writer handed the

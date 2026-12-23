@@ -6,32 +6,12 @@ namespace sphanorama {
 
 // V8 — how pixels become one image.
 //
-// **The methods that read pixels are handed the frames**, `frames[i]` being the frame of
-// `solution.frames[i]`: a `GlobalSolution` names its frames by `FrameId`, and an engine cannot read
-// a pixel through an id — only through the `FrameRef` the store gave out (ADR 0068). The frames
-// stay the caller's; reading them pins them, and pinning a spilled frame faults it back into the
-// heap. `CompensateExposure` had them from the start and the others had not, which is the gap
-// `EstimatePairwise` had with its lens (ADR 0054) found again before an implementation rather
-// than by one.
+// It is handed the frames, `frames[i]` being the frame of `solution.frames[i]`: a `GlobalSolution`
+// names its frames by `FrameId`, and only the `FrameRef` the store gave out reaches a pixel
+// (ADR 0068). The frames stay the caller's.
 class ICompositionEngine {
  public:
   virtual ~ICompositionEngine() = default;
-
-  virtual Result<GainMap> CompensateExposure(const GlobalSolution&,
-                                             std::span<const FrameRef>) = 0;
-
-  // Disagreement between a cell's own candidates localises movers directly (docs/04 §4.5): the
-  // burst we kept for selection is also the ghost detector.
-  virtual Result<GhostReport> DetectGhosts(const GlobalSolution&,
-                                           std::span<const Candidate> allCandidates) = 0;
-
-  virtual Result<SeamMap> FindSeams(const GlobalSolution&, std::span<const FrameRef> frames,
-                                    const GainMap&, const GhostReport&, const BuildSpec&) = 0;
-
-  // Tiled so that a retake re-blends a handful of tiles rather than the whole sphere.
-  virtual Result<FrameRef> BlendTile(const GlobalSolution&, std::span<const FrameRef> frames,
-                                     const GainMap&, const SeamMap&, const BuildSpec&,
-                                     int32_t tileX, int32_t tileY) = 0;
 
   // The whole sphere, small and at once, for a person to look at while the tiles are made — and
   // for a test to look at, since a rotation a degree out shows here as a step where two frames

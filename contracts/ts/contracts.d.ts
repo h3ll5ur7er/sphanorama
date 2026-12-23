@@ -600,21 +600,8 @@ export interface NodeContext {
  * has the same mechanics and is careful to promise only that the frame is released; this promises
  * the same and no more. A caller extracting over a sphere's worth of cold frames should expect the
  * heap to fill, and cool them again itself.
- * `ICameraAccess::PeekPreviewFrame` is the precedent for the ownership rule rather than this being
- * the first of its kind — it hands back a frame the caller never asked the store for by name, says
- * so in nearly these words, and has a contract-suite assertion behind it. It was the only one that
- * said it until `ICompositionEngine::RenderPreview` (ADR 0068). Several other calls hand a frame
- * back without saying who owns it —
- * `IFrameStoreAccess::Allocate` itself, `IImageCodecAccess::Decode`,
- * `ICompositionEngine::BlendTile` and `ICaptureSessionManager::Candidates`;
- * `ICompositionEngine::RenderPreview` was among them until ADR 0068 gave it an implementation and a
- * sentence, and `IPanoramaBuildManager::Panorama` until ADR 0070 did — the other way: the core
- * keeps that one. No total is given, because four attempts at
- * one were each short by one and the argument never depended on it.
- * They are not all the same shape, which is the part worth carrying: a `Panorama`'s tiles and a
- * cell's candidates are frames the *core* is still holding, so a caller reading this rule onto them
- * would forget a frame still in use. The store answers a *second* `Forget` with `NotFound`, so what
- * is undetectable is the first one — the frames are gone and the holder finds out later.
+ * Not every frame a contract hands back is the caller's to `Forget`: a panorama and a cell's
+ * candidates are still held by the core.
  * A `count` of zero means no frames were allocated and there is nothing to forget.
  */
 export interface FeatureSet {
@@ -903,12 +890,6 @@ export interface GainMap {
   frames: FrameId[];
 }
 
-export interface SeamMap {
-  labelBuffer: BufferId;
-  width: number;
-  height: number;
-}
-
 /**
  * **Zero means "the platform will not say", on every measured field below.** Not "zero" and not a
  * default to improve on: an implementation that cannot answer must answer 0, and one that guesses
@@ -994,22 +975,6 @@ export interface FrameStoreBudget {
   heapCeilingBytes: number;
   heapUsedBytes: number;
   spilledBytes: number;
-}
-
-export interface ComputeCapabilities {
-  webgpu: boolean;
-  simd: boolean;
-  /** 0 == single-threaded; a supported mode, not a failure */
-  threads: number;
-  gpuMaxBufferBytes: number;
-}
-
-export type Kernel = 'WarpEquirect' | 'GaussianPyramid' | 'LaplacianPyramid' | 'MultibandBlend' | 'Downsample' | 'AbsDiffMask' | 'GainMap';
-
-export interface KernelArgs {
-  inputs: FrameRef[];
-  outputs: FrameRef[];
-  scalars: number[];
 }
 
 export type FrameVerdict = 'Accepted' | 'RejectedQuality' | 'RejectedPose' | 'BurstComplete';

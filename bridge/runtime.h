@@ -103,10 +103,8 @@ class Runtime {
   NullMotionSensorAccess motion_;
 #endif
 
-  // Declared after the store because it reads pixels through it — one of the two resource
-  // accesses an engine may touch (docs/03 §3.3 rule 5). Until now this was the null engine,
-  // which gave every frame a default score and ranked by insertion order: a burst was five
-  // frames and a coin flip.
+  // Declared after the store because it reads pixels through it, the one resource access
+  // an engine may touch (docs/03 §3.3 rule 5).
   SharpnessFrameQualityEngine quality_{frames_};
 
   // Declared beside it and for the same reason: reading a stored frame back out is pixel work,

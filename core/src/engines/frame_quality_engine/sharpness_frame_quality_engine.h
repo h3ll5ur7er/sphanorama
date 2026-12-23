@@ -16,7 +16,7 @@ namespace sphanorama {
 // else, so within a burst — same scene, same lens, and the same exposure wherever the camera can
 // hold one — the frame with the most edge energy is the one the hand was steadiest for.
 //
-// It reads pixels, so it holds IFrameStoreAccess. That is one of the two resource accesses an
+// It reads pixels, so it holds IFrameStoreAccess. That is the one resource access an
 // engine may touch (docs/03 §3.3 rule 5): pixel residency is a property of the device, not of the
 // algorithm, and threading a store through every Score call would invert the dependency for
 // nothing.

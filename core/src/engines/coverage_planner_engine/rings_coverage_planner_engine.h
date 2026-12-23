@@ -26,8 +26,6 @@ class RingsCoveragePlannerEngine final : public ICoveragePlannerEngine {
                                  const CoverageState& coverage) override;
   Result<CoverageState> Evaluate(const CapturePlan& plan,
                                  std::span<const Candidate> candidates) override;
-  Result<std::vector<NodeId>> SuggestRetakes(const CapturePlan& plan, const CoverageState& state,
-                                             const GhostReport& ghosts) override;
   Result<std::vector<CoverageGap>> FindGaps(const CapturePlan& plan,
                                             std::span<const PlacedFrame> frames,
                                             const Intrinsics& fillLens) override;

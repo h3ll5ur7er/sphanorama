@@ -120,30 +120,6 @@ std::array<double, 3> Sample(std::span<const uint8_t> bytes, const FrameRef& fra
 
 }  // namespace
 
-Result<GainMap> NearestCentreCompositionEngine::CompensateExposure(const GlobalSolution&,
-                                                                   std::span<const FrameRef>) {
-  return Err<GainMap>(StatusCode::Unsupported, kComponent, "exposure compensation is not built");
-}
-
-Result<GhostReport> NearestCentreCompositionEngine::DetectGhosts(const GlobalSolution&,
-                                                                 std::span<const Candidate>) {
-  return Err<GhostReport>(StatusCode::Unsupported, kComponent, "ghost detection is not built");
-}
-
-Result<SeamMap> NearestCentreCompositionEngine::FindSeams(const GlobalSolution&,
-                                                          std::span<const FrameRef>,
-                                                          const GainMap&, const GhostReport&,
-                                                          const BuildSpec&) {
-  return Err<SeamMap>(StatusCode::Unsupported, kComponent, "seam finding is not built");
-}
-
-Result<FrameRef> NearestCentreCompositionEngine::BlendTile(const GlobalSolution&,
-                                                           std::span<const FrameRef>,
-                                                           const GainMap&, const SeamMap&,
-                                                           const BuildSpec&, int32_t, int32_t) {
-  return Err<FrameRef>(StatusCode::Unsupported, kComponent, "blending is not built");
-}
-
 Result<FrameRef> NearestCentreCompositionEngine::RenderPreview(const GlobalSolution& solution,
                                                                std::span<const FrameRef> frames,
                                                                const GainMap& gains,

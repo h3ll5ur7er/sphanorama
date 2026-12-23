@@ -13,15 +13,10 @@ namespace sphanorama {
 // encoder to lend; one compiled into the core needs none.
 //
 // It reads pixels through the frame store, which the contract's `FrameRef` names, and leaves each
-// frame unpinned in the tier it found it in. It writes JPEG and nothing else, and decodes nothing:
-// nothing in the core reads an image file yet, and a decoder no caller exercises is a parser
-// exposed for nothing.
+// frame unpinned in the tier it found it in. It writes JPEG and nothing else.
 class StbImageCodecAccess final : public IImageCodecAccess {
  public:
   explicit StbImageCodecAccess(IFrameStoreAccess& frames) : frames_(frames) {}
-
-  // `Unsupported`, until something imports a file.
-  Result<FrameRef> Decode(std::span<const uint8_t> bytes) override;
 
   // An `RGBA8` frame as a JPEG at the spec's quality, one to a hundred, its alpha dropped. With
   // `attachGPanoXmp` it is tagged as part of an equirectangular sphere: the sphere the spec names,

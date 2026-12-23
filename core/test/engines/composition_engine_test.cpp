@@ -1116,14 +1116,5 @@ TEST(NearestCentrePreview, AFrameWhoseReleaseIsDeclinedIsLeftAsReported) {
   }
 }
 
-// The other methods are later increments, and say so.
-TEST_F(NearestCentreComposition, WhatIsNotBuiltSaysSo) {
-  EXPECT_EQ(engine.CompensateExposure(solution, frames).status.code, StatusCode::Unsupported);
-  EXPECT_EQ(engine.DetectGhosts(solution, {}).status.code, StatusCode::Unsupported);
-  EXPECT_EQ(engine.FindSeams(solution, frames, {}, {}, {}).status.code, StatusCode::Unsupported);
-  EXPECT_EQ(engine.BlendTile(solution, frames, {}, {}, {}, 0, 0).status.code,
-            StatusCode::Unsupported);
-}
-
 }  // namespace
 }  // namespace sphanorama

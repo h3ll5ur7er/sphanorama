@@ -106,10 +106,6 @@ class ICoveragePlannerEngine {
   virtual Result<std::vector<CoverageGap>> FindGaps(const CapturePlan&,
                                                     std::span<const PlacedFrame> frames,
                                                     const Intrinsics& fillLens) = 0;
-
-  // Which cells would most improve coverage if re-shot? Drives retake suggestions.
-  virtual Result<std::vector<NodeId>> SuggestRetakes(const CapturePlan&, const CoverageState&,
-                                                     const GhostReport&) = 0;
 };
 
 }  // namespace sphanorama

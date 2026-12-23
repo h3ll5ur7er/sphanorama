@@ -73,7 +73,7 @@ TEST_F(CaptureSession, AFrameOfferedDuringABurstSurvivesThatBurstRollingBack) {
   // bug — its own comment says so. An index into the cell was not an ownership boundary, because
   // an offer lands in the same vector; the burst's frames are held apart from it instead.
   RefusingFrameQualityEngine refusing;
-  NullFrameQualityEngine scoring;
+  CaptureOrderQualityEngine scoring;
   Begin();
   const NodeId node = FirstNode();
 
