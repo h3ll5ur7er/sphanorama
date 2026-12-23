@@ -12,7 +12,7 @@ On a phone, in the deployed app:
   how still the phone was.
 - **Continuing after a reload** or after the browser was closed. The phone keeps every capture until you
   delete it, in a list that also opens the older ones (ADR 0104).
-- **Looking at a cell's photos** and picking another one than the app did.
+- **Looking at a cell's photos,** picking another one than the app did, or taking the cell again (ADR 0106).
 - **A preview panorama,** 2048 pixels wide, that you can save as an image. The build also says how much of
   the sphere is still open, and adds cells for what is missing (ADR 0086).
 
@@ -23,7 +23,7 @@ phone swings around you ([how much](#how-accurate-it-is)). The core can write th
 
 ## What is next
 
-1. **The repairs in [FIX-PLAN.md](../FIX-PLAN.md):** retaking a cell, sharing the panorama, speed.
+1. **The repairs in [FIX-PLAN.md](../FIX-PLAN.md):** sharing the panorama, speed.
 2. **A full-size panorama** (phase 2): even exposure, seams, blending, larger photos. *Done when* a real capture
    exports a file that Google Photos and a VR viewer open as a sphere, and the time a build takes is
    recorded for each kind of phone.

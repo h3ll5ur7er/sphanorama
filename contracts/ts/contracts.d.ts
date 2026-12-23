@@ -841,9 +841,10 @@ export interface ExportSpec {
  */
 export interface CaptureSessionManager {
   /**
-   * Opens a session on a project that already exists, and turns on the camera and the sensor. A
-   * refusal turns them off again and leaves the project as it was; success replaces the capture the
-   * project held, and no other project's (ADR 0097).
+   * Opens a session on a project that already exists, and turns on the camera and the sensor. Success
+   * replaces the capture the project held, and no other project's (ADR 0097). A refusal turns them off
+   * again and leaves the project as it was, but for one: where the old photos were deleted and the phone
+   * then gave no files for new ones, the capture is gone.
    * It never issues a candidate identity that a recorded pick of this plan names (ADR 0070).
    */
   begin(project: ProjectId, spec: CapturePlanSpec): Promise<Result<SessionId>>;
@@ -891,8 +892,11 @@ export interface CaptureSessionManager {
    * Makes a cell ready to be shot again, dropping a burst in flight on it.
    * The cell is a hole that guidance leads back to, until a burst fills it. With `replace` its photos
    * are deleted, which is written down first, so a store that will not write it keeps them. Without
-   * `replace` they stay and are ranked with the new ones, and the session forgets the request when it
-   * ends.
+   * `replace` they stay until that burst, which is then kept whole: a cell holds eight photos, so the
+   * worst of the old ones go, but never the one that was picked. The session forgets such a request when
+   * it ends.
+   * A camera that would not give its locks back is reported in place of all that. The burst is gone, and
+   * asking again does the rest.
    */
   requestRetake(node: NodeId, replace: boolean): Promise<Result<void>>;
   /**

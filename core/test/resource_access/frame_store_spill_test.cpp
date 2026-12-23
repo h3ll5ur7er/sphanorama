@@ -295,7 +295,7 @@ TEST_F(FrameStoreSpill, AFrameReadAndPutBackUnchangedIsNotWrittenAgain) {
 }
 
 // An adopted frame is in the sink too, and the read that faulted it in is what vouches for the
-// copy — not the hash its document carried, which is 0 in every document today. Rewriting it would
+// copy: the handle it was adopted by has no hash, which lies in the index beside the photos. Rewriting it would
 // put every frame of a resumed sphere through the write this exists to avoid, and a refused one,
 // on a sink that gives up the old copy first, loses the frame across the next reload.
 TEST_F(FrameStoreSpillOverASinkThatLosesCopies, AnAdoptedFrameReadAndPutBackIsNotWrittenAgain) {

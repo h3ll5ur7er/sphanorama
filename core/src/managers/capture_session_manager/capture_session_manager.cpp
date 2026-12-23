@@ -62,8 +62,8 @@ constexpr int64_t kLongestSilenceNs = 250'000'000;
 constexpr double kRadToDeg = 180.0 / std::numbers::pi;
 
 // How many candidates a cell keeps, which bounds what it takes on disk and shows in the strip, and
-// would otherwise grow with every retake. With eight, a retake of five competes with what is there
-// rather than replacing it (ADR 0037, ADR 0096).
+// would otherwise grow with every retake. With eight, a retake of five leaves the best three of what was
+// there (ADR 0037, ADR 0106).
 constexpr size_t kMostCandidatesPerCell = 8;
 
 // Puts a cell best first, and answers how many of its candidates the ranking named. Those it left
@@ -794,15 +794,34 @@ void CaptureSessionManager::Cool(const std::vector<Candidate>& candidates) {
 }
 
 void CaptureSessionManager::Trim(std::vector<Candidate>& cell, size_t judged) {
-  if (cell.size() <= kMostCandidatesPerCell) return;
+  // Only inside `judged` is a candidate this manager's to end: nobody called the ones behind it worst.
+  if (judged <= kMostCandidatesPerCell) return;
 
-  // The surplus is the tail, but a candidate the ranking never named is there too, and nobody
-  // called it worst. Only inside `judged` is one this manager's to end.
+  // One that cannot be read may name any of them, so nothing goes until it can.
+  const auto pick = projects_.ReadDocument(session_->project, SelectionDocumentKey(session_->burst->node));
+  if (!pick.ok() && pick.status.code != StatusCode::NotFound) return;
+  const CandidateId picked =
+      pick.ok() ? ParseSelectionDocument(pick.value).value_or(CandidateId{}) : CandidateId{};
+
+  const std::vector<Candidate>& pending = session_->burst->pending;
+  const auto isNew = [&](const Candidate& candidate) {
+    return std::any_of(pending.begin(), pending.end(),
+                       [&](const Candidate& taken) { return taken.id == candidate.id; });
+  };
+
+  // The worst go first, and none of the burst's own while an older one is left to go: whoever asked for
+  // the cell again was not content with those, and the ranking cannot know why (ADR 0106).
+  std::set<uint64_t> surplus;
+  for (const bool own : {false, true}) {
+    for (size_t at = judged; at-- > 0 && surplus.size() < judged - kMostCandidatesPerCell;) {
+      if (isNew(cell[at]) == own && cell[at].id != picked) surplus.insert(cell[at].id.value);
+    }
+  }
+
   std::vector<Candidate> kept;
   kept.reserve(cell.size());
-  for (size_t position = 0; position < cell.size(); ++position) {
-    Candidate& candidate = cell[position];
-    if (kept.size() < kMostCandidatesPerCell || position >= judged) {
+  for (const Candidate& candidate : cell) {
+    if (!surplus.contains(candidate.id.value)) {
       kept.push_back(candidate);
       continue;
     }
@@ -810,10 +829,8 @@ void CaptureSessionManager::Trim(std::vector<Candidate>& cell, size_t judged) {
     // earlier burst is named by the document on disk, so it waits for the next, and one that is safe
     // there waits for what displaced it to be safe too.
     const auto same = [&](const FrameRef& frame) { return frame.id == candidate.frame.id; };
-    const std::vector<Candidate>& pending = session_->burst->pending;
     Backlog& backlog = session_->backlog;
-    if (std::any_of(pending.begin(), pending.end(),
-                    [&](const Candidate& taken) { return taken.id == candidate.id; })) {
+    if (isNew(candidate)) {
       Forget(candidate.frame);
     } else if (std::any_of(backlog.frames.begin(), backlog.frames.end(), same)
                || std::any_of(backlog.refused.begin(), backlog.refused.end(), same)) {

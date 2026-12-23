@@ -6,6 +6,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <random>
+#include <set>
+#include <utility>
 #include <vector>
 
 #include "resource_access/frame_store_access/stored_photo.h"
@@ -114,6 +116,19 @@ TEST(StoredPhoto, IsLaidOutAsNv12WithJpegsLevels) {
   EXPECT_EQ(Packed(photo, 4, 2), (Bytes{77, 77, 29, 29,    //
                                         77, 77, 29, 29,    //
                                         85, 255, 255, 107}));
+}
+
+TEST(StoredPhoto, ASquaresColourIsTakenFromAllFourOfItsPixels) {
+  std::set<std::pair<uint8_t, uint8_t>> colours;
+  for (int32_t red = 0; red < 4; ++red) {
+    const Bytes photo = Drawn(2, 2, [&](int32_t x, int32_t y) {
+      return y * 2 + x == red ? kRed : Colour{0, 0, 0};
+    });
+    const Bytes packed = Packed(photo, 2, 2);
+    colours.insert({packed[4], packed[5]});
+  }
+  // A quarter of the way from grey, which is 128, to what a square of red has.
+  EXPECT_EQ(colours, (std::set<std::pair<uint8_t, uint8_t>>{{117, 160}}));
 }
 
 // The last column and row of an odd photo have no neighbour to share a colour with.

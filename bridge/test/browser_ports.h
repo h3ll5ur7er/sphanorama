@@ -36,6 +36,10 @@ struct CameraAccessFactory {
   static void EndStream(ICameraAccess&) {
     EM_ASM({ Module.page.endStream(); });
   }
+  static bool IsOn(ICameraAccess&) { return EM_ASM_INT({ return Module.page.cameraIsOn(); }) != 0; }
+  static bool IsLocked(ICameraAccess&) {
+    return EM_ASM_INT({ return Module.page.cameraIsLocked(); }) != 0;
+  }
 
  private:
   // The port borrows its store, and the suite is handed the port alone.

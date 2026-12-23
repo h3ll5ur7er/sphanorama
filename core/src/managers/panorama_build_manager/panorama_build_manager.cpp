@@ -267,8 +267,7 @@ Status PanoramaBuildManager::PutBackOrKeep(Build& build, const FrameRef& frame, 
   // A frame found pinned has no pin the build could owe: every pin on it is somebody else's.
   Misplaced misplaced{frame, found, found != Residency::HeapPinned};
   Status restored = PutBack(misplaced);
-  // Kept for `Cancel` and the next `Start` to retry: a capture frame left pinned is one the next
-  // capture's `Clear` refuses to empty the store around.
+  // Kept for `Cancel` and the next `Start` to retry: no other capture opens while a frame is pinned.
   if (!restored.ok()) build.misplaced.push_back(misplaced);
   return restored;
 }

@@ -24,6 +24,7 @@ export function createPage(module, settle) {
     return answer.value;
   };
 
+  let device;
   let database;
   let disk;
   let faults;
@@ -88,7 +89,12 @@ export function createPage(module, settle) {
 
   return {
     openCamera() {
-      module.sphHost = createCaptureHost();
+      // What became of the device, which only the page that holds it knows.
+      device = { on: true, locked: true };
+      module.sphHost = createCaptureHost({
+        onCloseCamera() { device.on = false; },
+        onReleaseCameraLocks() { device.locked = false; },
+      });
       module.sphHost.setCamera(CAMERA);
       module.sphHost.setCameraLocks(EVERY_LOCK);
       module.sphHost.setPreviewFrame({
@@ -103,6 +109,8 @@ export function createPage(module, settle) {
     // A camera just opened, which has had nothing grabbed from it.
     dropPicture: () => module.sphHost.setCamera(CAMERA),
     endStream: () => module.sphHost.clearCamera(),
+    cameraIsOn: () => device.on,
+    cameraIsLocked: () => device.locked,
 
     openMotion() { module.sphHost = createCaptureHost(); },
     grantMotion: () => module.sphHost.setMotion('GyroAccel'),
