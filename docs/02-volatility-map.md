@@ -28,10 +28,11 @@ wrong place.
 | V13 | **How images are encoded and metadata written** — which codec, JPEG or another format, XMP GPano | Format support, output requirements | `IImageCodecAccess` |
 | V15 | **How a result leaves the device** — download, Web Share, File System Access, clipboard | Platform APIs | `IExportAccess` |
 | V16 | **How a stored frame is made small enough to look at** — the reduction factor, the filter, the pixel format it lands in | The surface doing the reviewing, and what a crossing costs | `FramePreviewEngine` |
-| V17 | **What this device's camera is known to be** — the lens kept between captures and how one more capture amends it | Device, the browser's camera identity, how estimates are combined | `utilities/kept_lens` (ADR 0067). Nothing calls it yet, so no lens is kept |
 
 The code cites these numbers, so a number is never reused. V14 was where heavy work executes. It has
 one answer today, the CPU of the core's worker, and gets a component when there is a second one.
+V17 was what a device's camera is known to be from one capture to the next. The focal length a build fits
+is a scale for that capture alone (ADR 0095), so nothing is kept.
 
 Three notes on where the borders are:
 

@@ -1,6 +1,8 @@
 # 0064 — The rotation solver chooses each piece's gauge from its anchors every sweep
 
-**Status:** accepted. Withdraws the sweep table and the `590` that ADR 0062 published.
+**Status:** accepted. Withdraws the sweep table and the `590` that ADR 0062 published. Amended by
+[0095](0095-spread-features-a-tight-prior-and-a-solver-that-drops-a-wrong-pair.md),
+under which the solver leaves out a pair that the others contradict
 
 ## Context
 

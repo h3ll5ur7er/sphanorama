@@ -1115,9 +1115,9 @@ TEST(LensForFrame, ATurnThatDependsOnWhichWayThePhoneTurnedIsRefused) {
 }
 
 TEST(LensForFrame, ACentreTheArithmeticLeftAnUlpFromTheMiddleStillTurns) {
-  // A kept lens is rescaled to the frames it is handed (`KeptLensFor`), and its centre can land a
-  // rounding away from the middle: from 1280 by 960, 1288 by 966 gives 483.00000000000006. That is
-  // a centred lens, and refusing it would refuse every turned frame under it.
+  // A centre worked out from another size of frame can land a rounding away from the middle: from 1280
+  // by 960, 1288 by 966 gives 483.00000000000006. That is a centred lens, and refusing it would refuse
+  // every turned frame under it.
   Intrinsics lens = LensFromFieldOfView(66.0, 52.2, 1288, 966);
   lens.cy = std::nextafter(lens.cy, kInf);
   ASSERT_NE(lens.cy, 483.0) << "the premise: the centre is not the exact middle";

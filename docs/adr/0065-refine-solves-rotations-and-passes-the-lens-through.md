@@ -3,7 +3,9 @@
 **Status:** accepted; its lens pass-through and its solved figures superseded by
 [0066](0066-refine-fits-the-focal-length-from-the-ring.md); amended by
 [0089](0089-contracts-declare-only-what-is-called.md), which removed the frames a client could
-offer: every candidate comes from a burst
+offer: every candidate comes from a burst; decisions 2 and 3 amended by
+[0095](0095-spread-features-a-tight-prior-and-a-solver-that-drops-a-wrong-pair.md): a pair
+is weighed by what its matches fix, not by how many there are, and the anchor weight is 0.001
 
 ## Context
 

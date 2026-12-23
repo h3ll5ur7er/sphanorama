@@ -215,9 +215,8 @@ class RegisteredComposition : public CompositionAccuracy,
 
 // The ring registered from its own pixels and solved by `Refine`, as a phone would hand it over:
 // pairs and priors three degrees out, and a lens 5% long — the order the page's assumed field of
-// view can be out by on a device's first capture, before it has kept a lens (ADR 0067; no browser
-// reports one). That is the registration table's `AFocalLengthOutIsFittedFromTheRing` at 1.05,
-// composed.
+// view can be out by, because no browser reports one. That is the registration table's
+// `AFocalLengthOutIsFittedFromTheRing` at 1.05, composed.
 //
 // The solve faces wherever the priors agree, 0.26 degrees from the truth, and a common turn moves
 // the whole preview against the reference, so the gauge comes off first: the rotation that best
