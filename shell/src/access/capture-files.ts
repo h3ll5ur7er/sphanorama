@@ -62,7 +62,7 @@ export interface CaptureFilesOptions {
 }
 
 /** The photos, then the two copies of their index. Not under the prefix of the pair below. */
-const filesOf = (project: number): [string, string, string] => {
+export const filesOf = (project: number): [string, string, string] => {
   const photos = `sphanorama-capture-${project}`;
   return [photos, `${photos}.index-a`, `${photos}.index-b`];
 };
@@ -209,14 +209,14 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
 
   /** Every project with photos on this device, apart from the open one, whose files can say. */
   const withPhotos = new Set<number>();
-  for (const project of projects) {
+  await Promise.all([...projects].map(async (project) => {
     try {
       const file = await answered('a file', root.getFileHandle(filesOf(project)[0]));
       if ((await answered('a file', file.getFile())).size > 0) withPhotos.add(project);
     } catch {
       // Without its photos the rest is worth nothing.
     }
-  }
+  }));
 
   let old: { token: number; project: number | null } | null = null;
   if (names.includes(OLD_PHOTOS) && names.includes(OLD_INDEX)) {

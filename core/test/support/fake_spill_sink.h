@@ -40,8 +40,7 @@ class FakeSpillSink final : public ISpillSink {
     fail_writes_ = fail;
     write_refusal_ = std::move(detail);
   }
-  // What the browser sink does when a rewrite fails: its old slot was released before the new one
-  // was taken, so the frame's earlier copy is gone along with the write that failed.
+  // The worst that the port allows a refused rewrite: the frame's earlier copy is gone with it.
   void LoseCopyOnFailedWrite(bool lose) { lose_on_failed_write_ = lose; }
   void FailReads(bool fail) { fail_reads_ = fail; }
   void FailDrops(bool fail) { fail_drops_ = fail; }

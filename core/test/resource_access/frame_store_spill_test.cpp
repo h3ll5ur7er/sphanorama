@@ -198,6 +198,16 @@ TEST_F(FrameStoreSpill, APhotoWithNoStoredHashIsRead) {
   EXPECT_TRUE(store.Release(frame).ok());
 }
 
+// The browser's sink keeps the hash as a JavaScript number. One it rounded would call a whole photo damaged.
+TEST_F(FrameStoreSpill, AContentHashIsExactAsADouble) {
+  const FrameRef frame = Allocate();
+  for (int value = 1; value <= 8; ++value) {
+    Fill(frame, static_cast<uint8_t>(value));
+    const uint64_t hash = store.ContentHash(frame).value;
+    EXPECT_EQ(static_cast<uint64_t>(static_cast<double>(hash)), hash) << "filled with " << value;
+  }
+}
+
 // But a frame written to while it was resident goes back as it is now.
 TEST_F(FrameStoreSpill, AFrameChangedWhileResidentIsWrittenAgain) {
   const FrameRef frame = Allocate();

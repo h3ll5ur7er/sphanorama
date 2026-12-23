@@ -15,9 +15,8 @@ namespace sphanorama::bridge {
 // offsets inside it and the free list all live on the JavaScript side, because the allocator is where the
 // handle is — and because the store above has no business knowing a file is involved at all.
 //
-// A host that is not installed — a browser with no origin private file system — leaves every call failing. That is not the way a frame store copes with
-// having nowhere to spill: the composition root simply does not hand it a sink in that case, and a
-// store with no sink refuses to spill at all.
+// A browser with no origin private file system gets no host. The composition root then hands the store
+// no sink, and a store without one refuses to spill, so none of these calls is made.
 class OpfsSpillSink final : public ISpillSink {
  public:
   Status Write(uint64_t frame, std::span<const uint8_t> bytes, uint64_t hash) override;

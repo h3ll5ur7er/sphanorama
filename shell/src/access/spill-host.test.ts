@@ -321,7 +321,7 @@ describe('starting over', () => {
     disk.setRoom(Infinity);
     // The index is written and the photos stay: they are named by nothing.
     disk.dieAfter(2);
-    expect(host.clear()).toBe(false);
+    expect(host.clear()).toBe(true);
     const after = hostOn(disk.afterwards()[0]);
     expect(after.holds()).toBe(false);
     expect(put(after, 2, photo(0xb2))).toBe(true);

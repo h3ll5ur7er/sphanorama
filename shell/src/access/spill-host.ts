@@ -29,7 +29,7 @@ export interface SpillHost {
    */
   has(frame: number, size: number): boolean | null;
   drop(frame: number): boolean;
-  /** Forgets every frame and gives its room back. False leaves some or all of it. */
+  /** Forgets every frame and gives its room back. False leaves everything as it was. */
   clear(): boolean;
   /** Whether any photo is here. */
   holds(): boolean;
@@ -54,7 +54,7 @@ interface Contents {
 }
 
 /** One copy of the index, as JSON behind the checksum of that JSON. */
-interface StoredIndex {
+export interface StoredIndex {
   v: number;
   /** Counts up over both copies, so the higher one is the newer. */
   n: number;
@@ -83,16 +83,23 @@ function checksum(bytes: Uint8Array): string {
 }
 
 /** What a copy says, or null for one that is empty, cut short or damaged. */
+export function parseIndex(copy: string): StoredIndex | null {
+  const text = copy.trimEnd();
+  const body = text.slice(CHECKSUM_DIGITS);
+  if (checksum(new TextEncoder().encode(body)) !== text.slice(0, CHECKSUM_DIGITS)) return null;
+  try {
+    return JSON.parse(body) as StoredIndex;
+  } catch {
+    return null;
+  }
+}
+
 function readCopy(copy: SpillFile): StoredIndex | null {
   try {
     const size = copy.size();
-    if (size <= CHECKSUM_DIGITS || size > INDEX_CEILING) return null;
+    if (size > INDEX_CEILING) return null;
     const bytes = new Uint8Array(size);
-    if (copy.read(bytes, 0) !== size) return null;
-    const text = new TextDecoder().decode(bytes).trimEnd();
-    const body = text.slice(CHECKSUM_DIGITS);
-    if (checksum(new TextEncoder().encode(body)) !== text.slice(0, CHECKSUM_DIGITS)) return null;
-    return JSON.parse(body) as StoredIndex;
+    return copy.read(bytes, 0) === size ? parseIndex(new TextDecoder().decode(bytes)) : null;
   } catch {
     return null;
   }
@@ -246,17 +253,17 @@ export function createSpillHost(frames: SpillFile, copies: [SpillFile, SpillFile
     },
 
     clear() {
+      if (empty()) return true;
+      // First the index that names nothing: one that named the old photos in a file cut short would
+      // find the next ones under their names.
+      if (!commit({ end: 0, slots: new Map(), free: [] })) return false;
+      readable = true;
       try {
-        if (empty()) return true;
-        // First the index that names nothing: one that named the old photos in a file cut short would
-        // find the next ones under their names.
-        if (!commit({ end: 0, slots: new Map(), free: [] })) return false;
-        readable = true;
         frames.truncate(0);
-        return true;
       } catch {
-        return false;
+        // They stay until the next photos are written over them.
       }
+      return true;
     },
 
     holds: () => contents.slots.size > 0 || !readable,

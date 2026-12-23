@@ -10,8 +10,8 @@
 ## Context
 
 One pair of files held the photos of one capture. A new capture erased the last one, and what a second tab
-captured could not be continued. A lock and a token existed only to say whose photos the pair held, because
-every page counted its frames from 1, and a mix-up showed another capture's photo without an error. Deleting
+captured could not be continued. A lock and a token existed only to say whose photos the pair held: every page
+counted its frames from 1, so a mix-up showed another capture's photo. Deleting
 a project left its photos behind.
 
 ## Decision
@@ -26,11 +26,11 @@ another tab.
 **No frame identity is issued twice.** A page starts counting at the clock's seconds above twenty random bits,
 as project ids do (ADR 0081). A document or a build that outlives a photo then finds nothing.
 
-**A tab killed at any moment keeps what it had.** The index of the photos is in two copies, written in turn,
+**A tab killed at any moment keeps what it had.** The index is in two copies, written in turn,
 each with a counter and a checksum. A photo is on the disk before an index names it, and its slot is not
 reused before an index has let it go.
 
-**A photo whose bytes do not match their hash is lost.** That is checked when it is read. At `Resume` it
+**A photo whose bytes do not match their hash is lost.** That is checked when it is read: at `Resume` it
 would mean reading the whole capture first.
 
 **The pair an earlier version left becomes its capture's own files** when that capture is opened.
@@ -39,8 +39,9 @@ would mean reading the whole capture first.
 
 - Photos stay until somebody deletes the project, so a disk fills up unless the page offers that.
 - Two tabs can capture at once. They meet only on one capture.
-- A browser that gives the page no files can build what it has just captured. It loses it when the tab closes,
-  and the page says so first.
+- Storing a 1280 × 960 photo takes a tick about 9 ms instead of 5, in Chromium on a desktop.
+- A browser that gives the page no files can build what it has just captured, and loses it when the tab
+  closes. The page says so first.
 - An earlier version does not offer these captures, and leaves their files alone.
 
 ## Rejected alternative
