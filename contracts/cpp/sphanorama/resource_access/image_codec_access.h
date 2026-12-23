@@ -15,6 +15,7 @@ class IImageCodecAccess {
  public:
   virtual ~IImageCodecAccess() = default;
 
+  // The frame as the bytes of an image file, tagged as a sphere where `spec.attachGPanoXmp` asks.
   virtual Result<std::vector<uint8_t>> Encode(const FrameRef& frame, const EncodeSpec& spec) = 0;
 };
 

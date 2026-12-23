@@ -1189,7 +1189,7 @@ Result<CoverageState> CaptureSessionManager::Coverage() const {
 
 Result<std::vector<Candidate>> CaptureSessionManager::Candidates(NodeId node) const {
   if (auto status = RequireSession(); !status.ok()) return status;
-  // NotFound rather than an empty success, matching CaptureCell and RequestRetake: a cell that
+  // NotFound rather than an empty success, matching RequestRetake: a cell that
   // is not in the plan and a cell nobody has captured yet are different answers.
   if (!HasNode(node)) {
     return Err<std::vector<Candidate>>(StatusCode::NotFound, kComponent,
