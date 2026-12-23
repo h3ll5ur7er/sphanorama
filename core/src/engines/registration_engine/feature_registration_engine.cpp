@@ -5,6 +5,7 @@
 #include <opencv2/imgproc.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <exception>
@@ -13,6 +14,7 @@
 #include <map>
 #include <set>
 #include <numbers>
+#include <numeric>
 #include <string>
 #include <utility>
 #include <vector>
@@ -93,10 +95,21 @@ LumaKind LumaKindOf(PixelFormat format) {
 
 bool HasReadableLuma(PixelFormat format) { return LumaKindOf(format) != LumaKind::None; }
 
+// How many grey levels a corner has to stand out by. OpenCV's own 20 finds nothing on a carpet or a
+// painted wall, whose marks are about ten levels apart; a frame's noise is about two.
+constexpr int kOrbFastThreshold = 7;
+// How many corners ORB is asked for, of which `SpreadOverTheFrame` keeps the cap. ORB cuts every
+// level of its pyramid by strength alone, so a faint corner has to outlast that cut to be there to
+// choose. A bare office places 24 of its 32 frames at four times the cap, 29 at ten and 29 at forty.
+constexpr int kOrbCandidates = 10 * kMaxFeaturesPerFrame;
+
 cv::Ptr<cv::Feature2D> Make(FeatureDetector detector) {
   switch (detector) {
-    case FeatureDetector::Orb:
-      return cv::ORB::create(kMaxFeaturesPerFrame);
+    case FeatureDetector::Orb: {
+      cv::Ptr<cv::ORB> orb = cv::ORB::create(kOrbCandidates);
+      orb->setFastThreshold(kOrbFastThreshold);
+      return orb;
+    }
     case FeatureDetector::Sift:
       return cv::SIFT::create(kMaxFeaturesPerFrame);
     case FeatureDetector::Akaze:
@@ -192,9 +205,59 @@ class OwnedFrame {
   bool committed_ = false;
 };
 
+// Rows of `found`, strongest first; equal responses keep the order the detector found them in, which
+// `FeatureSet` promises.
+std::vector<size_t> StrongestFirst(const std::vector<cv::KeyPoint>& found) {
+  std::vector<size_t> order(found.size());
+  std::iota(order.begin(), order.end(), size_t{0});
+  std::stable_sort(order.begin(), order.end(),
+                   [&found](size_t a, size_t b) { return found[a].response > found[b].response; });
+  return order;
+}
+
+// The frame is dealt out as this many cells each way. A cell is then five to eight degrees of a
+// phone's frame, which is smaller than the bare stretches between the things in a room.
+constexpr int kSpreadCells = 8;
+
+/**
+ * At most the cap out of `found`: the strongest corner of every cell of the frame, then the second
+ * strongest of every cell, and so on.
+ *
+ * The strongest corners of a frame crowd onto whatever in it has the most contrast. A neighbour that
+ * does not hold that one thing shares nothing with the frame, and a rotation fitted to one crowded
+ * patch is loose about the patch.
+ */
+std::vector<cv::KeyPoint> SpreadOverTheFrame(const std::vector<cv::KeyPoint>& found,
+                                             cv::Size frame) {
+  const auto cellAlong = [](float at, int length) {
+    return std::clamp(static_cast<int>(at * kSpreadCells / static_cast<float>(length)), 0,
+                      kSpreadCells - 1);
+  };
+  const std::vector<size_t> strongest = StrongestFirst(found);
+  std::array<int, kSpreadCells * kSpreadCells> dealt{};
+  // A corner's place in its own cell, then its place in the frame.
+  std::vector<std::pair<int, size_t>> turns;
+  turns.reserve(strongest.size());
+  for (size_t place = 0; place < strongest.size(); ++place) {
+    const cv::Point2f at = found[strongest[place]].pt;
+    const int cell = cellAlong(at.y, frame.height) * kSpreadCells + cellAlong(at.x, frame.width);
+    turns.emplace_back(dealt[static_cast<size_t>(cell)]++, place);
+  }
+  std::sort(turns.begin(), turns.end());
+  turns.resize(std::min(turns.size(), static_cast<size_t>(kMaxFeaturesPerFrame)));
+
+  // Back in the order they were found in, which is what decides between equal responses.
+  std::vector<size_t> kept;
+  kept.reserve(turns.size());
+  for (const auto& [turn, place] : turns) kept.push_back(strongest[place]);
+  std::sort(kept.begin(), kept.end());
+  std::vector<cv::KeyPoint> spread;
+  spread.reserve(kept.size());
+  for (const size_t at : kept) spread.push_back(found[at]);
+  return spread;
+}
+
 }  // namespace
-
-
 
 Result<FeatureSet> FeatureRegistrationEngine::Extract(const FrameRef& frame) {
   if (!HasReadableLuma(frame.format)) {
@@ -320,53 +383,18 @@ Result<FeatureSet> FeatureRegistrationEngine::Extract(const FrameRef& frame) {
 
   std::vector<cv::KeyPoint> keypoints;
   cv::Mat descriptors;
-  detector->detectAndCompute(luma, cv::noArray(), keypoints, descriptors);
+  if (detector_ == FeatureDetector::Orb) {
+    // Described after the cut, so the corners it drops are not paid for.
+    detector->detect(luma, keypoints);
+    keypoints = SpreadOverTheFrame(keypoints, luma.size());
+    detector->compute(luma, keypoints, descriptors);
+  } else {
+    detector->detectAndCompute(luma, cv::noArray(), keypoints, descriptors);
+  }
 
-  // **Asking for a cap is not the same as getting one**, and the surplus is not what two earlier
-  // versions of this comment claimed.
-  //
-  // SIFT returned 501 for a request of 500 on this repository's texture at 768 square, because
-  // `KeyPointsFilter::retainBest` keeps everyone tied with the last of its selection — so for SIFT
-  // the overflow really is the boundary ties. ORB is a different mechanism entirely: `orb.cpp`
-  // applies `retainBest(keypoints, featuresNum)` **per pyramid level** and concatenates the levels,
-  // so the total is capped nowhere, the order is level-major rather than response-major, and the
-  // surplus is whole octaves. `Ruled` is the fixture that shows it: asked for 500 at 768 square, ORB
-  // returns **1,145**, which is the number the cap test below is built on.
-  //
-  // An earlier version of this line cited "772 on a tie-rich image", from a review that named no
-  // fixture, size or configuration. It reproduces at none of them — a swept measurement nobody can
-  // re-run is worth less than no number at all, and it sat two lines from one that is anchored to a
-  // fixture in this repository.
-  //
-  // The overrun is also not monotonic, which is the part that makes reasoning about it a mistake
-  // rather than merely hard: the same `Ruled` pattern at 2048 square returns **395** for a request
-  // of 500 — *under* the cap, because the per-level budgets are computed from the pyramid and not
-  // from what the image can supply.
-  //
-  // Neither is a safe thing to reason about, so the code stops reasoning about it. Rather than keep
-  // the first `n` and argue about what the detector put there, it keeps the best `n` by response —
-  // which is true by construction for every detector, present and future, and makes `FeatureSet`'s
-  // rows best-first.
-  //
-  // What that order is *not* is a spread across scales, and this comment used to end by telling a
-  // matcher it was what one taking a top-`k` wanted anyway. ORB's response is a Harris score
-  // computed per pyramid level and never normalised between them, so the strongest rows are nearly
-  // all one octave — measured at 48 of the top 50 on this repository's texture. `FeatureSet`'s
-  // comment says so, because it is the caller who would otherwise assume otherwise.
-  //
-  // **Stable rather than merely deterministic.** An earlier version of this comment gave
-  // repeatability as the reason, which is a property `std::sort` has just as fully. What a plain
-  // sort would not keep is the detector's own order among equal responses — and that tie order is a
-  // promise `FeatureSet` makes to its caller. It is pinned rather than asserted: on a fixture where
-  // responses tie in quantity, `std::sort` here fails the cap test on all three detectors.
-  //
-  // Always, not only when the cap bites: an order that changes shape at 500 features is a promise
-  // nobody can state, and a caller would have no way to know which one it got.
-  std::vector<int> order(keypoints.size());
-  for (size_t at = 0; at < order.size(); ++at) order[at] = static_cast<int>(at);
-  std::stable_sort(order.begin(), order.end(), [&keypoints](int a, int b) {
-    return keypoints[static_cast<size_t>(a)].response > keypoints[static_cast<size_t>(b)].response;
-  });
+  // Cut here as well as asked for, because no detector keeps to what it is asked: `retainBest` keeps
+  // everything tied with the last of its selection, and SIFT answers 740 on a ruled frame for 500.
+  std::vector<size_t> order = StrongestFirst(keypoints);
   if (order.size() > static_cast<size_t>(kMaxFeaturesPerFrame)) {
     order.resize(static_cast<size_t>(kMaxFeaturesPerFrame));
   }
@@ -441,12 +469,11 @@ Result<FeatureSet> FeatureRegistrationEngine::Extract(const FrameRef& frame) {
   for (int32_t row = 0; row < features.count; ++row) {
     // Through `order`, so a descriptor stays with its keypoint. The two are row-aligned as the
     // detector produced them, and selecting the best `n` reorders both or neither.
-    const int from = order[static_cast<size_t>(row)];
+    const size_t from = order[static_cast<size_t>(row)];
     const size_t descriptorRowBytes = static_cast<size_t>(descriptorBytes);
     std::memcpy(descriptorSpan.value.data() + static_cast<size_t>(row) * descriptorRowBytes,
-                descriptors.ptr(from), descriptorRowBytes);
-    const float xy[2] = {keypoints[static_cast<size_t>(from)].pt.x,
-                         keypoints[static_cast<size_t>(from)].pt.y};
+                descriptors.ptr(static_cast<int>(from)), descriptorRowBytes);
+    const float xy[2] = {keypoints[from].pt.x, keypoints[from].pt.y};
     std::memcpy(keypointSpan.value.data() + static_cast<size_t>(row) * kKeypointBytes, xy,
                 sizeof(xy));
   }

@@ -5,7 +5,7 @@
  * page asks for, and put through features, pairs and `Refine` as a build does it.
  *
  * The bounds are what the engine does today with a little slack, however bad, so that a change to
- * what it makes of these rooms is seen. Each says how much better it should get.
+ * what it makes of these rooms is seen.
  */
 #include <gtest/gtest.h>
 
@@ -182,16 +182,15 @@ class WholeCapture : public ::testing::Test {
   int asked_ = 0;
 };
 
-// Every corner the detector keeps is the strongest in the frame, and in this room those are all on
-// one or two things. The same 500 spread over the frame, down to weaker contrast, should place 29 of
-// the 32 frames in 5 pieces with a median of 0.26 degrees.
+// Bare walls with something hung here and there. Corners spread over each frame reach the carpet and
+// the edges of the walls as well as the things hung on them, which is what joins most frames up.
 TEST_F(WholeCapture, ASparseOffice) {
   const Capture capture = Take(test::SparseOffice());
   const Outcome office = Solve("sparse office", capture, Pairs(capture));
-  EXPECT_GE(office.placed, 10u);
-  EXPECT_LE(office.pieces, 27);
-  EXPECT_LT(office.medianDeg, 3.2);   // what the sensor alone gives, for a frame no pair reached
-  EXPECT_LT(office.maxDeg, 3.5);
+  EXPECT_GE(office.placed, 27u);
+  EXPECT_LE(office.pieces, 7);
+  EXPECT_LT(office.medianDeg, 0.5);
+  EXPECT_LT(office.maxDeg, 3.5);   // what the sensor alone gives, for a frame no pair reached
   EXPECT_EQ(office.wrongPairs, 0);
 }
 
@@ -200,12 +199,11 @@ TEST_F(WholeCapture, AFurnishedRoomAndThenOneWrongPairInIt) {
   std::vector<PairwiseResult> pairs = Pairs(capture);
   ASSERT_FALSE(pairs.empty());
 
-  // Nothing is wrong with this room, so these are to be kept. Spread features should give 0.08.
   const Outcome room = Solve("furnished room", capture, pairs);
   EXPECT_EQ(room.placed, 32u);
   EXPECT_EQ(room.pieces, 1);
-  EXPECT_LT(room.medianDeg, 0.16);
-  EXPECT_LT(room.maxDeg, 0.4);
+  EXPECT_LT(room.medianDeg, 0.11);
+  EXPECT_LT(room.maxDeg, 0.25);
   EXPECT_EQ(room.wrongPairs, 0);
   EXPECT_NEAR(room.focalScale, 1.0, 0.002);
 
@@ -218,21 +216,21 @@ TEST_F(WholeCapture, AFurnishedRoomAndThenOneWrongPairInIt) {
   strongest = Rolled(strongest, 12);
   const Outcome misled = Solve("furnished room, one pair wrong", capture, pairs);
   EXPECT_EQ(misled.wrongPairs, 1);
-  EXPECT_LT(misled.medianDeg, 0.8);
+  EXPECT_LT(misled.medianDeg, 0.5);
   EXPECT_LT(misled.maxDeg, 6.0);
 }
 
 // The phone swings round the person holding it, not round its lens, so near things shift between two
 // frames and the solve reads the shift as a longer lens. Taking that lens is worth having: it absorbs
 // what the shift does to every pair. It is not the camera's, whose focal length here is exactly the
-// one given. Spread features should give 1.7 degrees; what is left is the room's to give.
+// one given.
 TEST_F(WholeCapture, AFurnishedRoomAtArmsLength) {
   const Capture capture = Take(test::FurnishedRoom(), 0.2);
   const Outcome room = Solve("furnished room, 20 cm arm", capture, Pairs(capture));
   EXPECT_EQ(room.placed, 32u);
   EXPECT_EQ(room.pieces, 1);
-  EXPECT_LT(room.medianDeg, 2.4);
-  EXPECT_LT(room.maxDeg, 3.3);
+  EXPECT_LT(room.medianDeg, 2.1);
+  EXPECT_LT(room.maxDeg, 2.9);
   EXPECT_EQ(room.wrongPairs, 0);
   EXPECT_GT(room.focalScale, 1.05);
   EXPECT_LT(room.focalScale, 1.15);

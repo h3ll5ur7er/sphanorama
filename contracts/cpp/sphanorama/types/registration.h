@@ -37,23 +37,10 @@ struct FeatureSet {
   // frame the other way round from the lens is read through the lens turned a quarter
   // (`LensForFrame`, ADR 0082), so `EstimatePairwise` reads each set through its own.
   int32_t width = 0, height = 0;
-  // Rows are **best-first**: descending by the detector's own response, ties in the order it found
-  // them.
-  //
-  // The engine sorts rather than trusting the detector, because the detectors do not agree on this
-  // and two of them do not do it at all. It is also what makes the cap honest: keeping the first
-  // `count` of an unsorted list would discard better features than it kept, which for ORB — whose
-  // pyramid levels are capped separately and concatenated — is not hypothetical. Asked for 500 on a
-  // frame ruled into eight-pixel squares at 768 square, ORB returns 1,145 and SIFT 740.
-  //
-  // **"Best" is the detector's own word, and it is not a promise about scale.** ORB's response is a
-  // Harris score computed at each pyramid level and never normalised across them, so ordering by it
-  // orders largely by octave: on this repository's texture at 768 square, where the full set spans
-  // eight octaves, the top 50 rows are 48 octave-0 features and the top 100 are 85. An earlier
-  // version of this comment told a matcher it "can take the first `k` rows and stop", which is true
-  // about strength and misleading about everything else — those `k` are the strongest responses and
-  // they are nearly all at one scale. A caller wanting features spread across scales has to arrange
-  // that itself; this order will not give it.
+  // Rows are best-first: descending by the detector's own response, ties in the order it found them.
+  // Which rows there are can be decided by where they lie as well as by strength — ORB's are spread
+  // over the frame (ADR 0095) — so the first are the strongest of those kept, not of all the frame
+  // has. A response is not comparable between scales, and the first rows are nearly all at one.
   int32_t count = 0;
   FrameRef descriptors;      // count rows x the detector's descriptor width
   // Eight bytes a row: two little-endian `float32`s, x then y, in pixels of the frame named above.

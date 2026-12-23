@@ -245,13 +245,8 @@ class Extraction : public ::testing::TestWithParam<FeatureDetector> {
   }
 
   /**
-   * A frame ruled into eight-pixel squares — the fixture that makes a detector overrun its cap.
-   *
-   * `Textured` does not: asked for 500 features at 768 square it gets 500 from ORB, 500 from AKAZE
-   * and 501 from SIFT, so the engine's truncation dropped exactly one row in the whole suite. On
-   * this pattern ORB answers 1,145 and SIFT 740, both measured on the pinned OpenCV. AKAZE still
-   * answers exactly 500, which is why the test below names it as the detector that does not overrun
-   * rather than asserting an overrun it would fail.
+   * A frame ruled into eight-pixel squares, on which SIFT answers 740 features for a request of 500.
+   * AKAZE answers exactly 500 on it, which the test below names rather than skips.
    */
   FrameRef Ruled(int32_t edge) {
     FrameRef frame;
@@ -278,7 +273,13 @@ class Extraction : public ::testing::TestWithParam<FeatureDetector> {
    */
   static cv::Ptr<cv::Feature2D> OpenCvDetector(FeatureDetector detector) {
     switch (detector) {
-      case FeatureDetector::Orb:   return cv::ORB::create(kMaxFeaturesPerFrame);
+      case FeatureDetector::Orb: {
+        // Asked for more than any frame here holds, because which of them the engine keeps is
+        // `Spread`'s subject rather than this oracle's.
+        cv::Ptr<cv::ORB> orb = cv::ORB::create(100 * kMaxFeaturesPerFrame);
+        orb->setFastThreshold(7);
+        return orb;
+      }
       case FeatureDetector::Sift:  return cv::SIFT::create(kMaxFeaturesPerFrame);
       case FeatureDetector::Akaze: {
         // OpenCV's defaults taken *from OpenCV*, with the one value this project overrides set
@@ -734,22 +735,12 @@ TEST_P(Extraction, TheKeypointFrameHoldsACoordinatePairPerFeature) {
   ForgetOutputs(features.value);
 }
 
-TEST_P(Extraction, TheCapIsAskedForAndNotOnlyTruncatedTo) {
-  // `EXPECT_LE(count, cap)` cannot tell a detector that was *asked* for the cap from one that
-  // returned everything and got cut down afterwards, because the truncation satisfies it either
-  // way — and the row-for-row comparison runs at 128 square, where no detector reaches the cap at
-  // all. Dropping the cap from `Make()` for SIFT and AKAZE left all 690 tests green.
-  //
-  // At 768 the cap binds, and an uncapped detector is not a prefix of a capped one: `retainBest`
-  // selects across the whole set, so the lists differ from row 0. Measured with the cap dropped:
-  // 500 of 500 AKAZE rows and 424 of 500 SIFT rows disagree with the capped oracle. With it, none.
-  //
-  // **The ORB row cannot catch a dropped cap and is kept anyway.** `cv::ORB::create()`'s default
-  // `nfeatures` is 500, which is what `kMaxFeaturesPerFrame` happens to be, so removing the cap from
-  // ORB's line in `Make()` is a behavioural no-op. What the row does catch is a *wrong* cap — 1,000
-  // there does fail it — and it is the row that will start meaning something the day OpenCV changes
-  // that default or this project changes its number. Saying so is better than letting a reader
-  // count three live rows where there are two.
+// The detectors whose own choice of the strongest is the one kept. ORB's is spread over the frame.
+class StrongestKept : public Extraction {};
+
+TEST_P(StrongestKept, TheCapIsAskedForAndNotOnlyTruncatedTo) {
+  // An uncapped detector is not a prefix of a capped one: `retainBest` selects across the whole set,
+  // so a cap dropped from `Make` and left to the truncation gives other rows from the first one on.
   FeatureRegistrationEngine engine = Engine();
   const FrameRef source = Textured(768);
   const Result<FeatureSet> features = engine.ExtractFeatures(source);
@@ -791,23 +782,9 @@ TEST_P(Extraction, TheCapIsAskedForAndNotOnlyTruncatedTo) {
   ForgetOutputs(features.value);
 }
 
-TEST_P(Extraction, KeepsTheBestRowsWhenTheDetectorOverrunsTheCapOutright) {
-  // The line that makes the cap true when a detector ignores it had never been asked to do anything.
-  // Across the whole suite the truncation dropped exactly one row — SIFT's 501 for a request of 500
-  // on `Textured` at 768 — and the round before this one widened the code feeding it. `Ruled`
-  // overruns properly: ORB answers 1,145 there and SIFT 740.
-  //
-  // The count alone is not the assertion, because truncating to *any* 500 rows satisfies it. What is
-  // asserted is that the 500 kept are the 500 strongest of the list the detector actually returned,
-  // which is the difference between keeping the best and keeping the first. On ORB that difference
-  // is real rather than theoretical: `orb.cpp` caps each pyramid level separately and concatenates
-  // them, so the first 500 of its 1,145 are whole octaves rather than the strongest responses.
-  //
-  // **Only the ORB row catches it**, which is worth saying rather than implying. Truncating before
-  // sorting fails `/Orb` alone: AKAZE is exempt above because it answers exactly the cap here, and
-  // SIFT passes because its `retainBest` list is already response-ordered on this fixture, so
-  // cutting it first removes the same rows either way. Two of the three rows are covering the cap,
-  // not the order.
+TEST_P(StrongestKept, KeepsTheBestRowsWhenTheDetectorOverrunsTheCapOutright) {
+  // `Ruled` makes SIFT answer 740 for a request of 500. Truncating to any 500 satisfies a count, so
+  // what is asserted is that the 500 kept are the 500 strongest of the list the detector returned.
   FeatureRegistrationEngine engine = Engine();
   const FrameRef source = Ruled(768);
   const Result<FeatureSet> features = engine.ExtractFeatures(source);
@@ -854,6 +831,57 @@ TEST_P(Extraction, KeepsTheBestRowsWhenTheDetectorOverrunsTheCapOutright) {
       << disagreements << " of " << features.value.count
       << " rows are not the strongest the detector returned — the cap kept the first rows, not the "
          "best ones";
+  EXPECT_TRUE(store.Release(features.value.keypoints).ok());
+  ForgetOutputs(features.value);
+}
+
+class SpreadKept : public Extraction {};
+
+TEST_P(SpreadKept, AFaintHalfOfTheFrameKeepsItsCorners) {
+  // A square mark in every tile of the frame, 150 grey levels brighter than its wall on the left and
+  // 12 on the right. By strength alone all 500 are on the left, and a neighbour that overlaps only
+  // the right is lost.
+  constexpr int32_t kEdge = 768;
+  FeatureRegistrationEngine engine = Engine();
+  FrameRef source;
+  Paint(&source, [](int32_t x, int32_t y) {
+    const bool marked = x % 24 >= 8 && x % 24 < 17 && y % 24 >= 8 && y % 24 < 17;
+    return static_cast<uint8_t>(100 + (!marked ? 0 : x < kEdge / 2 ? 150 : 12));
+  }, kEdge);
+  const Result<FeatureSet> features = engine.ExtractFeatures(source);
+  ASSERT_TRUE(features.ok()) << features.status.detail;
+  ASSERT_EQ(features.value.count, kMaxFeaturesPerFrame) << "the cap has to bind to choose anything";
+
+  const Result<std::span<uint8_t>> sourceBytes = store.Pin(source);
+  ASSERT_TRUE(sourceBytes.ok()) << sourceBytes.status.detail;
+  const cv::Mat colour(kEdge, kEdge, CV_8UC4, sourceBytes.value.data(), source.stride);
+  cv::Mat grey;
+  cv::cvtColor(colour, grey, cv::COLOR_RGBA2GRAY);
+  std::vector<cv::KeyPoint> found;
+  OpenCvDetector(GetParam())->detect(grey, found);
+  EXPECT_TRUE(store.Release(source).ok());
+
+  const Result<std::span<uint8_t>> pinned = store.Pin(features.value.keypoints);
+  ASSERT_TRUE(pinned.ok()) << pinned.status.detail;
+  int32_t faint = 0;
+  float previous = std::numeric_limits<float>::infinity();
+  for (int32_t row = 0; row < features.value.count; ++row) {
+    float xy[2] = {0.0F, 0.0F};
+    std::memcpy(xy, pinned.value.data() + static_cast<size_t>(row) * 8, sizeof(xy));
+    if (xy[0] >= kEdge / 2) ++faint;
+    // Best first among the ones kept, which `FeatureSet` promises. Two levels of the pyramid can
+    // find a corner in the same place, so the row has to be one of those there.
+    float response = -std::numeric_limits<float>::infinity();
+    for (const cv::KeyPoint& at : found) {
+      if (at.pt.x == xy[0] && at.pt.y == xy[1] && at.response <= previous) {
+        response = std::max(response, at.response);
+      }
+    }
+    ASSERT_GT(response, -std::numeric_limits<float>::infinity())
+        << "row " << row << " is no corner of this frame, or is stronger than the row before it";
+    previous = response;
+  }
+  EXPECT_GT(faint, kMaxFeaturesPerFrame / 3) << "the strong half crowded the faint one out";
   EXPECT_TRUE(store.Release(features.value.keypoints).ok());
   ForgetOutputs(features.value);
 }
@@ -1957,6 +1985,10 @@ TEST_P(Extraction, RefusesAStoreThatHandsBackFewerBytesThanItWasAskedFor) {
   // prev_size` — **exit 134, no `[  FAILED  ]` line, and the rest of the suite never runs.** A
   // sabotage of this check looks like a clean run to anything reading gtest's summary.
 }
+
+INSTANTIATE_TEST_SUITE_P(AkazeAndSift, StrongestKept,
+                         ::testing::Values(FeatureDetector::Akaze, FeatureDetector::Sift));
+INSTANTIATE_TEST_SUITE_P(Orb, SpreadKept, ::testing::Values(FeatureDetector::Orb));
 
 INSTANTIATE_TEST_SUITE_P(EveryDetector, Extraction,
                          // From the engine's own list rather than restated here, and that list is
