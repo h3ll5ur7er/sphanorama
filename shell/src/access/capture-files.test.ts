@@ -239,7 +239,7 @@ describe('the photos of each project', () => {
 
   it('go nowhere before a capture is open', async () => {
     const files = await at(fakeDisk());
-    expect(put(files, 1, 0xa1)).toBe(false);
+    expect(put(files, 1, 0xa1)).toBeNull();
     expect(files.sink.has(1, 16)).toBe(false);
     expect(files.sink.drop(1)).toBe(true);
     expect(files.sink.open(KITCHEN)).toBe('failed');
@@ -261,7 +261,7 @@ describe('deleting a project', () => {
     expect(await remove(files, GARDEN)).toBe('ok');
     expect(disk.names()).toEqual(empty);
     expect(disk.held()).toEqual([]);
-    expect(put(files, 3, 0xc3)).toBe(false);
+    expect(put(files, 3, 0xc3)).toBeNull();
   });
 
   it('needs no room, though one photo is all there is', async () => {

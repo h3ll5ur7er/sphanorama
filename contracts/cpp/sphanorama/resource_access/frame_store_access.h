@@ -32,7 +32,8 @@ class IFrameStoreAccess {
   // store with no GPU tier refuses `GpuTexture` rather than pretending. Taking any value would
   // have ResidencyOf reporting a state that was never true.
   //
-  // `StorageQuotaExceeded` where the device has no room for a spilled frame, which then stays in memory.
+  // `StorageQuotaExceeded` where the device has no room for a spilled frame, and `FailedPrecondition`
+  // where no project is open to keep it for. It then stays in memory.
   //
   // A photo that is spilled comes back slightly changed, once: an opaque `RGBA8` frame is stored with its
   // colour at half the resolution each way (ADR 0103). From then on every `Pin` gives the same bytes, on

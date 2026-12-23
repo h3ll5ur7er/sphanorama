@@ -470,7 +470,7 @@ TYPED_TEST(FrameStoreAccessContract, RemoveDeletesTheProjectsPhotosAndNoOthers) 
   EXPECT_EQ(this->store->ResidencyOf(kitchen).status.code, StatusCode::NotFound);
   EXPECT_EQ(this->store->ResidencyOf(heap).status.code, StatusCode::NotFound);
   const FrameRef late = this->Allocate();
-  EXPECT_FALSE(this->store->Demote(late, Residency::Spilled).ok());
+  EXPECT_EQ(this->store->Demote(late, Residency::Spilled).code, StatusCode::FailedPrecondition);
   ASSERT_TRUE(this->store->Open(kKitchen).ok()) << "a capture begun again on the same project";
   EXPECT_EQ(this->store->ResidencyOf(late).status.code, StatusCode::NotFound);
 }

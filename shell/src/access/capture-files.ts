@@ -15,7 +15,9 @@ import { within } from './within';
 export type FilesAnswer = 'ok' | 'busy' | 'failed';
 
 /** What the core calls: the open project's photos, and which project that is. */
-export interface SpillSink extends Pick<SpillHost, 'write' | 'read' | 'has' | 'drop'> {
+export interface SpillSink extends Pick<SpillHost, 'read' | 'has' | 'drop'> {
+  /** As the host's, or null where no project is open. */
+  write(frame: number, bytes: Uint8Array, hash: number): boolean | null;
   open(project: number): FilesAnswer;
   remove(project: number): FilesAnswer;
   /** `null` is "cannot tell": its file does not answer. */
@@ -302,7 +304,7 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
   };
 
   const sink: SpillSink = {
-    write: (frame, bytes, hash) => current?.host.write(frame, bytes, hash) ?? false,
+    write: (frame, bytes, hash) => (current ? current.host.write(frame, bytes, hash) : null),
     read: (frame, into) => current?.host.read(frame, into) ?? null,
     has: (frame, size) => (current ? current.host.has(frame, size) : false),
     drop: (frame) => current?.host.drop(frame) ?? true,
