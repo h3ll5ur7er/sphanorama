@@ -6,13 +6,16 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "resource_access/camera_access/browser_camera_access.h"
+#include "resource_access/export_access/browser_export_access.h"
 #include "resource_access/frame_store_access/memory_frame_store_access.h"
 #include "resource_access/frame_store_access/opfs_spill_sink.h"
 #include "resource_access/motion_sensor_access/browser_motion_sensor_access.h"
 #include "resource_access/project_store_access/browser_project_store_access.h"
+#include "support/fake_export_access.h"
 
 namespace sphanorama::platform {
 
@@ -82,6 +85,33 @@ struct MotionSensorAccessFactory {
     }, static_cast<double>(sample.timestampNs), sample.screenAngleDeg, sample.hasAngularVelocity,
        rate.data(), acceleration.data(), sample.hasMagnetometer, field.data(),
        sample.hasOrientation, attitude.data());
+  }
+};
+
+struct ExportAccessFactory {
+  static std::unique_ptr<IExportAccess> Create(bool canShare) {
+    EM_ASM({ Module.page.openExports(!!$0); }, canShare);
+    return std::make_unique<bridge::BrowserExportAccess>();
+  }
+  static std::vector<FakeExportAccess::Artifact> Taken(IExportAccess&) {
+    std::vector<FakeExportAccess::Artifact> taken(
+        static_cast<size_t>(EM_ASM_INT({ return Module.page.files().length; })));
+    for (size_t i = 0; i < taken.size(); ++i) {
+      const auto text = [i](int32_t which) {
+        std::string value(static_cast<size_t>(EM_ASM_INT({
+          return Module.page.textOf($0, $1).length;
+        }, i, which)), '\0');
+        EM_ASM({ HEAPU8.set(Module.page.textOf($0, $1), $2); }, i, which, value.data());
+        return value;
+      };
+      taken[i].filename = text(0);
+      taken[i].mimeType = text(1);
+      taken[i].shared = EM_ASM_INT({ return Module.page.files()[$0].share; }, i) != 0;
+      taken[i].bytes.resize(
+          static_cast<size_t>(EM_ASM_INT({ return Module.page.files()[$0].bytes.length; }, i)));
+      EM_ASM({ HEAPU8.set(Module.page.files()[$0].bytes, $1); }, i, taken[i].bytes.data());
+    }
+    return taken;
   }
 };
 

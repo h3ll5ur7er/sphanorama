@@ -7,11 +7,14 @@ import { connectCore, type RemoteCore } from './bridge/remote-core';
 import workerUrl from './bridge/worker.ts?worker&url';
 import type { BuildId, CapturePlan, ProjectId } from '../../contracts/ts/contracts';
 import { createCameraAccess } from './access/camera';
+import { issuedAt } from './access/document-host';
+import { canShareFiles, createHandOver } from './access/export';
+import type { ExportedFile } from './access/export-host';
 import { createMotionSensorAccess } from './access/motion';
 import { createScreenWake } from './access/screen-wake';
 import { coreReadsThisPagesMotion, flattenImuSamples } from './access/capture-host';
 import {
-  canvasDrawTarget, createFrameGrabber, fitWithin, GRAB_MAX_EDGE,
+  canvasDrawTarget, createFrameSender, fitWithin, GRAB_MAX_EDGE,
 } from './access/preview-frame';
 import { createStorageRoom } from './access/storage-room';
 import { readStoredCapture } from './access/stored-capture';
@@ -29,9 +32,8 @@ import {
 } from './clients/capture/status';
 import { createLibrary } from './clients/library/library';
 import { saveRecording } from './clients/library/recording';
-import {
-  captureNeedsCore, createBuildClient, savePreview, yieldWhile,
-} from './clients/panorama/build';
+import { captureNeedsCore, createBuildClient, yieldWhile } from './clients/panorama/build';
+import { createExporter, sphereFileName } from './clients/panorama/export';
 import { createQuestion } from './clients/question';
 import {
   createReviewPanel, paintPreviewOnCanvas, type ReviewPanel,
@@ -108,9 +110,7 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore,
   const motion = createMotionSensorAccess(window);
   const storage = createStorageRoom(navigator.storage);
   const screen = createScreenWake((navigator as { wakeLock?: WakeLock }).wakeLock);
-  // Drawing the viewfinder and reading it back is the only way from a <video> to bytes that works
-  // in every browser (ADR 0021).
-  const grabFrame = createFrameGrabber(canvasDrawTarget(document.createElement('canvas')));
+  const sendPicture = createFrameSender(remote, canvasDrawTarget(document.createElement('canvas')));
   const locks = el('locks');
   const cameraState = el('camera-state');
   const motionState = el('motion-state');
@@ -119,7 +119,7 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore,
   const camera = createCameraHold(
     {
       ...device,
-      // The size the grabber stores, or a camera answers with the browser's default, a quarter of
+      // The size a frame is stored at, or a camera answers with the browser's default, a quarter of
       // the pixels. And 4:3, the sensor's own shape: 16:9 is that picture with its top and bottom
       // cut off, and needs a third more cells for the same sphere.
       open: () => device.open({
@@ -171,11 +171,9 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore,
     drain: () => motion.drain(),
     pushMotion: (samples) => remote.pushMotion(flattenImuSamples(samples.map(toImuSample))),
     pushFrame() {
-      // The viewfinder keeps the last picture of a camera that sends none. The core drops the burst for
-      // an empty frame, and would take that picture for a new one.
-      const grabbed = camera.muted()
-        ? { width: 0, height: 0, bytes: new Uint8Array() } : grabFrame(viewfinder);
-      if (grabbed !== null) remote.pushFrame(grabbed);
+      // The viewfinder keeps the last picture of a camera that sends none, and the core would take it for
+      // a new one. Without any it drops the burst.
+      if (!camera.muted()) sendPicture(viewfinder);
     },
     cameraTakenAway: () => camera.takenAway(),
     armer,
@@ -202,7 +200,7 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore,
     },
   });
 
-  const { buildFor, endBuild } = wireBuild(core, () => loop.canFill(), (plan) => session.grew(plan),
+  const { buildFor, endBuild } = wireBuild(core, remote, () => loop.canFill(), (plan) => session.grew(plan),
     () => captureNeedsCore({ stopped: !loop.running(), saving: loop.saving(), ...armer.state() }));
 
   const session = createSession({
@@ -283,18 +281,42 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore,
 }
 
 /** The build of the open capture, which goes when its session does. */
-function wireBuild(core: SphanoramaCore, canFill: () => boolean,
+function wireBuild(core: SphanoramaCore, remote: RemoteCore, canFill: () => boolean,
                    filled: (plan: CapturePlan) => void, captureBusy: () => boolean) {
+  const calm = yieldWhile(captureBusy);
+  let project: ProjectId | null = null;
+  const shares = canShareFiles();
+  remote.setCanShare(shares);
+  let received: ExportedFile | null = null;
+  remote.onFile((file) => { received = file; });
+  const exporter = createExporter({
+    box: el('build-keep'), button: el<HTMLButtonElement>('build-save'), note: el('build-save-note'),
+  }, async (build) => {
+    await calm();
+    const panorama = await core.panoramaBuild.panorama(build);
+    if (!panorama.ok) return panorama;
+    const written = await core.project.export(panorama.value, {
+      encode: {
+        format: 'Jpeg', quality: 92, attachGPanoXmp: true, fullPanoWidth: 0, fullPanoHeight: 0,
+      },
+      filename: sphereFileName(issuedAt(project!)),
+      share: true,
+    });
+    if (!written.ok) return written;
+    // It comes before the answer to the call that wrote it.
+    const file = received!;
+    received = null;
+    return { ok: true, value: { name: file.name, handOver: createHandOver(file) } };
+  }, shares);
   const ui = {
     button: el<HTMLButtonElement>('build-button'),
     status: el('build-status'),
     progress: el<HTMLProgressElement>('build-progress'),
     canvas: el<HTMLCanvasElement>('build-canvas'),
     fill: el<HTMLButtonElement>('build-fill'),
-    keep: el('build-keep'),
+    keep: exporter,
   };
   const nothingBuilt = ui.status.textContent;
-  el('build-save').onclick = () => { savePreview(ui.canvas, ui.status); };
   /** The core's one build, running or finished. */
   let latest: BuildId | null = null;
   /** Settles when the client has drawn the last thing it will of what was pressed. */
@@ -306,12 +328,13 @@ function wireBuild(core: SphanoramaCore, canFill: () => boolean,
     latest = null;
   };
   return {
-    buildFor(project: ProjectId) {
+    buildFor(opened: ProjectId) {
+      project = opened;
       const client = createBuildClient(ui, {
         // The widest preview the core draws: 8 MB of RGBA, held several times over while it crosses
         // (ADR 0071). The other fields have one value each that the core builds, and it refuses the rest.
         async start() {
-          const started = await core.panoramaBuild.start(project, {
+          const started = await core.panoramaBuild.start(opened, {
             tier: 'Preview', projection: 'Equirectangular', outputWidth: 2048, ghostAware: false,
           });
           if (started.ok) latest = started.value;
@@ -325,7 +348,7 @@ function wireBuild(core: SphanoramaCore, canFill: () => boolean,
         preview: (build) => core.panoramaBuild.panoramaPreview(build),
         gaps: (build) => core.panoramaBuild.gaps(build),
         fill: (found) => core.captureSession.fillGaps(found),
-      }, paintPreviewOnCanvas, yieldWhile(captureBusy), filled, canFill);
+      }, paintPreviewOnCanvas, calm, filled, canFill);
       ui.button.onclick = () => { drawn = client.build(); };
       ui.fill.onclick = () => { drawn = client.fill(); };
     },
@@ -334,6 +357,8 @@ function wireBuild(core: SphanoramaCore, canFill: () => boolean,
       ui.fill.onclick = null;
       closing = true;
       await drawn;
+      // Not before: a build that was at its last step has only now put its picture up.
+      exporter.withdraw();
       await cancel();
       closing = false;
       ui.status.textContent = nothingBuilt;

@@ -1,27 +1,21 @@
-// Turning what the viewfinder is showing into bytes the core can be handed (ADR 0021).
-//
-// The browser half — drawImage from a live <video> — is the browser's to get right and is covered
-// end to end. What is tested here is the adaptation: the size the frame is reduced to, the state
-// where there is nothing to grab yet, and the buffer being handed over rather than retained.
-import { describe, expect, it } from 'vitest';
+// The viewfinder's picture on its way to the core (ADR 0099): what size it is given, which of the two
+// ways it goes, and that no frame of the camera's stays open. That both ways give the same pixels takes a
+// browser, and is tested there.
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { GRAB_MAX_EDGE, createFrameGrabber, type DrawTarget } from './preview-frame';
+import {
+  GRAB_MAX_EDGE, createFrameSender, createVideoFrameReader, type DrawTarget, type FrameTaker,
+  type GrabbedFrame,
+} from './preview-frame';
+
+afterEach(() => { vi.unstubAllGlobals(); });
 
 /** A canvas that records what it was asked to draw and returns pixels of a known colour. */
 function fakeCanvas(fill = 0x40) {
   const draws: { width: number; height: number }[] = [];
   const target: DrawTarget = {
-    width: 0,
-    height: 0,
-    draw(source, width, height) {
-      this.width = width;
-      this.height = height;
-      draws.push({ width, height });
-      void source;
-    },
-    read(width, height) {
-      return new Uint8ClampedArray(width * height * 4).fill(fill);
-    },
+    draw(_source, width, height) { draws.push({ width, height }); },
+    read: (width, height) => new Uint8ClampedArray(width * height * 4).fill(fill),
   };
   return { target, draws };
 }
@@ -30,74 +24,135 @@ function fakeCanvas(fill = 0x40) {
 const video = (videoWidth: number, videoHeight: number, readyState = 2) =>
   ({ videoWidth, videoHeight, readyState }) as HTMLVideoElement;
 
-describe('the frame grabber', () => {
-  it('hands back RGBA bytes matching the size it drew', () => {
+/** The browser's class, with a frame of the given size, or the video's. Every one that was made is kept. */
+function browserFrames(size?: { width: number; height: number }) {
+  const made: { closed: boolean }[] = [];
+  vi.stubGlobal('VideoFrame', class {
+    closed = false;
+    displayWidth: number;
+    displayHeight: number;
+    constructor(source: { videoWidth?: number; videoHeight?: number },
+                init: { codedWidth?: number; codedHeight?: number } = {}) {
+      this.displayWidth = size?.width ?? source.videoWidth ?? init.codedWidth ?? 0;
+      this.displayHeight = size?.height ?? source.videoHeight ?? init.codedHeight ?? 0;
+      made.push(this);
+    }
+    close() { this.closed = true; }
+  });
+  return made;
+}
+
+function taker(reads: boolean) {
+  const grabbed: GrabbedFrame[] = [];
+  const frames: VideoFrame[] = [];
+  const it: FrameTaker = {
+    pushFrame: (frame) => { grabbed.push(frame); },
+    pushVideoFrame: (frame) => { frames.push(frame); },
+    readsVideoFrames: () => reads,
+  };
+  return { it, grabbed, frames };
+}
+
+describe('sending the viewfinder\'s picture', () => {
+  it('hands over the browser\'s own frame, and reads nothing back', () => {
+    const made = browserFrames();
+    const { target, draws } = fakeCanvas();
+    const to = taker(true);
+    createFrameSender(to.it, target)(video(640, 480));
+    expect(to.frames).toEqual(made);
+    expect(to.grabbed).toEqual([]);
+    expect(draws).toEqual([]);
+  });
+
+  it('closes its own hold on every frame, whatever became of it', () => {
+    // A camera has a handful of buffers, and one that is never closed is one less.
     const { target } = fakeCanvas();
-    const grab = createFrameGrabber(target);
-
-    const frame = grab(video(640, 480));
-
-    expect(frame).not.toBeNull();
-    expect(frame!.bytes.length).toBe(frame!.width * frame!.height * 4);
+    const sent = browserFrames();
+    createFrameSender(taker(true).it, target)(video(640, 480));
+    const lying = browserFrames({ width: 480, height: 640 });
+    createFrameSender(taker(true).it, target)(video(640, 480));
+    const refused = browserFrames();
+    createFrameSender({
+      ...taker(true).it,
+      pushVideoFrame() { throw new Error('DataCloneError'); },
+    }, target)(video(640, 480));
+    for (const made of [sent, lying, refused]) {
+      expect(made.map((frame) => frame.closed)).toEqual([true]);
+    }
   });
 
-  it('keeps a small frame at its own size rather than scaling it up', () => {
-    const { target, draws } = fakeCanvas();
-    const grab = createFrameGrabber(target);
-
-    grab(video(320, 240));
-
-    expect(draws[0]).toEqual({ width: 320, height: 240 });
+  it.each([
+    ['the worker cannot read a frame', () => { browserFrames(); return taker(false); }],
+    ['the browser has no such frames', () => taker(true)],
+    ['a frame of this video lies on its side', () => {
+      browserFrames({ width: 3000, height: 4000 });
+      return taker(true);
+    }],
+    ['a frame cannot be handed to a worker', () => {
+      browserFrames();
+      const to = taker(true);
+      to.it.pushVideoFrame = () => { throw new Error('DataCloneError'); };
+      return to;
+    }],
+  ])('sends the pixels where %s', (_why, given) => {
+    const { target } = fakeCanvas(0x7f);
+    const to = given();
+    createFrameSender(to.it, target)(video(4000, 3000));
+    expect(to.frames).toEqual([]);
+    expect(to.grabbed).toHaveLength(1);
+    const [{ width, height, bytes }] = to.grabbed;
+    expect([width, height]).toEqual([GRAB_MAX_EDGE, (GRAB_MAX_EDGE * 3) / 4]);
+    expect(bytes).toHaveLength(width * height * 4);
+    expect(bytes[0]).toBe(0x7f);
   });
 
-  it('reduces a large frame to the long-edge cap, keeping its aspect ratio', () => {
-    // A phone's 4K preview is 33 MB of RGBA per frame, and a burst is five of them. The cap is
-    // what keeps a burst inside a heap ceiling measured in the low hundreds of megabytes.
-    const { target, draws } = fakeCanvas();
-    const grab = createFrameGrabber(target);
-
-    grab(video(4000, 3000));
-
-    expect(draws[0].width).toBe(GRAB_MAX_EDGE);
-    expect(draws[0].height).toBe(Math.round((GRAB_MAX_EDGE * 3000) / 4000));
-  });
-
-  it('caps the long edge whichever way the phone is held', () => {
-    const { target, draws } = fakeCanvas();
-    const grab = createFrameGrabber(target);
-
-    grab(video(3000, 4000));
-
-    expect(draws[0].height).toBe(GRAB_MAX_EDGE);
-    expect(draws[0].width).toBe(Math.round((GRAB_MAX_EDGE * 3000) / 4000));
-  });
-
-  it('reports nothing when the video has no frame yet', () => {
-    // readyState below HAVE_CURRENT_DATA means drawImage would paint a blank, and a blank frame
-    // scored as a candidate is worse than a missing one: it looks like a capture that happened.
-    const { target, draws } = fakeCanvas();
-    const grab = createFrameGrabber(target);
-
-    expect(grab(video(640, 480, 0))).toBeNull();
-    expect(draws).toHaveLength(0);
-  });
-
-  it('reports nothing when the video has no dimensions yet', () => {
+  it('gives each one its own buffer, because the last was transferred away', () => {
     const { target } = fakeCanvas();
-    const grab = createFrameGrabber(target);
-
-    expect(grab(video(0, 0))).toBeNull();
+    const to = taker(false);
+    const send = createFrameSender(to.it, target);
+    send(video(640, 480));
+    send(video(640, 480));
+    expect(to.grabbed[1].bytes.buffer).not.toBe(to.grabbed[0].bytes.buffer);
   });
 
-  it('gives each grab its own buffer, because the last one was transferred away', () => {
-    // The buffer is handed to the worker by transfer, which detaches it here. Reusing one would
-    // make the second grab write into memory this side no longer owns.
+  it('sends nothing while the video shows nothing', () => {
+    // Drawing it would give a blank, and a blank that is scored looks like a capture that happened.
+    browserFrames();
     const { target } = fakeCanvas();
-    const grab = createFrameGrabber(target);
+    const to = taker(true);
+    const send = createFrameSender(to.it, target);
+    send(video(640, 480, 0));
+    send(video(0, 0));
+    expect([to.frames, to.grabbed]).toEqual([[], []]);
+  });
+});
 
-    const first = grab(video(640, 480))!;
-    const second = grab(video(640, 480))!;
+describe('reading a frame in the worker', () => {
+  const frame = (displayWidth: number, displayHeight: number) =>
+    ({ displayWidth, displayHeight }) as VideoFrame;
 
-    expect(second.bytes.buffer).not.toBe(first.bytes.buffer);
+  it('reduces it to the long edge, whichever way the phone is held, and no smaller one', () => {
+    browserFrames();
+    const { target, draws } = fakeCanvas();
+    const read = createVideoFrameReader(() => target)!;
+    draws.length = 0;
+    const got = [frame(4000, 3000), frame(3000, 4000), frame(320, 240)].map(read);
+    expect(got.map(({ width, height }) => [width, height]))
+      .toEqual([[GRAB_MAX_EDGE, 960], [960, GRAB_MAX_EDGE], [320, 240]]);
+    expect(draws).toEqual(got.map(({ width, height }) => ({ width, height })));
+    expect(got[0].bytes).toHaveLength(GRAB_MAX_EDGE * 960 * 4);
+  });
+
+  it('is not offered where a frame cannot be made, cannot be drawn, or draws nothing', () => {
+    expect(createVideoFrameReader(() => fakeCanvas().target), 'no such class').toBeNull();
+    const made = browserFrames();
+    expect(createVideoFrameReader(() => { throw new Error('no OffscreenCanvas here'); })).toBeNull();
+    expect(createVideoFrameReader(() => ({
+      ...fakeCanvas().target, draw() { throw new TypeError('not a CanvasImageSource'); },
+    }))).toBeNull();
+    expect(createVideoFrameReader(() => fakeCanvas(0).target)).toBeNull();
+    expect(createVideoFrameReader(() => fakeCanvas().target)).not.toBeNull();
+    // Of the three that got as far as a frame.
+    expect(made.map(({ closed }) => closed)).toEqual([true, true, true]);
   });
 });

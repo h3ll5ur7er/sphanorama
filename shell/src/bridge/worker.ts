@@ -13,6 +13,8 @@
 import { createCaptureHost } from '../access/capture-host';
 import type { CaptureFiles } from '../access/capture-files';
 import type { DocumentHost } from '../access/document-host';
+import { createExportHost } from '../access/export-host';
+import { createVideoFrameReader } from '../access/preview-frame';
 import { loadCoreRuntime, type CoreRuntime } from './core';
 import { CoreStopped } from './facade';
 import type { FromWorker, ToWorker } from './protocol';
@@ -23,13 +25,21 @@ const scope = self as unknown as {
   onmessage: ((event: MessageEvent<ToWorker>) => void) | null;
 };
 
+const readVideoFrame = createVideoFrameReader();
 const captureHost = createCaptureHost({
+  readVideoFrame,
   // The stream lives on the page; all this side can do is ask. Posted rather than awaited,
   // because the C++ call that reached here is synchronous and has nowhere to wait (ADR 0019).
   onCloseCamera: () => scope.postMessage({ kind: 'closeCamera' }),
   // Same shape, same reason: applyConstraints needs the track, and the track is on the page.
   onReleaseCameraLocks: () => scope.postMessage({ kind: 'releaseLocks' }),
 });
+
+const exportHost = createExportHost(
+  (file) => scope.postMessage({ kind: 'file', file }, [file.bytes.buffer]));
+
+/** The call that a picture is sent for, straight before it. */
+const TICK = 'CaptureSessionManager.onMotion';
 
 let runtime: CoreRuntime | null = null;
 let documents: DocumentHost | null = null;
@@ -61,7 +71,7 @@ async function boot(seq: number, coreUrl: string): Promise<void> {
   // Imported at runtime rather than bundled: the module is an artifact of the C++ build. The page
   // resolved the URL, because it is the side that knows the base path.
   const factory = (await import(/* @vite-ignore */ coreUrl)).default;
-  const host = { ...documents, ...captureHost };
+  const host = { ...documents, ...captureHost, ...exportHost };
   runtime = await loadCoreRuntime(async () => factory({ sphHost: host, sphSpill: files?.sink ?? null }));
 
   scope.postMessage({
@@ -69,6 +79,7 @@ async function boot(seq: number, coreUrl: string): Promise<void> {
     motionSampleLayout: runtime.motionSampleLayout(),
     sameContracts: runtime.sameContracts(),
     storageError: stores.documents.loadError(),
+    readsVideoFrames: readVideoFrame !== null,
   });
 }
 
@@ -85,7 +96,8 @@ scope.onmessage = (event: MessageEvent<ToWorker>) => {
           const core = runtime;
           if (!core) throw new Error('the core is not loaded');
           const { method, args } = message;
-          const bytes = await callWithFiles(files, method, args, () => core.call(method, args));
+          const bytes = await callWithFiles(files, method, args, () => core.call(method, args))
+            .finally(() => { if (method === TICK) captureHost.dropPreviewFrame(); });
           // Transferred: the buffer was made by the call path and nothing here reads it again.
           scope.postMessage({ kind: 'result', seq: message.seq, bytes }, [bytes.buffer]);
           return;
@@ -157,12 +169,16 @@ scope.onmessage = (event: MessageEvent<ToWorker>) => {
           captureHost.setCameraLocks(message.held);
           return;
 
+        case 'can-share':
+          exportHost.setCanShare(message.can);
+          return;
+
         case 'frame':
-          // Arrived by transfer, so these bytes are this side's now and nothing copies them
-          // again until C++ asks (ADR 0021).
-          captureHost.setPreviewFrame({
-            width: message.width, height: message.height, bytes: message.bytes,
-          });
+          captureHost.setPreviewFrame(message);
+          return;
+
+        case 'video-frame':
+          captureHost.setVideoFrame(message.frame);
           return;
       }
     } catch (cause) {

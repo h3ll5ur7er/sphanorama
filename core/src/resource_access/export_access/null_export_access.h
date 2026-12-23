@@ -4,8 +4,8 @@
 
 namespace sphanorama {
 
-// Stands in until the browser port lands. Export is where bytes leave the device, so refusing
-// is the only honest answer from a core that has no way to hand them anywhere.
+// For a core that no page holds. Export is where bytes leave the device, so refusing is the only honest
+// answer where there is no way to hand them anywhere.
 class NullExportAccess final : public IExportAccess {
  public:
   Status Save(std::string_view filename, std::string_view mimeType,

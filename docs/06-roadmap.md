@@ -13,17 +13,18 @@ On a phone, in the deployed app:
 - **Continuing after a reload** or after the browser was closed. The phone keeps every capture until you
   delete it, in a list that also opens the older ones (ADR 0104).
 - **Looking at a cell's photos** and picking another one than the app did.
-- **A preview panorama,** 2048 pixels wide, that you can save as an image. The build also says how much of
-  the sphere is still open, and adds cells for what is missing (ADR 0086).
+- **A preview panorama,** 2048 pixels wide, that you can share or save as a file tagged as a photo sphere
+  (ADR 0087). The build also says how much of the sphere is still open, and adds cells for what is missing
+  (ADR 0086).
 
 A Pixel 9 Pro XL has captured full spheres. An iPhone has opened the app and has not captured one. The
 preview shows seams, and some rooms still go wrong in it: almost empty ones, and small ones, because the
-phone swings around you ([how much](#how-accurate-it-is)). The core can write the panorama as a file that viewers recognise as a sphere
-(ADR 0087), but the page cannot hand it over yet.
+phone swings around you ([how much](#how-accurate-it-is)). Saving the file has been
+tried in a desktop browser only, and sharing it only against a stand-in for a phone's share sheet.
 
 ## What is next
 
-1. **The repairs in [FIX-PLAN.md](../FIX-PLAN.md):** retaking a cell, sharing the panorama, speed.
+1. **The repairs in [FIX-PLAN.md](../FIX-PLAN.md):** retaking a cell, speed.
 2. **A full-size panorama** (phase 2): even exposure, seams, blending, larger photos. *Done when* a real capture
    exports a file that Google Photos and a VR viewer open as a sphere, and the time a build takes is
    recorded for each kind of phone.

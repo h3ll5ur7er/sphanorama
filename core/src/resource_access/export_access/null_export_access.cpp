@@ -3,7 +3,7 @@
 namespace sphanorama {
 namespace {
 constexpr const char* kComponent = "NullExportAccess";
-constexpr const char* kReason = "no export port: the browser adapter is not wired to the core yet";
+constexpr const char* kReason = "nothing here can take a file";
 }  // namespace
 
 Status NullExportAccess::Save(std::string_view, std::string_view, std::span<const uint8_t>) {

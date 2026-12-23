@@ -368,6 +368,45 @@ describe('pushing a frame', () => {
   });
 });
 
+describe('pushing a frame of the browser\'s own', () => {
+  it('hands it over by transfer, so that the camera waits for one owner', async () => {
+    const w = fakeWorker();
+    const { remote } = await w.boot();
+    const frame = {} as VideoFrame;
+    remote.pushVideoFrame(frame);
+    expect(w.sent.at(-1)).toEqual({ message: { kind: 'video-frame', frame }, transfer: [frame] });
+  });
+
+  it('is for a worker that said it can read one', async () => {
+    for (const [said, expected] of [[true, true], [false, false], [undefined, false]] as const) {
+      const w = fakeWorker();
+      const connecting = connectCore(w.worker, 'https://example.test/core.js');
+      await Promise.resolve();
+      w.reply({
+        kind: 'booted', seq: w.seqOf('boot'), methods: [], spill: true, sameContracts: true,
+        ...(said === undefined ? {} : { readsVideoFrames: said }),
+      });
+      expect((await connecting).remote.readsVideoFrames()).toBe(expected);
+    }
+  });
+});
+
+describe('a file from the core', () => {
+  it('reaches whoever asked before the answer to the call that wrote it does', async () => {
+    const w = fakeWorker();
+    const { remote } = await w.boot();
+    const said: string[] = [];
+    remote.onFile((file) => { said.push(file.name); });
+    const written = remote.call('ProjectManager.export', new Uint8Array())
+      .then(() => { said.push('answered'); });
+    w.reply({ kind: 'file',
+      file: { name: 'sphere.jpg', type: 'image/jpeg', share: true, bytes: new Uint8Array(3) } });
+    w.reply({ kind: 'result', seq: w.seqOf('call'), bytes: new Uint8Array() });
+    await written;
+    expect(said).toEqual(['sphere.jpg', 'answered']);
+  });
+});
+
 describe('a boot that fails', () => {
   it('terminates the worker, so its exclusive OPFS handle does not outlive the attempt', async () => {
     // The failure that makes this matter is a boot that gets far enough to open the spill handle

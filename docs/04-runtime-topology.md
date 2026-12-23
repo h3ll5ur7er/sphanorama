@@ -7,8 +7,8 @@ nobody has built. If a sentence above 4.8 is not true of the code, it is a mista
 
 | Context | What runs in it | Why it is separate |
 | --- | --- | --- |
-| Page (main thread) | The screens, the camera, the motion sensor. It draws each camera frame into a canvas to read its pixels | Browsers give the camera and the sensors to pages only. It must never block |
-| Core worker | The WebAssembly module with all managers and engines. Beside it the stored documents (IndexedDB) and the spill file (OPFS) | Stitching cannot stall the picture, and the kind of file handle the core needs exists only in a worker (ADR 0019) |
+| Page (main thread) | The screens, the camera, the motion sensor. It hands the camera's frames to the worker | Browsers give the camera and the sensors to pages only. It must never block |
+| Core worker | The WebAssembly module with all managers and engines. It reads the pixels of a camera frame. Beside it the stored documents (IndexedDB) and the spill file (OPFS) | Stitching cannot stall the picture, and the kind of file handle the core needs exists only in a worker (ADR 0019) |
 | Service worker | Caches the app, so that it opens with no network, and after a deploy fetches only what changed | The browser runs it for us |
 
 There are no threads inside the core (ADR [0088](adr/0088-one-build-ships.md)). So nothing in the core
@@ -19,9 +19,10 @@ core's worker from a blob, so that the worker has it too. The service worker has
 sees a photo (ADR [0100](adr/0100-the-core-is-named-by-its-content-and-its-worker-has-the-pages-policy.md)).
 
 **Pixels** go from the page to the worker by transfer, without a copy, and the core copies them once
-into its frame store (ADR 0021). A frame is capped at 1280 pixels on its long edge. The page reads a
-frame only while a burst can use one, and the frame must arrive before the tick that uses it, because
-the core cannot wait for it.
+into its frame store (ADR 0021). A frame is capped at 1280 pixels on its long edge. The page sends the browser's
+own frame, before each tick of a burst, because the core cannot wait for one. The worker reads it if the core
+takes it, which is five times a burst, and closes it after the tick. Where a browser cannot do that, the page
+reads the pixels itself, from a canvas (ADR 0099).
 
 ## 4.2 Memory
 
@@ -125,7 +126,5 @@ anything else.
   compressed ones.
 - **Moving objects.** Where the photos of one cell disagree, something moved. That can count against a
   photo when the best is chosen, tell a seam where not to run, and show the user what to retake.
-- **Frames taken in a worker.** It would take the canvas work off the page. It needs an interface that
-  Safari does not have.
 - **More computing power,** threads or the GPU. Threads need headers that GitHub Pages cannot send. Either
   one comes back with its first use (ADR [0089](adr/0089-contracts-declare-only-what-is-called.md)).

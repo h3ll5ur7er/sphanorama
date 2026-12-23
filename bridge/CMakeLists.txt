@@ -8,6 +8,7 @@ if(EMSCRIPTEN)
   # rather than in core/ (tools/layer_check.py enforces that split).
   list(APPEND SPHANORAMA_BRIDGE_SOURCES
     resource_access/camera_access/browser_camera_access.cpp
+    resource_access/export_access/browser_export_access.cpp
     resource_access/frame_store_access/opfs_spill_sink.cpp
     resource_access/motion_sensor_access/browser_motion_sensor_access.cpp
     resource_access/project_store_access/browser_project_store_access.cpp)
@@ -49,11 +50,13 @@ if(EMSCRIPTEN)
   set(suites "${CMAKE_SOURCE_DIR}/core/test")
   add_executable(sphanorama_port_tests
     ${suites}/resource_access/camera_access_contract_test.cpp
+    ${suites}/resource_access/export_access_contract_test.cpp
     ${suites}/resource_access/frame_store_access_contract_test.cpp
     ${suites}/resource_access/frame_store_spill_test.cpp
     ${suites}/resource_access/motion_sensor_access_contract_test.cpp
     ${suites}/resource_access/project_store_access_contract_test.cpp
     ${suites}/support/fake_camera_access.cpp
+    ${suites}/support/fake_export_access.cpp
     ${suites}/support/fake_motion_sensor_access.cpp
     ${suites}/support/fake_project_store_access.cpp
     ${suites}/support/fake_spill_sink.cpp)

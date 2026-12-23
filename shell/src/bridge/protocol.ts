@@ -12,6 +12,7 @@
  * Requests that expect an answer carry a `seq`. Pushes do not, because the core reads them from
  * resident state whenever it next looks and there is nothing to wait for (ADR 0014).
  */
+import type { ExportedFile } from '../access/export-host';
 import type { RuntimeCapabilities } from './core';
 
 export interface CameraOpening {
@@ -52,11 +53,13 @@ export type ToWorker =
   /** Flat doubles, `MOTION_SAMPLE_DOUBLES` per sample, transferred rather than copied. */
   | { kind: 'imu'; doubles: Float64Array }
   /**
-   * The latest frame the page grabbed: RGBA8, tightly packed, transferred (ADR 0021).
-   *
-   * The dimensions travel with it because the bytes alone do not say the shape, and the worker
-   * side is what sizes the copy into the frame store from them. Megabytes per message, which is
-   * why it is a transfer and why the page only sends one when a burst can use it.
+   * What the camera shows, for the tick that follows and no other. As the browser's own frame, which the
+   * worker reads if the core asks for it (ADR 0099).
+   */
+  | { kind: 'video-frame'; frame: VideoFrame }
+  /**
+   * The same as pixels that the page read back, from a browser that cannot do that: RGBA8, tightly
+   * packed, transferred (ADR 0021).
    */
   | { kind: 'frame'; width: number; height: number; bytes: Uint8Array }
   /**
@@ -66,7 +69,9 @@ export type ToWorker =
    * synchronous and has nothing to wait with, so the page applies and confirms *before* arming
    * and this is what the port reads back.
    */
-  | { kind: 'locks'; held: LockReport };
+  | { kind: 'locks'; held: LockReport }
+  /** Whether the browser shares files, which only a page can ask it. */
+  | { kind: 'can-share'; can: boolean };
 
 export type FromWorker =
   // `spill` says whether the browser gives the worker files. It is not a capability the core reads —
@@ -81,6 +86,8 @@ export type FromWorker =
     sameContracts: boolean;
     /** Why the document store would not load, if it would not (ADR 0078). Absent as above. */
     storageError?: string | null;
+    /** Whether this worker can read a `VideoFrame`. Absent as above, which is no. */
+    readsVideoFrames?: boolean;
   }
   | { kind: 'result'; seq: number; bytes: Uint8Array }
   | { kind: 'capabilities'; seq: number; value: RuntimeCapabilities }
@@ -99,6 +106,8 @@ export type FromWorker =
   | { kind: 'closeCamera' }
   /** The core wants the camera's locks back. Only the page can apply constraints to a track. */
   | { kind: 'releaseLocks' }
+  /** A file for the person who asked for one, before the answer to the call that wrote it. */
+  | { kind: 'file'; file: ExportedFile }
   /**
    * Whether the document store is saving changed: why it is failing, or null once everything is
    * saved again, which after a lost database never comes. Pushed, since the persist that fails is

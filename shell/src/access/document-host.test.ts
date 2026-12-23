@@ -2,7 +2,7 @@
 // immediate, saving follows, and a failure to save must not corrupt what the core can see.
 import { describe, expect, it, vi } from 'vitest';
 
-import { createDocumentHost, type DocumentStore } from './document-host';
+import { createDocumentHost, type DocumentStore, issuedAt } from './document-host';
 
 /** A stand-in for the IndexedDB-backed store, with controllable timing and failure. */
 function fakeStore(initial: Record<string, string> = {}) {
@@ -786,6 +786,16 @@ describe('issuing a project id', () => {
     const mine = first.issueProjectId();
     expect(theirs).not.toBeNull();
     expect(mine).toBeGreaterThan(theirs as number);
+  });
+
+  it('issues ids that say when, whatever was drawn', async () => {
+    const at = 1_700_000_123 * SECOND;
+    for (const drawn of [0, 2 ** 20 - 1]) {
+      const host = await createDocumentHost(fakeStore(), { now: () => at + 999, draw: () => drawn });
+      expect(issuedAt(host.issueProjectId() as number)).toEqual(new Date(at));
+    }
+    // One that was counted, as they once were.
+    expect(issuedAt(7)).toBeNull();
   });
 
   it('keeps tabs issuing in the same second apart by the draw', async () => {
