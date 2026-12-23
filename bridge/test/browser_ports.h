@@ -74,24 +74,19 @@ struct MotionSensorAccessFactory {
   static void Feed(IMotionSensorAccess&, const ImuSample& sample) {
     const auto vector = [](const Vec3& v) { return std::array<double, 3>{v.x, v.y, v.z}; };
     const auto rate = vector(sample.angularVelocity);
-    const auto acceleration = vector(sample.acceleration);
-    const auto field = vector(sample.magneticField);
     const std::array<double, 4> attitude{sample.orientation.w, sample.orientation.x,
                                          sample.orientation.y, sample.orientation.z};
     // clang-format off: JavaScript, in which `=>` would come out as `= >`
     EM_ASM({
       const vector = (at) => ({ x: HEAPF64[at >> 3], y: HEAPF64[(at >> 3) + 1], z: HEAPF64[(at >> 3) + 2] });
-      const orientation = Object.assign({ w: HEAPF64[$8 >> 3] }, vector($8 + 8));
+      const orientation = Object.assign({ w: HEAPF64[$5 >> 3] }, vector($5 + 8));
       Module.page.feed({
         timestampNs: $0, screenAngleDeg: $1,
         hasAngularVelocity: !!$2, angularVelocity: vector($3),
-        acceleration: vector($4),
-        hasMagnetometer: !!$5, magneticField: vector($6),
-        hasOrientation: !!$7, orientation: orientation,
+        hasOrientation: !!$4, orientation: orientation,
       });
     }, static_cast<double>(sample.timestampNs), sample.screenAngleDeg, sample.hasAngularVelocity,
-       rate.data(), acceleration.data(), sample.hasMagnetometer, field.data(),
-       sample.hasOrientation, attitude.data());
+       rate.data(), sample.hasOrientation, attitude.data());
     // clang-format on
   }
 };

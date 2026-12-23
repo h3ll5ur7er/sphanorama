@@ -108,7 +108,7 @@ class CaptureSessionManager final : public ICaptureSessionManager {
   Result<MotionCapability> RequireMotion();
   // The pose the session starts from, the sensor and the preview. A refusal by any of them turns the
   // camera, which is open by now, off again.
-  Result<PoseState> StartTracking(MotionCapability motion);
+  Result<PoseState> StartTracking();
   // Turns the sensor, the preview and the camera off, and answers whether the camera closed.
   Status StopDevices();
 

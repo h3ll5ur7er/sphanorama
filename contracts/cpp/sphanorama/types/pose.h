@@ -7,14 +7,10 @@
 
 namespace sphanorama {
 
-enum class PoseMode : uint8_t { Fused, GyroOnly, VisionOnly };
-
 // Everything a pose estimate carries from one batch of samples to the next, so that IPoseEngine can
 // be a pure function of it, and an estimate can be built by hand and replayed against a recorded
 // log (ADR 0016). CaptureSessionManager owns one a session.
 struct PoseState {
-  PoseMode mode = PoseMode::Fused;
-  MotionCapability capability = MotionCapability::None;
   PoseSample pose;
   // Whether a sample that measured anything, an attitude or a rate, has arrived. The time between
   // samples is counted from there. It does not say that the orientation is measured: `anchored`

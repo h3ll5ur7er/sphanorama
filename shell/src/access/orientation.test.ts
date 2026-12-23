@@ -212,13 +212,12 @@ describe('toImuSample', () => {
     expect(sample.screenAngleDeg).toBe(90);
   });
 
-  it('reports no rates and no magnetometer rather than inventing zeros that read as measured', () => {
+  it('says that no rate was measured rather than inventing a zero that reads as one', () => {
     const sample = toImuSample({
       timestampNs: 0,
       orientation: quaternionFromDeviceOrientation(10, 20, 30, 0),
       screenAngleDeg: 0,
     });
-    expect(sample.hasMagnetometer).toBe(false);
     expect(sample.angularVelocity).toEqual({ x: 0, y: 0, z: 0 });
     expect(sample.hasAngularVelocity).toBe(false);
   });

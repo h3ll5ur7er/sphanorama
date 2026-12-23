@@ -116,17 +116,13 @@ export function quaternionFromSensorReading(reading: ArrayLike<number>, screenAn
 
 /**
  * A motion sample as the contract's IMU sample. The flags say what was measured, because zero is a real
- * rate (ADR 0015, ADR 0025). Acceleration and the magnetometer are not read.
+ * rate (ADR 0015, ADR 0025).
  */
 export function toImuSample(sample: OrientationSample): ImuSample {
-  const zero = { x: 0, y: 0, z: 0 };
   return {
     timestampNs: sample.timestampNs,
-    angularVelocity: sample.angularVelocity ?? zero,
+    angularVelocity: sample.angularVelocity ?? { x: 0, y: 0, z: 0 },
     hasAngularVelocity: sample.angularVelocity !== undefined,
-    acceleration: zero,
-    hasMagnetometer: false,
-    magneticField: zero,
     hasOrientation: true,
     orientation: sample.orientation,
     screenAngleDeg: sample.screenAngleDeg,

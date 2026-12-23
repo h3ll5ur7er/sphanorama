@@ -427,7 +427,7 @@ bool second_store_pin(IFrameStoreAccess& store, const FrameRef& frame) {
 // A pose engine that will not start, so a resume fails after it has taken the frames back.
 class UnwillingPoseEngine final : public IPoseEngine {
  public:
-  Result<PoseState> Initial(PoseMode, MotionCapability) override {
+  Result<PoseState> Initial() override {
     return Err<PoseState>(StatusCode::SensorUnavailable, "test", "not starting today");
   }
   Result<PoseState> Integrate(const PoseState&, std::span<const ImuSample>) override {

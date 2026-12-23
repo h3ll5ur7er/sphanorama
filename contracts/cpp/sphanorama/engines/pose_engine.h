@@ -13,7 +13,7 @@ class IPoseEngine {
 
   // The state a session starts from. Returned and not stored, because an engine holds no state
   // (ADR 0016).
-  virtual Result<PoseState> Initial(PoseMode, MotionCapability) = 0;
+  virtual Result<PoseState> Initial() = 0;
 
   // Folds a batch of samples into the prior state. The same prior and samples give the same answer,
   // so a filter can be judged by replaying a recorded log.

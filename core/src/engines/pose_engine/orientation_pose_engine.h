@@ -11,7 +11,7 @@ namespace sphanorama {
 // drifts.
 class OrientationPoseEngine final : public IPoseEngine {
  public:
-  Result<PoseState> Initial(PoseMode mode, MotionCapability capability) override;
+  Result<PoseState> Initial() override;
   Result<PoseState> Integrate(const PoseState& prior, std::span<const ImuSample> samples) override;
 };
 

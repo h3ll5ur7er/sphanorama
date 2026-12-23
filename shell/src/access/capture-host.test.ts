@@ -203,11 +203,8 @@ describe('the motion buffer the core drains', () => {
     timestampNs,
     hasAngularVelocity: true,
     angularVelocity: { x: 1, y: 2, z: 3 },
-    acceleration: { x: 4, y: 5, z: 6 },
-    hasMagnetometer: false,
-    magneticField: { x: 0, y: 0, z: 0 },
     hasOrientation: true,
-    orientation: { w: 1, x: 0, y: 0, z: 0 },
+    orientation: { w: 4, x: 5, y: 6, z: 8 },
     screenAngleDeg: 270,
   });
 
@@ -215,9 +212,7 @@ describe('the motion buffer the core drains', () => {
     // The order of the fields is the wire format of this port, whose samples cross as plain doubles.
     const host = createCaptureHost();
     host.pushMotion(flattenImuSamples([sample(7)]));
-    expect(host.motionDrain(4, MOTION_SAMPLE_LAYOUT)).toEqual([
-      7, 1, 1, 2, 3, 4, 5, 6, 0, 0, 0, 0, 1, 1, 0, 0, 0, 270,
-    ]);
+    expect(host.motionDrain(4, MOTION_SAMPLE_LAYOUT)).toEqual([7, 1, 1, 2, 3, 1, 4, 5, 6, 8, 270]);
   });
 
   it('hands nothing to a core that reads another layout, and keeps the samples', () => {
@@ -319,9 +314,6 @@ describe('closing and resetting', () => {
           timestampNs: 1,
           hasAngularVelocity: false,
           angularVelocity: { x: 0, y: 0, z: 0 },
-          acceleration: { x: 0, y: 0, z: 0 },
-          hasMagnetometer: false,
-          magneticField: { x: 0, y: 0, z: 0 },
           hasOrientation: true,
           orientation: { w: 1, x: 0, y: 0, z: 0 },
           screenAngleDeg: 0,

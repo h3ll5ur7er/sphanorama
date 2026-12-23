@@ -32,19 +32,12 @@ TEST(MotionSampleLayout, ReadsEveryFieldFromItsOwnSlot) {
   EXPECT_EQ(s.angularVelocity.x, 3.0);
   EXPECT_EQ(s.angularVelocity.y, 4.0);
   EXPECT_EQ(s.angularVelocity.z, 5.0);
-  EXPECT_EQ(s.acceleration.x, 6.0);
-  EXPECT_EQ(s.acceleration.y, 7.0);
-  EXPECT_EQ(s.acceleration.z, 8.0);
-  EXPECT_TRUE(s.hasMagnetometer);
-  EXPECT_EQ(s.magneticField.x, 10.0);
-  EXPECT_EQ(s.magneticField.y, 11.0);
-  EXPECT_EQ(s.magneticField.z, 12.0);
   EXPECT_TRUE(s.hasOrientation);
-  EXPECT_EQ(s.orientation.w, 14.0);
-  EXPECT_EQ(s.orientation.x, 15.0);
-  EXPECT_EQ(s.orientation.y, 16.0);
-  EXPECT_EQ(s.orientation.z, 17.0);
-  EXPECT_EQ(s.screenAngleDeg, 18.0);
+  EXPECT_EQ(s.orientation.w, 7.0);
+  EXPECT_EQ(s.orientation.x, 8.0);
+  EXPECT_EQ(s.orientation.y, 9.0);
+  EXPECT_EQ(s.orientation.z, 10.0);
+  EXPECT_EQ(s.screenAngleDeg, 11.0);
 }
 
 TEST(MotionSampleLayout, StepsByTheWholeSample) {
@@ -68,14 +61,13 @@ TEST(MotionSampleLayout, ReadsEachFlagFromItsOwnSlot) {
   // Every slot above is non-zero, so every flag reads as set, whichever slot it is taken from. Here one at
   // a time is cleared. A zeroed rate taken for a measured one is a swinging phone that is reported still
   // (ADR 0025).
-  for (const size_t cleared : {size_t{1}, size_t{8}, size_t{12}}) {
+  for (const size_t cleared : {size_t{1}, size_t{5}}) {
     std::vector<double> flat = Distinct(1);
     flat[cleared] = 0.0;
     std::vector<ImuSample> out(1);
     ASSERT_EQ(DecodeImuSamples(flat, out), 1u);
     EXPECT_EQ(out[0].hasAngularVelocity, cleared != 1) << "slot " << cleared;
-    EXPECT_EQ(out[0].hasMagnetometer, cleared != 8) << "slot " << cleared;
-    EXPECT_EQ(out[0].hasOrientation, cleared != 12) << "slot " << cleared;
+    EXPECT_EQ(out[0].hasOrientation, cleared != 5) << "slot " << cleared;
   }
 }
 

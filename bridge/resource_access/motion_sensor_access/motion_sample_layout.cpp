@@ -22,12 +22,9 @@ size_t DecodeImuSamples(std::span<const double> flat, std::span<ImuSample> out) 
     sample.timestampNs = static_cast<int64_t>(f[0]);
     sample.hasAngularVelocity = f[1] != 0.0;
     sample.angularVelocity = Vec3{f[2], f[3], f[4]};
-    sample.acceleration = Vec3{f[5], f[6], f[7]};
-    sample.hasMagnetometer = f[8] != 0.0;
-    sample.magneticField = Vec3{f[9], f[10], f[11]};
-    sample.hasOrientation = f[12] != 0.0;
-    sample.orientation = Quat{f[13], f[14], f[15], f[16]};
-    sample.screenAngleDeg = f[17];
+    sample.hasOrientation = f[5] != 0.0;
+    sample.orientation = Quat{f[6], f[7], f[8], f[9]};
+    sample.screenAngleDeg = f[10];
     ++written;
   }
   // Whether the attitude and the rate are measurements is `OrientationPoseEngine::Integrate`'s to

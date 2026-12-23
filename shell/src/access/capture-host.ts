@@ -32,13 +32,13 @@ const NO_LOCKS: LockState = { exposure: false, whiteBalance: false, focus: false
  * facade's. Each side names its layout to the other and refuses a mismatch, because in a checkout the page
  * and the core can come from different builds.
  */
-export const MOTION_SAMPLE_DOUBLES = 18;
+export const MOTION_SAMPLE_DOUBLES = 11;
 
 /**
  * Which layout that is. Bump it on any change to the order, units or sense of a field as well as the
- * length: a reordering of eighteen doubles decodes just as quietly wrong.
+ * length: a reordering of the same doubles decodes just as quietly wrong.
  */
-export const MOTION_SAMPLE_LAYOUT = 2;
+export const MOTION_SAMPLE_LAYOUT = 3;
 
 /**
  * Whether the core this page booted reads the motion this page writes. Asked before the camera
@@ -161,13 +161,6 @@ export function flattenImuSamples(samples: ImuSample[]): Float64Array {
         sample.angularVelocity.x,
         sample.angularVelocity.y,
         sample.angularVelocity.z,
-        sample.acceleration.x,
-        sample.acceleration.y,
-        sample.acceleration.z,
-        sample.hasMagnetometer ? 1 : 0,
-        sample.magneticField.x,
-        sample.magneticField.y,
-        sample.magneticField.z,
         sample.hasOrientation ? 1 : 0,
         sample.orientation.w,
         sample.orientation.x,

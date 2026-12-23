@@ -111,7 +111,6 @@ inline void Encode(Writer& out, const PoseSample& value) {
   Encode(out, value.orientation);
   Encode(out, value.angularVelocity);
   out.PutF64(static_cast<double>(value.confidence));
-  out.PutBool(value.visuallyCorrected);
 }
 
 inline bool Decode(Reader& in, PoseSample& value) {
@@ -119,7 +118,6 @@ inline bool Decode(Reader& in, PoseSample& value) {
   if (!Decode(in, value.orientation)) return false;
   if (!Decode(in, value.angularVelocity)) return false;
   value.confidence = static_cast<decltype(value.confidence)>(in.GetF64());
-  value.visuallyCorrected = in.GetBool();
   return in.ok();
 }
 

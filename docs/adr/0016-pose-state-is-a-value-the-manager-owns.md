@@ -1,6 +1,7 @@
 # ADR 0016 — Pose state is a value the manager owns, not a member of the engine
 
-**Status:** accepted
+**Status:** accepted; amended by [0108](0108-a-contract-field-has-a-reader.md), after which `Initial` takes
+nothing
 
 ## Context
 Call rule 4 in [03 §3.3](../03-architecture.md) says engines never hold session state. The reason is

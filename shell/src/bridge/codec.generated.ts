@@ -67,7 +67,6 @@ export function encodePoseSample(out: Writer, value: C.PoseSample): void {
   encodeQuat(out, value.orientation);
   encodeVec3(out, value.angularVelocity);
   out.f64(value.confidence);
-  out.bool(value.visuallyCorrected);
 }
 
 export function decodePoseSample(input: Reader): C.PoseSample {
@@ -76,7 +75,6 @@ export function decodePoseSample(input: Reader): C.PoseSample {
     orientation: decodeQuat(input),
     angularVelocity: decodeVec3(input),
     confidence: input.f64(),
-    visuallyCorrected: input.bool(),
   };
 }
 

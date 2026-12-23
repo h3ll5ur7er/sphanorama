@@ -9,9 +9,6 @@ namespace sphanorama {
 struct ImuSample {
   int64_t timestampNs = 0;
   Vec3 angularVelocity;  // rad/s
-  Vec3 acceleration;     // m/s^2
-  bool hasMagnetometer = false;
-  Vec3 magneticField;
 
   // What a platform that fuses its sensors itself reports, which is what a browser does.
   bool hasOrientation = false;
@@ -37,7 +34,6 @@ struct PoseSample {
   // nobody chose, and leave it at zero however far they go, which keeps a burst from being armed on
   // it (ADR 0041, ADR 0044).
   double confidence = 0.0;
-  bool visuallyCorrected = false;
 };
 
 enum class MotionCapability : uint8_t { None, OrientationOnly, GyroAccel, GyroAccelMag };

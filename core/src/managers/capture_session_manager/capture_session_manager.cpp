@@ -169,18 +169,16 @@ Result<SessionId> CaptureSessionManager::Begin(ProjectId project, const CaptureP
   // created would leave an untitled project in the user's list.
   if (Status exists = Exists(project); !exists.ok()) return exists;
 
+  CapturePlanSpec resolved = spec;
   // Before the camera, which only a session that can be had should turn on (ADR 0044).
-  SPH_TRY(const MotionCapability motion, RequireMotion());
+  SPH_TRY(resolved.motion, RequireMotion());
 
   // Before the plan, which is sized from the camera's field of view.
   auto opened = camera_.Open(CameraOpenSpec{});
   if (!opened.ok()) return opened.status;
 
-  CapturePlanSpec resolved = spec;
   if (resolved.horizontalFovDeg <= 0.0) resolved.horizontalFovDeg = opened.value.horizontalFovDeg;
   if (resolved.verticalFovDeg <= 0.0) resolved.verticalFovDeg = opened.value.verticalFovDeg;
-
-  resolved.motion = motion;
 
   // Every refusal from here on closes the camera, or its light stays on for a session that never
   // was.
@@ -210,7 +208,7 @@ Result<SessionId> CaptureSessionManager::Begin(ProjectId project, const CaptureP
     return next.status;
   }
 
-  auto initialPose = StartTracking(resolved.motion);
+  auto initialPose = StartTracking();
   if (!initialPose.ok()) return initialPose.status;
 
   // Last, once nothing left can refuse, since a capture begun again on a project replaces the one it
@@ -256,9 +254,8 @@ Result<MotionCapability> CaptureSessionManager::RequireMotion() {
   return capability;
 }
 
-Result<PoseState> CaptureSessionManager::StartTracking(MotionCapability motion) {
-  // Always fused: `RequireMotion` has turned away every device with nothing to fuse.
-  auto initial = pose_.Initial(PoseMode::Fused, motion);
+Result<PoseState> CaptureSessionManager::StartTracking() {
+  auto initial = pose_.Initial();
   Status started = initial.status;
   if (started.ok()) started = sensor_.Start(60);
   if (started.ok()) started = camera_.StartPreview();
@@ -295,7 +292,7 @@ Result<SessionId> CaptureSessionManager::Resume(ProjectId project) {
   }
 
   // The live capability: the document does not say what this device can sense today.
-  SPH_TRY(const MotionCapability motion, RequireMotion());
+  if (auto motion = RequireMotion(); !motion.ok()) return motion.status;
 
   // With every photo gone there is nothing to come back to, which is the listing's answer too.
   if (!stored.candidates.empty()) {
@@ -374,7 +371,7 @@ Result<SessionId> CaptureSessionManager::Resume(ProjectId project) {
   auto opened = camera_.Open(CameraOpenSpec{});
   if (!opened.ok()) return opened.status;
 
-  auto initialPose = StartTracking(motion);
+  auto initialPose = StartTracking();
   if (!initialPose.ok()) return initialPose.status;
 
   Session session;

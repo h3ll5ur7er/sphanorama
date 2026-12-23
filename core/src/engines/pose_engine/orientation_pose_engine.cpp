@@ -97,11 +97,8 @@ Quat FrameTurn(double fromDeg, double toDeg) {
 
 }  // namespace
 
-Result<PoseState> OrientationPoseEngine::Initial(PoseMode mode, MotionCapability capability) {
-  PoseState state;
-  state.mode = mode;
-  state.capability = capability;
-  return Ok(state);
+Result<PoseState> OrientationPoseEngine::Initial() {
+  return Ok(PoseState{});
 }
 
 Result<PoseState> OrientationPoseEngine::Integrate(const PoseState& prior,

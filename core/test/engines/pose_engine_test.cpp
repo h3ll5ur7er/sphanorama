@@ -44,9 +44,8 @@ ImuSample Fused(int64_t timestampNs, double azimuthDeg, double elevationDeg, con
   return sample;
 }
 
-PoseState Started(OrientationPoseEngine& engine,
-                  MotionCapability capability = MotionCapability::OrientationOnly) {
-  auto initial = engine.Initial(PoseMode::Fused, capability);
+PoseState Started(OrientationPoseEngine& engine) {
+  auto initial = engine.Initial();
   EXPECT_TRUE(initial.ok());
   return initial.value;
 }
@@ -105,7 +104,7 @@ TEST(PoseEngine, RemembersTheLastOrientationAcrossEmptyBatches) {
 
 TEST(PoseEngine, IntegratesAKnownRateOverAKnownTime) {
   OrientationPoseEngine engine;
-  PoseState state = Started(engine, MotionCapability::GyroAccel);
+  PoseState state = Started(engine);
   const double rate = std::numbers::pi / 2.0;  // rad/s, a quarter turn a second
   const std::vector<ImuSample> samples{Spinning(0, rate), Spinning(1'000'000'000, rate)};
 
@@ -116,7 +115,7 @@ TEST(PoseEngine, IntegratesAKnownRateOverAKnownTime) {
 
 TEST(PoseEngine, IntegratingZeroRateChangesNothing) {
   OrientationPoseEngine engine;
-  PoseState state = Started(engine, MotionCapability::GyroAccel);
+  PoseState state = Started(engine);
   const std::vector<ImuSample> samples{Spinning(0, 0.0), Spinning(500'000'000, 0.0)};
   auto pose = engine.Integrate(state, samples);
   ASSERT_TRUE(pose.ok());
@@ -125,7 +124,7 @@ TEST(PoseEngine, IntegratingZeroRateChangesNothing) {
 
 TEST(PoseEngine, IntegrationAccumulatesAcrossCalls) {
   OrientationPoseEngine engine;
-  PoseState state = Started(engine, MotionCapability::GyroAccel);
+  PoseState state = Started(engine);
   const double rate = std::numbers::pi / 4.0;  // rad/s, an eighth turn a second
   for (int i = 0; i < 2; ++i) {
     const std::vector<ImuSample> samples{
@@ -157,7 +156,7 @@ TEST(PoseEngine, IntegratingIsPureInThePriorState) {
   // The same prior and the same samples give the same answer every time, so a recorded session can
   // be replayed through another filter and compared.
   OrientationPoseEngine engine;
-  const PoseState state = Started(engine, MotionCapability::GyroAccel);
+  const PoseState state = Started(engine);
   const std::vector<ImuSample> samples{Spinning(0, 1.0), Spinning(1'000'000'000, 1.0)};
 
   auto first = engine.Integrate(state, samples);
@@ -176,7 +175,7 @@ TEST(PoseEngine, ASampleThatReportsNothingEstimatesNothing) {
   // acceptance cone only against a measured one, so a phone with no motion sensor can capture (ADR
   // 0041). An empty sample must not make the identity look measured.
   OrientationPoseEngine engine;
-  auto initial = engine.Initial(PoseMode::Fused, MotionCapability::GyroAccel);
+  auto initial = engine.Initial();
   ASSERT_TRUE(initial.ok());
 
   ImuSample nothing;
@@ -212,7 +211,7 @@ TEST(PoseEngine, AnAttitudeThatIsNotARotationIsNotAReading) {
   for (const Quat broken : {Quat{0, 0, 0, 0}, Quat{nan, 0, 0, 0}, Quat{1, nan, 0, 0},
                             Quat{inf, 0, 0, 0}, Quat{0, 0, inf, 0}}) {
     OrientationPoseEngine engine;
-    auto initial = engine.Initial(PoseMode::Fused, MotionCapability::GyroAccel);
+    auto initial = engine.Initial();
     ASSERT_TRUE(initial.ok());
 
     ImuSample claimed;
@@ -240,7 +239,7 @@ TEST(PoseEngine, ARateTooLargeToSquareDoesNotTurnThePhone) {
   // magnitude overflows when squared. `FromAxisAngle` then refuses an angle that is not finite with
   // the identity, so the phone does not turn.
   OrientationPoseEngine engine;
-  auto initial = engine.Initial(PoseMode::Fused, MotionCapability::GyroAccel);
+  auto initial = engine.Initial();
   ASSERT_TRUE(initial.ok());
 
   ImuSample real = Oriented(1'000'000, 30.0, 0.0);
@@ -274,7 +273,7 @@ TEST(PoseEngine, ARateThatIsNotAMeasurementDoesNotTurnThePhone) {
   const double inf = std::numeric_limits<double>::infinity();
   for (const Vec3 rate : {Vec3{inf, 0, 0}, Vec3{0, nan, 0}, Vec3{-inf, inf, nan}}) {
     OrientationPoseEngine engine;
-    auto initial = engine.Initial(PoseMode::Fused, MotionCapability::GyroAccel);
+    auto initial = engine.Initial();
     ASSERT_TRUE(initial.ok());
 
     // Anchored first, so there is an attitude for a bad rate to destroy.
@@ -303,7 +302,7 @@ TEST(PoseEngine, ARateOnlyStreamTurnsTheOrientationAndStillReportsNoAim) {
   // starts the clock, and that is not the same as having seen where the camera points. With a
   // confidence above zero the acceptance cone would be enforced against the identity (ADR 0042).
   OrientationPoseEngine engine;
-  auto initial = engine.Initial(PoseMode::GyroOnly, MotionCapability::GyroAccel);
+  auto initial = engine.Initial();
   ASSERT_TRUE(initial.ok());
 
   ImuSample first;
@@ -337,7 +336,7 @@ TEST(PoseEngine, AStillRateDoesNotMakeTheFirstReadingACorrection) {
   // clock and says nothing about where the phone points. Taken as an estimate, it would leave the
   // first reading a correction to the identity.
   OrientationPoseEngine engine;
-  auto initial = engine.Initial(PoseMode::Fused, MotionCapability::GyroAccel);
+  auto initial = engine.Initial();
   ASSERT_TRUE(initial.ok());
 
   const ImuSample nothing = Spinning(1'000'000, 0.0);
@@ -366,7 +365,7 @@ TEST(PoseEngine, EveryPathThatFoldsInAReadingAnchorsAndNoOtherPathDoes) {
 
   // The fusion path: an attitude and a rate after an estimate exists.
   {
-    auto state = engine.Initial(PoseMode::Fused, MotionCapability::GyroAccel);
+    auto state = engine.Initial();
     ASSERT_TRUE(state.ok());
     ImuSample first = Oriented(0, 10.0, 0.0);
     auto seeded = engine.Integrate(state.value, std::span<const ImuSample>(&first, 1));
@@ -385,7 +384,7 @@ TEST(PoseEngine, EveryPathThatFoldsInAReadingAnchorsAndNoOtherPathDoes) {
   // A prior that is `absolute` without being `anchored`. Nothing here produces one, but the prior
   // is the caller's value, so the fusion path has to anchor for itself and not inherit it.
   {
-    auto state = engine.Initial(PoseMode::Fused, MotionCapability::GyroAccel);
+    auto state = engine.Initial();
     ASSERT_TRUE(state.ok());
     PoseState prior = state.value;
     prior.observed = true;
@@ -405,7 +404,7 @@ TEST(PoseEngine, EveryPathThatFoldsInAReadingAnchorsAndNoOtherPathDoes) {
   // The dead-reckoning path moves the orientation and must not anchor: the stream turns away from
   // the identity it was born with, which nobody chose.
   {
-    auto state = engine.Initial(PoseMode::GyroOnly, MotionCapability::GyroAccel);
+    auto state = engine.Initial();
     ASSERT_TRUE(state.ok());
     const std::vector<ImuSample> turning{Spinning(0, 0.5), Spinning(200'000'000, 0.5)};
     auto moved = engine.Integrate(state.value, turning);
@@ -437,7 +436,7 @@ TEST(PoseEngine, ASampleThatDidNotAdvanceTheClockIsTakenWholeRatherThanBlendedOv
   // nothing to have predicted over, so an attitude is taken whole. Blended over zero seconds its
   // share would be zero, and the reading would be lost.
   OrientationPoseEngine engine;
-  auto initial = engine.Initial(PoseMode::Fused, MotionCapability::GyroAccel);
+  auto initial = engine.Initial();
   ASSERT_TRUE(initial.ok());
 
   ImuSample first = Oriented(1'000'000'000, 10.0, 0.0);
@@ -490,7 +489,7 @@ TEST(PoseEngine, TheFirstAbsoluteReadingIsGroundTruthEvenAfterDeadReckoningFromN
   // from the identity, which nobody chose. A prediction is only worth blending when it descends
   // from a reading, which is what `absolute` says.
   OrientationPoseEngine engine;
-  auto initial = engine.Initial(PoseMode::Fused, MotionCapability::GyroAccel);
+  auto initial = engine.Initial();
   ASSERT_TRUE(initial.ok());
 
   const std::vector<ImuSample> spinning{Spinning(0, 0.7), Spinning(300'000'000, 0.7)};
@@ -522,21 +521,18 @@ TEST(PoseEngine, TheFirstAbsoluteReadingIsGroundTruthEvenAfterDeadReckoningFromN
 
 TEST(PoseEngine, AFreshStateHasSeenNothing) {
   OrientationPoseEngine engine;
-  auto initial = engine.Initial(PoseMode::GyroOnly, MotionCapability::GyroAccel);
+  auto initial = engine.Initial();
   ASSERT_TRUE(initial.ok());
   EXPECT_FALSE(initial.value.observed);
   EXPECT_FALSE(initial.value.absolute);
   EXPECT_DOUBLE_EQ(initial.value.pose.confidence, 0.0);
-  // They come back in the state, and the engine remembers neither.
-  EXPECT_EQ(initial.value.mode, PoseMode::GyroOnly);
-  EXPECT_EQ(initial.value.capability, MotionCapability::GyroAccel);
 }
 
 TEST(PoseEngine, DeadReckoningAfterAnAbsoluteFixDropsBackToHalfConfidence) {
   // Rates integrated on top of a reading are a guess again. At 1.0 an hour of drift would look like
   // ground truth.
   OrientationPoseEngine engine;
-  const PoseState state = Started(engine, MotionCapability::GyroAccelMag);
+  const PoseState state = Started(engine);
   const std::vector<ImuSample> fixed{Oriented(1'000'000'000, 0.0, 0.0)};
   auto measured = engine.Integrate(state, fixed);
   ASSERT_TRUE(measured.ok());
@@ -577,7 +573,7 @@ TEST(PoseEngine, ARateNobodyMeasuredIsNotPublished) {
 TEST(PoseEngine, AnOrientationOnlyStreamIsUnchangedByFusion) {
   // With no rates there is nothing to fuse, and blending would only add lag.
   OrientationPoseEngine engine;
-  PoseState state = Started(engine, MotionCapability::OrientationOnly);
+  PoseState state = Started(engine);
   state = engine.Integrate(state, std::vector<ImuSample>{Oriented(0, 0.0, 0.0)}).value;
   state = engine.Integrate(state, std::vector<ImuSample>{Oriented(100'000'000, 30.0, 0.0)}).value;
   EXPECT_LT(AngleBetween(state.pose.orientation, FromAzimuthElevation(30.0, 0.0)) * kRadToDeg,
@@ -591,7 +587,7 @@ TEST(PoseEngine, ALearnedGyroBiasStopsDriftingTheEstimateWhenTheAttitudeDropsOut
   // axes, since each is a separate share of the charge.
   for (const Vec3& bias : {Vec3{0.02, 0.0, 0.0}, Vec3{0.0, 0.0, 0.02}}) {
     OrientationPoseEngine engine;
-    PoseState state = Started(engine, MotionCapability::GyroAccel);
+    PoseState state = Started(engine);
 
     // Five minutes held still, which is what an offset takes to learn (ADR 0074).
     int64_t t = 0;
@@ -623,7 +619,7 @@ TEST(PoseEngine, ARateNobodyMeasuredIsNotIntegratedEither) {
   // rate.
   OrientationPoseEngine engine;
   const Vec3 bias{0.02, 0.0, 0.0};
-  PoseState state = Started(engine, MotionCapability::GyroAccel);
+  PoseState state = Started(engine);
 
   int64_t t = 0;
   for (int step = 0; step < 30'000; ++step) {
@@ -641,10 +637,9 @@ TEST(PoseEngine, ARateNobodyMeasuredIsNotIntegratedEither) {
 
 TEST(PoseEngine, ARateNobodyMeasuredIsNotFusedAgainst) {
   // A `DeviceMotionEvent` can fire with a null `rotationRate`: the device has the API and reports
-  // no rate. The capability says what the platform has and the flag what the sample has, and the
-  // sample wins.
+  // no rate. Only the flag on the sample says so.
   OrientationPoseEngine engine;
-  PoseState state = Started(engine, MotionCapability::GyroAccel);
+  PoseState state = Started(engine);
   ImuSample unmeasured = Oriented(0, 0.0, 0.0);
   unmeasured.angularVelocity = Vec3{1.0, 0.0, 0.0};  // present in the struct, never measured
   state = engine.Integrate(state, std::vector<ImuSample>{unmeasured}).value;
@@ -659,21 +654,6 @@ TEST(PoseEngine, ARateNobodyMeasuredIsNotFusedAgainst) {
   EXPECT_EQ(state.gyroBias.x, 0.0);
 }
 
-TEST(PoseEngine, AGyroscopeCountsWhateverElseTheDeviceHasBesideIt) {
-  // `GyroAccelMag` is `GyroAccel` with a magnetometer on top, whose noise most needs the
-  // gyroscope's help.
-  OrientationPoseEngine engine;
-  const Vec3 bias{0.02, 0.0, 0.0};
-  PoseState state = Started(engine, MotionCapability::GyroAccelMag);
-
-  int64_t t = 0;
-  for (int step = 0; step < 30'000; ++step) {
-    state = engine.Integrate(state, std::vector<ImuSample>{Fused(t, 0.0, 0.0, bias)}).value;
-    t += 10'000'000;
-  }
-  EXPECT_GT(state.gyroBias.x, 0.01);
-}
-
 TEST(PoseEngine, AJumpyAbsoluteReadingComesOutSmootherThanItWentIn) {
   // A platform's attitude wanders by degrees between samples while the gyroscope says the device
   // has not moved. Taken as it is, that makes the reticle shiver. In tilt and in heading, since
@@ -681,7 +661,7 @@ TEST(PoseEngine, AJumpyAbsoluteReadingComesOutSmootherThanItWentIn) {
   // taken whole.
   for (const bool inHeading : {false, true}) {
     OrientationPoseEngine engine;
-    PoseState state = Started(engine, MotionCapability::GyroAccel);
+    PoseState state = Started(engine);
     const Vec3 still{0.0, 0.0, 0.0};
 
     int64_t t = 0;
@@ -709,7 +689,7 @@ TEST(PoseEngine, TheEstimateStillArrivesWhereTheAttitudeSaysItIs) {
   // `AHeadingTheCompassKeepsSayingIsReachedInTheEnd`. The first reading is level because the first
   // is taken whole, and the step is inside the 30 degrees past which any reading is.
   OrientationPoseEngine engine;
-  PoseState state = Started(engine, MotionCapability::GyroAccel);
+  PoseState state = Started(engine);
   const Vec3 still{0.0, 0.0, 0.0};
 
   state = engine.Integrate(state, std::vector<ImuSample>{Fused(0, 0.0, 0.0, still)}).value;
@@ -726,7 +706,7 @@ TEST(PoseEngine, ACorrectionAlwaysMovesTowardsTheReading) {
   // corrected by turning 200 the other way. That would open the gap, and charge the gyroscope an
   // error of the wrong sign.
   OrientationPoseEngine engine;
-  PoseState state = Started(engine, MotionCapability::GyroAccel);
+  PoseState state = Started(engine);
   const Vec3 still{0.0, 0.0, 0.0};
 
   state = engine.Integrate(state, std::vector<ImuSample>{Fused(0, 0.0, 0.0, still)}).value;
@@ -745,7 +725,7 @@ TEST(PoseEngine, RealRotationIsNotMistakenForBias) {
   // next to none. In pitch and in yaw, whose offsets are learned by different loops.
   for (const bool inPitch : {false, true}) {
     OrientationPoseEngine engine;
-    PoseState state = Started(engine, MotionCapability::GyroAccel);
+    PoseState state = Started(engine);
     const double rate = 0.5;  // rad/s, a deliberate sweep
 
     int64_t t = 0;
@@ -777,7 +757,7 @@ TEST(PoseEngine, ALongGapBetweenFusedSamplesDoesNotRunTheBiasAway) {
   OrientationPoseEngine engine;
   for (const Vec3& bias : {Vec3{0.02, 0.0, 0.0}, Vec3{0.0, 0.005, 0.0}}) {
     for (const int64_t gapMs : {16, 50, 100, 150, 200, 250, 500, 1'000, 10'000, 100'000}) {
-      PoseState state = Started(engine, MotionCapability::GyroAccel);
+      PoseState state = Started(engine);
       int64_t t = 0;
       const int64_t steps = std::max<int64_t>(12, 600'000 / gapMs);
       for (int64_t step = 0; step < steps; ++step) {
@@ -798,7 +778,7 @@ TEST(PoseEngine, ABiasLearnedAcrossTheLongestGapStillHelpsTheDropoutItIsFor) {
   // of 0.02 rad/s is 1.15 degrees.
   OrientationPoseEngine engine;
   const Vec3 bias{0.02, 0.0, 0.0};
-  PoseState state = Started(engine, MotionCapability::GyroAccel);
+  PoseState state = Started(engine);
 
   int64_t t = 0;
   for (int step = 0; step < 1'200; ++step) {
@@ -821,7 +801,7 @@ TEST(PoseEngine, TheBiasEstimateIsPartOfTheStateTheCallerThreadsBack) {
   // What the engine learns is a value the manager carries (ADR 0016). Kept inside the engine, a
   // bias would be shared by every session in the process.
   OrientationPoseEngine engine;
-  PoseState fresh = Started(engine, MotionCapability::GyroAccel);
+  PoseState fresh = Started(engine);
   EXPECT_EQ(fresh.gyroBias.x, 0.0);
   EXPECT_EQ(fresh.gyroBias.y, 0.0);
   EXPECT_EQ(fresh.gyroBias.z, 0.0);
@@ -861,7 +841,7 @@ TEST(PoseEngine, ACompassThatCreepsWhileTheGyroscopeSaysStillDoesNotDragTheEstim
   // camera looks down, and a correction split by the phone's axes would let that through.
   for (const double elevationDeg : {0.0, 60.0, -45.0}) {
     OrientationPoseEngine engine;
-    PoseState state = Started(engine, MotionCapability::GyroAccel);
+    PoseState state = Started(engine);
     const Quat truth = FromAzimuthElevation(0.0, elevationDeg);
     int64_t t = 0;
     for (int step = 0; step <= 200; ++step) {
@@ -881,7 +861,7 @@ TEST(PoseEngine, ACreepingCompassTeachesTheGyroscopesOffsetAlmostNothing) {
   // Charged within half a second, a compass turning at ten degrees a second would teach the
   // gyroscope that rate as its offset, and the next dropout would turn a still phone by it.
   OrientationPoseEngine engine;
-  PoseState state = Started(engine, MotionCapability::GyroAccel);
+  PoseState state = Started(engine);
   int64_t t = 0;
   for (int step = 0; step <= 200; ++step) {
     state = engine
@@ -916,7 +896,7 @@ TEST(PoseEngine, ATiltStepIsFollowedWithinHalfASecond) {
        {Step{FromAzimuthElevation(30.0, 40.0), FromAzimuthElevation(30.0, 45.0)},
         Step{level, Multiply(level, FromAxisAngle(Vec3{0, 0, 1}, 5.0 / kRadToDeg))}}) {
     OrientationPoseEngine engine;
-    PoseState state = Started(engine, MotionCapability::GyroAccel);
+    PoseState state = Started(engine);
     state = engine.Integrate(state, std::vector<ImuSample>{StillWithReading(0, step.from)}).value;
     int64_t t = 10'000'000;
     for (int sample = 0; sample < 50; ++sample) {
@@ -933,7 +913,7 @@ TEST(PoseEngine, AHeadingTheCompassKeepsSayingIsReachedInTheEnd) {
   // The heading has to stay on the compass, because a resumed session starts on it and lays its
   // cells over the first's. A reading that holds still for three minutes is not a disturbance.
   OrientationPoseEngine engine;
-  PoseState state = Started(engine, MotionCapability::GyroAccel);
+  PoseState state = Started(engine);
   state =
       engine
           .Integrate(state,
@@ -955,7 +935,7 @@ TEST(PoseEngine, AGyroscopeOffsetAboutUpIsLearnedFromTheCompassInTheEnd) {
   // it leaves up where it was in the phone's frame.
   for (const double sweepRadPerSec : {0.0, 0.5}) {
     OrientationPoseEngine engine;
-    PoseState state = Started(engine, MotionCapability::GyroAccel);
+    PoseState state = Started(engine);
     const double offset = 0.02;
     int64_t t = 0;
     Quat truth;
@@ -984,7 +964,7 @@ TEST(PoseEngine, AHeadingJumpBesideASmallTiltIsClosedRatherThanCircled) {
   double gravityWithoutAJump = 0.0;
   for (const double jumpDeg : {0.0, 30.0, 90.0, 150.0, 175.0}) {
     OrientationPoseEngine engine;
-    PoseState state = Started(engine, MotionCapability::GyroAccel);
+    PoseState state = Started(engine);
     state =
         engine
             .Integrate(state,
@@ -1036,7 +1016,7 @@ TEST(PoseEngine, ACompassThatErrsOneWayMoreOftenTeachesTheGyroscopeNothing) {
   // version, lopsided readings would settle the two in different places, and an offset nobody has
   // would make up the difference: 0.0072 rad/s here.
   OrientationPoseEngine engine;
-  PoseState state = Started(engine, MotionCapability::GyroAccel);
+  PoseState state = Started(engine);
   int64_t t = 0;
   for (int step = 0; step < 12'000; ++step) {
     const Quat reading = FromAzimuthElevation(step % 10 == 9 ? 50.0 : 0.0, 0.0);
@@ -1055,7 +1035,7 @@ TEST(PoseEngine, AVerticalOffsetOnAPitchedPhoneIsLearnedWhole) {
   // offset itself, or the rest is carried into a dropout about an axis the gyroscope never turned
   // about.
   OrientationPoseEngine engine;
-  PoseState state = Started(engine, MotionCapability::GyroAccel);
+  PoseState state = Started(engine);
   const Quat pitched = FromAzimuthElevation(0.0, 60.0);
   int64_t t = 0;
   for (int step = 0; step < 30'000; ++step) {
@@ -1102,7 +1082,7 @@ TEST(PoseEngine, TiltThatGoesRoundDoesNotTurnTheHeading) {
        {Case{"a circling reading", 0.0, 0.5, 0.0}, Case{"a real sway", 2.0, 0.0, 0.0},
         Case{"a real sway read late", 2.0, 0.0, 0.02}}) {
     OrientationPoseEngine engine;
-    PoseState state = Started(engine, MotionCapability::GyroAccel);
+    PoseState state = Started(engine);
     const auto truth = [&](double seconds) { return TippedAbout(seconds, c.swayDeg); };
     double worst = 0.0;
     for (int step = 0; step < 12'000; ++step) {
@@ -1127,7 +1107,7 @@ TEST(PoseEngine, TiltThatGoesRoundDoesNotTurnTheHeading) {
 TEST(PoseEngine, NoiseInTheReadingsTiltDoesNotTurnTheHeading) {
   // Tilt noise with no preferred direction still goes round a little at every sample.
   OrientationPoseEngine engine;
-  PoseState state = Started(engine, MotionCapability::GyroAccel);
+  PoseState state = Started(engine);
   uint64_t seed = 12345;
   const auto uniform = [&seed]() {
     seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
@@ -1160,7 +1140,7 @@ TEST(PoseEngine, AReadingAfterAGapInTheSamplesIsTakenAsItStands) {
   // seconds, charged to the gyroscope.
   for (const int64_t gapMs : {260, 2'000, 50'000}) {
     OrientationPoseEngine engine;
-    PoseState state = Started(engine, MotionCapability::GyroAccel);
+    PoseState state = Started(engine);
     int64_t t = 0;
     for (int step = 0; step < 100; ++step) {
       state = engine
@@ -1185,7 +1165,7 @@ TEST(PoseEngine, OneLongGapAmongShortOnesDoesNotPassTheOffset) {
   for (const Vec3& bias : {Vec3{0.02, 0.0, 0.0}, Vec3{0.0, 0.02, 0.0}}) {
     for (const int64_t gapMs : {49'700, 100'000}) {
       OrientationPoseEngine engine;
-      PoseState state = Started(engine, MotionCapability::GyroAccel);
+      PoseState state = Started(engine);
       int64_t t = 0;
       double highest = 0.0;
       // A minute and a half in, with the offset most of the way learned and the error the learning
@@ -1217,7 +1197,7 @@ TEST(PoseEngine, ASilentSampleDoesNotCloseAGap) {
   brokenRate.angularVelocity = Vec3{std::numeric_limits<double>::quiet_NaN(), 0.0, 0.0};
   for (ImuSample silent : {empty, brokenAttitude, brokenRate}) {
     OrientationPoseEngine engine;
-    PoseState state = Started(engine, MotionCapability::GyroAccel);
+    PoseState state = Started(engine);
     int64_t t = 0;
     for (int step = 0; step < 100; ++step) {
       state = engine.Integrate(state, std::vector<ImuSample>{StillWithReading(t, Quat{})}).value;
@@ -1241,7 +1221,7 @@ TEST(PoseEngine, ASilentSampleDoesNotStartTheClock) {
   // Or the first rate after it would be integrated across its whole timestamp, a thousand seconds
   // here.
   OrientationPoseEngine engine;
-  PoseState state = Started(engine, MotionCapability::GyroAccel);
+  PoseState state = Started(engine);
   const int64_t t = 1'000'000'000'000;
   ImuSample silent;
   silent.timestampNs = t;
@@ -1267,7 +1247,7 @@ TEST(PoseEngine, AReadingTensOfDegreesOutIsTakenWholeWithNothingCharged) {
        {Case{"a quarter-turn, level", 0.0, 90.0}, Case{"a quarter-turn, pitched up", 30.0, 90.0},
         Case{"a half-turn, nearly level", 5.0, 180.0}, Case{"forty degrees, level", 0.0, 40.0}}) {
     OrientationPoseEngine engine;
-    PoseState state = Started(engine, MotionCapability::GyroAccel);
+    PoseState state = Started(engine);
     const Quat held = FromAzimuthElevation(0.0, c.elevationDeg);
     const Quat rotated = Multiply(held, FromAxisAngle(Vec3{0, 0, 1}, c.turnDeg / kRadToDeg));
     int64_t t = 0;
@@ -1290,7 +1270,7 @@ TEST(PoseEngine, AReadingTensOfDegreesOutIsTakenWholeWithNothingCharged) {
 double WorstAfterAMissedTurn(const Quat& held, const Quat& turned, const Vec3& bias,
                              int64_t lateNs) {
   OrientationPoseEngine engine;
-  PoseState state = Started(engine, MotionCapability::GyroAccel);
+  PoseState state = Started(engine);
   int64_t t = 0;
   for (int step = 0; step < 30'000; ++step) {
     ImuSample sample = StillWithReading(t, held);
@@ -1358,7 +1338,7 @@ TEST(PoseEngine, APageTurnChangesNothingButTheFrame) {
     };
     const Quat screen = FromAxisAngle(Vec3{0, 0, 1}, -c.screenDeg / kRadToDeg);
     OrientationPoseEngine engine;
-    PoseState unturned = Started(engine, MotionCapability::GyroAccel);
+    PoseState unturned = Started(engine);
     PoseState turned = unturned;
     std::vector<ImuSample> unturnedBatch;
     std::vector<ImuSample> turnedBatch;
@@ -1401,7 +1381,7 @@ TEST(PoseEngine, APageTurnChangesNothingButTheFrame) {
 TEST(PoseEngine, AScreenAngleThatIsNotANumberTurnsNothing) {
   // It names no frame, so the estimate stays in the one it was in.
   OrientationPoseEngine engine;
-  PoseState state = Started(engine, MotionCapability::GyroAccel);
+  PoseState state = Started(engine);
   const Quat held = FromAzimuthElevation(30.0, 10.0);
   for (int step = 0; step < 10; ++step) {
     ImuSample sample = StillWithReading(step * 10'000'000, held);
@@ -1420,7 +1400,7 @@ TEST(PoseEngine, AnEnormousScreenAngleStillTurnsAboutTheCameraAxis) {
   // by NaN would collapse onto the identity. A page turn is a turn about the axis the camera looks
   // down, so where it looks cannot move.
   OrientationPoseEngine engine;
-  PoseState state = Started(engine, MotionCapability::GyroAccel);
+  PoseState state = Started(engine);
   const Quat held = FromAzimuthElevation(30.0, 10.0);
   ImuSample sample = StillWithReading(0, held);
   sample.screenAngleDeg = 1e308;
@@ -1451,7 +1431,7 @@ TEST(PoseEngine, AStillRateAcrossAGapDoesNotCloseIt) {
   // before the gap, the next reading would be corrected at the heading's speed: 89.9 degrees out at
   // confidence 1.
   OrientationPoseEngine engine;
-  PoseState state = Started(engine, MotionCapability::GyroAccel);
+  PoseState state = Started(engine);
   int64_t t = 0;
   for (int step = 0; step < 100; ++step) {
     state = engine.Integrate(state, std::vector<ImuSample>{StillWithReading(t, Quat{})}).value;

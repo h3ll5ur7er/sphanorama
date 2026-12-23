@@ -97,10 +97,8 @@ class AimablePoseEngine final : public IPoseEngine {
   // What the engine says of its own reading, which a broken engine can misstate.
   void Claim(double confidence) { confidence_ = confidence; }
 
-  Result<PoseState> Initial(PoseMode mode, MotionCapability capability) override {
+  Result<PoseState> Initial() override {
     PoseState state;
-    state.mode = mode;
-    state.capability = capability;
     Aim(state);
     return Ok(state);
   }

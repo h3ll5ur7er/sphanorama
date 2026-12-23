@@ -105,9 +105,7 @@ TEST_F(CaptureSession, TheCellAtTheUnmeasuredIdentityIsRefusedToo) {
 // the planner.
 class UnintegrablePoseEngine final : public IPoseEngine {
  public:
-  Result<PoseState> Initial(PoseMode mode, MotionCapability capability) override {
-    return inner_.Initial(mode, capability);
-  }
+  Result<PoseState> Initial() override { return inner_.Initial(); }
   Result<PoseState> Integrate(const PoseState&, std::span<const ImuSample>) override {
     return Err<PoseState>(StatusCode::Cancelled, "test", "cannot integrate");
   }
