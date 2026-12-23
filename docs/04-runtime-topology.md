@@ -9,10 +9,14 @@ nobody has built. If a sentence above 4.8 is not true of the code, it is a mista
 | --- | --- | --- |
 | Page (main thread) | The screens, the camera, the motion sensor. It draws each camera frame into a canvas to read its pixels | Browsers give the camera and the sensors to pages only. It must never block |
 | Core worker | The WebAssembly module with all managers and engines. Beside it the stored documents (IndexedDB) and the spill file (OPFS) | Stitching cannot stall the picture, and the kind of file handle the core needs exists only in a worker (ADR 0019) |
-| Service worker | Caches the app, so that it opens with no network | The browser runs it for us |
+| Service worker | Caches the app, so that it opens with no network, and after a deploy fetches only what changed | The browser runs it for us |
 
 There are no threads inside the core (ADR [0088](adr/0088-one-build-ships.md)). So nothing in the core
 may take long: a build does one step per `Poll`, and a burst takes one frame per tick.
+
+**No photo can be sent to another origin.** The page carries a policy that the browser enforces, and starts the
+core's worker from a blob, so that the worker has it too. The service worker has no such policy, and never
+sees a photo (ADR [0100](adr/0100-the-core-is-named-by-its-content-and-its-worker-has-the-pages-policy.md)).
 
 **Pixels** go from the page to the worker by transfer, without a copy, and the core copies them once
 into its frame store (ADR 0021). A frame is capped at 1280 pixels on its long edge. The page reads a
@@ -90,9 +94,10 @@ them again and fails if they differ. The generator accepts a small part of C++ a
 because one that skipped what it did not understand would let the two sides drift apart where nobody
 looks. [contracts/README.md](../contracts/README.md) has the rules.
 
-A test in each language checks the same bytes, so the two halves of one build agree. The page and the
-core of *different* builds compare a number at boot, taken from the contracts and from the functions the
-core calls in the page. If it differs, the page asks for a reload
+A test in each language checks the same bytes, so the two halves of one build agree. The deployed page names
+its core by content, so it never gets another one's (ADR 0100). In a checkout the two can come from
+different contracts. So they compare a number at boot, taken from the contracts and from the functions the
+core calls in the page, and the page offers nothing if it differs
 (ADR [0092](adr/0092-a-page-and-a-core-compare-their-contracts.md)).
 
 ## 4.7 Errors

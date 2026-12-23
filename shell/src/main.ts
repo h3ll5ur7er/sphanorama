@@ -4,6 +4,7 @@
  */
 import type { RuntimeCapabilities, SphanoramaCore } from './bridge/core';
 import { connectCore, type RemoteCore } from './bridge/remote-core';
+import workerUrl from './bridge/worker.ts?worker&url';
 import type { BuildId, CapturePlan, ProjectId } from '../../contracts/ts/contracts';
 import { createCameraAccess } from './access/camera';
 import { createMotionSensorAccess } from './access/motion';
@@ -84,11 +85,17 @@ function showSaving(now: boolean) {
   openPanel(panel.dataset.open === 'true');
 }
 
-/** Starts the worker the core runs in (ADR 0019). The page is the side that knows the base path. */
+/**
+ * Starts the worker the core runs in (ADR 0019). From a blob, because such a worker takes over this
+ * page's policy, which lets nothing be sent to another origin. One started from its own address has only
+ * the policy that came with that file, and GitHub Pages sends none (ADR 0100).
+ */
 function startCore() {
-  const worker = new Worker(new URL('./bridge/worker.ts', import.meta.url), { type: 'module' });
-  const base = new URL(import.meta.env.BASE_URL, location.href).href;
-  return connectCore(worker, `${base}core/sphanorama-core.js`);
+  const script = `import ${JSON.stringify(new URL(workerUrl, location.href).href)};`;
+  const worker = new Worker(
+    URL.createObjectURL(new Blob([script], { type: 'text/javascript' })), { type: 'module' });
+  // The build names the core's files by their content and writes the name into the page.
+  return connectCore(worker, el<HTMLLinkElement>('core-module').href);
 }
 
 /**

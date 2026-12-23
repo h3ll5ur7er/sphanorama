@@ -3,13 +3,15 @@
 <head>
   <meta charset="utf-8">
   <!-- Photos stay on the phone: the page may load from its own origin and send to nowhere else. The
-       core's worker takes its policy from its own response, which this tag does not reach.
-       `wasm-unsafe-eval` lets the core compile where a browser does apply this policy to it. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'; form-action 'none'">
+       core's worker is started from a blob so that this holds for it too, and `wasm-unsafe-eval` lets
+       the core compile there (ADR 0100). -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0d1514">
   <title>Sphanorama</title>
   <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="./src/clients/capture/capture.css">
   <link rel="stylesheet" href="./src/clients/review/review.css">
   <link rel="stylesheet" href="./src/clients/panorama/build.css">

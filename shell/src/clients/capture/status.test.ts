@@ -73,9 +73,7 @@ describe('describeMotionRefusal', () => {
 
 describe('a page and a core from different updates', () => {
   it('blames the update rather than the device, and says to wait before reloading', () => {
-    // Nothing is wrong with the device, whose sensors are not even consulted; what is wrong is
-    // that the update is half-arrived (ADR 0074). Waiting matters: a reload before the new worker
-    // has cached the core can pair the two again.
+    // Nothing is wrong with the device, whose sensors are not even consulted.
     expect(CORE_FROM_ANOTHER_UPDATE).toMatch(/update/i);
     expect(CORE_FROM_ANOTHER_UPDATE).toMatch(/wait|moment/i);
     expect(CORE_FROM_ANOTHER_UPDATE).toMatch(/reload/i);
