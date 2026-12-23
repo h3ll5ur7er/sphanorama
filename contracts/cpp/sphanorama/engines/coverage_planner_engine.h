@@ -23,8 +23,9 @@ class ICoveragePlannerEngine {
   // Aim first: the cell whose cone the camera is inside, captured or not, so a target never moves
   // under a still phone (ADR 0041). Outside every cone, or with a pose of zero confidence, which
   // is no aim, the nearest cell coverage still misses, and failing that the nearest of any kind.
-  // Coverage decides the action: `HoldStill` on a cell to shoot, `AlreadyCaptured` on one that is
-  // not. An empty state is no information, not a finished sphere.
+  // Coverage decides the action: `SphereDone` once no cell is missing, wherever the camera points;
+  // before that, `HoldStill` inside a cell to shoot and `AlreadyCaptured` inside one that has its
+  // frames. An empty state is no information, not a finished sphere.
   virtual Result<CaptureGuidance> Locate(const PoseSample& current, const CapturePlan&,
                                          const CoverageState&) = 0;
 

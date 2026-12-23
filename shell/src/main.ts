@@ -1430,8 +1430,8 @@ function pump(core: SphanoramaCore, plan: CapturePlan | null, motionRunning: boo
       // Nothing passed: the manager drains the port, which is where the page just put them.
       // Caught rather than awaited bare, because a worker-side failure does not arrive as
       // `{ok: false}` — it arrives as a *rejection*. `worker.ts` posts `{kind: 'failed'}` for
-      // anything the call threw, `remote-core` turns that into `waiting.reject`, and the generated
-      // proxy awaits `call` with no try of its own. An unguarded await here rejects `step`, so the
+      // what a call threw, or ends itself where the core did. `remote-core` rejects either way, and the
+      // generated proxy awaits `call` with no try of its own. An unguarded await here rejects `step`, so the
       // `requestAnimationFrame(step)` at the bottom of it never runs and the loop simply stops:
       // no clear, no message, and the last full field of rings frozen on screen under a line still
       // reporting the last guidance that worked. The `else` branch below exists to prevent exactly
