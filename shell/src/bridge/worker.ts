@@ -123,7 +123,7 @@ scope.onmessage = (event: MessageEvent<ToWorker>) => {
           // `if (message.opened)` and not of this.
           //
           // What must never arrive here is a struct read off a camera that is gone. That is the
-          // page's to guarantee and it does (`cannotArm` in `main.ts`, ADR 0045), because only the
+          // page's to guarantee and it does (`cannotArm` in `burst-armer.ts`, ADR 0045), because only the
           // page can tell "the platform said nothing" from "there is no track left to ask".
           //
           // `!= null` rather than `!== null`, so an *absent* `opened` is refused rather than

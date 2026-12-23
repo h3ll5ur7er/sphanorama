@@ -410,18 +410,23 @@ At load the Capture Client calls `ProjectManager.List()` and looks for the newes
 session whose photos are in the spill file this tab holds (`sessionInAnotherTier` is not set, ADR 0083).
 One that this build can read comes before one that it cannot (`sessionUnreadable`), but where there is
 no other, the unreadable one is offered too: a newer version may still read it, so it must not be
-erased without a question. If there is one, "Resume last capture" is the button that stands out. "Start a new capture" is beside it and asks first, because a
-new capture erases the stored one. If the listing failed, the page says that it could not tell, and
-asks as well (ADR 0078).
+erased without a question. If there is one, "Resume last capture" is the button that stands out. "Start a new capture" is beside it
+and asks first, because a new capture erases the stored one. It does not ask where the listing says
+that no photo was taken. If the listing failed, the page says that it could not tell, and asks as well
+(ADR 0078).
 
 Resuming needs the same press as starting, because the browser asks for the camera and the sensor on
-a press. The page then checks for a motion sensor, opens the camera, tells the core what it got, and
-calls `CaptureSessionManager.Resume(project)`. The manager reads the document it wrote, takes the
-plan from it cell for cell (ADR 0077), and hands the frames it names back to the store, so the cells
-already captured keep counting (ADR 0029).
+a press. The page then asks for the sensor, waits for its first reading, opens the camera, tells the
+core what it got, and calls `CaptureSessionManager.Resume(project)`. The manager reads the document it
+wrote, takes the plan from it cell for cell (ADR 0077), and hands the frames it names back to the store,
+so the cells already captured keep counting (ADR 0029).
 
 The two calls answer different questions: the first whether to offer, the second is the only one
 that hands back a session. When `Resume` refuses, the page says why. Most reasons can change by the
 next press, such as another tab holding the camera or the photos. Two cannot change while the page is
 open: a document from a newer version of the app, and a missing sensor (ADR 0039). No refusal touches
 the stored capture.
+
+A session outlives its camera. When the camera is taken away, the page goes out of sight or the sphere
+is complete, the page stops the loop, the sensor and the camera. "Go on", coming back, or a fill that
+adds cells starts them again on the same session, without a call to `Resume`.

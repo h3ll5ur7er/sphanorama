@@ -64,7 +64,7 @@ test('asks iOS for motion before it goes anywhere near the camera', async ({ bro
   const server = await serve();
   try {
     await page.goto(server.appUrl);
-    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
     await page.locator('#enable').click();
     await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
 
@@ -95,7 +95,7 @@ test('says why motion is unavailable rather than only that it is', async ({ brow
   const server = await serve();
   try {
     await page.goto(server.appUrl);
-    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
     await page.locator('#enable').click();
 
     await expect(page.locator('#motion-state')).toContainText(/gesture/i, { timeout: 15000 });
@@ -112,7 +112,7 @@ test('a laptop, with sensor constructors and no sensor, is told so and never see
   const server = await serve();
   try {
     await page.goto(server.appUrl);
-    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
     expect(await page.evaluate(() => [
       'AbsoluteOrientationSensor', 'DeviceOrientationEvent', 'DeviceMotionEvent',
     ].filter((name) => !(name in window)))).toEqual([]);
@@ -139,7 +139,7 @@ test('a phone whose quaternion sensor works is read through that sensor', async 
   const server = await serve();
   try {
     await page.goto(server.appUrl);
-    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
     await page.locator('#enable').click();
     await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
     await expect(page.locator('#motion-state')).toContainText('AbsoluteOrientationSensor');
@@ -175,7 +175,7 @@ test('Chrome is asked for motion during the press, and a no is explained', async
   const server = await serve();
   try {
     await page.goto(server.appUrl);
-    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
     const said = await watchStage(page);
     await page.locator('#enable').click();
 
@@ -201,7 +201,7 @@ test('an orientation event moves the pose through the sensor port', async ({ pag
   const server = await serve();
   try {
     await page.goto(server.appUrl);
-    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
     await page.locator('#enable').click();
     await expect(page.locator('#guidance')).toContainText(/cell \d+/, { timeout: 15000 });
     // AbsoluteOrientationSensor exists in this browser and refuses to start, having no gyroscope
@@ -234,7 +234,7 @@ test('the horizon rolls in place instead of swinging across the screen', async (
   const server = await serve();
   try {
     await page.goto(server.appUrl);
-    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
 
     const hubs = await page.evaluate(async () => {
       const group = document.getElementById('horizon-group');
@@ -284,7 +284,7 @@ test('a sensor that dies mid-session says so instead of going quiet', async ({ b
   const server = await serve();
   try {
     await page.goto(server.appUrl);
-    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
     await page.locator('#enable').click();
     await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
     await page.evaluate(() => window.__loseSensor());
@@ -327,7 +327,7 @@ test('a phone with no motion sensors is told what is required and what is missin
   const server = await serve();
   try {
     await page.goto(server.appUrl);
-    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
     await page.locator('#enable').click();
 
     // Unavailable, and why.

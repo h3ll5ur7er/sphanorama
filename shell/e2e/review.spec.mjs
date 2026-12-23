@@ -19,7 +19,7 @@ test('a pick survives the tab that made it', async ({ page }) => {
   const server = await serve();
   try {
     await page.goto(server.appUrl);
-    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
     await page.locator('#enable').click();
     await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
     await aimAtACell(page);
@@ -49,7 +49,7 @@ test('a pick survives the tab that made it', async ({ page }) => {
     await expect.poll(pressedIndex, { timeout: 15000 }).toBe(last);
 
     await page.reload();
-    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
     await page.locator('#resume').click();
     await expect(page.locator('#stage'), `spill notes: ${spillNotes.join(' | ') || 'none'}`)
       .toContainText('resumed', { timeout: 15000 });
@@ -67,7 +67,7 @@ test('the review strip shows the frames, not just their scores', async ({ page }
   const server = await serve();
   try {
     await page.goto(server.appUrl);
-    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
     await page.locator('#enable').click();
     await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
     await aimAtACell(page);
@@ -130,7 +130,7 @@ test('the keyboard keeps its place through a pick and a cell completing', async 
   const server = await serve();
   try {
     await page.goto(server.appUrl);
-    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
     await page.locator('#enable').click();
     await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
     const shootACell = async (total) => {

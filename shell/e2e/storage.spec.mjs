@@ -46,7 +46,7 @@ test('a store that stops saving mid-session says so, and stops once it saves', a
   const server = await serve();
   try {
     await page.goto(server.appUrl);
-    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
     await expect(page.locator('#core-caps')).toContainText('SIMD');
     await expect(page.locator('#core-caps')).not.toContainText('not saving');
 
@@ -80,7 +80,7 @@ test('a store whose site data is cleared mid-session says so for the rest of the
   const server = await serve();
   try {
     await page.goto(server.appUrl);
-    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
     await expect(page.locator('#core-caps')).not.toContainText('not saving');
     expect(await page.evaluate(async () => {
       await window.sphanoramaCore.project.create('before');
@@ -189,7 +189,7 @@ test('a page whose storage is switched off still loads', async ({ page }) => {
   const server = await serve();
   try {
     await page.goto(server.appUrl);
-    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
     await expect(page.locator('#enable')).toBeEnabled();
   } finally {
     await server.close();

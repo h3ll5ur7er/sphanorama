@@ -453,6 +453,7 @@ describe('leaving the page', () => {
     r.session.seen(false);
     r.session.seen(false);
     expect(r.on()).toEqual(ALL_OFF);
+    expect(r.ui.motion.textContent).toBe('off');
     await settle();
     expect(r.did).toEqual([]);
     r.session.seen(true);
@@ -460,6 +461,7 @@ describe('leaving the page', () => {
     await settle();
     expect(r.did).toEqual(['motion', 'camera']);
     expect(r.on()).toEqual(ALL_ON);
+    expect(r.ui.motion.textContent).toBe(r.world.sensor);
     expect(r.seen.loop).toEqual(['go on']);
   });
 

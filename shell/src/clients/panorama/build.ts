@@ -142,8 +142,8 @@ export function createBuildClient(
   ui: BuildElements, core: BuildCore, paint: PaintPanorama,
   yieldToPage: () => Promise<void> = yieldWhile(() => false),
   filled: (plan: CapturePlan) => void = () => {},
-  // Whether the capture could act on a fill now: its loop is running, so there is a guide to lead
-  // to the new cells, and every planned cell is shot, so a gap is not a cell the guide already
+  // Whether the capture could act on a fill now: the core still answers, so a fill starts a capture
+  // again that had stopped, and every planned cell is shot, so a gap is not a cell the guide already
   // leads to (ADR 0086). Asked as a build starts, when its offer is made, when it is pressed and
   // when the fill has answered.
   canFill: () => boolean = () => true,
@@ -235,8 +235,8 @@ export function createBuildClient(
     }
     const count = offered.gaps.length;
     const cells = count === 1 ? '1 cell' : `${count} cells`;
-    // Asked again, of the capture the fill was asked of: a loop that stopped while the fill was in
-    // flight has no guide, though the cells are written down and a resume leads to them. Before
+    // Asked again, of the capture the fill was asked of: a core that stopped while the fill was in
+    // flight leads nowhere, though the cells are written down and a resume leads to them. Before
     // `filled`, which hands the loop a plan whose new cells are unshot, so asked after it this
     // would answer for a capture that can take no fill rather than for one with no guide.
     const toThem = canFill() ? 'follow the guide to them' : 'reload to be guided to them';

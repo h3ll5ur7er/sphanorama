@@ -22,7 +22,7 @@ test('a capture builds into a preview the page draws', async ({ page }) => {
   const server = await serve();
   try {
     await page.goto(server.appUrl);
-    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
     await page.locator('#enable').click();
     await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
     const aimed = await aimAtACell(page, { offAxis: true });
@@ -145,7 +145,7 @@ test('a sphere from before the last capture cannot come back as this one', async
   const server = await serve();
   try {
     await page.goto(server.appUrl);
-    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
     await page.locator('#enable').click();
     await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
 
@@ -165,7 +165,7 @@ test('a sphere from before the last capture cannot come back as this one', async
     expect(first).not.toBeNull();
 
     await page.reload();
-    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
 
     // Nothing on this fresh page has enabled anything, so the core has been told no camera and no
     // motion capability. Since ADR 0044 the sensor is what a resume establishes first, and this
@@ -189,7 +189,7 @@ test('a sphere from before the last capture cannot come back as this one', async
     // through the core: `enable` hides itself once it has run, and a `begin` driven straight
     // through the facade would have to open a camera the resume above is already holding.
     await page.reload();
-    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
     await page.locator('#enable').click();
     await page.locator('#ask-go').click();
     await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });

@@ -104,3 +104,12 @@ test('a capture this version cannot read says so, is kept, and leaves a new one 
   await expect(page.locator('#stage')).toContainText(/capturing.*cells planned/, { timeout: 15000 });
   await aimAtACell(page);
 });
+
+test('a layer that lets presses through still counts as painted over', async ({ page, server }) => {
+  // The rings, the horizon and the arrow are such layers, and `expectReadable` is what says that
+  // none of them covers the text.
+  await openPage(page, server);
+  await expectReadable(page.locator('#enable'));
+  await page.evaluate(() => { document.getElementById('cell-layer').style.zIndex = '1'; });
+  await expect(expectReadable(page.locator('#enable'))).rejects.toThrow(/"covered": true/);
+});

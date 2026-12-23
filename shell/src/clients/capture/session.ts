@@ -103,6 +103,7 @@ export function createSession(ports: SessionPorts): Session {
   /** Why a session is not capturing at the moment. */
   let resting: Ending | 'hidden' | null = null;
   let starting = false;
+  let sensing = false;
   let hidden = false;
   /** The page went out of sight during a start, which stops the sensor that start is waiting for. */
   let leftWhileStarting = false;
@@ -132,6 +133,9 @@ export function createSession(ports: SessionPorts): Session {
   const switchOff = () => {
     camera.close();
     void motion.stop();
+    // A sensor that never ran keeps the reason that is shown for it.
+    if (sensing) ui.motion.textContent = 'off';
+    sensing = false;
   };
 
   /** Ends a start that no press can mend. */
@@ -174,6 +178,7 @@ export function createSession(ports: SessionPorts): Session {
     }
     ports.tellMotion(capability);
     ports.showSensor(capability);
+    sensing = true;
 
     const opened = await camera.open();
     if (opened.ok && camera.held()) return null;

@@ -230,11 +230,17 @@ export async function captureOneCell(page) {
  */
 export async function expectReadable(locator) {
   const seen = await locator.evaluate((element) => {
+    // The page's own layers let presses through, and `elementFromPoint` looks through those. A
+    // constructed sheet, because the page's policy refuses a `<style>`.
+    const solid = new CSSStyleSheet();
+    solid.replaceSync('* { pointer-events: auto !important; }');
+    document.adoptedStyleSheets.push(solid);
     const box = element.getBoundingClientRect();
     const covered = [[0.1, 0.5], [0.5, 0.2], [0.5, 0.5], [0.5, 0.8], [0.9, 0.5]].some(([x, y]) => {
       const top = document.elementFromPoint(box.left + x * box.width, box.top + y * box.height);
       return top === null || !element.contains(top);
     });
+    document.adoptedStyleSheets.pop();
     return {
       hasSize: box.width > 0 && box.height > 0,
       onScreen: box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight,
