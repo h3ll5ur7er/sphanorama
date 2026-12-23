@@ -1191,7 +1191,7 @@ export interface PanoramaBuildManager {
   gaps(build: BuildId): Promise<Result<FoundGaps>>;
   /**
    * The mechanism behind both retakes and manual candidate switching: recompute only the
-   * transitive closure downstream of the changed cells (docs/04 §4.4). An incremental rebuild
+   * transitive closure downstream of the changed cells (docs/04 §4.8). An incremental rebuild
    * must equal a full rebuild bit for bit — that invariant is the safety net under the feature.
    * `Unsupported` for a build that exists, until that rebuild does: a success here would be a
    * panorama claiming a retake it never saw. Starting a new build is the whole rebuild meanwhile.

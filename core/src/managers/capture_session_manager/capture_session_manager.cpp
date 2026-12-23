@@ -536,8 +536,7 @@ Result<SessionId> CaptureSessionManager::Resume(ProjectId project) {
   // candidate under a different cell. That is the failure this whole line exists to prevent, seeded
   // one field at a time.
   //
-  // No planner reads `motion` today (`docs/03-architecture.md` says so, and says it has never
-  // been true that one does), so the overwrite was harmless in this build. It would not have
+  // No planner reads `motion` today (`docs/03-architecture.md` says so), so the overwrite was harmless in this build. It would not have
   // stayed harmless, and a defect that waits for a feature is the expensive kind. It is the plan's
   // own spec, set from the document on both paths above.
   lens_ = stored.lens;
