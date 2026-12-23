@@ -14,6 +14,10 @@ nobody has built. If a sentence above 4.8 is not true of the code, it is a mista
 There are no threads inside the core (ADR [0088](adr/0088-one-build-ships.md)). So nothing in the core
 may take long: a build does one step per `Poll`, and a burst takes one frame per tick.
 
+**No photo can be sent to another origin.** The page carries a policy that the browser enforces, and starts the
+core's worker from a blob, so that the worker has it too. The service worker has no such policy, and never
+sees a photo (ADR [0100](adr/0100-the-core-is-named-by-its-content-and-its-worker-has-the-pages-policy.md)).
+
 **Pixels** go from the page to the worker by transfer, without a copy, and the core copies them once
 into its frame store (ADR 0021). A frame is capped at 1280 pixels on its long edge. The page reads a
 frame only while a burst can use one, and the frame must arrive before the tick that uses it, because
