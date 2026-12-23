@@ -34,7 +34,7 @@ if(EMSCRIPTEN)
     -sALLOW_MEMORY_GROWTH=1
     -sENVIRONMENT=web,worker
     -sFILESYSTEM=0
-    -sEXPORTED_FUNCTIONS=_sph_probe_runtime,_sph_motion_sample_layout,_sph_contract_fingerprint,_sph_probe_field_count,_sph_probe_field_name,_sph_facade_call,_sph_facade_method_count,_sph_facade_method_name,_sph_facade_result,_malloc,_free
+    -sEXPORTED_FUNCTIONS=_sph_probe_runtime,_sph_motion_sample_layout,_sph_photo_bytes_per_megapixel,_sph_contract_fingerprint,_sph_probe_field_count,_sph_probe_field_name,_sph_facade_call,_sph_facade_method_count,_sph_facade_method_name,_sph_facade_result,_malloc,_free
     -sEXPORTED_RUNTIME_METHODS=HEAP32,HEAPU8,HEAPF64,UTF8ToString
   )
   # Pinned beside the bridge's other outputs, where the size budget, the shell and the deploy look
@@ -49,11 +49,14 @@ if(EMSCRIPTEN)
   set(suites "${CMAKE_SOURCE_DIR}/core/test")
   add_executable(sphanorama_port_tests
     ${suites}/resource_access/camera_access_contract_test.cpp
+    ${suites}/resource_access/frame_store_access_contract_test.cpp
+    ${suites}/resource_access/frame_store_spill_test.cpp
     ${suites}/resource_access/motion_sensor_access_contract_test.cpp
     ${suites}/resource_access/project_store_access_contract_test.cpp
     ${suites}/support/fake_camera_access.cpp
     ${suites}/support/fake_motion_sensor_access.cpp
-    ${suites}/support/fake_project_store_access.cpp)
+    ${suites}/support/fake_project_store_access.cpp
+    ${suites}/support/fake_spill_sink.cpp)
   target_include_directories(sphanorama_port_tests PRIVATE "${suites}")
   target_compile_definitions(sphanorama_port_tests PRIVATE
     PLATFORM_PORTS="test/browser_ports.h")

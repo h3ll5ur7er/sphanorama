@@ -5,9 +5,10 @@ import type { Question } from '../question';
 /** How many a burst takes. */
 export const PHOTOS_PER_CELL = 5;
 
-/** Bytes of a capture of this whole plan. Photos are stored as they come, four bytes a pixel. */
-export function roomFor(plan: CapturePlan, photo: { width: number; height: number }): number {
-  return plan.nodes.length * PHOTOS_PER_CELL * photo.width * photo.height * 4;
+/** Bytes of a capture of this whole plan, by what the core says a stored photo takes. */
+export function roomFor(plan: CapturePlan, photo: { width: number; height: number },
+                        photoBytesPerMegapixel: number): number {
+  return plan.nodes.length * PHOTOS_PER_CELL * photo.width * photo.height * photoBytesPerMegapixel / 1e6;
 }
 
 /** Said to the nearest ten, since what it is taken from is an estimate. */

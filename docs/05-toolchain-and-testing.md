@@ -55,7 +55,7 @@ where they fail. The gate uses `ccache` if you have it, so that OpenCV is compil
 | Engines and utilities | GoogleTest, natively, with the input in the test and an invariant or a value to check |
 | Accuracy | See 5.5 |
 | Managers | GoogleTest, with the real manager and fake resource access from `core/test/support/` |
-| Resource access | `core/test/resource_access/`. The project store, the frame store, the camera and the motion sensor have a suite for the contract (ADR 0010), and each suite lists what it runs over. Natively that is the fakes and what needs no browser. The browser's camera, sensor and project store only exist in the WebAssembly build, so `bridge/test/ports.mjs` runs their suites there, under Node, over the page's own hosts. Its spill file is covered by the browser tests only. The codec and the export have tests of their own |
+| Resource access | `core/test/resource_access/`. The project store, the frame store, the camera and the motion sensor have a suite for the contract (ADR 0010), and each suite lists what it runs over. Natively that is the fakes and what needs no browser. The browser's camera, sensor, project store and photo files only exist in the WebAssembly build, so `bridge/test/ports.mjs` runs the suites there, under Node, over the page's own hosts and a made-up browser. The codec and the export have tests of their own |
 | The boundary | The same bytes are checked in C++ and in TypeScript. The calls are tested natively, and with the real module in a browser (`bridge/test/`) |
 | The page's logic | Vitest: what is shown, what is said, what happens when a call fails. Never pixels |
 | The app | Playwright, against the built bundle in headless Chromium, with Chromium's fake camera and a phone held still (`shell/e2e/phone.mjs`), which the test turns with motion events |
@@ -97,7 +97,7 @@ are for a perfect lens. A recorded capture from a real phone would have all of i
 
 Open the app with `?record` after its address. Each capture in the list that is not open then has a button,
 "Save this session", which saves the capture as `sphanorama-<project>.tar` in the browser's downloads. It
-goes nowhere else. The file is about as large as the photos are, so most of a gigabyte for a whole sphere.
+goes nowhere else. The file is about as large as the photos are, so about 350 MB for a whole sphere.
 
 It is a plain `ustar` archive, which `tar -xf` and Python's `tarfile` read:
 
@@ -106,8 +106,9 @@ It is a plain `ustar` archive, which `tar -xf` and Python's `tarfile` read:
 | `documents/title` | The title, as text |
 | `documents/session` | The session document, byte for byte as the core wrote it ([04 §4.3](04-runtime-topology.md)). `core/src/utilities/session_document.cpp` reads it |
 | `documents/selection/<cell>` | The photo that the user picked for a cell, where there is one |
-| `photos/<frame>` | The pixels of one photo, from the top row down, without a header |
+| `photos/<frame>` | One photo as it is stored, without a header: the brightness of each pixel, a byte each from the top row down, then a blue and a red difference for every two by two pixels. That is NV12 with JPEG's levels (ADR 0103). A photo from an earlier version is plain RGBA, four bytes a pixel |
 
 A `candidate` line of the session says what a photo is: its third number is the `<frame>` above, its fifth
-the pixel format, where 1 is RGBA8, and the three after that are the width, the height and the bytes of a row.
+the pixel format in memory, where 1 is RGBA8, and the three after that are the width, the height and the bytes
+of a row there.
 A frame that the session names and the archive lacks is one that the disk had no room for.

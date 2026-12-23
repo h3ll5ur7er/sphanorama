@@ -64,7 +64,7 @@ test('a capture is listed with how far it is, and deleted only after a yes', asy
 
 test('deleting a capture takes back the question that it answers', async ({ page, server }) => {
   await page.addInitScript(() => {
-    navigator.storage.estimate = async () => ({ quota: 500e6, usage: 100e6 });
+    navigator.storage.estimate = async () => ({ quota: 200e6, usage: 100e6 });
   });
   await openPage(page, server);
   await page.evaluate(() => window.sphanoramaCore.project.create('in the way'));
@@ -162,7 +162,8 @@ test('a page asked to can save a capture as one file that tar reads', async ({ p
   const unpack = (...how) => execFileSync('tar', ['-f', path, ...how], { maxBuffer: 1e8 });
   const session = unpack('-xO', 'documents/session').toString();
   const taken = [...session.matchAll(/^candidate \d+ \d+ (\d+) \d+ 1 (\d+) (\d+) (\d+) /gm)]
-    .map(([, frame, , height, stride]) => ({ name: `photos/${frame}`, size: height * stride }));
+    // Three eighths of what it takes in memory (docs/05 §5.6).
+    .map(([, frame, , height, stride]) => ({ name: `photos/${frame}`, size: height * stride * 3 / 8 }));
   expect(taken).toHaveLength(5);
   expect(unpack('-t').toString().trim().split('\n').sort())
     .toEqual(['documents/session', 'documents/title', ...taken.map((photo) => photo.name)].sort());

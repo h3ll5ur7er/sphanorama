@@ -1,6 +1,7 @@
 #include "runtime.h"
 
 #include "export.h"
+#include "resource_access/frame_store_access/stored_photo.h"
 #include "resource_access/motion_sensor_access/motion_sample_layout.h"
 
 #if defined(__EMSCRIPTEN__)
@@ -84,4 +85,10 @@ Runtime& Runtime::Instance() {
 // Here rather than beside the probe because only the composition root may name a port's layout.
 extern "C" SPH_EXPORT int32_t sph_motion_sample_layout() {
   return sphanorama::bridge::kMotionSampleLayout;
+}
+
+// What a photo takes on the disk, so that the page can say before a capture whether there is room for one.
+// Here for the same reason.
+extern "C" SPH_EXPORT int32_t sph_photo_bytes_per_megapixel() {
+  return static_cast<int32_t>(sphanorama::PackedPhotoBytes(1000, 1000));
 }

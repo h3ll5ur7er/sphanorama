@@ -18,6 +18,8 @@ class IFrameStoreAccess {
 
   // Pin promotes to HeapPinned, faulting in from spill if needed, and guarantees the mapping
   // until Release. Engines read pixels only between Pin and Release.
+  //
+  // Refused with `FrameStoreExhausted` where the frame would no longer fit in memory.
   virtual Result<std::span<uint8_t>> Pin(const FrameRef&) = 0;
   virtual Status Release(const FrameRef&) = 0;
 
@@ -30,7 +32,12 @@ class IFrameStoreAccess {
   // store with no GPU tier refuses `GpuTexture` rather than pretending. Taking any value would
   // have ResidencyOf reporting a state that was never true.
   //
-  // `StorageQuotaExceeded` where the device has no room for a spilled frame, which then stays in memory.
+  // `StorageQuotaExceeded` where the device has no room for a spilled frame, and `FailedPrecondition`
+  // where no project is open to keep it for. It then stays in memory.
+  //
+  // A photo that is spilled comes back slightly changed, once: an opaque `RGBA8` frame is stored with its
+  // colour at half the resolution each way (ADR 0103). From then on every `Pin` gives the same bytes, on
+  // this page and on later ones, until somebody writes to them. Any other frame comes back bit for bit.
   virtual Status Demote(const FrameRef&, Residency target) = 0;
   // Takes back a frame this store never allocated, whose bytes are already in the sink.
   //

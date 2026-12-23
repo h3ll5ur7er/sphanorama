@@ -798,7 +798,7 @@ export interface ProjectSummary {
   /**
    * Whether it names photos and this device has none of them, so that `Resume` would refuse it: they
    * were deleted, or taken where the browser stores no files (ADR 0083, ADR 0097). False where there is
-   * no session, and where this build cannot read it.
+   * no session, where this build cannot read it, and where the device cannot say.
    */
   photosMissing: boolean;
   /**
@@ -990,8 +990,9 @@ export interface ProjectManager {
    * manager can hand out a live session (ADR 0029); this lets a page offer it without trying it
    * (ADR 0036).
    * It reads each capture's whole document, to say whether this build can read it and whether its
-   * photos are here. Where a store cannot say, the listing fails with its status, rather than showing
-   * a capture as absent (ADR 0078).
+   * photos are here. Where the project store cannot say, the listing fails with its status, rather than
+   * showing a capture as absent (ADR 0078). Where it is only the photos of one that cannot be looked for,
+   * that one is listed as if they were here, and `Resume` answers what is wrong (ADR 0097).
    */
   list(): Promise<Result<ProjectSummary[]>>;
   /** `InvalidArgument` for a title that is empty, is not UTF-8, or holds an ASCII control character. */

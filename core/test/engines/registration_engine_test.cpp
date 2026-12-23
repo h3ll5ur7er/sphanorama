@@ -1509,14 +1509,17 @@ TEST_P(Extraction, LeavesThePixelsItReadExactlyAsItFoundThem) {
       EXPECT_TRUE(store.Release(allocated.value).ok());
     }
 
-    const Result<uint64_t> before = store.ContentHash(allocated.value);
-    ASSERT_TRUE(before.ok()) << before.status.detail;
+    const auto pixels = [&] {
+      const Result<std::span<uint8_t>> bytes = store.Pin(allocated.value);
+      EXPECT_TRUE(bytes.ok()) << bytes.status.detail;
+      EXPECT_TRUE(store.Release(allocated.value).ok());
+      return std::vector<uint8_t>(bytes.value.begin(), bytes.value.end());
+    };
+    const std::vector<uint8_t> before = pixels();
     const Result<FeatureSet> features = Engine().ExtractFeatures(allocated.value);
     ASSERT_TRUE(features.ok()) << features.status.detail;
-    const Result<uint64_t> after = store.ContentHash(allocated.value);
-    ASSERT_TRUE(after.ok()) << after.status.detail;
 
-    EXPECT_EQ(before.value, after.value)
+    EXPECT_TRUE(before == pixels())
         << "extraction wrote into the frame it was reading ("
         << (format == PixelFormat::RGBA8 ? "RGBA8" : "Gray8") << ")";
     ForgetOutputs(features.value);

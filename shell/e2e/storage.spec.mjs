@@ -206,7 +206,7 @@ test('a cell whose photos found no room is open again after a reload', async ({ 
     const origin = new URL(server.appUrl).origin;
     const cdp = await page.context().newCDPSession(page);
     const used = await page.evaluate(async () => (await navigator.storage.estimate()).usage);
-    await cdp.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: used + 1_000_000 });
+    await cdp.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: used + 300_000 });
     await shootACell(page);
     await expect(page.locator('#panel-toggle')).toContainText('not saving', { timeout: 15000 });
     expect(await cellsDone(page)).toBe(2);
@@ -287,7 +287,7 @@ test('photos that found no room are saved once there is some, though the capture
     const origin = new URL(server.appUrl).origin;
     const cdp = await page.context().newCDPSession(page);
     const used = await page.evaluate(async () => (await navigator.storage.estimate()).usage);
-    await cdp.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: used + 1_000_000 });
+    await cdp.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: used + 300_000 });
     await shootACell(page);
     await expect(page.locator('#panel-toggle')).toContainText('not saving', { timeout: 15000 });
     await loseTheCamera(page);
@@ -311,7 +311,8 @@ async function leaveTheApp(page, server) {
 
 test('a capture from the version before this one is resumed with its photos', async ({ page }) => {
   // That version kept the last capture in one pair of files, with a number that only the session
-  // document repeats (ADR 0097). Rebuilt here out of a capture by this one.
+  // document repeats (ADR 0097), and its photos at four bytes a pixel (ADR 0103). Rebuilt here out of a
+  // capture by this one.
   const server = await serve();
   try {
     await openPage(page, server);
@@ -319,7 +320,7 @@ test('a capture from the version before this one is resumed with its photos', as
     await shootACell(page);
     await untilSaved(page);
     await leaveTheApp(page, server);
-    await page.evaluate(async () => {
+    const size = await page.evaluate(async () => {
       const root = await navigator.storage.getDirectory();
       const names = [];
       for await (const name of root.keys()) names.push(name);
@@ -333,15 +334,26 @@ test('a capture from the version before this one is resumed with its photos', as
         if (index !== null && index.n > (newest?.n ?? 0)) newest = index;
         await root.removeEntry(copy);
       }
-      await (await root.getFileHandle(photos)).move(root, 'sphanorama-spill-resident');
-      const free = new Map();
-      for (const [offset, length] of newest.free) free.set(length, [...free.get(length) ?? [], offset]);
+      const packed = new Uint8Array(await (await (await root.getFileHandle(photos)).getFile()).arrayBuffer());
+      await root.removeEntry(photos);
+      const spill = await (await root.getFileHandle('sphanorama-spill-resident', { create: true }))
+        .createWritable();
+      const slots = [];
+      let end = 0;
+      for (const [frame, offset, length] of newest.slots) {
+        const pixels = length / 1.5;
+        const raw = new Uint8Array(pixels * 4).fill(255);
+        // The brightness comes first, a byte a pixel.
+        for (let at = 0; at < pixels; ++at) raw.fill(packed[offset + at], 4 * at, 4 * at + 3);
+        await spill.write(raw);
+        slots.push([frame, end, raw.length]);
+        end += raw.length;
+      }
+      await spill.close();
       const index = await (await root.getFileHandle('sphanorama-spill-resident.index', { create: true }))
         .createWritable();
       await index.write(JSON.stringify({
-        v: 2, g: 4711, end: newest.end,
-        slots: newest.slots.map(([frame, offset, length]) => [frame, offset, length]),
-        free: [...free],
+        v: 2, g: 4711, end, slots, free: [],
       }).padEnd(16384));
       await index.close();
 
@@ -358,6 +370,7 @@ test('a capture from the version before this one is resumed with its photos', as
           documents.transaction.onabort = () => reject(documents.transaction.error);
         };
       });
+      return end;
     });
 
     await openPage(page, server);
@@ -365,14 +378,16 @@ test('a capture from the version before this one is resumed with its photos', as
     await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
     expect(await cellsDone(page)).toBe(1);
     expect((await photosReadBack(page)).filter((said) => said !== 'ok')).toEqual([]);
-    // And it goes on in files of its own.
+    // And it goes on in files of its own, with the next photos beside those at three eighths of the size.
     await shootACell(page);
     await untilSaved(page);
     await reload(page);
     await page.locator('#resume').click();
     await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
     expect(await photosReadBack(page)).toEqual(Array(10).fill('ok'));
-    expect((await storedFiles(page)).filter(({ name }) => name.startsWith('sphanorama-spill-'))).toEqual([]);
+    const files = await storedFiles(page);
+    expect(files.filter(({ name }) => name.startsWith('sphanorama-spill-'))).toEqual([]);
+    expect(Math.max(...files.map((file) => file.size))).toBe(size * 11 / 8);
   } finally {
     await server.close();
   }

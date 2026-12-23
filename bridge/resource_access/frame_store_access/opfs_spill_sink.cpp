@@ -24,8 +24,10 @@ EM_JS(int32_t, host_spill_available, (), {
   return Module.sphSpill ? 1 : 0;
 });
 
+// 1 for written, 0 for refused, -1 where no project is open.
 EM_JS(int32_t, host_spill_write, (double frame, const uint8_t* bytes, int32_t size, double hash), {
-  return Module.sphSpill.write(frame, HEAPU8.subarray(bytes, bytes + size), hash) ? 1 : 0;
+  const wrote = Module.sphSpill.write(frame, HEAPU8.subarray(bytes, bytes + size), hash);
+  return wrote === null ? -1 : wrote ? 1 : 0;
 });
 
 // The hash the frame was written with, or -1 where it could not be read.
@@ -43,7 +45,9 @@ EM_JS(int32_t, host_spill_drop, (double frame), {
   return Module.sphSpill.drop(frame) ? 1 : 0;
 });
 
-// 0 for done, 1 for a project another tab has open, 2 for anything else.
+constexpr int32_t kNoFiles = 2;
+
+// 0 for done, 1 for a project another tab has open, `kNoFiles` for anything else.
 EM_JS(int32_t, host_spill_open, (double project), {
   const said = Module.sphSpill.open(project);
   return said === 'ok' ? 0 : said === 'busy' ? 1 : 2;
@@ -55,7 +59,8 @@ EM_JS(int32_t, host_spill_remove, (double project), {
 });
 
 EM_JS(int32_t, host_spill_has_photos_of, (double project), {
-  return Module.sphSpill.hasPhotosOf(project) ? 1 : 0;
+  const has = Module.sphSpill.hasPhotosOf(project);
+  return has === null ? -1 : has ? 1 : 0;
 });
 
 Status AsStatus(int32_t answered) {
@@ -75,8 +80,10 @@ bool OpfsSpillSink::Available() { return host_spill_available() != 0; }
 
 Status OpfsSpillSink::Write(uint64_t frame, std::span<const uint8_t> bytes, uint64_t hash) {
   if (bytes.empty()) return Fail(StatusCode::InvalidArgument, kComponent, "nothing to spill");
-  if (host_spill_write(static_cast<double>(frame), bytes.data(),
-                       static_cast<int32_t>(bytes.size()), static_cast<double>(hash)) == 0) {
+  const int32_t wrote = host_spill_write(static_cast<double>(frame), bytes.data(),
+                                         static_cast<int32_t>(bytes.size()), static_cast<double>(hash));
+  if (wrote < 0) return Fail(StatusCode::FailedPrecondition, kComponent, "no project is open");
+  if (wrote == 0) {
     // The host does not say why, and the honest reason on a phone is almost always the same one:
     // there is no more room. A caller that could tell the two apart would do nothing different —
     // the store keeps the frame in the heap either way.
@@ -115,7 +122,9 @@ Status OpfsSpillSink::Remove(ProjectId project) {
 }
 
 Result<bool> OpfsSpillSink::HasPhotosOf(ProjectId project) {
-  return Ok(host_spill_has_photos_of(static_cast<double>(project.value)) != 0);
+  const int32_t said = host_spill_has_photos_of(static_cast<double>(project.value));
+  if (said < 0) return AsStatus(kNoFiles);
+  return Ok(said != 0);
 }
 
 Status OpfsSpillSink::Drop(uint64_t frame) {

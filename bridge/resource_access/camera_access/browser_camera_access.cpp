@@ -201,8 +201,7 @@ Result<FrameRef> BrowserCameraAccess::PeekPreviewFrame() {
                          "the page has not grabbed a frame yet");
   }
 
-  // RGBA8 because that is what a canvas gives back and no conversion happens on the way (ADR
-  // 0021). A JPEG tier is what makes a sphere's worth of these fit, and it is not built.
+  // RGBA8 because that is what a canvas gives back, and no conversion happens on the way (ADR 0021).
   auto allocated = frames_.Allocate(width, height, PixelFormat::RGBA8);
   if (!allocated.ok()) return allocated;
 

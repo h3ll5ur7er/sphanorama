@@ -6,7 +6,7 @@
 ## Context
 
 A new capture used to erase the stored one, so the page asked before it began. Now every capture has files
-of its own (ADR 0097) and stays until somebody deletes it. A whole sphere takes most of a gigabyte. So the
+of its own (ADR 0097) and stays until somebody deletes it. A whole sphere takes some 350 MB. So the
 question about erasing is gone, and a full phone is what goes wrong instead: the photos stop being saved
 halfway round.
 
@@ -17,10 +17,10 @@ halfway round.
 One that this version cannot read is only listed, with the reason. ADR 0083 offered it as the last capture, so
 that nobody erased it unasked.
 
-**The page compares two numbers before the first photo:** every photo of the plan, uncompressed, at the size
-this camera gives, and what the browser's `estimate()` says is left. Where there is too little, the page says
-how much is missing, with the list below. It asks whether to start, and never refuses. No answer within a
-second counts as enough.
+**The page compares two numbers before the first photo:** every photo of the plan, at the size
+this camera gives and as the core stores it (ADR 0103), and what the browser's `estimate()` says is left. Where
+there is too little, the page says how much is missing, with the list below. It asks whether to start, and
+never refuses. No answer within a second counts as enough.
 
 **The question comes after the plan.** Only the core lays a plan, and only for a session. So the page begins
 one, and undoes it where it has to ask: nothing stays open or stored while the question waits.

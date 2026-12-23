@@ -225,7 +225,8 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore,
       // Zero from a camera that does not say how large its pictures are, which needs no room.
       const { maxWidth, maxHeight } = device.capabilities();
       const photo = fitWithin(maxWidth, maxHeight, GRAB_MAX_EDGE);
-      return askForRoom(roomFor(plan, photo), await storage.free(), list.count());
+      const needed = roomFor(plan, photo, shownCapabilities?.capabilities.photoBytesPerMegapixel ?? 0);
+      return askForRoom(needed, await storage.free(), list.count());
     },
     keepStorage: () => storage.keep(),
     began(project) {

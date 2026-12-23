@@ -14,6 +14,7 @@ function fakeModule(options: {
   probeStatus?: number;
   motionSampleLayout?: number;
   contractFingerprint?: number;
+  photoBytesPerMegapixel?: number;
 } = {}): EmscriptenModule & { freed: number[]; allocated: number[] } {
   const fields = options.fields ?? ['simd', 'threads', 'sharedMemory', 'hardwareConcurrency'];
   const values = options.values ?? { simd: 1, threads: 0, sharedMemory: 0, hardwareConcurrency: 0 };
@@ -45,6 +46,8 @@ function fakeModule(options: {
       : { _sph_motion_sample_layout: () => options.motionSampleLayout as number }),
     ...(options.contractFingerprint === undefined ? {}
       : { _sph_contract_fingerprint: () => options.contractFingerprint as number }),
+    ...(options.photoBytesPerMegapixel === undefined ? {}
+      : { _sph_photo_bytes_per_megapixel: () => options.photoBytesPerMegapixel as number }),
     _malloc: (bytes: number) => {
       const pointer = next;
       next += bytes;
@@ -86,12 +89,14 @@ describe('loadCore', () => {
   it('reports the capabilities the module writes', async () => {
     const core = await loadCore(async () => fakeModule({
       values: { simd: 1, threads: 1, sharedMemory: 1, hardwareConcurrency: 8 },
+      photoBytesPerMegapixel: 1_500_000,
     }));
     await expect(core.capabilities({ hardwareConcurrency: 8, crossOriginIsolated: true })).resolves.toEqual({
       simd: true,
       threads: true,
       sharedMemory: true,
       hardwareConcurrency: 8,
+      photoBytesPerMegapixel: 1_500_000,
     });
   });
 
@@ -108,6 +113,8 @@ describe('loadCore', () => {
       threads: false,
       sharedMemory: true,
       hardwareConcurrency: 4,
+      // From a core that does not say.
+      photoBytesPerMegapixel: 0,
     });
   });
 

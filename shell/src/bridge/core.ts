@@ -24,6 +24,8 @@ export interface EmscriptenModule extends FacadeModule {
   _sph_motion_sample_layout?(): number;
   /** Absent on every core from before it was asked. */
   _sph_contract_fingerprint?(): number;
+  /** Absent on every core from before it was asked. */
+  _sph_photo_bytes_per_megapixel?(): number;
   _malloc(bytes: number): number;
   _free(pointer: number): void;
 }
@@ -33,6 +35,8 @@ export interface RuntimeCapabilities {
   threads: boolean;
   sharedMemory: boolean;
   hardwareConcurrency: number;
+  /** What a photo takes on the disk, or 0 from a core that does not say. */
+  photoBytesPerMegapixel: number;
 }
 
 /**
@@ -148,6 +152,7 @@ export async function loadCoreRuntime(factory: ModuleFactory): Promise<CoreRunti
           threads: raw.threads === 1,
           sharedMemory: raw.sharedMemory === 1,
           hardwareConcurrency: raw.hardwareConcurrency ?? 0,
+          photoBytesPerMegapixel: module._sph_photo_bytes_per_megapixel?.() ?? 0,
         };
       } finally {
         // Runs on the failure path too: the probe is called at startup and whenever capabilities

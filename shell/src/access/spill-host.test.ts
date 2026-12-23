@@ -71,6 +71,22 @@ describe('the photos of a project, on the disk', () => {
     expect(get(after, 2)).toBe(0xb2);
   });
 
+  it('uses the room of a large one for as many small ones as fit in it', () => {
+    // A capture from before photos were packed (ADR 0103), with a cell taken again.
+    const disk = fakeDisk();
+    const host = hostOn(disk);
+    put(host, 1, photo(0xa1, 40));
+    put(host, 2, photo(0xb2, 40));
+    host.drop(1);
+    for (const frame of [3, 4]) expect(put(host, frame, photo(frame))).toBe(true);
+    expect(disk.bytes(PHOTOS)).toHaveLength(80);
+    expect(put(host, 5, photo(5))).toBe(true);
+    expect(disk.bytes(PHOTOS)).toHaveLength(96);
+    const after = reloaded(disk);
+    expect([3, 4, 5].map((frame) => get(after, frame))).toEqual([3, 4, 5]);
+    expect(get(after, 2, 40)).toBe(0xb2);
+  });
+
   it('keeps the two apart when a frame changes its size', () => {
     const host = hostOn(fakeDisk());
     put(host, 1, photo(0xa1));
@@ -130,8 +146,8 @@ describe('the photos of a project, on the disk', () => {
     const host = hostOn(disk);
     const frames = Array.from({ length: 900 }, (_, at) => 2 ** 51 + at);
     for (const frame of frames) put(host, frame, photo(1));
-    for (const frame of frames) host.drop(frame);
     disk.setRoom(disk.names().reduce((sum, name) => sum + disk.bytes(name).length, 0));
+    for (const frame of frames) host.drop(frame);
     expect(frames.every((frame) => put(host, frame + 900, photo(1)))).toBe(true);
   });
 });
@@ -142,6 +158,7 @@ describe('a tab that dies while it writes', () => {
     { frame: 1, fill: 11 }, { frame: 2, fill: 22 }, { frame: 3, fill: 33 }, { frame: 1, fill: 44 },
     { frame: 2, fill: null }, { frame: 4, fill: 55 }, { frame: 5, fill: 66 }, { frame: 3, fill: null },
     { frame: 4, fill: null }, { frame: 6, fill: 77 }, { frame: 1, fill: null }, { frame: 7, fill: 88 },
+    { frame: 5, fill: null }, { frame: 7, fill: null }, { frame: 6, fill: null }, { frame: 8, fill: 99 },
   ];
 
   /** Runs the steps until one is refused. Answers what was kept before that one, and what it was. */
@@ -289,6 +306,29 @@ describe('a disk that is full', () => {
     expect(disk.bytes(PHOTOS)).toHaveLength(0);
   });
 
+  it('can be emptied, though one photo is all there is', () => {
+    for (const empty of ['drop', 'clear'] as const) {
+      const disk = fakeDisk();
+      const host = hostOn(disk);
+      put(host, 1, photo(0xa1));
+      disk.setRoom(disk.names().reduce((sum, name) => sum + disk.bytes(name).length, 0));
+      expect(empty === 'drop' ? host.drop(1) : host.clear(), empty).toBe(true);
+      expect(host.has(1, 16)).toBe(false);
+    }
+  });
+
+  it('that refused the first photo once takes it when there is room', () => {
+    const disk = fakeDisk();
+    const host = hostOn(disk);
+    for (const room of [100, 16_384, 20_000, 32_768]) {
+      disk.setRoom(room);
+      expect(put(host, 1, photo(0xa1)), `room for ${room}`).toBe(false);
+    }
+    disk.setRoom(32_784);
+    expect(put(host, 1, photo(0xa1))).toBe(true);
+    expect(host.drop(1)).toBe(true);
+  });
+
   it('does not say a photo is dropped before that is written down', () => {
     // Its room would be used again, and an index that still names it would find the next photo there.
     const disk = fakeDisk();
@@ -303,6 +343,18 @@ describe('a disk that is full', () => {
 });
 
 describe('starting over', () => {
+  it('is what dropping the last photo does, so that the file is as empty as the capture', () => {
+    const disk = fakeDisk();
+    const host = hostOn(disk);
+    put(host, 1, photo(0xa1));
+    put(host, 2, photo(0xb2));
+    host.drop(1);
+    expect(disk.bytes(PHOTOS)).toHaveLength(32);
+    expect(host.drop(2)).toBe(true);
+    expect(disk.bytes(PHOTOS)).toHaveLength(0);
+    expect(host.empty()).toBe(true);
+  });
+
   it('leaves nothing, now or after a reload, and gives the room back', () => {
     const disk = fakeDisk();
     const host = hostOn(disk);

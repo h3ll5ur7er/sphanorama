@@ -49,7 +49,7 @@ interface Contents {
   /** Where the next frame goes if no hole fits it. */
   end: number;
   slots: Map<number, Slot & { hash: number }>;
-  /** Reused by exact length: the frames of a capture are all one size. */
+  /** The first that is large enough is used, and what is left of it stays here. */
   free: Slot[];
 }
 
@@ -95,14 +95,10 @@ export function parseIndex(copy: string): StoredIndex | null {
 }
 
 function readCopy(copy: SpillFile): StoredIndex | null {
-  try {
-    const size = copy.size();
-    if (size > INDEX_CEILING) return null;
-    const bytes = new Uint8Array(size);
-    return copy.read(bytes, 0) === size ? parseIndex(new TextDecoder().decode(bytes)) : null;
-  } catch {
-    return null;
-  }
+  const size = copy.size();
+  if (size > INDEX_CEILING) return null;
+  const bytes = new Uint8Array(size);
+  return copy.read(bytes, 0) === size ? parseIndex(new TextDecoder().decode(bytes)) : null;
 }
 
 /** Puts a new index over all of a copy, or answers false. */
@@ -145,6 +141,9 @@ export function writeFirstIndex(copy: SpillFile, end: number,
  * - a photo is on the disk before an index names it;
  * - an index goes over the older of the two copies, never the one that is in force;
  * - a slot is used again only once the index in force does not name it.
+ *
+ * Fails where a copy does not answer. Taken for empty, it would have the next photos written over those
+ * that it names.
  */
 export function createSpillHost(frames: SpillFile, copies: [SpillFile, SpillFile]): SpillHost {
   const found = copies.map(readCopy);
@@ -160,21 +159,35 @@ export function createSpillHost(frames: SpillFile, copies: [SpillFile, SpillFile
     }
     : { end: 0, slots: new Map(), free: [] };
 
+  const writeTo = (copy: SpillFile, what: Contents): boolean => writeCopy(copy, {
+    v: INDEX_VERSION,
+    n: count,
+    end: what.end,
+    slots: [...what.slots].map(([frame, slot]) => [frame, slot.offset, slot.length, slot.hash]),
+    free: what.free.map((slot) => [slot.offset, slot.length]),
+  });
+
   /** Makes `next` what is here, or changes nothing. */
   const commit = (next: Contents): boolean => {
     const target = 1 - inForce;
     // Counted for a refused write too: it may have reached the disk all the same.
     count += 1;
-    if (!writeCopy(copies[target], {
-      v: INDEX_VERSION,
-      n: count,
-      end: next.end,
-      slots: [...next.slots].map(([frame, slot]) => [frame, slot.offset, slot.length, slot.hash]),
-      free: next.free.map((slot) => [slot.offset, slot.length]),
-    })) return false;
+    if (!writeTo(copies[target], next)) return false;
     inForce = target;
     contents = next;
     return true;
+  };
+
+  /**
+   * Whether both copies have their room on the disk. The first photo takes it for both: to drop one, the
+   * other copy has to be written, on a disk that may be full by then.
+   */
+  const haveRoom = (): boolean => {
+    try {
+      return copies[inForce].size() >= INDEX_BLOCK || writeTo(copies[inForce], contents);
+    } catch {
+      return false;
+    }
   };
 
   const copyOfContents = (): Contents =>
@@ -198,13 +211,32 @@ export function createSpillHost(frames: SpillFile, copies: [SpillFile, SpillFile
     }
   };
 
+  const clear = (): boolean => {
+    if (empty()) return true;
+    // First the index that names nothing: one that named the old photos in a file cut short would
+    // find the next ones under their names.
+    if (!commit({ end: 0, slots: new Map(), free: [] })) return false;
+    readable = true;
+    try {
+      frames.truncate(0);
+    } catch {
+      // They stay until the next photos are written over them.
+    }
+    return true;
+  };
+
   return {
     write(frame, bytes, hash) {
-      if (!readable) return false;
+      if (!readable || !haveRoom()) return false;
       const next = copyOfContents();
-      const hole = next.free.findIndex((slot) => slot.length === bytes.length);
-      const offset = hole < 0 ? next.end : next.free.splice(hole, 1)[0].offset;
-      if (hole < 0) next.end += bytes.length;
+      const hole = next.free.findIndex((slot) => slot.length >= bytes.length);
+      const offset = hole < 0 ? next.end : next.free[hole].offset;
+      if (hole < 0) {
+        next.end += bytes.length;
+      } else {
+        const left = next.free[hole].length - bytes.length;
+        next.free.splice(hole, 1, ...(left > 0 ? [{ offset: offset + bytes.length, length: left }] : []));
+      }
       const before = next.slots.get(frame);
       if (before) next.free.push({ offset: before.offset, length: before.length });
       next.slots.set(frame, { offset, length: bytes.length, hash });
@@ -246,26 +278,15 @@ export function createSpillHost(frames: SpillFile, copies: [SpillFile, SpillFile
       const slot = contents.slots.get(frame);
       // Not here is what the caller wanted.
       if (slot === undefined) return true;
+      // The next page looks at the size of the file to say whether there are any (capture-files.ts).
+      if (contents.slots.size === 1) return clear();
       const next = copyOfContents();
       next.slots.delete(frame);
       next.free.push({ offset: slot.offset, length: slot.length });
       return commit(next);
     },
 
-    clear() {
-      if (empty()) return true;
-      // First the index that names nothing: one that named the old photos in a file cut short would
-      // find the next ones under their names.
-      if (!commit({ end: 0, slots: new Map(), free: [] })) return false;
-      readable = true;
-      try {
-        frames.truncate(0);
-      } catch {
-        // They stay until the next photos are written over them.
-      }
-      return true;
-    },
-
+    clear,
     holds: () => contents.slots.size > 0 || !readable,
     empty,
     readable: () => readable,

@@ -125,6 +125,79 @@ describe('the photos of each project', () => {
     expect(known()).toEqual([false, false]);
   });
 
+  it('are not said to be gone where a file does not answer', async () => {
+    const disk = fakeDisk();
+    const before = await at(disk);
+    await begin(before, KITCHEN);
+    put(before, 1, 0xa1);
+    await begin(before, GARDEN);
+    put(before, 2, 0xb2);
+    disk.endWorkers();
+
+    const real = disk.directory();
+    let silent = true;
+    const directory: CaptureDirectory = {
+      ...real,
+      async getFileHandle(name, options) {
+        if (silent && name === filesOf(KITCHEN)[0]) throw new Error('the disk is busy');
+        return real.getFileHandle(name, options);
+      },
+    };
+    const files = await at(disk, { directory });
+    const known = () => [KITCHEN, GARDEN].map((project) => files.sink.hasPhotosOf(project));
+    expect(known()).toEqual([null, true]);
+    expect(await resume(files, KITCHEN)).toBe('failed');
+    expect(known()).toEqual([null, true]);
+
+    silent = false;
+    expect(await resume(files, KITCHEN)).toBe('ok');
+    expect(known()).toEqual([true, true]);
+    expect(get(files, 1)).toBe(0xa1);
+  });
+
+  it('are gone where only their index is left', async () => {
+    const disk = fakeDisk();
+    const before = await at(disk);
+    await begin(before, KITCHEN);
+    put(before, 1, 0xa1);
+    disk.endWorkers();
+    await disk.directory().removeEntry(filesOf(KITCHEN)[0]);
+    expect((await at(disk)).sink.hasPhotosOf(KITCHEN)).toBe(false);
+  });
+
+  it('are not opened, nor written over, where their index cannot be read', async () => {
+    const disk = fakeDisk();
+    const before = await at(disk);
+    await begin(before, KITCHEN);
+    put(before, 1, 0xa1);
+    disk.endWorkers();
+    const real = disk.directory();
+    const directory: CaptureDirectory = {
+      ...real,
+      async getFileHandle(name, options) {
+        const file = await real.getFileHandle(name, options);
+        if (!name.includes('.index-')) return file;
+        return {
+          ...file,
+          async createSyncAccessHandle() {
+            return { ...await file.createSyncAccessHandle!(), read() { throw new Error('no answer'); } };
+          },
+        };
+      },
+    };
+    const files = await at(disk, { directory });
+    expect(await resume(files, KITCHEN)).toBe('failed');
+    expect(files.sink.hasPhotosOf(KITCHEN)).toBe(true);
+    expect(disk.held()).toEqual([]);
+    const after = await at(disk);
+    expect(await resume(after, KITCHEN)).toBe('ok');
+    expect(get(after, 1)).toBe(0xa1);
+    // They can still be deleted.
+    disk.endWorkers();
+    expect(await remove(await at(disk, { directory }), KITCHEN)).toBe('ok');
+    expect(disk.names()).toEqual(['sphanorama-probe']);
+  });
+
   it('are at hand at once when the capture is open already', async () => {
     const disk = fakeDisk();
     const sleep = vi.fn(async () => {});
@@ -166,7 +239,7 @@ describe('the photos of each project', () => {
 
   it('go nowhere before a capture is open', async () => {
     const files = await at(fakeDisk());
-    expect(put(files, 1, 0xa1)).toBe(false);
+    expect(put(files, 1, 0xa1)).toBeNull();
     expect(files.sink.has(1, 16)).toBe(false);
     expect(files.sink.drop(1)).toBe(true);
     expect(files.sink.open(KITCHEN)).toBe('failed');
@@ -188,7 +261,18 @@ describe('deleting a project', () => {
     expect(await remove(files, GARDEN)).toBe('ok');
     expect(disk.names()).toEqual(empty);
     expect(disk.held()).toEqual([]);
-    expect(put(files, 3, 0xc3)).toBe(false);
+    expect(put(files, 3, 0xc3)).toBeNull();
+  });
+
+  it('needs no room, though one photo is all there is', async () => {
+    const disk = fakeDisk();
+    const files = await at(disk);
+    await begin(files, KITCHEN);
+    put(files, 1, 0xa1);
+    await begin(files, GARDEN);
+    disk.setRoom(disk.names().reduce((sum, name) => sum + disk.bytes(name).length, 0));
+    expect(await remove(files, KITCHEN)).toBe('ok');
+    expect(disk.names()).not.toEqual(expect.arrayContaining([filesOf(KITCHEN)[0]]));
   });
 
   it('is done where there is nothing, and makes no files for it', async () => {
@@ -450,6 +534,55 @@ describe('a capture from the version before', () => {
     }
   });
 
+  it('is not said to be gone where its index does not answer, nor deleted, and is found once it does',
+    async () => {
+    const disk = withPair();
+    const real = disk.directory();
+    let silent = true;
+    const directory: CaptureDirectory = {
+      ...real,
+      async getFileHandle(name, options) {
+        if (silent && name === PAIR[1]) throw new Error('the disk is busy');
+        return real.getFileHandle(name, options);
+      },
+    };
+    const files = await after(disk, { directory });
+    const known = () => [KITCHEN, GARDEN].map((project) => files.sink.hasPhotosOf(project));
+    // The other one's document names no pair, so it is not kept in doubt.
+    expect(known()).toEqual([null, false]);
+    expect(await resume(files, KITCHEN)).toBe('failed');
+    expect(await remove(files, KITCHEN)).toBe('failed');
+    expect(known()).toEqual([null, false]);
+    expect(disk.names()).toEqual(expect.arrayContaining(PAIR));
+
+    silent = false;
+    expect(await resume(files, KITCHEN)).toBe('ok');
+    expect(known()).toEqual([true, false]);
+    expect(get(files, 1)).toBe(0xa1);
+  });
+
+  it('is known to be another\'s once an index that did not answer does', async () => {
+    const disk = withPair();
+    const real = disk.directory();
+    let silent = true;
+    const directory: CaptureDirectory = {
+      ...real,
+      async getFileHandle(name, options) {
+        if (silent && name === PAIR[1]) throw new Error('the disk is busy');
+        return real.getFileHandle(name, options);
+      },
+    };
+    const files = await openCaptureFiles({ directory, sleep: async () => {}, answerMs: 50 });
+    files.recognise(documents({ [KITCHEN]: `tier ${TOKEN}`, [GARDEN]: `tier ${TOKEN - 1}` }));
+    const known = () => [KITCHEN, GARDEN].map((project) => files.sink.hasPhotosOf(project));
+    expect(known()).toEqual([null, null]);
+    silent = false;
+    expect(await remove(files, GARDEN)).toBe('ok');
+    expect(known()).toEqual([true, false]);
+    expect(await resume(files, KITCHEN)).toBe('ok');
+    expect(get(files, 1)).toBe(0xa1);
+  });
+
   it('is deleted with its project', async () => {
     const disk = withPair();
     const files = await after(disk);
@@ -457,6 +590,17 @@ describe('a capture from the version before', () => {
     expect(disk.names()).toEqual(expect.arrayContaining(PAIR));
     expect(await remove(files, KITCHEN)).toBe('ok');
     expect(disk.names()).toEqual(['sphanorama-probe']);
+  });
+
+  it('is deleted on a disk with no room at all, opened before or not', async () => {
+    for (const opened of [false, true]) {
+      const disk = withPair();
+      const files = await after(disk);
+      if (opened) await resume(files, KITCHEN);
+      disk.setRoom(disk.names().reduce((sum, name) => sum + disk.bytes(name).length, 0));
+      expect(await remove(files, KITCHEN), `opened: ${opened}`).toBe('ok');
+      expect(disk.names()).toEqual(['sphanorama-probe']);
+    }
   });
 
   it('is refused while a tab on that version has it open, and stays', async () => {
