@@ -321,6 +321,7 @@ inline void Encode(Writer& out, const CaptureGuidance& value) {
   out.PutBool(value.aimKnown);
   out.PutF64(static_cast<double>(value.heldFraction));
   out.PutBool(value.cameraStillLocked);
+  out.PutI32(static_cast<int32_t>(value.saveState));
 }
 
 inline bool Decode(Reader& in, CaptureGuidance& value) {
@@ -332,6 +333,7 @@ inline bool Decode(Reader& in, CaptureGuidance& value) {
   value.aimKnown = in.GetBool();
   value.heldFraction = static_cast<decltype(value.heldFraction)>(in.GetF64());
   value.cameraStillLocked = in.GetBool();
+  value.saveState = static_cast<SaveState>(in.GetI32());
   return in.ok();
 }
 

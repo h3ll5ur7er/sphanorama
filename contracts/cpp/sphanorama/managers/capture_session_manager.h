@@ -9,25 +9,35 @@ namespace sphanorama {
 //
 // It decides *when* to ask each engine, never *how*: it does not decide what "best" means (V6),
 // where a reticle sits (V4), or how bytes are stored (V11).
+//
+// What each code means here. A refusal by a port or a store keeps its own code.
+//
+//   FailedPrecondition   no session is open; for `Begin` and `Resume`, one is
+//                        `Resume`: the photos on disk are another capture's by now
+//                        `FillGaps`: a cell is still to shoot, or the capture has changed since the
+//                        build that found the gaps
+//   NotFound             no such project, no capture to resume, no such cell, no such candidate
+//   SensorUnavailable    `Begin`, `Resume`: nothing here says which way the phone points (ADR 0044)
+//   NotAimed             `ArmBurst`: the camera is off the cell, or no recent reading says where it is
+//   Busy                 `ArmBurst`, `FillGaps`: a burst is under way
+//   InvalidArgument      a plan spec, burst spec or gap that means nothing
+//   Unsupported          `Resume`: a document no capture could have written, which is kept
+//   Internal             an engine answered a plan or a pose that nothing could use
 // @boundary @facade
 class ICaptureSessionManager {
  public:
   virtual ~ICaptureSessionManager() = default;
 
-  // Opens a capture session on a project that already exists.
+  // Opens a session on a project that already exists, and turns on the camera and the sensor. A
+  // refusal turns them off again and leaves the last capture as it was; success ends it.
   //
-  // Refuses before the camera opens: `NotFound` for no such project, `SensorUnavailable` when no
-  // motion sensor can place a frame (ADR 0044). `InvalidArgument` for a spec, and `Internal` for a
-  // plan, that no resume could read back (ADR 0077). It never issues a candidate identity that a
-  // recorded pick of this plan names (ADR 0070), and the store's status when a pick cannot be read.
+  // It never issues a candidate identity that a recorded pick of this plan names (ADR 0070).
   virtual Result<SessionId> Begin(ProjectId project, const CapturePlanSpec& spec) = 0;
 
-  // Picks a session back up from its stored document, on the cells it was captured against and
-  // with the frames the store still holds. Motion is asked again, and refused as `Begin` does.
+  // Picks a session back up from its document, on the cells it was captured against.
   //
-  // `NotFound` when nothing was captured, the store's own status when it could not be read
-  // (ADR 0078), and `Unsupported`, with the document kept, for one no capture could have written.
-  // A candidate whose stored pose is unusable comes back with its frame and no aim (ADR 0065).
+  // A cell whose photos are gone is a hole again, and a photo whose stored pose is unusable comes
+  // back without an aim (ADR 0065). A store that cannot say whether it has a photo reopens nothing.
   virtual Result<SessionId> Resume(ProjectId project) = 0;
 
   virtual Result<CapturePlan> GetPlan() const = 0;
@@ -35,23 +45,21 @@ class ICaptureSessionManager {
   // The session's tick, called from the capture loop whether or not the sensor has anything new:
   // it takes what `IMotionSensorAccess` holds, folds it into the pose and answers where to go.
   //
-  // It also takes at most one frame of an armed burst, since a port cannot wait (ADR 0018). The
-  // action reads `Firing` until the burst is full, then `CellDone`, or `TooFast` if the camera has
-  // left the armed cell, which drops the burst (ADR 0075). A failing tick drops it too, and
-  // releases its locks.
+  // It also takes at most one frame of an armed burst (ADR 0018) and writes at most one photo of an
+  // earlier one to disk (ADR 0093). A failing tick drops the burst and releases its locks. Ticks may
+  // stop for as long as the page likes: a burst does not outlive that, and the session does.
   virtual Result<CaptureGuidance> OnMotion() = 0;
 
-  // Locks the camera and arms a burst at a cell. The ticks that follow take its frames, the first
-  // no sooner than `burst.settleMs`, the rest no closer than `burst.intervalMs` or the camera's
-  // own frame period, and `Candidates` has them once a tick says `CellDone`.
+  // Locks the camera and arms a burst at a cell, which the camera has to be on: a burst files
+  // whatever it sees under that cell (ADR 0041).
   //
-  // `FailedPrecondition` while another burst is in flight, or unless a measured pose is inside the
-  // cell's acceptance cone: a burst files whatever the camera sees under this cell (ADR 0041).
+  // The ticks that follow take its frames, the first no sooner than `burst.settleMs`, the rest no
+  // closer than `burst.intervalMs` or the camera's own frame period.
   virtual Status ArmBurst(NodeId node, const BurstSpec& burst) = 0;
 
   // What the camera can do, as this session last read it: at `Begin`, `Resume` and every
   // `ArmBurst`. A metric the platform would not say keeps its last known value, and zero means it
-  // never said (ADR 0045). `FailedPrecondition` with no session open.
+  // never said (ADR 0045).
   virtual Result<CameraCapabilities> CameraInUse() const = 0;
 
   virtual Result<CoverageState> Coverage() const = 0;
@@ -61,31 +69,26 @@ class ICaptureSessionManager {
   virtual Result<std::vector<Candidate>> Candidates(NodeId node) const = 0;
 
   // One candidate's pixels, reduced to a long edge of `maxEdge`, which is at most
-  // `kFramePreviewMaxEdge` (ADR 0038).
-  //
-  // `NotFound` for a cell not in the plan or a candidate it no longer holds, which a page showing
-  // a strip from before a retake can ask for. The frame is put back in the tier it was found in,
-  // so browsing does not fill the heap.
+  // `kFramePreviewMaxEdge` (ADR 0038). The frame is put back in the tier it was found in, so
+  // browsing does not fill the heap.
   virtual Result<FramePreview> CandidatePreview(NodeId node, CandidateId candidate,
                                                 int32_t maxEdge) const = 0;
 
   // Makes a cell ready to be shot again, dropping a burst in flight on it.
   //
-  // With `replace`, its frames are forgotten and it is a hole that guidance leads back to. A frame
-  // the store will not forget stays, and so does the cell's coverage. Without `replace` they are
-  // kept, so the cell still reads as captured and nothing asks for the new burst by itself.
+  // With `replace`, its photos are deleted and it is a hole that guidance leads back to. That is
+  // written down first, so a store that will not write it keeps the photos. Without `replace` they
+  // stay: the cell still reads as captured, and nothing asks for the new burst by itself.
   virtual Status RequestRetake(NodeId node, bool replace) = 0;
 
   // Appends a cell at each gap's target, so guidance leads there, writes the plan down and answers
-  // it (ADR 0086). No existing cell is moved or renumbered.
-  //
-  // `FailedPrecondition` with no session, while a burst is armed, while a cell is still to shoot,
-  // or for gaps judged against this capture as it no longer stands. `InvalidArgument` for a target
-  // that is not a rotation, or past 2000 cells. The store's own status where it would not write.
-  // Any refusal leaves the plan as it was.
+  // it (ADR 0086). No existing cell is moved or renumbered, and a refusal leaves the plan as it was.
+  // A plan holds at most 2000 cells.
   virtual Result<CapturePlan> FillGaps(const FoundGaps& found) = 0;
 
-  // Writes the session down for a resume, drops a burst in flight and closes the camera.
+  // Drops a burst in flight, turns off the camera and the sensor, and writes the session down for a
+  // resume. The session is over whatever it answers; a refusal says that what the last document
+  // missed will not come back.
   virtual Status End() = 0;
 };
 

@@ -12,6 +12,7 @@ export const MotionCapabilityValues: C.MotionCapability[] = ['None', 'Orientatio
 export const PixelFormatValues: C.PixelFormat[] = ['Unknown', 'RGBA8', 'BGRA8', 'NV12', 'I420', 'Gray8', 'EncodedJpeg'];
 export const TessellationStrategyValues: C.TessellationStrategy[] = ['Rings', 'Geodesic', 'Adaptive'];
 export const GuidanceActionValues: C.GuidanceAction[] = ['Seek', 'HoldStill', 'Firing', 'CellDone', 'SphereDone', 'TooFast', 'AlreadyCaptured', 'Fire'];
+export const SaveStateValues: C.SaveState[] = ['Saved', 'Saving', 'NotSaving'];
 export const ProjectionValues: C.Projection[] = ['Equirectangular', 'Cubemap'];
 export const QualityTierValues: C.QualityTier[] = ['Preview', 'Standard', 'Maximum'];
 export const BuildStageValues: C.BuildStage[] = ['Queued', 'Features', 'PairwiseMatching', 'GlobalSolve', 'CoverageCheck', 'ExposureCompensation', 'GhostDetection', 'SeamFinding', 'Blending', 'Projecting', 'Complete', 'Failed'];
@@ -280,6 +281,7 @@ export function encodeCaptureGuidance(out: Writer, value: C.CaptureGuidance): vo
   out.bool(value.aimKnown);
   out.f64(value.heldFraction);
   out.bool(value.cameraStillLocked);
+  out.i32(SaveStateValues.indexOf(value.saveState));
 }
 
 export function decodeCaptureGuidance(input: Reader): C.CaptureGuidance {
@@ -292,6 +294,7 @@ export function decodeCaptureGuidance(input: Reader): C.CaptureGuidance {
     aimKnown: input.bool(),
     heldFraction: input.f64(),
     cameraStillLocked: input.bool(),
+    saveState: SaveStateValues[input.i32()],
   };
 }
 

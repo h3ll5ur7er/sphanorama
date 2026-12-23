@@ -176,10 +176,7 @@ class ForgetfulQualityEngine final : public IFrameQualityEngine {
   }
 };
 
-// A cell that keeps every frame ever shot at it is a cell that cannot be ranked: scoring reads
-// every candidate's pixels, so ranking faults the whole accumulated set back into the heap at
-// once. On an iPhone that arrived as 25 candidates of 1280x960x4 — 123 MB against a 128 MB
-// ceiling — after five bursts landed on one cell.
+// A cell that kept every frame ever shot at it would fill the disk and the strip it is chosen from.
 class CaptureSessionRetakes : public CaptureSession {
  protected:
   // Newest first, by identity rather than by position, so a candidate that ranks last stays
@@ -230,9 +227,7 @@ TEST_F(CaptureSessionRetakes, ACellStopsGrowingOnceItHasEnoughToChooseFrom) {
 }
 
 TEST_F(CaptureSessionRetakes, WhatACellStopsKeepingItAlsoStopsHolding) {
-  // The half that matters. Dropping a candidate from the vector and leaving its frame in the
-  // store would bound the paperwork and not the memory, which is the entire complaint: the
-  // pixels are what the ranking faults back in.
+  // Dropping a candidate and leaving its frame in the store would bound the list and not the disk.
   auto manager = Rebuilt();
   ASSERT_TRUE(manager->Begin(kProject, Spec()).ok());
   const NodeId node = AimedNode(*manager);
@@ -339,138 +334,48 @@ TEST_F(CaptureSessionRetakes, WhatTheRankingDidNotNameIsNotWhatItCalledWorst) {
       << "the ranked candidates were all dropped, so the assertions above proved nothing";
 }
 
-TEST_F(CaptureSessionRetakes, ADiscardedFrameTheStoreWouldNotLetGoOfKeepsItsCandidateToo) {
-  // The same rule as the trim below, in the other place that forgets. `Discard` — which is what a
-  // replacing retake runs — called `Forget` and threw the status away, then cleared the vector.
-  // A refused `Forget` leaves the entry in place and goes on charging the budget, so clearing the
-  // cell dropped the last handle to bytes the store was still accounting for: an orphan nothing
-  // can name, free, checkpoint or resume.
-  //
-  // Arranged with a pin, which is `Forget`'s own documented refusal: `Pin` promises its span until
-  // `Release`, so the store will not erase the entry underneath one. An earlier version of this
-  // comment blamed `OpfsSpillSink::Drop` and was wrong on both platforms — the browser host's
-  // `drop` answers true on every path, and natively `Forget` reaches no sink at all. `Discard`
-  // retracted that sentence in round 4 and this one kept it, which is the same failure this
-  // branch keeps producing: the correction reached the code and not the test beside it.
+TEST_F(CaptureSessionRetakes, ARetakeEmptiesTheCellThoughTheStoreWillNotLetAFrameGoYet) {
+  // The cell is a hole again, as asked. The frame is the store's to charge for until it lets go, so
+  // the manager keeps the handle and asks again. A pin is what the store refuses to forget under.
   auto manager = Rebuilt();
   ASSERT_TRUE(manager->Begin(kProject, Spec()).ok());
   const NodeId node = AimedNode(*manager);
-
   BurstSpec burst;
   burst.frameCount = 3;
   ASSERT_TRUE(FireBurstOn(*manager, clock, node, burst).ok());
-  const std::vector<Candidate> before = manager->Candidates(node).value;
-  ASSERT_FALSE(before.empty());
-
-  // Pinned, which is the store's own documented refusal: `Pin` promises its span until `Release`,
-  // so erasing the entry underneath it would be a use-after-free.
-  const Candidate& stuck = before.front();
-  ASSERT_TRUE(store->Pin(stuck.frame).ok());
+  const FrameRef stuck = manager->Candidates(node).value.front().frame;
+  ASSERT_TRUE(store->Pin(stuck).ok());
 
   ASSERT_TRUE(manager->RequestRetake(node, true).ok());
+  EXPECT_TRUE(manager->Candidates(node).value.empty());
+  ASSERT_TRUE(store->ResidencyOf(stuck).ok()) << "the arrangement let go of the pinned frame";
 
-  auto kept = manager->Candidates(node);
-  ASSERT_TRUE(kept.ok()) << kept.status.detail;
-  EXPECT_TRUE(std::any_of(kept.value.begin(), kept.value.end(), [&](const Candidate& now) {
-    return now.id.value == stuck.id.value;
-  })) << "a discarded candidate was dropped although its frame could not be forgotten, so the "
-         "bytes are charged to a capture with no handle left to them";
-  EXPECT_TRUE(store->ResidencyOf(stuck.frame).ok())
-      << "the store should still be holding the frame it refused to let go of";
-
-  // And everything it *could* forget is gone, so this is a rule about refusals rather than a
-  // retake that stopped discarding.
-  EXPECT_EQ(kept.value.size(), 1u)
-      << "the candidates whose frames were forgotten should have left the cell";
-
-  // And it is written down, or the frame it holds is one no later session could name or free.
+  ASSERT_TRUE(store->Release(stuck).ok());
   ASSERT_TRUE(manager->End().ok());
-  auto document = projects->ReadDocument(kProject, "session");
-  ASSERT_TRUE(document.ok()) << document.status.detail;
-  int candidateLines = 0;
-  std::istringstream lines(document.value);
-  for (std::string line; std::getline(lines, line);) {
-    if (line.rfind("candidate ", 0) == 0) ++candidateLines;
-  }
-  EXPECT_EQ(candidateLines, 1)
-      << "the kept candidate was not checkpointed, so the frame it holds is one no later session "
-         "can name, cool, trim or free";
+  EXPECT_EQ(store->ResidencyOf(stuck).status.code, StatusCode::NotFound);
+  EXPECT_EQ(store->Budget().value.heapUsedBytes, 0);
 }
 
-TEST_F(CaptureSessionRetakes, AStuckCandidateLeavesOnTheRetakeAfterTheStoreLetsGo) {
-  // "The cell stays covered until a later retake succeeds" is what the contract promises, and a
-  // reviewer found nothing testing the second half: a `Discard` that kept a stuck candidate and
-  // never tried it again passed the whole suite. That is not a smaller bug than the orphan — it
-  // is the ADR 0044 dead end by another door, a cell permanently covered, never a hole again, so
-  // the dwell can never mature on it and its frame is never freed.
+TEST_F(CaptureSessionRetakes, ATrimmedFrameTheStoreWillNotLetGoOfIsForgottenLater) {
   auto manager = Rebuilt();
   ASSERT_TRUE(manager->Begin(kProject, Spec()).ok());
   const NodeId node = AimedNode(*manager);
-
-  BurstSpec burst;
-  burst.frameCount = 3;
-  ASSERT_TRUE(FireBurstOn(*manager, clock, node, burst).ok());
-  const Candidate stuck = manager->Candidates(node).value.front();
-  ASSERT_TRUE(store->Pin(stuck.frame).ok());
-
-  ASSERT_TRUE(manager->RequestRetake(node, true).ok());
-  ASSERT_EQ(manager->Candidates(node).value.size(), 1u) << "the fixture expects one left behind";
-
-  // The pin goes — the caller finished reading, the burst that held it ended — and the next
-  // retake is the one that has to notice.
-  ASSERT_TRUE(store->Release(stuck.frame).ok());
-  ASSERT_TRUE(manager->RequestRetake(node, true).ok());
-
-  EXPECT_TRUE(manager->Candidates(node).value.empty())
-      << "a candidate the store would now let go of was still being kept, so the cell is covered "
-         "for the life of the session and nothing can ever re-shoot it";
-  EXPECT_EQ(store->ResidencyOf(stuck.frame).status.code, StatusCode::NotFound)
-      << "the frame outlived the candidate that named it";
-}
-
-TEST_F(CaptureSessionRetakes, AFrameTheStoreWouldNotLetGoOfKeepsItsCandidate) {
-  // `Forget` can refuse, and when it does the entry stays and the budget goes on accounting for
-  // it — the store says so itself, because its callers are expected to still hold the frame.
-  // Dropping the candidate anyway would throw away the last handle to bytes the store is still
-  // charging for: an orphan nothing can name, free, checkpoint or resume. So a trim that cannot
-  // end a frame keeps the candidate instead, and the next one tries again.
-  auto manager = Rebuilt();
-  ASSERT_TRUE(manager->Begin(kProject, Spec()).ok());
-  const NodeId node = AimedNode(*manager);
-
   BurstSpec burst;
   burst.frameCount = 5;
   for (int retake = 0; retake < 2; ++retake) {
     ASSERT_TRUE(FireBurstOn(*manager, clock, node, burst).ok()) << "retake " << retake;
   }
-  const std::vector<Candidate> before = manager->Candidates(node).value;
-  ASSERT_FALSE(before.empty());
-
-  // The one ranked last, which is where the next trim reaches first. Pinned, which is the
-  // store's own documented refusal: Pin promises its span until Release, so erasing the entry
-  // underneath it would be a use-after-free.
-  const Candidate& doomed = before.back();
+  // The one ranked last, which is where the next trim reaches first.
+  const Candidate doomed = manager->Candidates(node).value.back();
   ASSERT_TRUE(store->Pin(doomed.frame).ok());
 
   ASSERT_TRUE(FireBurstOn(*manager, clock, node, burst).ok());
+  for (const Candidate& kept : manager->Candidates(node).value) EXPECT_NE(kept.id, doomed.id);
+  ASSERT_TRUE(store->ResidencyOf(doomed.frame).ok());
 
-  auto kept = manager->Candidates(node);
-  ASSERT_TRUE(kept.ok()) << kept.status.detail;
-  EXPECT_TRUE(std::any_of(kept.value.begin(), kept.value.end(), [&](const Candidate& now) {
-    return now.id.value == doomed.id.value;
-  })) << "the candidate was dropped although its frame could not be forgotten";
-  EXPECT_TRUE(store->ResidencyOf(doomed.frame).ok())
-      << "the store should still be holding the frame it refused to let go of";
-
-  // And once the pin is gone the next trim finishes the job, so this is a retry rather than a
-  // candidate that has become permanent.
   ASSERT_TRUE(store->Release(doomed.frame).ok());
   ASSERT_TRUE(FireBurstOn(*manager, clock, node, burst).ok());
-  auto after = manager->Candidates(node);
-  ASSERT_TRUE(after.ok());
-  EXPECT_FALSE(std::any_of(after.value.begin(), after.value.end(), [&](const Candidate& now) {
-    return now.id.value == doomed.id.value;
-  })) << "the candidate outlived the refusal that saved it";
+  ASSERT_TRUE(manager->End().ok());
   EXPECT_EQ(store->ResidencyOf(doomed.frame).status.code, StatusCode::NotFound);
 }
 

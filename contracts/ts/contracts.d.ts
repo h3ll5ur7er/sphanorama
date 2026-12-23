@@ -333,73 +333,48 @@ export interface BurstSpec {
 
 /**
  * What the user should do about the cell guidance is naming.
- * `CellDone` is an *edge*: the manager emits it on the one tick a burst fills, and callers act on
- * it once — **unless that tick fails**. Releasing the camera's locks is the last thing a filled
- * burst does, and a track that refuses returns that failure from `OnMotion`, so the cell is
- * committed and no action announces it. The failure winning is deliberate (a camera left locked is
- * the worse problem), which makes this a caller's problem: anything mirroring coverage off
- * `CellDone` has to re-read it on a failed tick too. `AlreadyCaptured` is a *level*: the camera is resting inside the cone of a cell that
- * already holds a capture, and it is true on every tick the phone stays there. They were briefly
- * the same value, which turned a once-per-cell refresh into one per animation frame.
- * `TooFast` is an edge too: the tick a burst was dropped because the camera left the cell it was
- * armed at before the burst was full (ADR 0075). Nothing the burst took is kept, and the cell is
- * still wanted, so the dwell starts again once the camera is back on it. Unless that tick fails,
- * as `CellDone`'s can: a track that refuses to drop its locks returns that failure instead, and
- * the burst is dropped all the same.
- * Appended rather than inserted: the wire carries the index.
+ * `CellDone`, `TooFast` and `Fire` are edges: each is said on one tick, and a client acts on it once.
+ * The rest are said for as long as they hold.
+ * - `CellDone`: the burst is full and the cell is captured.
+ * - `TooFast`: the burst was dropped with everything it took, because the camera left the cell
+ *   (ADR 0075) or the sensor went silent (ADR 0093). The cell is still wanted.
+ * - `AlreadyCaptured`: the camera is resting on a cell that holds a capture.
+ * - `Fire`: the dwell is full and the client arms a burst, as only its ticks can pace one (ADR 0043).
+ *   One it could not act on is said again after another dwell.
+ * Append only, since the wire carries the index.
  */
 export type GuidanceAction = 'Seek' | 'HoldStill' | 'Firing' | 'CellDone' | 'SphereDone' | 'TooFast' | 'AlreadyCaptured' | 'Fire';
+
+/**
+ * Whether what has been captured would survive the tab (ADR 0093).
+ * `Saving` lasts for a few ticks after a cell: its photos go out one a tick and the session document
+ * after them, so a client goes on ticking until it is over. `NotSaving` is a refusal, by a full disk
+ * for one, that later ticks go on trying to undo. A device with no spill tier at all reads `Saved`,
+ * since the page knows that before a capture starts.
+ */
+export type SaveState = 'Saved' | 'Saving' | 'NotSaving';
 
 export interface CaptureGuidance {
   targetNode: NodeId;
   angularErrorDeg: number;
   /**
-   * How far the phone is rolled about its own view, in degrees and in (-180, 180]: positive is
-   * clockwise as the user, looking along the view, sees the phone turn, and it wraps at a half-turn
-   * (ADR 0072). It is the roll from level where the phone looks, whichever cell is the target, so a
-   * level phone reads zero and, aimed at the centre of a cell at least 15 degrees from a pole, a
-   * phone reads the roll its frame will have. Within 15 degrees of straight up or down it fades,
-   * and within 5 it is zero, so a cell at a pole asks for none. Unsteady only for a phone turned a
-   * half-turn from level between 5 and 15 degrees from a pole: upside down, or pitched back past
-   * straight up or down.
+   * How far the phone is rolled from level about its own view, in degrees and in (-180, 180]:
+   * positive is clockwise as the user looking along the view sees it. It is the same whichever cell
+   * is the target. It fades within 15 degrees of straight up or down and is zero within 5, so a cell
+   * at a pole asks for no roll (ADR 0072).
    */
   rollErrorDeg: number;
   /** [0,1] */
   stability: number;
   action: GuidanceAction;
   /**
-   * Whether the orientation this answer was computed from was a measurement at all.
-   * It is here because a client has to know which of two answers it is reading and has no other
-   * way to find out. With no aim, `angularErrorDeg` is measured from an identity nobody chose and
-   * comes back near zero for whichever cell happens to sit there — so a page that drew its
-   * reticle from it would show a closed ring on a pose nothing had measured, and a horizon rolled
-   * against nothing. It parks both instead.
-   * Guessing from "the sensor started" is not the same fact: it is wrong for every tick before
-   * the first sample arrives, which is what turned twelve browser tests red when the page tried.
-   * It used to gate a shutter as well, on a device that captured without an aim at all. That
-   * device is refused now (ADR 0044) and the shutter is gone with it; this field is presentation.
-   * Appended rather than inserted, because field order is wire order.
+   * Whether a sensor has measured the direction the rest was worked out from. Without one the errors
+   * are measured from a direction nobody chose, and can read zero.
    */
   aimKnown: boolean;
   /**
-   * How much of the dwell the camera has served on this cell, in [0,1]. One at the moment `action`
-   * is `Fire`, zero whenever there is nothing to hold on.
-   * Published so the ring the user watches and the trigger that fires are **the same number in the
-   * same message**. A client counting its own dwell would be a second copy of a fact this manager
-   * already holds, and the two would disagree exactly when it mattered — a progress bar that
-   * filled and did not fire, or fired before it filled.
-   * It can fill more than once for one cell, and that is not the disagreement above. `Fire` is
-   * re-offered after another full dwell when nothing acted on it, so a client whose arm was
-   * refused — or is simply still crossing the worker — sees the ring restart from zero and climb
-   * again. The ring and the trigger still agree; what a client owes its user in that window is a
-   * word about the arm, because a ring that fills twice with nothing happening reads as a control
-   * that has stopped working.
-   * The dwell is counted here rather than in a client for a reason a client cannot work around:
-   * `performance.now()` keeps moving when the sensor stops delivering, so a page counting elapsed
-   * time matures its dwell on guidance about a cell the phone may have left. This manager has the
-   * sample timestamps and `IClock` side by side, and declines to accumulate over an interval no
-   * pose arrived in (ADR 0043).
-   * Appended, for the same reason as the field above.
+   * How much of the dwell has been served on this cell, in [0,1]: one on the tick that says `Fire`,
+   * and zero with nothing to hold. Drawn as it stands, the ring fills when the burst fires.
    */
   heldFraction: number;
   /**
@@ -407,6 +382,7 @@ export interface CaptureGuidance {
    * same, and the next ticks try again.
    */
   cameraStillLocked: boolean;
+  saveState: SaveState;
 }
 
 export interface CoverageState {
@@ -1008,46 +984,52 @@ export interface ExportSpec {
  * candidate sets, the current pose estimate.
  * It decides *when* to ask each engine, never *how*: it does not decide what "best" means (V6),
  * where a reticle sits (V4), or how bytes are stored (V11).
+ * What each code means here. A refusal by a port or a store keeps its own code.
+ *   FailedPrecondition   no session is open; for `Begin` and `Resume`, one is
+ *                        `Resume`: the photos on disk are another capture's by now
+ *                        `FillGaps`: a cell is still to shoot, or the capture has changed since the
+ *                        build that found the gaps
+ *   NotFound             no such project, no capture to resume, no such cell, no such candidate
+ *   SensorUnavailable    `Begin`, `Resume`: nothing here says which way the phone points (ADR 0044)
+ *   NotAimed             `ArmBurst`: the camera is off the cell, or no recent reading says where it is
+ *   Busy                 `ArmBurst`, `FillGaps`: a burst is under way
+ *   InvalidArgument      a plan spec, burst spec or gap that means nothing
+ *   Unsupported          `Resume`: a document no capture could have written, which is kept
+ *   Internal             an engine answered a plan or a pose that nothing could use
  */
 export interface CaptureSessionManager {
   /**
-   * Opens a capture session on a project that already exists.
-   * Refuses before the camera opens: `NotFound` for no such project, `SensorUnavailable` when no
-   * motion sensor can place a frame (ADR 0044). `InvalidArgument` for a spec, and `Internal` for a
-   * plan, that no resume could read back (ADR 0077). It never issues a candidate identity that a
-   * recorded pick of this plan names (ADR 0070), and the store's status when a pick cannot be read.
+   * Opens a session on a project that already exists, and turns on the camera and the sensor. A
+   * refusal turns them off again and leaves the last capture as it was; success ends it.
+   * It never issues a candidate identity that a recorded pick of this plan names (ADR 0070).
    */
   begin(project: ProjectId, spec: CapturePlanSpec): Promise<Result<SessionId>>;
   /**
-   * Picks a session back up from its stored document, on the cells it was captured against and
-   * with the frames the store still holds. Motion is asked again, and refused as `Begin` does.
-   * `NotFound` when nothing was captured, the store's own status when it could not be read
-   * (ADR 0078), and `Unsupported`, with the document kept, for one no capture could have written.
-   * A candidate whose stored pose is unusable comes back with its frame and no aim (ADR 0065).
+   * Picks a session back up from its document, on the cells it was captured against.
+   * A cell whose photos are gone is a hole again, and a photo whose stored pose is unusable comes
+   * back without an aim (ADR 0065). A store that cannot say whether it has a photo reopens nothing.
    */
   resume(project: ProjectId): Promise<Result<SessionId>>;
   getPlan(): Promise<Result<CapturePlan>>;
   /**
    * The session's tick, called from the capture loop whether or not the sensor has anything new:
    * it takes what `IMotionSensorAccess` holds, folds it into the pose and answers where to go.
-   * It also takes at most one frame of an armed burst, since a port cannot wait (ADR 0018). The
-   * action reads `Firing` until the burst is full, then `CellDone`, or `TooFast` if the camera has
-   * left the armed cell, which drops the burst (ADR 0075). A failing tick drops it too, and
-   * releases its locks.
+   * It also takes at most one frame of an armed burst (ADR 0018) and writes at most one photo of an
+   * earlier one to disk (ADR 0093). A failing tick drops the burst and releases its locks. Ticks may
+   * stop for as long as the page likes: a burst does not outlive that, and the session does.
    */
   onMotion(): Promise<Result<CaptureGuidance>>;
   /**
-   * Locks the camera and arms a burst at a cell. The ticks that follow take its frames, the first
-   * no sooner than `burst.settleMs`, the rest no closer than `burst.intervalMs` or the camera's
-   * own frame period, and `Candidates` has them once a tick says `CellDone`.
-   * `FailedPrecondition` while another burst is in flight, or unless a measured pose is inside the
-   * cell's acceptance cone: a burst files whatever the camera sees under this cell (ADR 0041).
+   * Locks the camera and arms a burst at a cell, which the camera has to be on: a burst files
+   * whatever it sees under that cell (ADR 0041).
+   * The ticks that follow take its frames, the first no sooner than `burst.settleMs`, the rest no
+   * closer than `burst.intervalMs` or the camera's own frame period.
    */
   armBurst(node: NodeId, burst: BurstSpec): Promise<Result<void>>;
   /**
    * What the camera can do, as this session last read it: at `Begin`, `Resume` and every
    * `ArmBurst`. A metric the platform would not say keeps its last known value, and zero means it
-   * never said (ADR 0045). `FailedPrecondition` with no session open.
+   * never said (ADR 0045).
    */
   cameraInUse(): Promise<Result<CameraCapabilities>>;
   coverage(): Promise<Result<CoverageState>>;
@@ -1058,29 +1040,28 @@ export interface CaptureSessionManager {
   candidates(node: NodeId): Promise<Result<Candidate[]>>;
   /**
    * One candidate's pixels, reduced to a long edge of `maxEdge`, which is at most
-   * `kFramePreviewMaxEdge` (ADR 0038).
-   * `NotFound` for a cell not in the plan or a candidate it no longer holds, which a page showing
-   * a strip from before a retake can ask for. The frame is put back in the tier it was found in,
-   * so browsing does not fill the heap.
+   * `kFramePreviewMaxEdge` (ADR 0038). The frame is put back in the tier it was found in, so
+   * browsing does not fill the heap.
    */
   candidatePreview(node: NodeId, candidate: CandidateId, maxEdge: number): Promise<Result<FramePreview>>;
   /**
    * Makes a cell ready to be shot again, dropping a burst in flight on it.
-   * With `replace`, its frames are forgotten and it is a hole that guidance leads back to. A frame
-   * the store will not forget stays, and so does the cell's coverage. Without `replace` they are
-   * kept, so the cell still reads as captured and nothing asks for the new burst by itself.
+   * With `replace`, its photos are deleted and it is a hole that guidance leads back to. That is
+   * written down first, so a store that will not write it keeps the photos. Without `replace` they
+   * stay: the cell still reads as captured, and nothing asks for the new burst by itself.
    */
   requestRetake(node: NodeId, replace: boolean): Promise<Result<void>>;
   /**
    * Appends a cell at each gap's target, so guidance leads there, writes the plan down and answers
-   * it (ADR 0086). No existing cell is moved or renumbered.
-   * `FailedPrecondition` with no session, while a burst is armed, while a cell is still to shoot,
-   * or for gaps judged against this capture as it no longer stands. `InvalidArgument` for a target
-   * that is not a rotation, or past 2000 cells. The store's own status where it would not write.
-   * Any refusal leaves the plan as it was.
+   * it (ADR 0086). No existing cell is moved or renumbered, and a refusal leaves the plan as it was.
+   * A plan holds at most 2000 cells.
    */
   fillGaps(found: FoundGaps): Promise<Result<CapturePlan>>;
-  /** Writes the session down for a resume, drops a burst in flight and closes the camera. */
+  /**
+   * Drops a burst in flight, turns off the camera and the sensor, and writes the session down for a
+   * resume. The session is over whatever it answers; a refusal says that what the last document
+   * missed will not come back.
+   */
   end(): Promise<Result<void>>;
 }
 

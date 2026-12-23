@@ -1,5 +1,6 @@
 #pragma once
 
+#include <deque>
 #include <map>
 #include <optional>
 #include <vector>
@@ -62,6 +63,20 @@ class CaptureSessionManager final : public ICaptureSessionManager {
     int64_t nextFrameNs = 0;
   };
 
+  // What the disk has yet to take. A session document names only frames that have been offered to
+  // the tier, and a frame is forgotten only once no document on disk names it (ADR 0093).
+  struct Backlog {
+    // Left in the heap by a finished burst, and written out one a tick: a frame takes some 30 ms.
+    std::deque<FrameRef> frames;
+    // Turned down by the tier, and offered again now and then.
+    std::deque<FrameRef> refused;
+    // In no cell any more, and still to be forgotten.
+    std::vector<FrameRef> dropped;
+    bool document = false;
+    bool documentRefused = false;
+    int64_t retryNs = 0;
+  };
+
   struct Session {
     ProjectId project;
     SessionId id;
@@ -77,6 +92,7 @@ class CaptureSessionManager final : public ICaptureSessionManager {
     CameraCapabilities camera;
     Dwell dwell;
     std::optional<Burst> burst;
+    Backlog backlog;
     // A finished burst's locks, which the camera would not give back yet.
     bool cameraStillLocked = false;
   };
@@ -89,16 +105,25 @@ class CaptureSessionManager final : public ICaptureSessionManager {
   Result<PoseState> StartTracking(MotionCapability motion);
   // Turns the sensor, the preview and the camera off, and answers whether the camera closed.
   Status StopDevices();
+
   Status WriteSessionDocument() const;
-  // The same with nobody to tell. At every cell, so a tab that dies costs what came after the last.
-  void Checkpoint() const;
+  // Offers every waiting frame to the tier, writes the document and forgets what it stopped naming.
+  // A refused write is tried again by later ticks.
+  Status Save();
+  // One tick's share of the backlog.
+  void SaveSome();
+  void SpillNext();
+  // Whether there is nothing left to do about this frame.
+  bool Spill(const FrameRef& frame);
+  // Whether something is waiting that nothing has refused.
+  bool IsBehind() const;
+  // Forgets a frame no document names, now or once the store lets go of it.
+  void Forget(const FrameRef& frame);
 
   bool HasNode(NodeId node) const;
   const CoverageNode* FindNode(NodeId node) const;
   std::vector<Candidate> AllCandidates() const;
-  // Forgets these frames, and leaves the candidates of those the store would not forget.
-  void Discard(std::vector<Candidate>& candidates);
-  // Sends a cell's frames to the store's cheaper tier (ADR 0023).
+  // Puts a cell's frames in line for the store's cheaper tier (ADR 0023).
   void Cool(const std::vector<Candidate>& candidates);
   // Drops a ranked cell's surplus, of the first `judged` candidates only (ADR 0037).
   void Trim(std::vector<Candidate>& cell, size_t judged);

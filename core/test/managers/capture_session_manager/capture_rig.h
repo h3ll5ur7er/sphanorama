@@ -9,6 +9,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <limits>
 #include <memory>
 #include <span>
 #include <sstream>
@@ -39,10 +40,9 @@ namespace sphanorama {
 
 inline constexpr ProjectId kProject{1};
 
-// What the capture loop does: arm a cell, then keep ticking. A burst takes one frame per tick and
-// no faster than its interval (ADR 0018), so the clock has to move for it to finish — and a helper
-// that ticked forever would turn a burst that never completes into a hung test rather than a
-// failing one.
+// What the capture loop does: arm a cell, then keep ticking until the burst is full and what it took
+// is on disk. A burst takes one frame a tick and no faster than its interval (ADR 0018), so the clock
+// has to move. Bounded, so a burst that never ends fails a test rather than hanging it.
 inline Status FireBurstOn(ICaptureSessionManager& manager, ManualClock& clock, NodeId node,
                    const BurstSpec& burst) {
   if (auto armed = manager.ArmBurst(node, burst); !armed.ok()) return armed;
@@ -52,7 +52,13 @@ inline Status FireBurstOn(ICaptureSessionManager& manager, ManualClock& clock, N
   for (int32_t tick = 0; tick < burst.frameCount * 4 + 8; ++tick) {
     auto guidance = manager.OnMotion();
     if (!guidance.ok()) return guidance.status;
-    if (guidance.value.action == GuidanceAction::CellDone) return Status::Ok();
+    if (guidance.value.action == GuidanceAction::CellDone) {
+      for (int saving = 0; saving < 32 && guidance.value.saveState == SaveState::Saving; ++saving) {
+        guidance = manager.OnMotion();
+        if (!guidance.ok()) return guidance.status;
+      }
+      return Status::Ok();
+    }
     clock.AdvanceMs(burst.intervalMs);
   }
   return Fail(StatusCode::Internal, "test", "the burst never finished");
@@ -398,8 +404,7 @@ inline constexpr int64_t kPreviewFrameBytes = 32 * 24 * 4;
 
 class CaptureSessionUnderPressure : public ::testing::Test {
  protected:
-  // Eight frames: enough for a burst of three, the siblings a retake faults back in to score
-  // against, and nothing like enough for the sphere the test below captures.
+  // Eight frames: enough for a burst, and nothing like enough for the sphere a test captures.
   static constexpr int64_t kCeilingBytes = kPreviewFrameBytes * 8;
 
   void SetUp() override {
@@ -465,13 +470,12 @@ class ResumedSession : public CaptureSession {
   FakeSpillSink sink;
 };
 
-// A store that takes a stated number of frames back and then refuses, and that can be told to
-// refuse a clear outright. Everything else is the real store's: what is under test is what the
-// *manager* does with a refusal partway through, and a hand-written stub would have had to
-// reimplement the tiering to get there.
+// The real store, except that it can be told to take only so many frames back, or to refuse a clear,
+// a forget, or the adoption of one frame.
 class StubbornStore final : public IFrameStoreAccess {
  public:
-  StubbornStore(std::shared_ptr<IFrameStoreAccess> inner, int adoptions)
+  explicit StubbornStore(std::shared_ptr<IFrameStoreAccess> inner,
+                         int adoptions = std::numeric_limits<int>::max())
       : inner_(std::move(inner)), adoptions_(adoptions) {}
 
   Result<FrameRef> Allocate(int32_t w, int32_t h, PixelFormat f) override {
@@ -482,10 +486,14 @@ class StubbornStore final : public IFrameStoreAccess {
   Result<Residency> ResidencyOf(const FrameRef& f) override { return inner_->ResidencyOf(f); }
   Result<bool> Has(const FrameRef& f) override { return inner_->Has(f); }
   Status Demote(const FrameRef& f, Residency t) override { return inner_->Demote(f, t); }
-  Status Forget(const FrameRef& f) override { return inner_->Forget(f); }
+  Status Forget(const FrameRef& f) override {
+    if (refuse_forget_) return Fail(StatusCode::Internal, "test", "not letting go");
+    return inner_->Forget(f);
+  }
   Result<uint64_t> TierGeneration() override { return inner_->TierGeneration(); }
 
   Status Adopt(const FrameRef& frame) override {
+    if (frame.id == unadoptable_) return Fail(unadoptable_code_, "test", "not this one");
     if (adoptions_-- <= 0) return Fail(StatusCode::Internal, "test", "not taking any more");
     return inner_->Adopt(frame);
   }
@@ -497,12 +505,20 @@ class StubbornStore final : public IFrameStoreAccess {
   }
 
   void RefuseClear(bool refuse) { refuse_clear_ = refuse; }
+  void RefuseForget(bool refuse) { refuse_forget_ = refuse; }
+  void RefuseToAdopt(FrameId frame, StatusCode code) {
+    unadoptable_ = frame;
+    unadoptable_code_ = code;
+  }
   int Clears() const { return clears_; }
 
  private:
   std::shared_ptr<IFrameStoreAccess> inner_;
   int adoptions_;
   bool refuse_clear_ = false;
+  bool refuse_forget_ = false;
+  FrameId unadoptable_;
+  StatusCode unadoptable_code_ = StatusCode::Ok;
   int clears_ = 0;
 };
 
