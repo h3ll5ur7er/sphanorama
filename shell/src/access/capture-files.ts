@@ -100,9 +100,17 @@ const ATTEMPTS = 30;
 const DELAY_MS = 100;
 const ANSWER_MS = 5000;
 
-const isHeld = (cause: unknown) =>
-  (cause as { name?: unknown } | null)?.name === 'NoModificationAllowedError';
-const isMissing = (cause: unknown) => (cause as { name?: unknown } | null)?.name === 'NotFoundError';
+const nameOf = (cause: unknown) => (cause as { name?: unknown } | null)?.name;
+const isMissing = (cause: unknown) => nameOf(cause) === 'NotFoundError';
+
+/** Somebody has the file open. */
+class Held extends Error {}
+
+/** What a browser calls that where a file is opened or renamed. WebKit has the second name, seen in 26.0. */
+const HELD_NAMES: unknown[] = ['NoModificationAllowedError', 'InvalidStateError'];
+const orHeld = (cause: unknown): never => {
+  throw HELD_NAMES.includes(nameOf(cause)) ? new Held(String(cause)) : cause;
+};
 
 function letGo(handle: SyncAccessHandle): void {
   try {
@@ -159,7 +167,7 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
   const lock = async (name: string, create: boolean): Promise<SyncAccessHandle> => {
     const handle = await answered(name, root.getFileHandle(name, { create }));
     if (!handle.createSyncAccessHandle) throw new Error('this browser has no synchronous access handles');
-    return answered(name, handle.createSyncAccessHandle(), letGo);
+    return answered(name, handle.createSyncAccessHandle().catch(orHeld), letGo);
   };
 
   /** All of `names` or none, waiting for whoever has them open. */
@@ -170,7 +178,7 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
         try {
           got.push(await lock(names[got.length], create));
         } catch (cause) {
-          if (!isHeld(cause) || attempt >= ATTEMPTS) throw cause;
+          if (!(cause instanceof Held) || attempt >= ATTEMPTS) throw cause;
           attempt += 1;
           await sleep(DELAY_MS);
         }
@@ -198,7 +206,7 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
     letGo(await lock(PROBE, true));
   } catch (cause) {
     // Another tab's probe, a moment ago.
-    if (!isHeld(cause)) throw cause;
+    if (!(cause instanceof Held)) throw cause;
   }
 
   const names: string[] = [];
@@ -282,7 +290,7 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
     }
     const photos = await answered(OLD_PHOTOS, root.getFileHandle(OLD_PHOTOS));
     if (!photos.move) throw new Error('this browser cannot rename a file');
-    await answered(OLD_PHOTOS, photos.move(root, photosName));
+    await answered(OLD_PHOTOS, photos.move(root, photosName).catch(orHeld));
     await unlink([OLD_INDEX]);
   };
 
@@ -290,14 +298,19 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
     const got: Ready = { project, said: 'ok', host: null, unlink: false };
     let handles: SyncAccessHandle[] = [];
     try {
-      if (oldIsSilent && namesOld.has(project)) {
-        old = await readOld();
-        oldIsSilent = false;
-        sayWhoseOldIs();
-      }
-      if (old !== null && namesOld.get(project) === old) {
-        await adoptOld(old, project, create);
-        old = null;
+      try {
+        if (oldIsSilent && namesOld.has(project)) {
+          old = await readOld();
+          oldIsSilent = false;
+          sayWhoseOldIs();
+        }
+        if (old !== null && namesOld.get(project) === old) {
+          await adoptOld(old, project, create);
+          old = null;
+        }
+      } catch (cause) {
+        // Another tab has made them this capture's own, and may have those open.
+        if (!isMissing(cause)) throw cause;
       }
       handles = await lockAll(filesOf(project), create);
       const [photos, a, b] = handles.map(fileOver);
@@ -307,7 +320,7 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
       handles.forEach(letGo);
       // Deleting a capture takes no more than having its files to oneself, or finding none.
       if (!create && (handles.length > 0 || isMissing(cause))) return got;
-      got.said = isHeld(cause) ? 'busy' : 'failed';
+      got.said = cause instanceof Held ? 'busy' : 'failed';
       console.warn(`sphanorama files: the photos of project ${project} are not available —`, String(cause));
     }
     return got;

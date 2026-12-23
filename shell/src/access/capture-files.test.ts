@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   openCaptureFiles, type CaptureDirectory, type CaptureFiles, type CaptureFilesOptions,
 } from './capture-files';
-import { fakeDisk, fromALaterVersion, hashOf, photo, type FakeDisk } from './fake-files';
+import { fakeDisk, fromALaterVersion, hashOf, HELD_AS, photo, type FakeDisk } from './fake-files';
 
 const KITCHEN = 1001;
 const GARDEN = 1002;
@@ -295,8 +295,8 @@ describe('deleting a project', () => {
     expect(disk.names()).toEqual(['sphanorama-probe']);
   });
 
-  it('is refused while another tab has the capture open, and takes nothing', async () => {
-    const disk = fakeDisk();
+  it.each(HELD_AS)('is refused while another tab has the capture open, and takes nothing (%s)', async (heldAs) => {
+    const disk = fakeDisk(heldAs);
     const mine = await at(disk);
     const theirs = await at(disk);
     await begin(mine, KITCHEN);
@@ -319,9 +319,9 @@ describe('deleting a project', () => {
   });
 });
 
-describe('two tabs', () => {
+describe.each(HELD_AS)('two tabs (%s)', (heldAs) => {
   it('capture side by side', async () => {
-    const disk = fakeDisk();
+    const disk = fakeDisk(heldAs);
     const mine = await at(disk);
     const theirs = await at(disk);
     expect(await begin(mine, KITCHEN)).toBe('ok');
@@ -332,7 +332,7 @@ describe('two tabs', () => {
   });
 
   it('cannot both have one capture: the second hears so within about three seconds', async () => {
-    const disk = fakeDisk();
+    const disk = fakeDisk(heldAs);
     const mine = await at(disk);
     await begin(mine, KITCHEN);
     const slept: number[] = [];
@@ -347,7 +347,7 @@ describe('two tabs', () => {
   });
 
   it('get it as soon as the other lets go, one file after another', async () => {
-    const disk = fakeDisk();
+    const disk = fakeDisk(heldAs);
     const mine = await at(disk);
     await begin(mine, KITCHEN);
     put(mine, 1, 0xa1);
@@ -465,8 +465,8 @@ describe('a capture from the version before', () => {
   const PAIR = ['sphanorama-spill-resident', 'sphanorama-spill-resident.index'];
 
   /** Frames 1, 3 and 5 of 16 bytes, with a hole before the last, as that version left them. */
-  const withPair = () => {
-    const disk = fakeDisk();
+  const withPair = (heldAs?: string) => {
+    const disk = fakeDisk(heldAs);
     disk.put(PAIR[0], new Uint8Array([...photo(0xa1), ...photo(0xc3), ...photo(0), ...photo(0xe5)]));
     const index = JSON.stringify({
       v: 2, g: TOKEN, end: 64, slots: [[1, 0, 16], [3, 16, 16], [5, 48, 16]], free: [[16, [32]]],
@@ -603,14 +603,40 @@ describe('a capture from the version before', () => {
     }
   });
 
-  it('is refused while a tab on that version has it open, and stays', async () => {
-    const disk = withPair();
+  it.each(HELD_AS)('is refused while a tab on that version has it open, and stays (%s)', async (heldAs) => {
+    const disk = withPair(heldAs);
     const theirs = disk.open(PAIR[0]);
     const files = await after(disk);
     expect(await resume(files, KITCHEN)).toBe('busy');
     theirs.close();
     expect(await resume(files, KITCHEN)).toBe('ok');
     expect(get(files, 1)).toBe(0xa1);
+  });
+
+  it.each([false, true])('is open to nobody else once another tab has taken it over (index silent at the start: %s)',
+    async (atFirst) => {
+    const disk = withPair();
+    const mine = await after(disk);
+    const real = disk.directory();
+    let silent = atFirst;
+    const theirs = await after(disk, { directory: {
+      ...real,
+      async getFileHandle(name, options) {
+        if (silent && name === PAIR[1]) throw new Error('the disk is busy');
+        return real.getFileHandle(name, options);
+      },
+    } });
+    silent = false;
+    expect(await resume(mine, KITCHEN)).toBe('ok');
+    expect(await remove(theirs, KITCHEN)).toBe('busy');
+    expect(await resume(theirs, KITCHEN)).toBe('busy');
+    expect(get(mine, 1)).toBe(0xa1);
+
+    disk.endWorkers();
+    expect(await resume(theirs, KITCHEN)).toBe('ok');
+    expect(get(theirs, 1)).toBe(0xa1);
+    expect(await remove(theirs, KITCHEN)).toBe('ok');
+    expect(disk.names()).toEqual(['sphanorama-probe']);
   });
 
   it('is not mixed up with one that such a tab has begun since', async () => {
@@ -650,8 +676,8 @@ describe('a browser', () => {
     await expect(openCaptureFiles({ directory })).rejects.toThrow('no synchronous access handles');
   });
 
-  it('that has them has them while another tab is finding that out', async () => {
-    const disk = fakeDisk();
+  it.each(HELD_AS)('that has them has them while another tab is finding that out (%s)', async (heldAs) => {
+    const disk = fakeDisk(heldAs);
     const theirs = disk.open('sphanorama-probe');
     await expect(openCaptureFiles({ directory: disk.directory() })).resolves.toBeDefined();
     theirs.close();
