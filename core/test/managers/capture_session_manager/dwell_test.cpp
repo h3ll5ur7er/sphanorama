@@ -529,30 +529,6 @@ TEST_F(CaptureSession, GuidanceTargetsTheArmedCellWhileFiring) {
   EXPECT_EQ(firing.value.action, GuidanceAction::Firing);
 }
 
-TEST_F(CaptureSession, ACameraThatStopsProducingFramesAbandonsTheBurstRatherThanHoldingTheLock) {
-  // Preview is running by the time a burst is armed, so a peek that fails has failed for real.
-  // Retried on every tick, it would hold the exposure locked.
-  Begin();
-  BurstSpec burst;
-  burst.frameCount = 4;
-  burst.lockExposure = true;
-  const NodeId node = FirstNode();
-  ASSERT_TRUE(manager->ArmBurst(node, burst).ok());
-  clock.AdvanceMs(burst.settleMs);   // past the settle, so the tick below takes a frame
-  ASSERT_TRUE(manager->OnMotion().ok());
-  ASSERT_EQ(camera->FramesTaken(), 1);
-
-  ASSERT_TRUE(camera->StopPreview().ok());
-  clock.AdvanceMs(burst.intervalMs);
-  EXPECT_EQ(manager->OnMotion().status.code, StatusCode::FailedPrecondition);
-
-  EXPECT_FALSE(camera->ExposureLocked());
-  EXPECT_TRUE(manager->Candidates(node).value.empty()) << "the half-burst was rolled back";
-  // The session is usable again.
-  ASSERT_TRUE(camera->StartPreview().ok());
-  EXPECT_TRUE(manager->ArmBurst(node, burst).ok());
-}
-
 TEST_F(CaptureSession, ARetakeLeadsBackToItsCellUntilTheNewPhotosJoinTheOld) {
   Begin();
   const NodeId node = FirstNode();

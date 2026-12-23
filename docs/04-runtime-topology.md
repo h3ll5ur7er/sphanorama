@@ -32,7 +32,7 @@ Frames are most of the memory, so one component decides where their bytes are: t
 | Tier | In code | What is there |
 | --- | --- | --- |
 | In memory, in use | `HeapPinned` | A frame that somebody is reading. It cannot move |
-| In memory | `HeapEncoded` | A frame that nobody is reading. The name promises more than it does: the bytes are plain RGBA, not compressed |
+| In memory | `HeapUnpinned` | A frame that nobody is reading. The bytes are plain RGBA, not compressed |
 | Spill file | `Spilled` | The frames of finished cells, in a file on the device, one for each project. A photo takes three eighths of its room in memory there |
 
 - **The store has a ceiling and refuses at it.** Running out of WebAssembly memory kills the tab, so the

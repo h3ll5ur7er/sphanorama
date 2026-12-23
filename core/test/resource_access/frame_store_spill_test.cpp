@@ -521,26 +521,6 @@ TEST_F(FrameStoreSpill, DemotingASpilledFrameBackToTheHeapBringsItsBytesWithIt) 
   EXPECT_TRUE(store.Release(frame).ok());
 }
 
-TEST_F(FrameStoreSpill, FaultingInStillRespectsTheCeiling) {
-  // The sink changes where the bytes are, and not whether there is room for them.
-  MemoryFrameStoreAccess tight(kFrameBytes * 2, &sink);
-  auto spilled = tight.Allocate(kWidth, kHeight, PixelFormat::RGBA8);
-  ASSERT_TRUE(spilled.ok());
-  ASSERT_TRUE(tight.Demote(spilled.value, Residency::Spilled).ok());
-
-  std::vector<FrameRef> hogs;
-  while (true) {
-    auto more = tight.Allocate(kWidth, kHeight, PixelFormat::RGBA8);
-    if (!more.ok()) break;
-    hogs.push_back(more.value);
-  }
-
-  EXPECT_EQ(tight.Pin(spilled.value).status.code, StatusCode::FrameStoreExhausted);
-  auto residency = tight.ResidencyOf(spilled.value);
-  ASSERT_TRUE(residency.ok());
-  EXPECT_EQ(residency.value, Residency::Spilled);
-}
-
 TEST_F(FrameStoreSpill, AForgetTheSinkRefusesLeavesTheFrameAccountedFor) {
   // Only the store knows that this frame is in the file. Erasing the entry after a failed `Drop`
   // would strand the bytes, and free budget for room the device does not have.

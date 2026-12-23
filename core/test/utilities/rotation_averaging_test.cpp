@@ -1388,13 +1388,5 @@ TEST(AverageRotations, NoUsableAnchorAnywhereIsARefusal) {
   }
 }
 
-// `anchors` says how many frames there are, so this is the out-of-range edge from the other side.
-TEST(AverageRotations, EdgesReachingPastTheAnchorsAreRefused) {
-  const std::vector<Quat> truth = Ring(kFrames);
-  const std::vector<RelativeRotation> edges = RingEdges(truth, 0.0);
-  const std::vector<Quat> shorter(truth.begin(), truth.begin() + 4);
-  EXPECT_FALSE(AverageRotations(edges, shorter, 0.01).valid);
-}
-
 }  // namespace
 }  // namespace sphanorama

@@ -697,9 +697,6 @@ TEST(CoveragePlanner, AConeNobodyCouldMeasureAgainstIsRefusedRatherThanPlanned) 
     spec.verticalFovDeg = 50.0;
     spec.overlapTarget = 0.30;
     spec.acceptanceConeDeg = cone;
-    Intrinsics lens;
-    lens.width = 1280;
-    lens.height = 960;
 
     RingsCoveragePlannerEngine rings;
     EXPECT_EQ(rings.Plan(spec).status.code, StatusCode::InvalidArgument)

@@ -39,13 +39,12 @@ TEST_F(CaptureSession, APreviewShowsTheFrameACandidateNames) {
   const NodeId node = AimedNode(viewer);
   ASSERT_TRUE(FireBurstOn(viewer, clock, node, BurstSpec{}).ok());
   const std::vector<Candidate> ranked = viewer.Candidates(node).value;
-  ASSERT_FALSE(ranked.empty());
+  ASSERT_GT(ranked.size(), 1u);
 
-  auto preview = viewer.CandidatePreview(node, ranked.front().id, 128);
+  // Not the first, which a lookup that ignored the id would answer with.
+  auto preview = viewer.CandidatePreview(node, ranked.back().id, 128);
   ASSERT_TRUE(preview.ok()) << preview.status.detail;
-  // A lookup that took the cell's first candidate would pass every other assertion here with the
-  // wrong picture.
-  EXPECT_EQ(preview.value.frame.value, ranked.front().frame.id.value);
+  EXPECT_EQ(preview.value.frame.value, ranked.back().frame.id.value);
   EXPECT_EQ(preview.value.format, PixelFormat::RGBA8);
   EXPECT_GT(preview.value.width, 0);
   EXPECT_GT(preview.value.height, 0);

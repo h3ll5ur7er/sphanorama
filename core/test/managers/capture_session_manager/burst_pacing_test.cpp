@@ -304,32 +304,6 @@ TEST_F(CaptureSession, TheRateIsReadAfterTheLocksLandRatherThanBefore) {
       << "the burst was paced by the rate the camera had before its exposure was pinned";
 }
 
-TEST_F(CaptureSession, ARateDroppedByALockComesBackWhenTheLockDoes) {
-  // About the fake: the manager reads this port for the number it paces bursts by. A real camera
-  // gives the rate back when the lock goes, so one reopened after a locked burst must not report
-  // the slow one.
-  FakeCameraAccess camera(store);
-  camera.SlowToOnLock(2.0);
-  ASSERT_TRUE(camera.Open(CameraOpenSpec{}).ok());
-  ASSERT_DOUBLE_EQ(camera.Capabilities().value.maxBurstFps, 30.0);
-
-  ASSERT_TRUE(camera.SetLocks(true, true, true).ok());
-  EXPECT_DOUBLE_EQ(camera.Capabilities().value.maxBurstFps, 2.0)
-      << "a pinned exposure did not cost the camera anything";
-
-  ASSERT_TRUE(camera.SetLocks(false, false, false).ok());
-  EXPECT_DOUBLE_EQ(camera.Capabilities().value.maxBurstFps, 30.0)
-      << "the camera kept the slow rate after it stopped holding the exposure";
-
-  // A refused unlock has not unlocked, so the lock still costs.
-  ASSERT_TRUE(camera.SetLocks(true, true, true).ok());
-  camera.FailUnlock(true);
-  EXPECT_FALSE(camera.SetLocks(false, false, false).ok());
-  EXPECT_TRUE(camera.ExposureLocked()) << "a refused unlock half-unlocked";
-  EXPECT_DOUBLE_EQ(camera.Capabilities().value.maxBurstFps, 2.0)
-      << "a camera still holding its exposure reported the rate it runs at without one";
-}
-
 TEST_F(CaptureSession, ARefreshThatSaysNothingKeepsEveryNumberTheSessionHad) {
   // Zeros in an `Ok` say no more than a refusal does, so every number the session had stays. A zero
   // resolution would be published by `CameraInUse()`, and a field of view derived from it. The

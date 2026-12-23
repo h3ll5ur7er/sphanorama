@@ -3,7 +3,7 @@
 namespace sphanorama {
 namespace {
 constexpr const char* kComponent = "NullCameraAccess";
-constexpr const char* kReason = "no camera port: the browser adapter is not wired to the core yet";
+constexpr const char* kReason = "this core has no camera";
 }  // namespace
 
 Result<CameraCapabilities> NullCameraAccess::Open(const CameraOpenSpec&) {

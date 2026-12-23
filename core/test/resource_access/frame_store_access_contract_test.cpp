@@ -142,6 +142,9 @@ TYPED_TEST(FrameStoreAccessContract, FaultingInIsRefusedWhenTheHeapHasNoRoomLeft
   }
 
   EXPECT_EQ(this->store->Pin(spilled).status.code, StatusCode::FrameStoreExhausted);
+  auto residency = this->store->ResidencyOf(spilled);
+  ASSERT_TRUE(residency.ok());
+  EXPECT_EQ(residency.value, Residency::Spilled);
   auto after = this->store->Budget();
   ASSERT_TRUE(after.ok());
   EXPECT_LE(after.value.heapUsedBytes, after.value.heapCeilingBytes);

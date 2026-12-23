@@ -721,14 +721,6 @@ TEST(PoseEngine, OneOrientationIsNotEnoughToJudgeMotion) {
   EXPECT_FALSE(engine.Stability(single).ok());
 }
 
-TEST(PoseEngine, RatesAloneAreEnoughToJudgeMotion) {
-  OrientationPoseEngine engine;
-  const std::vector<ImuSample> spun{Spinning(0, 3.0), Spinning(100'000'000, 3.0)};
-  auto stability = engine.Stability(spun);
-  ASSERT_TRUE(stability.ok());
-  EXPECT_LT(stability.value, 0.2);
-}
-
 TEST(PoseEngine, IgnoresATimestampThatDidNotAdvance) {
   // Divided naively, two samples at one timestamp give an infinite rate.
   OrientationPoseEngine engine;

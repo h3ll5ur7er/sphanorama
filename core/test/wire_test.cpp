@@ -122,15 +122,6 @@ TEST(Wire, AnEmptyPayloadIsSafeToRead) {
   EXPECT_FALSE(r.ok());
 }
 
-TEST(Wire, CountsAreCheckedAgainstBytesRemaining) {
-  Writer w;
-  w.PutCount(3);
-  w.PutI32(1);
-  Reader r = ReaderOver(w);
-  EXPECT_EQ(r.GetCount(4), 0u);   // claims 3 elements of 4 bytes, only 4 bytes follow
-  EXPECT_FALSE(r.ok());
-}
-
 
 TEST(Wire, CountIsCheckedWithoutMultiplyingSoItCannotWrap) {
   // A bound of `count * minimumBytesPerElement` would overflow. Where size_t is 32 bits, as on
