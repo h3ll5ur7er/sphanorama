@@ -55,6 +55,27 @@ class WireTypeTest(unittest.TestCase):
         with self.assertRaises(contract_gen.ContractSyntaxError):
             parse("struct S { std::map<int,int> x; };\n")
 
+    def test_a_float_that_would_cross_is_refused(self):
+        # A double on the wire, so reading one back is a narrowing: 1e300 is undefined, and an
+        # infinity in practice, which passes any check for a positive number.
+        method = ("// @boundary @facade\nclass IX {{\n public:\n"
+                  "  virtual Status Go({}) = 0;\n}};\n")
+        for header, line in (("struct S {\n  double a = 0;\n  float b = 0;\n};\n"
+                              + method.format("const S& s"), 3),
+                             (method.format("float ratio"), 4),
+                             (method.format("const float ratio"), 4)):
+            with self.subTest(header=header), \
+                    self.assertRaises(contract_gen.ContractSyntaxError) as refused:
+                contract_gen.emit_cpp_codec(contract_gen.parse(header, "types/s.h"))
+            self.assertTrue(str(refused.exception).startswith(f"types/s.h:{line}: "),
+                            str(refused.exception))
+
+    def test_a_float_that_stays_in_the_core_is_not(self):
+        module = parse("struct PixelMatch { float ax = 0; };\n"
+                       "// @boundary @facade\nclass IX {\n public:\n"
+                       "  virtual Status Go(double ratio) = 0;\n};\n")
+        self.assertNotIn("PixelMatch", contract_gen.emit_cpp_codec(module))
+
 
 class CodecTest(unittest.TestCase):
     def setUp(self):
@@ -282,7 +303,7 @@ class MethodTableTest(unittest.TestCase):
         # A table lookup on the raw spelling therefore misses `const int32_t`, falls back to the
         # mirror's `double`, and quietly reinstates the narrowing the test above exists to stop —
         # in the one place nobody would look again, because the plain spelling still works.
-        for spelling in ("const int32_t maxEdge", "const int32_t& maxEdge", "int32_t& maxEdge"):
+        for spelling in ("const int32_t maxEdge", "const int32_t& maxEdge"):
             module = parse(
                 "// @boundary @facade\n"
                 "class ICaptureSessionManager {\n"

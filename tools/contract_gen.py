@@ -21,6 +21,9 @@ from pathlib import Path
 BOUNDARY_MARKER = "@boundary"
 FACADE_MARKER = "@facade"
 
+# A marker begins its comment line: a sentence about one is not one.
+MARKER_LINE_RE = re.compile(r"\s*(?:@boundary|@facade)\b")
+
 # The scalar subset. Anything else is a hard error rather than a guess.
 SCALARS = {
     "bool": "boolean",
@@ -77,6 +80,16 @@ class ContractSyntaxError(Exception):
 
 
 @dataclass
+class _Place:
+    """The line being read, which is what a refusal has to name."""
+    header: str
+    line: int = 0
+
+    def __str__(self) -> str:
+        return f"{self.header}:{self.line}"
+
+
+@dataclass
 class IdAlias:
     name: str
     doc: list[str] = field(default_factory=list)
@@ -101,6 +114,7 @@ class Field:
     type: str
     cpp: str = "double"
     doc: list[str] = field(default_factory=list)
+    place: str = ""
 
 
 @dataclass
@@ -123,6 +137,7 @@ class Param:
     name: str
     ts: str
     cpp: str
+    place: str = ""
 
 
 @dataclass
@@ -206,12 +221,23 @@ SKIPPABLE = re.compile(
 
 
 def _collect_doc(pending: list[str]) -> list[str]:
-    doc = [line for line in pending
-           if BOUNDARY_MARKER not in line and FACADE_MARKER not in line]
-    return [d for d in doc if d.strip()]
+    return [line for line in pending if line.strip() and not MARKER_LINE_RE.match(line)]
 
 
-def parse(text: str) -> Module:
+def _markers(pending: list[str]) -> set[str]:
+    return {marker for line in pending if MARKER_LINE_RE.match(line)
+            for marker in (BOUNDARY_MARKER, FACADE_MARKER) if marker in line}
+
+
+def parse(text: str, header: str = "header") -> Module:
+    at = _Place(header)
+    try:
+        return _parse(text, at)
+    except ContractSyntaxError as refusal:
+        raise ContractSyntaxError(f"{at}: {refusal}") from None
+
+
+def _parse(text: str, at: _Place) -> Module:
     module = Module()
     lines = text.splitlines()
     i = 0
@@ -220,6 +246,7 @@ def parse(text: str) -> Module:
 
     while i < len(lines):
         line = lines[i]
+        at.line = i + 1
 
         if line.strip().startswith("#") or "namespace" in line:
             i += 1
@@ -230,6 +257,12 @@ def parse(text: str) -> Module:
             pending.append(doc_match.group(1))
             i += 1
             continue
+
+        markers = _markers(pending)
+        if markers and not CLASS_RE.match(line):
+            raise ContractSyntaxError(
+                f"{' '.join(sorted(markers))} marks {(line.strip() or 'a blank line')!r}, which is "
+                f"not the `class Name {{` the generator reads, so nothing would cross")
 
         if not line.strip():
             pending.clear()
@@ -245,7 +278,7 @@ def parse(text: str) -> Module:
         m = ENUM_RE.match(line)
         if m:
             body, i = _read_body(lines, i)
-            module.declarations.append(Enum(m.group(1), _parse_enum_members(body, m.group(1)),
+            module.declarations.append(Enum(m.group(1), _parse_enum_members(body, m.group(1), at),
                                             _collect_doc(pending)))
             pending = []
             continue
@@ -256,7 +289,7 @@ def parse(text: str) -> Module:
             if templated:
                 pending, templated = [], False
                 continue
-            struct = Struct(m.group(1), _parse_fields(body, m.group(1)), _collect_doc(pending))
+            struct = Struct(m.group(1), _parse_fields(body, m.group(1), at), _collect_doc(pending))
             if struct.fields:
                 module.declarations.append(struct)
             pending = []
@@ -265,12 +298,15 @@ def parse(text: str) -> Module:
         m = CLASS_RE.match(line)
         if m:
             body, i = _read_body(lines, i)
-            is_boundary = any(BOUNDARY_MARKER in d for d in pending)
-            if is_boundary:
-                name = m.group(1)
+            name = m.group(1)
+            if markers == {FACADE_MARKER}:
+                raise ContractSyntaxError(
+                    f"interface {name}: {FACADE_MARKER} dispatches what {BOUNDARY_MARKER} mirrors, "
+                    f"so it needs both")
+            if markers:
                 module.declarations.append(Interface(
-                    name, _parse_methods(body, name), _collect_doc(pending),
-                    facade=any(FACADE_MARKER in d for d in pending)))
+                    name, _parse_methods(body, name, at), _collect_doc(pending),
+                    facade=FACADE_MARKER in markers))
             pending = []
             continue
 
@@ -326,19 +362,25 @@ def _read_body(lines: list[str], start: int) -> tuple[str, int]:
     return "\n".join(body), i
 
 
-def _parse_enum_members(body: str, name: str) -> list[str]:
-    members = []
-    # Comments are cut per line before the lines are joined: joined first, a trailing comment on one
-    # member ran to the end of the body and swallowed the members after it.
-    code = " ".join(_split_comment(line)[0] for line in body.splitlines())
-    for raw in code.split(","):
-        item = raw.strip()
-        if not item:
-            continue
-        m = re.fullmatch(r"(\w+)(?:\s*=\s*[^,]+)?", item)
-        if not m:
-            raise ContractSyntaxError(f"enum {name}: cannot parse member {item!r}")
-        members.append(m.group(1))
+def _parse_enum_members(body: str, name: str, at: _Place) -> list[str]:
+    members: list[str] = []
+    first = at.line
+    # Comments are cut per line, so that a trailing one cannot swallow the members after it.
+    for index, line in enumerate(body.splitlines()):
+        at.line = first + index
+        for item in (piece.strip() for piece in _split_comment(line)[0].split(",")):
+            if not item:
+                continue
+            m = re.fullmatch(r"(\w+)(?:\s*=\s*(.+))?", item)
+            if not m:
+                raise ContractSyntaxError(f"enum {name}: cannot parse member {item!r}")
+            # C++ sends the value and TypeScript reads an index into this list, so any other value
+            # would arrive as another member's name, or as none.
+            if m.group(2) not in (None, str(len(members))):
+                raise ContractSyntaxError(
+                    f"enum {name}: {item!r} is member {len(members)}, and a value other than that "
+                    f"would cross as the wrong name")
+            members.append(m.group(1))
     return members
 
 
@@ -381,11 +423,13 @@ def _split_top_level_commas(declarators: str) -> list[str]:
     return pieces
 
 
-def _parse_fields(body: str, name: str) -> list[Field]:
+def _parse_fields(body: str, name: str, at: _Place) -> list[Field]:
     fields: list[Field] = []
     pending: list[str] = []
+    first = at.line
 
-    for raw in body.splitlines():
+    for index, raw in enumerate(body.splitlines()):
+        at.line = first + index
         line = raw.strip()
         if not line:
             pending.clear()
@@ -433,17 +477,20 @@ def _parse_fields(body: str, name: str) -> list[Field]:
                     raise ContractSyntaxError(
                         f"struct {name}: cannot parse declarator {piece!r}")
                 fields.append(Field(piece, map_type(cpp_type, f"struct {name}.{piece}"),
-                                    _canonical_cpp(cpp_type), _collect_doc(pending)))
+                                    _canonical_cpp(cpp_type), _collect_doc(pending), str(at)))
         pending = []
     return fields
 
 
-def _parse_methods(body: str, name: str) -> list[Method]:
+def _parse_methods(body: str, name: str, at: _Place) -> list[Method]:
     methods: list[Method] = []
     pending: list[str] = []
     buffer = ""
+    first = at.line
 
-    for raw in body.splitlines():
+    for index, raw in enumerate(body.splitlines()):
+        if not buffer:
+            at.line = first + index
         code, trailing = _split_comment(raw)
         stripped = code.strip()
         doc = DOC_RE.match(raw)
@@ -480,7 +527,7 @@ def _parse_methods(body: str, name: str) -> list[Method]:
         returns, method_name, params = m.group(1), m.group(2), m.group(3)
         methods.append(Method(
             method_name,
-            _parse_params(params, f"{name}::{method_name}"),
+            _parse_params(params, f"{name}::{method_name}", at),
             map_type(returns, f"{name}::{method_name} return", as_return=True),
             _collect_doc(pending)))
         pending = []
@@ -491,7 +538,7 @@ def _parse_methods(body: str, name: str) -> list[Method]:
     return methods
 
 
-def _parse_params(params: str, context: str) -> list[Param]:
+def _parse_params(params: str, context: str, at: _Place) -> list[Param]:
     out: list[Param] = []
     if not params.strip():
         return out
@@ -503,7 +550,11 @@ def _parse_params(params: str, context: str) -> list[Param]:
                 f"{context}: parameter {piece!r} has no name — an unnamed parameter cannot be "
                 f"mirrored, and a guessed name would document nothing")
         name, cpp = m.group(2), m.group(1).strip()
-        out.append(Param(name, map_type(cpp, f"{context} parameter {name}"), cpp))
+        if cpp.endswith("&") and not re.search(r"^const\b|\bconst\s*&$", cpp):
+            raise ContractSyntaxError(
+                f"{context}: parameter {name} is a reference the method can write through, and "
+                f"arguments cross one way: take it by const reference and return what is written")
+        out.append(Param(name, map_type(cpp, f"{context} parameter {name}"), cpp, str(at)))
     return out
 
 
@@ -685,7 +736,8 @@ def _parse_contracts(root: Path) -> Module:
         path = base / rel
         if not path.is_file():
             continue
-        module.declarations.extend(parse(path.read_text()).declarations)
+        module.declarations.extend(
+            parse(path.read_text(), str(path.relative_to(root))).declarations)
     return module
 
 
@@ -774,6 +826,15 @@ import { Reader, Writer } from './wire';
 """
 
 
+def _refuse_float(what: str, declared: Field | Param) -> None:
+    # Everything with a fraction crosses as a double, so a float would be decoded by a narrowing
+    # that is undefined for 1e300 and in practice an infinity, which passes a check for `> 0`.
+    if _canonical_cpp(declared.cpp) == "float":
+        raise ContractSyntaxError(
+            f"{declared.place}: {what} {declared.name} is a float, which cannot be read back "
+            f"from the double it crosses as; declare it double")
+
+
 def _reachable_types(module: Module, methods: list[BoundaryMethod]) -> list[str]:
     """Names of every value type a boundary call can carry, in declaration order."""
     structs, enums, ids = _index(module)
@@ -795,11 +856,13 @@ def _reachable_types(module: Module, methods: list[BoundaryMethod]) -> list[str]
             raise ContractSyntaxError(f"boundary references unknown type {name!r}")
         wanted.add(name)
         for field in struct.fields:
+            _refuse_float(f"{name} field", field)
             visit(_field_wire_kind(struct, field))
 
     for method in methods:
         visit(wire_kind_from_ts(method.returns))
         for param in method.params:
+            _refuse_float(f"{method.wire_name} parameter", param)
             visit(wire_kind_from_ts(param.ts))
 
     order = [d.name for d in module.declarations
