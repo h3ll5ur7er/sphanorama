@@ -150,9 +150,11 @@ describe('the photos of a project, on the disk', () => {
     const frames = Array.from({ length: PAST_ONE_BLOCK }, (_, at) => 2 ** 51 + at);
     for (const frame of frames) put(host, frame, photo(1));
     expect(disk.bytes(COPIES[0]).length, 'the premise').toBeGreaterThan(16 * 1024);
+    // The last one stays, or the file of photos would be cut short too.
+    const dropped = frames.slice(0, -1);
+    for (const frame of dropped) host.drop(frame);
     disk.setRoom(disk.names().reduce((sum, name) => sum + disk.bytes(name).length, 0));
-    for (const frame of frames) host.drop(frame);
-    expect(frames.every((frame) => put(host, frame + PAST_ONE_BLOCK, photo(1)))).toBe(true);
+    expect(dropped.every((frame) => put(host, frame + PAST_ONE_BLOCK, photo(1)))).toBe(true);
   });
 });
 
