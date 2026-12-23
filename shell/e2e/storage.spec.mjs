@@ -9,6 +9,13 @@ import {
 
 test.skip(!existsSync(dist), 'run: npm run build');
 
+/** What another app that takes the camera looks like from here. */
+const loseTheCamera = (page) => page.evaluate(() => {
+  for (const track of document.querySelector('video').srcObject.getTracks()) {
+    track.dispatchEvent(new Event('ended'));
+  }
+});
+
 test('a document store that will not open is not read as having nothing', async ({ page }) => {
   // A newer build's database, which an older build meets after a rollback. The host starts empty and
   // nothing fails, but a capture may still be on disk, and a new one would empty the tier holding its
@@ -274,6 +281,23 @@ test('a cell that finishes as the page goes out of sight is there after a reload
   }
 });
 
+test('a capture at rest does not call anything kept once the site data is cleared',
+  async ({ page }) => {
+  const server = await serve();
+  try {
+    await openPage(page, server);
+    await startCapturing(page);
+    await loseTheCamera(page);
+    await expect(page.locator('#stage')).toContainText('What you captured is kept');
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Storage.clearDataForOrigin',
+                   { origin: new URL(server.appUrl).origin, storageTypes: 'indexeddb' });
+    await expect(page.locator('#stage')).toContainText('may be lost when you close it');
+  } finally {
+    await server.close();
+  }
+});
+
 test('photos that found no room are saved once there is some, though the capture has stopped',
   async ({ page }) => {
   const server = await serve();
@@ -286,11 +310,7 @@ test('photos that found no room are saved once there is some, though the capture
     await cdp.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: used + 1_000_000 });
     await shootACell(page);
     await expect(page.locator('#panel-toggle')).toContainText('not saving', { timeout: 15000 });
-    await page.evaluate(() => {
-      for (const track of document.querySelector('video').srcObject.getTracks()) {
-        track.dispatchEvent(new Event('ended'));
-      }
-    });
+    await loseTheCamera(page);
     await expect(page.locator('#stage')).toContainText('Not all of your photos are saved');
 
     await cdp.send('Storage.overrideQuotaForOrigin', { origin });

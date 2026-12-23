@@ -154,6 +154,9 @@ describe('a spill tier that outlives the tab', () => {
     expect(first.every((b) => b === 0xa1)).toBe(true);
   });
 
+  /** So many that the index outgrows its first 16 kB, which a file only does with a `truncate`. */
+  const FRAMES = 1500;
+
   it('names every frame it named before, whenever the tab is killed', () => {
     // A reload ends the worker between any two calls, so what each call leaves on the disk has to be
     // an index the next page can read. Enough frames for the file to grow and to get shorter again.
@@ -173,9 +176,9 @@ describe('a spill tier that outlives the tab', () => {
     };
     watch('write');
     watch('truncate');
-    for (let next = 2; next < 900; ++next) host.write(next, frame(0xb2));
-    for (let next = 2; next < 900; ++next) host.drop(next);
-    expect(left.length).toBeGreaterThan(1700);
+    for (let next = 2; next < FRAMES; ++next) host.write(next, frame(0xb2));
+    for (let next = 2; next < FRAMES; ++next) host.drop(next);
+    expect(left.length).toBeGreaterThan(2 * FRAMES - 100);
 
     for (const bytes of left) {
       const survived = fakeFile();
@@ -190,7 +193,7 @@ describe('a spill tier that outlives the tab', () => {
     const host = createSpillHost(file, index);
     host.write(1, frame(0xa1));
     index.throwTruncates(true);
-    for (let next = 2; next < 900; ++next) host.write(next, frame(0xb2));
+    for (let next = 2; next < FRAMES; ++next) host.write(next, frame(0xb2));
 
     const after = createSpillHost(file, index);
     expect(after.has(1, 16)).toBe(true);

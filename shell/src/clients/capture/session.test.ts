@@ -422,18 +422,34 @@ describe('a capture that stops', () => {
       expect(r.stage()).toMatch(/not all of your photos are saved.*leave this page open/i);
       expect(r.stage()).not.toMatch(saved);
       r.world.photosKept = true;
-      r.session.photosKeptChanged();
+      r.session.savingChanged();
       expect(r.stage()).toMatch(saved);
       r.world.photosKept = false;
-      r.session.photosKeptChanged();
+      r.session.savingChanged();
       expect(r.stage()).not.toMatch(saved);
     }
     // Only the line about a capture at rest is about its photos.
     r.world.photosKept = true;
     r.session.grew(PLAN);
     await settle();
-    r.session.photosKeptChanged();
+    r.session.savingChanged();
     expect(r.stage()).toMatch(/^capturing/);
+  });
+
+  it('does not call anything kept while the page cannot save, and says so once it can', async () => {
+    // The photos can be on the disk and what names them not, and then a reload finds none of them.
+    r.world.saving = false;
+    for (const [why, saved] of [['camera', /taken away.*is kept/], ['done', /complete.*preview/]] as const) {
+      r.session.ended(why);
+      expect(r.stage()).toMatch(/not saving.*may be lost when you close it/i);
+      expect(r.stage()).not.toMatch(saved);
+      r.world.saving = true;
+      r.session.savingChanged();
+      expect(r.stage()).toMatch(saved);
+      r.world.saving = false;
+      r.session.savingChanged();
+      expect(r.stage()).not.toMatch(saved);
+    }
   });
 
   it('keeps the way on while the camera is still away', async () => {

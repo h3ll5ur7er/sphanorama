@@ -280,6 +280,34 @@ describe('the photos that are still to be written when a capture stops', () => {
     expect(loop.saving()).toBe(false);
   });
 
+  it('are waited for from the stop on, before the core has said that there are any', async () => {
+    const { loop, world, sample } = rig();
+    loop.start(PLAN);
+    await sample();
+    expect(loop.saving()).toBe(false);
+    answering(world);
+    loop.stop();
+    expect(loop.saving()).toBe(true);
+    await settle();
+    expect(loop.saving()).toBe(false);
+  });
+
+  it('are left to the capture where it goes on, whatever an older answer says', async () => {
+    const { loop, world, seen, sample } = rig();
+    loop.start(PLAN);
+    await sample();
+    const late = held<Result<CaptureGuidance>>();
+    world.onMotion = () => late.answer;
+    loop.stop();
+    await settle();
+    loop.goOn();
+    const asked = world.asked;
+    late.give(ok(guidance({ saveState: 'NotSaving' })));
+    await settle();
+    expect(seen.kept).toBe(true);
+    expect(world.asked).toBe(asked);
+  });
+
   it('go out where the cell finished on a tick that the stop did not wait for', async () => {
     const { loop, world, sample } = rig();
     loop.start(PLAN);

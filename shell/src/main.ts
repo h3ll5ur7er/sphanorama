@@ -156,7 +156,7 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore) {
       if (kept === photosKept) return;
       photosKept = kept;
       openPanel(panel.dataset.open === 'true');
-      session.photosKeptChanged();
+      session.savingChanged();
     },
     failed: callFailed,
     ended: (why) => session.ended(why),
@@ -315,7 +315,10 @@ async function main() {
     showSaving(storageError === null);
     // A store that loaded can stop saving in the middle of a capture, and one that did not load
     // never starts (ADR 0079).
-    remote.onPersistChange((failing) => showSaving(storageError === null && failing === null));
+    remote.onPersistChange((failing) => {
+      showSaving(storageError === null && failing === null);
+      session.savingChanged();
+    });
     // For the browser tests, which drive the boundary directly.
     Object.assign(window as unknown as Record<string, unknown>, {
       sphanoramaCore: core,

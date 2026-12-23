@@ -91,6 +91,23 @@ describe('the lock write chain', () => {
     }
   });
 
+  it('answers whoever waits behind a write that never settles', async () => {
+    vi.useFakeTimers();
+    try {
+      const asked: string[] = [];
+      const writeLocks = createLockWriteChain((wanted: string) => {
+        asked.push(wanted);
+        return new Promise<string>(() => {});
+      }, 3000);
+      const waiting = Promise.all([writeLocks('one'), writeLocks('two'), writeLocks('three')]);
+      await vi.advanceTimersByTimeAsync(9000);
+      expect(await waiting).toEqual([1, 2, 3].map(() => ({ answered: false })));
+      expect(asked).toEqual(['one']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('carries on after a write the camera rejected', async () => {
     const asked: string[] = [];
     const writeLocks = createLockWriteChain((wanted: string) => {

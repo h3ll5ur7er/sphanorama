@@ -22,26 +22,26 @@ export function createLockWriteChain<W, T>(
   write: (wanted: W) => Promise<T>,
   timeoutMs: number = LOCK_WRITE_TIMEOUT_MS,
 ): (wanted: W) => Promise<LockWrite<T>> {
-  let chain: Promise<unknown> = Promise.resolve();
+  /** Resolves with the last write, whoever still waits for it. */
+  let settledSoFar: Promise<unknown> = Promise.resolve();
+  /** Resolves when the last caller has been answered, which a timeout does too. */
+  let answeredSoFar: Promise<unknown> = Promise.resolve();
 
   return (wanted: W): Promise<LockWrite<T>> => {
     // The caller stops waiting after the timeout, and the queue does not: a release that overtook a
     // stuck write would be undone by it, and leave the camera locked.
-    //
-    // The clock starts when the write reaches the track. Started in the queue, a slow camera would be
-    // blamed for the writes in front, and each refusal adds a release to those.
-    let reached: () => void;
-    const reaches = new Promise<void>((resolve) => { reached = resolve; });
-    const settled = chain.then(() => {
-      reached();
-      return write(wanted);
-    });
-    chain = settled.catch(() => undefined);
-    return Promise.race([
+    const settled = settledSoFar.then(() => write(wanted));
+    settledSoFar = settled.catch(() => undefined);
+    // The clock starts when the caller in front has its answer. Started in the queue, a slow camera
+    // would be blamed for the writes in front, and each refusal adds a release to those. Started at
+    // the track, nobody behind a write that never settles would ever be answered.
+    const answer = Promise.race([
       settled.then((done): LockWrite<T> => ({ answered: true, done })),
-      reaches.then(() => new Promise<LockWrite<T>>((resolve) => {
+      answeredSoFar.then(() => new Promise<LockWrite<T>>((resolve) => {
         setTimeout(() => resolve({ answered: false }), timeoutMs);
       })),
     ]);
+    answeredSoFar = answer.catch(() => undefined);
+    return answer;
   };
 }
