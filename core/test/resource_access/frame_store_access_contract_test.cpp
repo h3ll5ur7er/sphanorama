@@ -168,6 +168,24 @@ TYPED_TEST(FrameStoreAccessContract, ForgettingAPinnedFrameIsRefused) {
   EXPECT_TRUE(this->store->Forget(frame).ok());
 }
 
+TYPED_TEST(FrameStoreAccessContract, DemotingAPinnedFrameIsRefused) {
+  // Pin's promise again: a spill frees the buffer, and whoever holds the span would read freed memory.
+  const FrameRef frame = this->Allocate();
+  auto pinned = this->store->Pin(frame);
+  ASSERT_TRUE(pinned.ok());
+  std::fill(pinned.value.begin(), pinned.value.end(), uint8_t{0x42});
+
+  EXPECT_EQ(this->store->Demote(frame, Residency::Spilled).code, StatusCode::FailedPrecondition);
+  EXPECT_EQ(this->store->Demote(frame, Residency::HeapEncoded).code,
+            StatusCode::FailedPrecondition);
+  EXPECT_EQ(this->store->ResidencyOf(frame).value, Residency::HeapPinned);
+  EXPECT_EQ(this->sink.Writes(), 0);
+
+  ASSERT_TRUE(this->store->Release(frame).ok());
+  EXPECT_TRUE(this->store->Demote(frame, Residency::Spilled).ok());
+  EXPECT_EQ(this->FirstByte(frame), 0x42);
+}
+
 TYPED_TEST(FrameStoreAccessContract, AdoptsAFrameSpilledByAStoreThatIsGone) {
   // The reload. A capture's frames end up in the sink when their cell is committed (ADR 0023),
   // and the store that put them there dies with the tab — so the only thing left naming them is
