@@ -1,8 +1,7 @@
 /**
  * Where a planned cell falls in the viewfinder, and which way to turn when it does not.
  *
- * The field of view is the plan's, so that the markers are drawn through the lens the cells were
- * spaced for.
+ * The lens is the plan's, so that the markers are drawn through the one the cells were spaced for.
  */
 import type { Quat } from '../../../../contracts/ts/contracts';
 import { direction, rotateInto } from '../spherical';
@@ -10,7 +9,7 @@ import { direction, rotateInto } from '../spherical';
 const DEG_TO_RAD = Math.PI / 180;
 const RAD_TO_DEG = 180 / Math.PI;
 
-/** The two angles the camera sees, as the plan records them. */
+/** The two angles the camera sees, across the picture and up it. */
 export interface Lens {
   horizontalFovDeg: number;
   verticalFovDeg: number;
@@ -37,6 +36,19 @@ export interface ViewfinderFit {
   frameHeight: number;
   boxWidth: number;
   boxHeight: number;
+}
+
+/**
+ * The plan's lens as the picture has it now. The plan names the angles as the phone was held when the
+ * capture began, and the picture turns with the phone: the wide one belongs to the longer edge. As
+ * planned while the picture has no size yet.
+ */
+export function lensAsHeld(planned: Lens, picture: Pick<ViewfinderFit, 'frameWidth' | 'frameHeight'>): Lens {
+  const { frameWidth, frameHeight } = picture;
+  const { horizontalFovDeg, verticalFovDeg } = planned;
+  const turned = (frameWidth - frameHeight) * (horizontalFovDeg - verticalFovDeg) < 0;
+  return frameWidth > 0 && frameHeight > 0 && turned
+    ? { horizontalFovDeg: verticalFovDeg, verticalFovDeg: horizontalFovDeg } : planned;
 }
 
 /**

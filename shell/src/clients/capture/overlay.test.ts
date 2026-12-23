@@ -11,6 +11,7 @@ import { planOverlay } from './overlay';
 import type {
   CapturePlan, CoverageNode, CoverageState, NodeId, Quat,
 } from '../../../../contracts/ts/contracts';
+import type { ViewfinderFit } from './sighting';
 
 const LENS = { horizontalFovDeg: 66, verticalFovDeg: 52 };
 
@@ -213,15 +214,11 @@ describe('planOverlay', () => {
 });
 
 describe('planOverlay against the box the video is painted in', () => {
-  // The overlay's markers are fractions of the camera frame; the page paints that frame into a
-  // box of a different shape with `object-fit: cover`. Reported from a phone, where the AR "took
-  // a bit to get used to": every marker was a little in from where the thing it named actually
-  // was, and the cell being aimed at did not sit under the reticle.
+  // `object-fit: cover` crops the frame into a box of another shape, so a fraction of the frame is not
+  // a fraction of the box.
   const PORTRAIT = { frameWidth: 960, frameHeight: 1280, boxWidth: 900, boxHeight: 1650 };
 
   it('keeps the cell being aimed at under the reticle, whatever the box', () => {
-    // The one marker whose position can be checked by eye on a phone: point at a cell and its
-    // ring has to land on the centre of the picture, because that is what the reticle marks.
     const overlay = planOverlay({
       plan: plan(cell(1, 0, 0)),
       coverage: coverage(1),
@@ -234,13 +231,57 @@ describe('planOverlay against the box the video is painted in', () => {
   });
 
   it('pushes a marker out to where the crop actually put the thing it names', () => {
-    const off = { plan: plan(cell(1, -25, 0)), coverage: coverage(1), attitude: ahead,
+    const off = { plan: plan(cell(1, -10, 0)), coverage: coverage(1), attitude: ahead,
                   targetNode: 1 as NodeId };
     const unfitted = planOverlay(off);
     const fitted = planOverlay({ ...off, fit: PORTRAIT });
 
     expect(unfitted.rings[0].x).toBeGreaterThan(0.5);
     expect(fitted.rings[0].x).toBeGreaterThan(unfitted.rings[0].x);
+  });
+});
+
+describe('planOverlay on a phone that is turned', () => {
+  // The lens that `Begin` stores is named as the phone was held then, and the picture is as it is
+  // held now.
+  const LONG = 66;
+  const SHORT = (2 * Math.atan(Math.tan((LONG * Math.PI) / 360) * 0.75) * 180) / Math.PI;
+  const begun = {
+    portrait: { horizontalFovDeg: SHORT, verticalFovDeg: LONG },
+    landscape: { horizontalFovDeg: LONG, verticalFovDeg: SHORT },
+  };
+  const held = {
+    portrait: { frameWidth: 960, frameHeight: 1280, boxWidth: 412, boxHeight: 915 },
+    landscape: { frameWidth: 1280, frameHeight: 960, boxWidth: 915, boxHeight: 412 },
+  };
+  const ways = ['portrait', 'landscape'] as const;
+
+  for (const start of ways) {
+    for (const now of ways) {
+      it(`puts a cell where a ${now} picture shows it, in a capture begun in ${start}`, () => {
+        const fit = held[now];
+        const { rings } = planOverlay({
+          plan: { nodes: [cell(1, -7, 9)], spec: begun[start] } as unknown as CapturePlan,
+          coverage: coverage(1), attitude: ahead, targetNode: 1 as NodeId, fit,
+        });
+        // The same pinhole both ways: 1280 pixels across 66 degrees, scaled as `cover` scales it.
+        const focal = (640 / Math.tan((LONG * Math.PI) / 360))
+          * Math.max(fit.boxWidth / fit.frameWidth, fit.boxHeight / fit.frameHeight);
+        const [round, up] = [(7 * Math.PI) / 180, (9 * Math.PI) / 180];
+        expect(rings[0].x * fit.boxWidth).toBeCloseTo(fit.boxWidth / 2 + focal * Math.tan(round), 3);
+        expect(rings[0].y * fit.boxHeight)
+          .toBeCloseTo(fit.boxHeight / 2 - (focal * Math.tan(up)) / Math.cos(round), 3);
+      });
+    }
+  }
+
+  it('keeps the lens as planned until the picture has a size', () => {
+    const at = (fit?: ViewfinderFit) => planOverlay({
+      plan: { nodes: [cell(1, -7, 9)], spec: begun.portrait } as unknown as CapturePlan,
+      coverage: coverage(1), attitude: ahead, targetNode: 1 as NodeId, fit,
+    }).rings[0];
+    const unmeasured = at({ frameWidth: 0, frameHeight: 0, boxWidth: 915, boxHeight: 412 });
+    expect({ x: unmeasured.x, y: unmeasured.y }).toEqual({ x: at().x, y: at().y });
   });
 });
 

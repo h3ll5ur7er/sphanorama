@@ -6,7 +6,7 @@
  * painter's job. Which cell to go to is the planner's answer (V4), `CaptureGuidance.targetNode`.
  */
 import type { CapturePlan, CoverageState, NodeId, Quat } from '../../../../contracts/ts/contracts';
-import { intoViewfinder, sight, type ViewfinderFit } from './sighting';
+import { intoViewfinder, lensAsHeld, sight, type ViewfinderFit } from './sighting';
 import { holesOf, isCovered } from '../coverage';
 
 export interface RingMark {
@@ -66,13 +66,13 @@ const ARROW_REACH = 0.4;
 
 export function planOverlay(input: OverlayInput): Overlay {
   const { plan, coverage, attitude, targetNode } = input;
-  const lens = {
+  const planned = {
     horizontalFovDeg: plan.spec?.horizontalFovDeg ?? 0,
     verticalFovDeg: plan.spec?.verticalFovDeg ?? 0,
   };
   // `Begin` takes the angles from the camera, so a plan without them was never sized, and a frustum of
   // zero width lands every marker on infinity.
-  const sized = lens.horizontalFovDeg > 0 && lens.verticalFovDeg > 0;
+  const sized = planned.horizontalFovDeg > 0 && planned.verticalFovDeg > 0;
   if (!sized) return { rings: [], arrow: null };
 
   const holes = holesOf(coverage);
@@ -81,6 +81,7 @@ export function planOverlay(input: OverlayInput): Overlay {
   const asked = input.holding ?? 0;
   const holding = Number.isFinite(asked) ? Math.min(1, Math.max(0, asked)) : 0;
   const fit = input.fit;
+  const lens = fit ? lensAsHeld(planned, fit) : planned;
   const place = (x: number, y: number) => (fit ? intoViewfinder(x, y, fit) : { x, y });
 
   const rings: RingMark[] = [];
