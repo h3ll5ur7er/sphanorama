@@ -8,6 +8,9 @@
 
 #include "sphanorama/resource_access/motion_sensor_access.h"
 #include "support/fake_motion_sensor_access.h"
+#if defined(PLATFORM_PORTS)
+#include PLATFORM_PORTS
+#endif
 
 namespace sphanorama {
 namespace {
@@ -20,7 +23,14 @@ class MotionSensorAccessContract : public ::testing::Test {
   std::unique_ptr<IMotionSensorAccess> sensor = Factory::Create();
 };
 
+// A build for one platform adds that platform's port (`bridge/test/browser_ports.h`), which compiles
+// nowhere else.
+#if defined(PLATFORM_PORTS)
+using Implementations =
+    ::testing::Types<FakeMotionSensorAccessFactory, platform::MotionSensorAccessFactory>;
+#else
 using Implementations = ::testing::Types<FakeMotionSensorAccessFactory>;
+#endif
 TYPED_TEST_SUITE(MotionSensorAccessContract, Implementations);
 
 TYPED_TEST(MotionSensorAccessContract, ReportsWhatItCanMeasure) {

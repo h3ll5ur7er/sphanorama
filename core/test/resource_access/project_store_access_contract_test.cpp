@@ -8,6 +8,9 @@
 #include "sphanorama/resource_access/project_store_access.h"
 #include "resource_access/project_store_access/memory_project_store_access.h"
 #include "support/fake_project_store_access.h"
+#if defined(PLATFORM_PORTS)
+#include PLATFORM_PORTS
+#endif
 
 namespace sphanorama {
 namespace {
@@ -29,8 +32,16 @@ struct MemoryProjectStoreAccessFactory {
   static void FailSaves(IProjectStoreAccess&) {}
 };
 
+// A build for one platform adds that platform's port (`bridge/test/browser_ports.h`), which compiles
+// nowhere else.
+#if defined(PLATFORM_PORTS)
+using Implementations =
+    ::testing::Types<FakeProjectStoreAccessFactory, MemoryProjectStoreAccessFactory,
+                     platform::ProjectStoreAccessFactory>;
+#else
 using Implementations = ::testing::Types<FakeProjectStoreAccessFactory,
                                          MemoryProjectStoreAccessFactory>;
+#endif
 TYPED_TEST_SUITE(ProjectStoreAccessContract, Implementations);
 
 TYPED_TEST(ProjectStoreAccessContract, ADocumentComesBackAsItWasWritten) {

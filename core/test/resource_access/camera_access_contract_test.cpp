@@ -12,6 +12,9 @@
 #include "sphanorama/resource_access/camera_access.h"
 #include "support/fake_camera_access.h"
 #include "resource_access/camera_access/null_camera_access.h"
+#if defined(PLATFORM_PORTS)
+#include PLATFORM_PORTS
+#endif
 
 namespace sphanorama {
 namespace {
@@ -30,8 +33,15 @@ class CameraAccessContract : public ::testing::Test {
   }
 };
 
-// `NullCameraAccess` has a test of its own below, since refusing what needs a camera is its whole job.
+// A build for one platform adds that platform's port (`bridge/test/browser_ports.h`), which compiles
+// nowhere else. `NullCameraAccess` has a test of its own below, since refusing what needs a camera is
+// its whole job.
+#if defined(PLATFORM_PORTS)
+using Implementations =
+    ::testing::Types<FakeCameraAccessFactory, platform::CameraAccessFactory>;
+#else
 using Implementations = ::testing::Types<FakeCameraAccessFactory>;
+#endif
 TYPED_TEST_SUITE(CameraAccessContract, Implementations);
 
 TYPED_TEST(CameraAccessContract, OpenReportsWhatTheLensCanDo) {
