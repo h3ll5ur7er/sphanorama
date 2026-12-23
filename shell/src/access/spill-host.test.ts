@@ -71,6 +71,22 @@ describe('the photos of a project, on the disk', () => {
     expect(get(after, 2)).toBe(0xb2);
   });
 
+  it('uses the room of a large one for as many small ones as fit in it', () => {
+    // A capture from before photos were packed (ADR 0103), with a cell taken again.
+    const disk = fakeDisk();
+    const host = hostOn(disk);
+    put(host, 1, photo(0xa1, 40));
+    put(host, 2, photo(0xb2, 40));
+    host.drop(1);
+    for (const frame of [3, 4]) expect(put(host, frame, photo(frame))).toBe(true);
+    expect(disk.bytes(PHOTOS)).toHaveLength(80);
+    expect(put(host, 5, photo(5))).toBe(true);
+    expect(disk.bytes(PHOTOS)).toHaveLength(96);
+    const after = reloaded(disk);
+    expect([3, 4, 5].map((frame) => get(after, frame))).toEqual([3, 4, 5]);
+    expect(get(after, 2, 40)).toBe(0xb2);
+  });
+
   it('keeps the two apart when a frame changes its size', () => {
     const host = hostOn(fakeDisk());
     put(host, 1, photo(0xa1));

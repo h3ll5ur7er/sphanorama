@@ -364,7 +364,8 @@ TEST_F(FrameStoreSpill, TheHashOfAPhotoIsExactAsADouble) {
   for (int value = 1; value <= 8; ++value) {
     Fill(frame, static_cast<uint8_t>(value));
     ASSERT_TRUE(store.Demote(frame, Residency::Spilled).ok());
-    const uint64_t hash = sink.HashOf(frame.id.value);
+    Bytes stored = sink.Held(frame.id.value);
+    const uint64_t hash = sink.Read(frame.id.value, stored).value;
     EXPECT_NE(hash, 0u) << "which stands for a photo with none";
     EXPECT_EQ(static_cast<uint64_t>(static_cast<double>(hash)), hash) << "filled with " << value;
   }

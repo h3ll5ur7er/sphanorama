@@ -2,7 +2,8 @@
 
 **Status:** accepted; narrowed by
 [0030](0030-the-spill-tier-is-resident-and-carries-its-own-index.md), under which a name per session
-is the fallback
+is the fallback; amended by [0103](0103-a-photo-is-stored-at-three-eighths-of-its-size.md), which packs a
+photo and drops its content hash
 
 ## Context
 [ADR 0019](0019-the-core-runs-in-a-worker.md) moved the core into a worker so that a spilled frame

@@ -115,7 +115,7 @@ test('deleting a capture takes its photos off the disk', async ({ page, server }
   const mine = (files) => files.filter(({ name }) => name.startsWith(`sphanorama-capture-${project}`));
   const kept = mine(await storedFiles(page));
   expect(kept).toHaveLength(3);
-  expect(Math.max(...kept.map(({ size }) => size))).toBeGreaterThan(5 * 640 * 480 * 4 - 1);
+  expect(Math.max(...kept.map(({ size }) => size))).toBeGreaterThan(5 * 640 * 480 * 1.5 - 1);
 
   // The capture that is running too: whoever deletes it has ended it, or finds it gone.
   const deleted = await page.evaluate(async (id) => {

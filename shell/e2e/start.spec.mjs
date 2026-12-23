@@ -94,11 +94,11 @@ test('a capture this version cannot read is listed with the reason, and a new on
 test('a new capture says how much room is missing first, and starts all the same if told to',
   async ({ page, server }) => {
   await page.addInitScript(() => {
-    navigator.storage.estimate = async () => ({ quota: 500e6, usage: 100e6 });
+    navigator.storage.estimate = async () => ({ quota: 200e6, usage: 100e6 });
   });
   await openPage(page, server);
   await page.locator('#enable').click();
-  await expect(page.locator('#ask-text')).toContainText(/room for 400 MB: \d+ MB are missing/, {
+  await expect(page.locator('#ask-text')).toContainText(/room for 100 MB: \d+ MB are missing/, {
     timeout: 15000,
   });
   await expectReadable(page.locator('#ask-text'));

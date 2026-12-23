@@ -27,7 +27,6 @@ class FakeSpillSink final : public ISpillSink {
   // Test affordances, and what they say of a frame is about the open project's, as the calls are.
   bool Holds(uint64_t frame) const { return Files().count(frame) != 0; }
   const std::vector<uint8_t>& Held(uint64_t frame) const { return Files().at(frame).bytes; }
-  uint64_t HashOf(uint64_t frame) const { return Files().at(frame).hash; }
   // One bit of a stored photo, changed behind everybody's back.
   void Damage(uint64_t frame) { projects_[open_].at(frame).bytes.front() ^= 1; }
   // A photo stored before hashes were.

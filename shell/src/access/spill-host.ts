@@ -49,7 +49,7 @@ interface Contents {
   /** Where the next frame goes if no hole fits it. */
   end: number;
   slots: Map<number, Slot & { hash: number }>;
-  /** Reused by exact length: the frames of a capture are all one size. */
+  /** The first that is large enough is used, and what is left of it stays here. */
   free: Slot[];
 }
 
@@ -202,9 +202,14 @@ export function createSpillHost(frames: SpillFile, copies: [SpillFile, SpillFile
     write(frame, bytes, hash) {
       if (!readable) return false;
       const next = copyOfContents();
-      const hole = next.free.findIndex((slot) => slot.length === bytes.length);
-      const offset = hole < 0 ? next.end : next.free.splice(hole, 1)[0].offset;
-      if (hole < 0) next.end += bytes.length;
+      const hole = next.free.findIndex((slot) => slot.length >= bytes.length);
+      const offset = hole < 0 ? next.end : next.free[hole].offset;
+      if (hole < 0) {
+        next.end += bytes.length;
+      } else {
+        const left = next.free[hole].length - bytes.length;
+        next.free.splice(hole, 1, ...(left > 0 ? [{ offset: offset + bytes.length, length: left }] : []));
+      }
       const before = next.slots.get(frame);
       if (before) next.free.push({ offset: before.offset, length: before.length });
       next.slots.set(frame, { offset, length: bytes.length, hash });

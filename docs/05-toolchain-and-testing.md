@@ -97,7 +97,7 @@ are for a perfect lens. A recorded capture from a real phone would have all of i
 
 Open the app with `?record` after its address. Each capture in the list that is not open then has a button,
 "Save this session", which saves the capture as `sphanorama-<project>.tar` in the browser's downloads. It
-goes nowhere else. The file is about as large as the photos are, so most of a gigabyte for a whole sphere.
+goes nowhere else. The file is about as large as the photos are, so about 350 MB for a whole sphere.
 
 It is a plain `ustar` archive, which `tar -xf` and Python's `tarfile` read:
 
@@ -106,8 +106,9 @@ It is a plain `ustar` archive, which `tar -xf` and Python's `tarfile` read:
 | `documents/title` | The title, as text |
 | `documents/session` | The session document, byte for byte as the core wrote it ([04 §4.3](04-runtime-topology.md)). `core/src/utilities/session_document.cpp` reads it |
 | `documents/selection/<cell>` | The photo that the user picked for a cell, where there is one |
-| `photos/<frame>` | The pixels of one photo, from the top row down, without a header |
+| `photos/<frame>` | One photo as it is stored, without a header: the brightness of each pixel, a byte each from the top row down, then a blue and a red difference for every two by two pixels. That is NV12 with JPEG's levels (ADR 0103). A photo from an earlier version is plain RGBA, four bytes a pixel |
 
 A `candidate` line of the session says what a photo is: its third number is the `<frame>` above, its fifth
-the pixel format, where 1 is RGBA8, and the three after that are the width, the height and the bytes of a row.
+the pixel format in memory, where 1 is RGBA8, and the three after that are the width, the height and the bytes
+of a row there.
 A frame that the session names and the archive lacks is one that the disk had no room for.

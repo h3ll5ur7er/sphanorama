@@ -2,6 +2,7 @@
 // optimistic direction means a phone crashes on a SharedArrayBuffer that was never available.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <map>
 #include <set>
 #include <string>
@@ -9,6 +10,10 @@
 
 #include "capabilities.h"
 #include "module.h"
+#include "resource_access/frame_store_access/memory_frame_store_access.h"
+#include "support/fake_spill_sink.h"
+
+extern "C" int32_t sph_photo_bytes_per_megapixel();
 
 namespace sphanorama::bridge {
 namespace {
@@ -103,6 +108,20 @@ TEST(ProbeRuntimeAbi, FieldNamesMatchWhatTheProbeReports) {
   EXPECT_EQ(decoded.at("sharedMemory"), caps.sharedMemory ? 1 : 0);
   EXPECT_EQ(decoded.at("simd"), caps.simd ? 1 : 0);
   EXPECT_EQ(decoded.at("hardwareConcurrency"), caps.hardwareConcurrency);
+}
+
+// The page works out from it how much room a capture needs, before the first photo is taken.
+TEST(PhotoBytesPerMegapixel, IsWhatTheFrameStoreMakesOfAPhoto) {
+  FakeSpillSink sink;
+  MemoryFrameStoreAccess store{5'000'000, &sink};
+  const FrameRef photo = store.Allocate(1000, 1000, PixelFormat::RGBA8).value;
+  const Result<std::span<uint8_t>> pixels = store.Pin(photo);
+  ASSERT_TRUE(pixels.ok()) << pixels.status.detail;
+  std::fill(pixels.value.begin(), pixels.value.end(), uint8_t{255});
+  ASSERT_TRUE(store.Release(photo).ok());
+  ASSERT_TRUE(store.Demote(photo, Residency::Spilled).ok());
+
+  EXPECT_EQ(static_cast<size_t>(sph_photo_bytes_per_megapixel()), sink.Held(photo.id.value).size());
 }
 
 }  // namespace

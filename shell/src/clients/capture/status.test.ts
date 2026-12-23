@@ -86,21 +86,21 @@ describe('a page and a core from different updates', () => {
 describe('formatCapabilities', () => {
   it('says plainly when the core is running single-threaded', () => {
     const text = formatCapabilities({
-      simd: true, threads: false, sharedMemory: false, hardwareConcurrency: 0,
+      simd: true, threads: false, sharedMemory: false, hardwareConcurrency: 0, photoBytesPerMegapixel: 0,
     }, true, true);
     expect(text).toMatch(/single-threaded/i);
   });
 
   it('reports the thread count when there is one', () => {
     const text = formatCapabilities({
-      simd: true, threads: true, sharedMemory: true, hardwareConcurrency: 8,
+      simd: true, threads: true, sharedMemory: true, hardwareConcurrency: 8, photoBytesPerMegapixel: 0,
     }, true, true);
     expect(text).toMatch(/8/);
   });
 
   it('calls out missing SIMD, which is a build mistake rather than a device limit', () => {
     const text = formatCapabilities({
-      simd: false, threads: false, sharedMemory: false, hardwareConcurrency: 0,
+      simd: false, threads: false, sharedMemory: false, hardwareConcurrency: 0, photoBytesPerMegapixel: 0,
     }, true, true);
     expect(text).toMatch(/no simd/i);
   });
@@ -109,7 +109,9 @@ describe('formatCapabilities', () => {
     // A store that would not load keeps the app running from memory (ADR 0078). The stage line says
     // so once, and the next stage write replaces it, so a capture started anyway would run to the
     // end looking kept. This line is not rewritten during a capture.
-    const caps = { simd: true, threads: false, sharedMemory: false, hardwareConcurrency: 0 };
+    const caps = {
+      simd: true, threads: false, sharedMemory: false, hardwareConcurrency: 0, photoBytesPerMegapixel: 0,
+    };
     expect(formatCapabilities(caps, true, false)).toMatch(/not saving/i);
     expect(formatCapabilities(caps, true, true)).not.toMatch(/sav/i);
   });
@@ -119,7 +121,7 @@ describe('formatCapabilities', () => {
     // arbitrary refusal partway through a sphere unless the reason is on screen before it
     // happens — and it is a fact about the browser, so a bug report can carry it.
     const capabilities = {
-      simd: true, threads: false, sharedMemory: false, hardwareConcurrency: 0,
+      simd: true, threads: false, sharedMemory: false, hardwareConcurrency: 0, photoBytesPerMegapixel: 0,
     };
     expect(formatCapabilities(capabilities, false, true)).toMatch(/no spill/i);
     expect(formatCapabilities(capabilities, true, true)).not.toMatch(/spill/i);
