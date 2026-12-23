@@ -36,12 +36,4 @@ struct BuildProgress {
   int32_t framesTotal = 0, framesPlacedBySensor = 0, pieces = 0;
 };
 
-struct GhostRegion {
-  NodeId node;
-  double centerAzimuthDeg = 0, centerElevationDeg = 0, radiusDeg = 0;
-  double confidence = 0;
-};
-
-struct GhostReport { std::vector<GhostRegion> regions; };
-
 }  // namespace sphanorama

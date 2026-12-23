@@ -1485,17 +1485,6 @@ TEST_F(PanoramaBuildManagerTest, StartingAgainReleasesTheFinishedBuild) {
   EXPECT_EQ(manager_.Panorama(first.value).status.code, StatusCode::NotFound);
 }
 
-TEST_F(PanoramaBuildManagerTest, GhostsAndInvalidateAreNotBuiltYet) {
-  CaptureRing(3);
-  auto build = manager_.Start(kProject, BuildSpec{});
-  ASSERT_TRUE(build.ok());
-  const NodeId dirty[] = {NodeId{1}};
-  EXPECT_EQ(manager_.Ghosts(build.value).status.code, StatusCode::Unsupported);
-  EXPECT_EQ(manager_.Invalidate(build.value, dirty).code, StatusCode::Unsupported);
-  EXPECT_EQ(manager_.Ghosts(BuildId{99}).status.code, StatusCode::NotFound);
-  EXPECT_EQ(manager_.Invalidate(BuildId{99}, dirty).code, StatusCode::NotFound);
-}
-
 // The capture manager empties the store when a new capture begins (ADR 0034), and a build holds no
 // pin between two `Poll`s to stop it. What the build held is gone then, not refused: a `Forget`
 // answering `NotFound` has nothing left to retry, and a build that kept retrying it could never be

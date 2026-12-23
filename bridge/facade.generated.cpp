@@ -48,9 +48,7 @@ const char* const kMethodNames[] = {
     "PanoramaBuildManager.poll",
     "PanoramaBuildManager.panorama",
     "PanoramaBuildManager.panoramaPreview",
-    "PanoramaBuildManager.ghosts",
     "PanoramaBuildManager.gaps",
-    "PanoramaBuildManager.invalidate",
     "PanoramaBuildManager.cancel",
     "ProjectManager.list",
     "ProjectManager.create",
@@ -60,13 +58,13 @@ const char* const kMethodNames[] = {
     "ProjectManager.export",
 };
 
-constexpr int32_t kMethodCount = 26;
+constexpr int32_t kMethodCount = 24;
 
 }  // namespace
 
 extern "C" {
 
-SPH_EXPORT int32_t sph_contract_fingerprint() { return 350637496; }
+SPH_EXPORT int32_t sph_contract_fingerprint() { return 477902497; }
 
 SPH_EXPORT int32_t sph_facade_method_count() { return kMethodCount; }
 
@@ -295,22 +293,7 @@ SPH_EXPORT int32_t sph_facade_call(int32_t methodId, const uint8_t* args,
       }
       break;
     }
-    case 16: {  // PanoramaBuildManager.ghosts
-      BuildId build{};
-      build.value = in.GetId();
-      if (!in.ok()) {
-        PutStatus(out, Fail(StatusCode::InvalidArgument, "facade",
-                            "malformed arguments"));
-        break;
-      }
-      auto result = runtime.panoramaBuild().Ghosts(build);
-      PutStatus(out, result.status);
-      if (result.ok()) {
-        codec::Encode(out, result.value);
-      }
-      break;
-    }
-    case 17: {  // PanoramaBuildManager.gaps
+    case 16: {  // PanoramaBuildManager.gaps
       BuildId build{};
       build.value = in.GetId();
       if (!in.ok()) {
@@ -325,24 +308,7 @@ SPH_EXPORT int32_t sph_facade_call(int32_t methodId, const uint8_t* args,
       }
       break;
     }
-    case 18: {  // PanoramaBuildManager.invalidate
-      BuildId build{};
-      build.value = in.GetId();
-      std::vector<NodeId> dirty;
-      { const size_t count = in.GetCount(8);
-    dirty.clear();
-    dirty.resize(count);
-    for (auto& item : dirty) { item.value = in.GetId(); } }
-      if (!in.ok()) {
-        PutStatus(out, Fail(StatusCode::InvalidArgument, "facade",
-                            "malformed arguments"));
-        break;
-      }
-      const Status status = runtime.panoramaBuild().Invalidate(build, std::span<const NodeId>(dirty));
-      PutStatus(out, status);
-      break;
-    }
-    case 19: {  // PanoramaBuildManager.cancel
+    case 17: {  // PanoramaBuildManager.cancel
       BuildId build{};
       build.value = in.GetId();
       if (!in.ok()) {
@@ -354,7 +320,7 @@ SPH_EXPORT int32_t sph_facade_call(int32_t methodId, const uint8_t* args,
       PutStatus(out, status);
       break;
     }
-    case 20: {  // ProjectManager.list
+    case 18: {  // ProjectManager.list
       auto result = runtime.project().List();
       PutStatus(out, result.status);
       if (result.ok()) {
@@ -363,7 +329,7 @@ SPH_EXPORT int32_t sph_facade_call(int32_t methodId, const uint8_t* args,
       }
       break;
     }
-    case 21: {  // ProjectManager.create
+    case 19: {  // ProjectManager.create
       std::string title{};
       title = in.GetString();
       if (!in.ok()) {
@@ -378,7 +344,7 @@ SPH_EXPORT int32_t sph_facade_call(int32_t methodId, const uint8_t* args,
       }
       break;
     }
-    case 22: {  // ProjectManager.delete
+    case 20: {  // ProjectManager.delete
       ProjectId project{};
       project.value = in.GetId();
       if (!in.ok()) {
@@ -390,7 +356,7 @@ SPH_EXPORT int32_t sph_facade_call(int32_t methodId, const uint8_t* args,
       PutStatus(out, status);
       break;
     }
-    case 23: {  // ProjectManager.setSelection
+    case 21: {  // ProjectManager.setSelection
       ProjectId project{};
       project.value = in.GetId();
       NodeId node{};
@@ -406,7 +372,7 @@ SPH_EXPORT int32_t sph_facade_call(int32_t methodId, const uint8_t* args,
       PutStatus(out, status);
       break;
     }
-    case 24: {  // ProjectManager.getSelection
+    case 22: {  // ProjectManager.getSelection
       ProjectId project{};
       project.value = in.GetId();
       NodeId node{};
@@ -423,7 +389,7 @@ SPH_EXPORT int32_t sph_facade_call(int32_t methodId, const uint8_t* args,
       }
       break;
     }
-    case 25: {  // ProjectManager.export
+    case 23: {  // ProjectManager.export
       PanoramaRef panorama{};
       (void)codec::Decode(in, panorama);
       ExportSpec spec{};

@@ -12,7 +12,7 @@ import { decodeStatus, malformedResponse } from './facade';
 import * as codec from './codec.generated';
 
 /** What this side was generated from, compared with the core's own at boot. */
-export const CONTRACT_FINGERPRINT = 350637496;
+export const CONTRACT_FINGERPRINT = 477902497;
 
 export function createCaptureSessionManagerProxy(call: FacadeCall) {
   return {
@@ -208,18 +208,6 @@ export function createPanoramaBuildManagerProxy(call: FacadeCall) {
         'malformed response: PanoramaBuildManager.panoramaPreview returned a value that did not decode') } as const;
       return { ok: true, value } as const;
     },
-    async ghosts(build: C.BuildId) {
-      const args = new Writer();
-      args.f64(build);
-      const raw = await call('PanoramaBuildManager.ghosts', args.finish());
-      const input = new Reader(raw);
-      const status = decodeStatus(input);
-      if (status.code !== 'Ok') return { ok: false, status } as const;
-      const value = codec.decodeGhostReport(input);
-      if (!input.ok) return { ok: false, status: malformedResponse(
-        'malformed response: PanoramaBuildManager.ghosts returned a value that did not decode') } as const;
-      return { ok: true, value } as const;
-    },
     async gaps(build: C.BuildId) {
       const args = new Writer();
       args.f64(build);
@@ -231,18 +219,6 @@ export function createPanoramaBuildManagerProxy(call: FacadeCall) {
       if (!input.ok) return { ok: false, status: malformedResponse(
         'malformed response: PanoramaBuildManager.gaps returned a value that did not decode') } as const;
       return { ok: true, value } as const;
-    },
-    async invalidate(build: C.BuildId, dirty: C.NodeId[]) {
-      const args = new Writer();
-      args.f64(build);
-      args.count(dirty.length);
-  for (const item of dirty) { args.f64(item); }
-      const raw = await call('PanoramaBuildManager.invalidate', args.finish());
-      const input = new Reader(raw);
-      const status = decodeStatus(input);
-      return status.code === 'Ok'
-        ? ({ ok: true, value: undefined } as const)
-        : ({ ok: false, status } as const);
     },
     async cancel(build: C.BuildId) {
       const args = new Writer();

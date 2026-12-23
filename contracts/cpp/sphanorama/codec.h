@@ -54,10 +54,6 @@ void Encode(Writer& out, const BuildSpec& value);
 bool Decode(Reader& in, BuildSpec& value);
 void Encode(Writer& out, const BuildProgress& value);
 bool Decode(Reader& in, BuildProgress& value);
-void Encode(Writer& out, const GhostRegion& value);
-bool Decode(Reader& in, GhostRegion& value);
-void Encode(Writer& out, const GhostReport& value);
-bool Decode(Reader& in, GhostReport& value);
 void Encode(Writer& out, const EncodeSpec& value);
 bool Decode(Reader& in, EncodeSpec& value);
 void Encode(Writer& out, const PanoramaRef& value);
@@ -403,37 +399,6 @@ inline bool Decode(Reader& in, BuildProgress& value) {
   value.framesTotal = in.GetInteger<int32_t>();
   value.framesPlacedBySensor = in.GetInteger<int32_t>();
   value.pieces = in.GetInteger<int32_t>();
-  return in.ok();
-}
-
-inline void Encode(Writer& out, const GhostRegion& value) {
-  out.PutF64(static_cast<double>(value.node.value));
-  out.PutF64(static_cast<double>(value.centerAzimuthDeg));
-  out.PutF64(static_cast<double>(value.centerElevationDeg));
-  out.PutF64(static_cast<double>(value.radiusDeg));
-  out.PutF64(static_cast<double>(value.confidence));
-}
-
-inline bool Decode(Reader& in, GhostRegion& value) {
-  value.node.value = in.GetId();
-  value.centerAzimuthDeg = static_cast<decltype(value.centerAzimuthDeg)>(in.GetF64());
-  value.centerElevationDeg = static_cast<decltype(value.centerElevationDeg)>(in.GetF64());
-  value.radiusDeg = static_cast<decltype(value.radiusDeg)>(in.GetF64());
-  value.confidence = static_cast<decltype(value.confidence)>(in.GetF64());
-  return in.ok();
-}
-
-inline void Encode(Writer& out, const GhostReport& value) {
-  out.PutCount(value.regions.size());
-  for (const auto& item : value.regions) { Encode(out, item); }
-}
-
-inline bool Decode(Reader& in, GhostReport& value) {
-  { const size_t count = in.GetCount(40);
-    if (!in.ok()) return false;
-    value.regions.clear();
-    value.regions.resize(count);
-    for (auto& item : value.regions) { if (!Decode(in, item)) return false; } }
   return in.ok();
 }
 

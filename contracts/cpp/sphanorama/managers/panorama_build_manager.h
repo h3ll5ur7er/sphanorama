@@ -1,5 +1,4 @@
 #pragma once
-#include <span>
 #include "sphanorama/types.h"
 
 namespace sphanorama {
@@ -69,10 +68,6 @@ class IPanoramaBuildManager {
   // back with the rest.
   virtual Result<FramePreview> PanoramaPreview(BuildId build) = 0;
 
-  // `Unsupported` for a build that exists, because nothing detects movers yet — an empty report
-  // would read as a scene with none.
-  virtual Result<GhostReport> Ghosts(BuildId build) = 0;
-
   // Where a complete build's sphere is open, and where to aim to fill it: the capture's plan
   // judged against each frame where the solve placed it, through the solve's lens, which is also
   // the lens a fill frame is judged through (ADR 0084, ADR 0085). That lens is the capture's own
@@ -90,14 +85,6 @@ class IPanoramaBuildManager {
   // `FailedPrecondition` for a build that has not completed, or that failed. Answered with the
   // capture it judged, as the document `Start` read says, which a fill is held to (ADR 0086).
   virtual Result<FoundGaps> Gaps(BuildId build) = 0;
-
-  // The mechanism behind both retakes and manual candidate switching: recompute only the
-  // transitive closure downstream of the changed cells (docs/04 §4.8). An incremental rebuild
-  // must equal a full rebuild bit for bit — that invariant is the safety net under the feature.
-  //
-  // `Unsupported` for a build that exists, until that rebuild does: a success here would be a
-  // panorama claiming a retake it never saw. Starting a new build is the whole rebuild meanwhile.
-  virtual Status Invalidate(BuildId build, std::span<const NodeId> dirty) = 0;
 
   // Ends a build, running or finished, and gives back everything it holds — the features it had
   // read and the panorama it made. After it the build is `NotFound`. A frame the store will not

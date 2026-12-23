@@ -548,12 +548,6 @@ Result<FramePreview> PanoramaBuildManager::PanoramaPreview(BuildId id) {
   return Ok(std::move(preview));
 }
 
-Result<GhostReport> PanoramaBuildManager::Ghosts(BuildId id) {
-  SPH_TRY(Build* const build, Find(id));
-  (void)build;
-  return Err<GhostReport>(StatusCode::Unsupported, kComponent, "nothing detects movers yet");
-}
-
 Result<FoundGaps> PanoramaBuildManager::Gaps(BuildId id) {
   SPH_TRY(Build* const build, Find(id));
   if (build->progress.stage != BuildStage::Complete) {
@@ -562,13 +556,6 @@ Result<FoundGaps> PanoramaBuildManager::Gaps(BuildId id) {
   }
   SPH_TRY(std::vector<CoverageGap> gaps, build->gaps);
   return Ok(FoundGaps{std::move(gaps), build->judged});
-}
-
-Status PanoramaBuildManager::Invalidate(BuildId id, std::span<const NodeId>) {
-  SPH_TRY(Build* const build, Find(id));
-  (void)build;
-  return Fail(StatusCode::Unsupported, kComponent,
-              "an incremental rebuild is not built yet; start a new build");
 }
 
 Status PanoramaBuildManager::Cancel(BuildId id) {

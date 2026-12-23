@@ -357,35 +357,6 @@ export function decodeBuildProgress(input: Reader): C.BuildProgress {
   };
 }
 
-export function encodeGhostRegion(out: Writer, value: C.GhostRegion): void {
-  out.f64(value.node);
-  out.f64(value.centerAzimuthDeg);
-  out.f64(value.centerElevationDeg);
-  out.f64(value.radiusDeg);
-  out.f64(value.confidence);
-}
-
-export function decodeGhostRegion(input: Reader): C.GhostRegion {
-  return {
-    node: input.f64() as C.NodeId,
-    centerAzimuthDeg: input.f64(),
-    centerElevationDeg: input.f64(),
-    radiusDeg: input.f64(),
-    confidence: input.f64(),
-  };
-}
-
-export function encodeGhostReport(out: Writer, value: C.GhostReport): void {
-  out.count(value.regions.length);
-  for (const item of value.regions) { encodeGhostRegion(out, item); }
-}
-
-export function decodeGhostReport(input: Reader): C.GhostReport {
-  return {
-    regions: Array.from({ length: input.count() }, () => decodeGhostRegion(input)),
-  };
-}
-
 export function encodeEncodeSpec(out: Writer, value: C.EncodeSpec): void {
   out.i32(EncodeFormatValues.indexOf(value.format));
   out.f64(value.quality);
