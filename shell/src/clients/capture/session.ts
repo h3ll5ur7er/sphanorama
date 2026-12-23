@@ -33,6 +33,7 @@ export interface SessionPorts {
     begin(project: ProjectId, spec: CapturePlanSpec): Promise<Result<SessionId>>;
     resume(project: ProjectId): Promise<Result<SessionId>>;
     getPlan(): Promise<Result<CapturePlan>>;
+    deleteProject(project: ProjectId): Promise<Result<void>>;
   };
   motion: {
     capabilities(): Promise<Result<string>>;
@@ -225,8 +226,15 @@ export function createSession(ports: SessionPorts): Session {
   const startFresh = async (): Promise<ProjectId | null> => {
     const created = await core.createProject(`sphere ${new Date().toISOString().slice(0, 16)}`);
     if (!created.ok) return refused(created);
-    const begun = await core.begin(created.value, PLAN_SPEC);
-    return begun.ok ? created.value : refused(begun);
+    const project = created.value;
+    let begun: Result<SessionId> | null = null;
+    try {
+      begun = await core.begin(project, PLAN_SPEC);
+    } finally {
+      // Nobody waits: a project that stays is listed, and can be deleted there.
+      if (begun === null || !begun.ok) core.deleteProject(project).catch(() => {});
+    }
+    return begun.ok ? project : refused(begun);
   };
 
   /** Picks a capture back up, or says why it could not and leaves a way on. */

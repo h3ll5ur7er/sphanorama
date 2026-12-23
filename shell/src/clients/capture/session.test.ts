@@ -45,6 +45,7 @@ function rig() {
     begin: async (_project: ProjectId, _spec: CapturePlanSpec): Promise<Result<SessionId>> =>
       ok(1 as SessionId),
     resume: async (_project: ProjectId): Promise<Result<SessionId>> => ok(1 as SessionId),
+    delete: async (_project: ProjectId): Promise<Result<void>> => ok(undefined),
     plan: async (): Promise<Result<CapturePlan>> => ok(PLAN),
   };
   const seen = {
@@ -63,6 +64,7 @@ function rig() {
       createProject: () => { did.push('create'); return world.create(); },
       begin: (project, spec) => { did.push('begin'); return world.begin(project, spec); },
       resume: (project) => { did.push('resume'); return world.resume(project); },
+      deleteProject: (project) => { did.push(`delete ${project}`); return world.delete(project); },
       getPlan: () => world.plan(),
     },
     motion: {
@@ -236,6 +238,21 @@ describe('a start that comes to nothing', () => {
     r.world.create = async () => ok(MADE);
     await r.press(r.ui.start);
     expect(r.stage()).toMatch(/^capturing/);
+  });
+
+  it('leaves no empty project behind when the core does not begin on it', async () => {
+    const worlds = [async () => refused<SessionId>('Internal', 'no room'),
+                    async () => { throw new Error('no answer'); }];
+    for (const begin of worlds) {
+      r.world.begin = begin;
+      r.world.delete = async () => { throw new Error('no answer'); };
+      r.session.offer({ resume: null, question: null });
+      r.did.length = 0;
+      await r.press(r.ui.start);
+      expect(r.did.slice(-2)).toEqual(['begin', `delete ${MADE}`]);
+      expect(r.stage()).toMatch(/no room|no answer/);
+      expect(r.offered()).toEqual(['Try again']);
+    }
   });
 
   it('can be tried again after the camera was refused', async () => {

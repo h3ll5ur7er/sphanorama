@@ -176,6 +176,7 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore) {
       begin: (project, spec) => core.captureSession.begin(project, spec),
       resume: (project) => core.captureSession.resume(project),
       getPlan: () => core.captureSession.getPlan(),
+      deleteProject: (project) => core.project.delete(project),
     },
     motion: {
       capabilities: () => motion.capabilities(),
