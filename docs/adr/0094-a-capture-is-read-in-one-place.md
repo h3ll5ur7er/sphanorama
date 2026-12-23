@@ -7,12 +7,12 @@
 ## Context
 
 Three managers read a saved capture, and each had its own answers. One held that a project exists when it
-has a title, one when it has any document, and one did not ask. So a capture could be listed and
-resumed in a project that every build, pick and export called missing. Whether the stored frames were this
-capture's was written three ways, and a store's failure was sometimes reported as an absence.
+has a title, one when it has any document, and one did not ask. So a capture was offered back in a project
+that every build and pick called missing. Whether the stored frames were this capture's was written three
+ways, and a store's failure was sometimes reported as an absence.
 
-The document itself had no test. Five of the numbers it kept for each photo had no reader, and a NaN in any
-number of a live capture was written down and made the whole of it unreadable.
+The document itself had no test. Five of the numbers it kept for each photo had no reader, and one NaN made a
+whole capture unreadable.
 
 ## Decision
 
@@ -24,14 +24,14 @@ number of a live capture was written down and made the whole of it unreadable.
 - **Are the frames in this tier its own?** When the tier's number is the document's. A device with no tier
   holds nobody's.
 
-A utility may not call a store, so each question is asked with what the store answered.
+A utility may not call a store, so it is handed what the store answered.
 
 **The document keeps what somebody reads,** and its text is pinned by a test. The unread numbers are written as
 zero in the places they had, and skipped when read. The brightness of a photo takes the place of a blur that
-was never measured, so it is zero in every older document, which is what "not measured" is.
+was never measured, so an older document reads as zero: "not measured".
 
-**A measurement that is not a number is not written.** It goes down as zero, and a document that holds one is
-refused, because photos cannot be ranked by it (ADR 0096).
+**A measurement that is not a number goes down as zero,** and a document that holds one is refused, because
+photos cannot be ranked by it (ADR 0096).
 
 ## Consequences
 
@@ -43,5 +43,5 @@ refused, because photos cannot be ranked by it (ADR 0096).
 
 ## Rejected alternative
 
-**A new version with a shorter line.** It saves some sixteen bytes a photo. It makes every capture taken after an
-update unreadable to a tab that has not updated, and leaves two forms of the line to read.
+**A new version with a shorter line.** It saves ten bytes a photo. It makes every new capture unreadable to a
+tab that has not updated, and leaves two forms of the line to read.

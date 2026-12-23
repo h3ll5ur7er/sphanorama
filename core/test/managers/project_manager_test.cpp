@@ -328,6 +328,55 @@ TEST_F(Projects, ATierThatCannotSayFailsAListingThatNeedsIt) {
   }
 }
 
+// What the page asks before it erases a capture: one without a photo costs nothing to start over.
+TEST_F(Projects, AListingSaysHowManyCellsOfACaptureHoldAPhoto) {
+  auto created = manager->Create("kitchen");
+  ASSERT_TRUE(created.ok());
+  const auto listed = [&] {
+    auto all = manager->List();
+    EXPECT_TRUE(all.ok()) << all.status.detail;
+    return all.ok() && all.value.size() == 1 ? all.value.front() : ProjectSummary{};
+  };
+  EXPECT_EQ(listed().nodesTotal, 0) << "nothing was captured here";
+
+  SessionDocument capture;
+  capture.session = 1;
+  capture.nextCandidate = 10;
+  capture.generation = 1;
+  for (uint64_t node = 1; node <= 5; ++node) {
+    CoverageNode cell;
+    cell.id = NodeId{node};
+    cell.acceptanceConeDeg = capture.spec.acceptanceConeDeg;
+    capture.nodes.push_back(cell);
+  }
+  ASSERT_TRUE(
+      store.WriteDocument(created.value, kSessionDocumentKey, EncodeSessionDocument(capture)).ok());
+  EXPECT_EQ(listed().nodesTotal, 5);
+  EXPECT_EQ(listed().nodesSatisfied, 0);
+
+  // A burst leaves a cell with several photos, and it is one cell still.
+  uint64_t next = 1;
+  for (const uint64_t node : {2, 4, 2, 4, 4}) {
+    Candidate photo;
+    photo.id = CandidateId{next};
+    photo.node = NodeId{node};
+    photo.frame.id = FrameId{next};
+    photo.frame.buffer = BufferId{next};
+    capture.candidates.push_back(photo);
+    ++next;
+  }
+  const std::string filled = EncodeSessionDocument(capture);
+  ASSERT_TRUE(store.WriteDocument(created.value, kSessionDocumentKey, filled).ok());
+  EXPECT_EQ(listed().nodesTotal, 5);
+  EXPECT_EQ(listed().nodesSatisfied, 2);
+
+  // One this build cannot read has not been counted, which is not the same as holding none.
+  ASSERT_TRUE(store.WriteDocument(created.value, kSessionDocumentKey, filled + "gains 1\n").ok());
+  EXPECT_TRUE(listed().sessionUnreadable);
+  EXPECT_EQ(listed().nodesTotal, 0);
+  EXPECT_EQ(listed().nodesSatisfied, 0);
+}
+
 // A checkpoint creates what it writes to, so one that lands after its project was deleted leaves a capture
 // under an id with no title. No pick is taken in it and no build is made of it, so it is not offered.
 TEST_F(Projects, ACaptureLeftUnderADeletedProjectIsNotListed) {

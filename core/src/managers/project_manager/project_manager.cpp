@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 
@@ -84,6 +85,10 @@ Result<std::vector<ProjectSummary>> ProjectManager::List() {
     summary.hasSession = document.ok();
     summary.sessionUnreadable = document.ok() && !capture.ok();
     if (capture.ok()) {
+      std::set<uint64_t> filled;
+      for (const Candidate& candidate : capture.value.candidates) filled.insert(candidate.node.value);
+      summary.nodesTotal = static_cast<int32_t>(capture.value.nodes.size());
+      summary.nodesSatisfied = static_cast<int32_t>(filled.size());
       if (!tier) {
         SPH_TRY(tier, frames_.TierGeneration());
       }
