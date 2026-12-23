@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 
 import {
   aimAtACell, beforeTheWorker, captureOneCell, countCandidates, dist, expectReadable, loseTheCamera, openPage,
-  reload, shootACell, startCapturing, test,
+  reload, resume, shootACell, startCapturing, test, untilCapturing,
 } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
@@ -45,8 +45,7 @@ test('a capture is offered back after a reload, and a new one starts beside it',
 
   // Offered without the camera (ADR 0036).
   expect(await page.evaluate(() => document.querySelector('video').srcObject)).toBeNull();
-  await page.locator('#resume').click();
-  await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+  await resume(page);
   // The photos came back with the count: a sphere without them would build into nothing (ADR 0029).
   expect(await cellsDone(page)).toBe(1);
   expect(await countCandidates(page)).toBe(5);
@@ -98,7 +97,7 @@ test('a browser that keeps no photos asks before the open capture is given up',
   await page.locator('#enable').click();
   await expect(page.locator('#ask-text')).toContainText('no place to keep photos');
   await page.locator('#ask-go').click();
-  await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
+  await untilCapturing(page);
   await shootACell(page);
   await loseTheCamera(page);
   await expect(page.locator('#stage')).toContainText('cannot keep your photos');
@@ -126,7 +125,7 @@ test('a new capture says how much room is missing first, and starts all the same
     projects: (await window.sphanoramaCore.project.list()).value,
   }))).toEqual({ camera: null, plan: false, projects: [] });
   await page.locator('#ask-go').click();
-  await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
+  await untilCapturing(page);
 });
 
 test('a new capture that finds no room leaves the open one as it was', async ({ page, server }) => {
@@ -137,8 +136,7 @@ test('a new capture that finds no room leaves the open one as it was', async ({ 
   await openPage(page, server);
   await captureOneCell(page);
   await reload(page);
-  await page.locator('#resume').click();
-  await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+  await resume(page);
   await loseTheCamera(page);
   await page.locator('#build-button').click();
   await expect(page.locator('#build-canvas')).toBeVisible({ timeout: 60000 });

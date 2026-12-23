@@ -2,7 +2,9 @@
 // browser, which either downloads it or has it shared.
 import { existsSync, readFileSync } from 'node:fs';
 
-import { dist, openPage, shootACell, startCapturing, test, untilSaved } from './support.mjs';
+import {
+  dist, openPage, shootACell, startCapturing, test, untilBuilt, untilSaved,
+} from './support.mjs';
 import { expect } from './phone.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
@@ -12,7 +14,7 @@ const button = (page) => page.locator('#build-save');
 
 async function build(page) {
   await page.locator('#build-button').click();
-  await expect(page.locator('#build-status')).toContainText(/built/i, { timeout: 60000 });
+  await untilBuilt(page);
   await expect(button(page)).toBeVisible();
 }
 

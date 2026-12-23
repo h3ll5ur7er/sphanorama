@@ -4,7 +4,9 @@
 import { existsSync } from 'node:fs';
 
 import { expect } from './phone.mjs';
-import { captureOneCell, dist, openPage, photosReadBack, shootACell, test, untilSaved } from './support.mjs';
+import {
+  captureOneCell, dist, openPage, photosReadBack, resume, shootACell, test, untilSaved,
+} from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
 test.use({
@@ -52,16 +54,14 @@ test('a page restored from the cache lists and opens a capture as another tab ha
   await leaveAndComeBack(page, server, async () => {
     const other = await context.newPage();
     await openPage(other, server);
-    await other.locator('#resume').click();
-    await expect(other.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+    await resume(other);
     await shootACell(other);
     await untilSaved(other);
     await other.close();
   }, openPage);
   await expect.poll(() => page.evaluate(() => window.__shows)).toEqual([false, true]);
   await expect(page.locator('#library-list li')).toContainText('2 of');
-  await page.locator('#resume').click();
-  await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+  await resume(page);
   expect(await photosReadBack(page)).toEqual(Array(10).fill('ok'));
 });
 
@@ -70,8 +70,7 @@ test('a page in the cache gives its capture to a tab that asks for it', async ({
   await leaveAndComeBack(page, server, async () => {
     const other = await context.newPage();
     await openPage(other, server);
-    await other.locator('#resume').click();
-    await expect(other.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+    await resume(other);
     expect(await photosReadBack(other)).toEqual(Array(5).fill('ok'));
   });
   await expect.poll(() => page.evaluate(() => window.__shows)).toEqual([false]);

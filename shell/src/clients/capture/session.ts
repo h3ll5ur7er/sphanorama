@@ -17,7 +17,8 @@ import {
 } from './status';
 
 export interface SessionElements {
-  stage: Element;
+  /** Its `data-session` says what its line does, as an `Open`, to whoever waits for that. */
+  stage: HTMLElement;
   motion: Element;
   start: HTMLButtonElement;
   /** Also the way on in a capture that had to stop. */
@@ -112,6 +113,9 @@ export interface Session {
 
 type Button = 'start' | 'resume';
 
+/** Whether a capture is open, and whether it is being captured: a new one, or one picked back up. */
+type Open = 'none' | 'capturing' | 'resumed' | 'resting';
+
 /** Zeros are for the core to fill in from the camera, and so is the sensor (ADR 0044). */
 const PLAN_SPEC: CapturePlanSpec = {
   strategy: 'Rings', horizontalFovDeg: 0, verticalFovDeg: 0, overlapTarget: 0.3,
@@ -177,15 +181,18 @@ export function createSession(ports: SessionPorts): Session {
 
   /** Says again what is said of a capture at rest, which changes with what reaches the disk. */
   let atRest = () => {};
-  const stage = (line: string) => {
-    atRest = () => {};
+  const write = (line: string, open: Open = project === null ? 'none' : 'resting') => {
+    ui.stage.dataset.session = open;
     ui.stage.textContent = line;
+  };
+  const stage = (line: string, open?: Open) => {
+    atRest = () => {};
+    write(line, open);
   };
   /** Says why nothing is being captured, and then `kept`, or that not everything is. */
   const stageAtRest = (line: string, kept: string) => {
     atRest = () => {
-      ui.stage.textContent =
-        `${line} ${NOT_KEPT[ports.photos()] ?? (ports.saving() ? kept : NOT_SAVING)}`;
+      write(`${line} ${NOT_KEPT[ports.photos()] ?? (ports.saving() ? kept : NOT_SAVING)}`);
     };
     atRest();
   };
@@ -328,10 +335,10 @@ export function createSession(ports: SessionPorts): Session {
     return null;
   };
 
-  const capturing = (how: string, over: CapturePlan) => {
+  const capturing = (how: 'capturing' | 'resumed', over: CapturePlan) => {
     resting = null;
     stuck = null;
-    stage(`${how} — ${over.nodes.length} cells planned`);
+    stage(`${how} — ${over.nodes.length} cells planned`, how);
     put({});
   };
 
@@ -476,7 +483,7 @@ export function createSession(ports: SessionPorts): Session {
       // Without a wait where there is nothing to leave: `begin` asks for the sensor inside the press.
       const kept = !replaces || await leave();
       await begin(pressed, resume, anyway || replaces);
-      if (!kept) stage(`${ui.stage.textContent?.replace(/\.$/, '')}. ${LOST_SOME}`);
+      if (!kept) ui.stage.textContent = `${ui.stage.textContent?.replace(/\.$/, '')}. ${LOST_SOME}`;
     });
     ports.keepStorage();
   };

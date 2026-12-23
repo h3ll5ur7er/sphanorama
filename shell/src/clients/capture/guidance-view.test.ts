@@ -117,6 +117,29 @@ describe('the line beside the circle', () => {
   });
 });
 
+describe('what is said, beside the line', () => {
+  const told = () => ({
+    action: r.ui.line.getAttribute('data-action'), cell: r.ui.line.getAttribute('data-cell'),
+  });
+
+  it('is the action and the cell of the line that is up, for as long as it is', () => {
+    r.show({ action: 'HoldStill' });
+    expect(told()).toEqual({ action: 'HoldStill', cell: '1' });
+    r.show({ action: 'CellDone' });
+    r.show({ action: 'Seek', targetNode: 2 as NodeId });
+    expect(told()).toEqual({ action: 'CellDone', cell: '1' });
+    r.wait(1200);
+    r.show({ action: 'Seek', targetNode: 2 as NodeId });
+    expect(told()).toEqual({ action: 'Seek', cell: '2' });
+  });
+
+  it('is nothing under a line that is not guidance', () => {
+    r.show({ action: 'HoldStill' });
+    r.view.say('capturing without focus lock');
+    expect(told()).toEqual({ action: '', cell: '' });
+  });
+});
+
 describe('a phone held still', () => {
   it('leaves the page alone, though every reading is drawn', () => {
     // The browser lays the page out again for a value that is already there.

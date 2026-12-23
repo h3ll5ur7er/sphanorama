@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { existsSync } from 'node:fs';
 
-import { dist, serve } from './support.mjs';
+import { dist, openPage, serve, startCapturing, untilGuided } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
 
@@ -14,13 +14,13 @@ async function holdUpright(page) {
   await devtools.send('DeviceOrientation.setDeviceOrientationOverride', { alpha: 0, beta: 90, gamma: 0 });
 }
 
-/** Records every line the stage shows, so a test can say that a word never appeared on it. */
+/** Records everything the stage says of the capture, so that a test can tell that it never ran. */
 async function watchStage(page) {
   await page.evaluate(() => {
-    const stage = document.getElementById('stage');
-    window.__stageSaid = [stage.textContent];
-    new MutationObserver(() => window.__stageSaid.push(stage.textContent))
-      .observe(stage, { childList: true, characterData: true, subtree: true });
+    const { dataset } = document.getElementById('stage');
+    window.__stageSaid = [dataset.session];
+    new MutationObserver(() => window.__stageSaid.push(dataset.session))
+      .observe(document.getElementById('stage'), { attributeFilter: ['data-session'] });
   });
   return () => page.evaluate(() => window.__stageSaid);
 }
@@ -63,10 +63,8 @@ test('asks iOS for motion before it goes anywhere near the camera', async ({ bro
   await holdUpright(page);
   const server = await serve();
   try {
-    await page.goto(server.appUrl);
-    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
-    await page.locator('#enable').click();
-    await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
+    await openPage(page, server);
+    await startCapturing(page);
 
     const asked = await page.evaluate(() => window.__asked);
     expect(asked).toContain('motion');
@@ -94,8 +92,7 @@ test('says why motion is unavailable rather than only that it is', async ({ brow
 
   const server = await serve();
   try {
-    await page.goto(server.appUrl);
-    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
+    await openPage(page, server);
     await page.locator('#enable').click();
 
     await expect(page.locator('#motion-state')).toContainText(/gesture/i, { timeout: 15000 });
@@ -111,8 +108,7 @@ test('a laptop, with sensor constructors and no sensor, is told so and never see
   // begun without one would fold the panel away and wait for ever.
   const server = await serve();
   try {
-    await page.goto(server.appUrl);
-    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
+    await openPage(page, server);
     expect(await page.evaluate(() => [
       'AbsoluteOrientationSensor', 'DeviceOrientationEvent', 'DeviceMotionEvent',
     ].filter((name) => !(name in window)))).toEqual([]);
@@ -122,7 +118,7 @@ test('a laptop, with sensor constructors and no sensor, is told so and never see
     const stage = page.locator('#stage');
     await expect(stage).toContainText(/needs motion sensors/i, { timeout: 15000 });
     await expect(page.locator('#motion-state')).toContainText(/no reading/i);
-    expect((await said()).filter((line) => /capturing/.test(line))).toEqual([]);
+    expect(await said()).not.toContain('capturing');
     expect(await plannedCells(page)).toBe(-1);
   } finally {
     await server.close();
@@ -138,10 +134,8 @@ test('a phone whose quaternion sensor works is read through that sensor', async 
   });
   const server = await serve();
   try {
-    await page.goto(server.appUrl);
-    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
-    await page.locator('#enable').click();
-    await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
+    await openPage(page, server);
+    await startCapturing(page);
     await expect(page.locator('#motion-state')).toContainText('AbsoluteOrientationSensor');
     await expect(page.locator('#orientation')).toContainText('el 0°');
   } finally {
@@ -174,8 +168,7 @@ test('Chrome is asked for motion during the press, and a no is explained', async
   });
   const server = await serve();
   try {
-    await page.goto(server.appUrl);
-    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
+    await openPage(page, server);
     const said = await watchStage(page);
     await page.locator('#enable').click();
 
@@ -183,7 +176,7 @@ test('Chrome is asked for motion during the press, and a no is explained', async
     await expect(stage).toContainText(/permission/i, { timeout: 15000 });
     await expect(stage).toContainText(/site.s settings/i);
     await expect(page.locator('#motion-state')).toContainText(/permission denied/i);
-    expect((await said()).filter((line) => /capturing/.test(line))).toEqual([]);
+    expect(await said()).not.toContain('capturing');
 
     const asked = await page.evaluate(() => window.__asked);
     expect(asked.slice(0, 2)).toEqual(expect.arrayContaining([['motion', true], ['rates', true]]));
@@ -200,15 +193,14 @@ test('an orientation event moves the pose through the sensor port', async ({ pag
   await holdUpright(page);
   const server = await serve();
   try {
-    await page.goto(server.appUrl);
-    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
-    await page.locator('#enable').click();
-    await expect(page.locator('#guidance')).toContainText(/cell \d+/, { timeout: 15000 });
+    await openPage(page, server);
+    await startCapturing(page);
+    await untilGuided(page, /./);
     // AbsoluteOrientationSensor exists in this browser and refuses to start, having no gyroscope
     // behind it, so this is the adapter's fallback on a real engine.
     await expect(page.locator('#motion-state')).toContainText('DeviceOrientation');
 
-    const before = await page.locator('#guidance').textContent();
+    const before = await page.locator('#guidance').getAttribute('data-cell');
 
     // Straight up. Whatever cell the phone starts on, it is not the zenith.
     await page.evaluate(() => {
@@ -217,7 +209,7 @@ test('an orientation event moves the pose through the sensor port', async ({ pag
       }));
     });
 
-    await expect(page.locator('#guidance')).not.toHaveText(before, { timeout: 15000 });
+    await expect(page.locator('#guidance')).not.toHaveAttribute('data-cell', before, { timeout: 15000 });
     // And the orientation readout followed the same samples, in the frame the plan is written in
     // rather than the triple the browser reported.
     await expect(page.locator('#orientation')).toContainText('el 90°');
@@ -233,8 +225,7 @@ test('the horizon rolls in place instead of swinging across the screen', async (
   // the marker sails across the viewfinder on an arc -- and nothing below the DOM can see it.
   const server = await serve();
   try {
-    await page.goto(server.appUrl);
-    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
+    await openPage(page, server);
 
     const hubs = await page.evaluate(async () => {
       const group = document.getElementById('horizon-group');
@@ -283,10 +274,8 @@ test('a sensor that dies mid-session says so instead of going quiet', async ({ b
   });
   const server = await serve();
   try {
-    await page.goto(server.appUrl);
-    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
-    await page.locator('#enable').click();
-    await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
+    await openPage(page, server);
+    await startCapturing(page);
     await page.evaluate(() => window.__loseSensor());
 
     // The reason the fallback could not take over, on the line that already carries the source.
@@ -326,8 +315,7 @@ test('a phone with no motion sensors is told what is required and what is missin
   });
   const server = await serve();
   try {
-    await page.goto(server.appUrl);
-    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
+    await openPage(page, server);
     await page.locator('#enable').click();
 
     // Unavailable, and why.
@@ -342,9 +330,8 @@ test('a phone with no motion sensors is told what is required and what is missin
     await expect(stage).toContainText(/site.s settings/i);
     // Not the status code and not the component's own words.
     await expect(stage).not.toContainText('SensorUnavailable');
-    // And no session behind it. Both halves: the word `beginSession` writes when one started, and
-    // the plan the core would be holding if one had.
-    await expect(stage).not.toContainText('capturing');
+    // And no session behind it, on the page or in the core.
+    await expect(stage).not.toHaveAttribute('data-session', 'capturing');
     // `-1` for "refused", not `0`: a plan with no cells and no plan at all are different answers,
     // and only one of them is what a refused session leaves behind. The sibling assertion in
     // `a camera that dies while the page is still enabling...` uses the same sentinel for the

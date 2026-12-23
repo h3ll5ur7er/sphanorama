@@ -2,8 +2,7 @@ import { test, expect } from './phone.mjs';
 import { existsSync } from 'node:fs';
 
 import {
-  aimAtACell, dist, hold, openPage, rotate, serve, shoot, shootACell, startCapturing, untilSaved,
-  viewfinderIsLive,
+  aimAtACell, dist, hold, openPage, rotate, serve, shoot, shootACell, startCapturing, untilBuilt, untilSaved,
 } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
@@ -24,16 +23,9 @@ test('a capture builds into a preview the page draws', async ({ page }) => {
   // engines, whose build fails at its first step.
   const server = await serve();
   try {
-    await page.goto(server.appUrl);
-    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
-    await page.locator('#enable').click();
-    await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
-    const aimed = await aimAtACell(page, { offAxis: true });
-    await viewfinderIsLive(page);
-    expect(await shoot(page, aimed)).toBe(true);
-    await expect(page.locator('#guidance')).toContainText(/captured|cell done/i, {
-      timeout: 15000,
-    });
+    await openPage(page, server);
+    await startCapturing(page);
+    const aimed = await shootACell(page, { offAxis: true });
     // The build reads the capture from disk.
     await untilSaved(page);
 
@@ -43,7 +35,7 @@ test('a capture builds into a preview the page draws', async ({ page }) => {
     // attribute.
     await expect(page.locator('#build-canvas')).toBeHidden();
     await page.locator('#build-button').click();
-    await expect(page.locator('#build-status')).toContainText(/built/i, { timeout: 60000 });
+    await untilBuilt(page);
     const canvas = page.locator('#build-canvas[data-preview="ready"]');
     await expect(canvas).toBeVisible();
     // One cell of a sphere leaves most of it open, judged by the browser's own planner where the
@@ -166,7 +158,7 @@ test('a build pressed while a burst fills has the cell of that burst in it', asy
     const aimed = await aimAtACell(page);
     expect(await shoot(page, aimed)).toBe(true);
     await page.evaluate(() => document.getElementById('build-button').click());
-    await expect(page.locator('#build-status')).toContainText(/built/i, { timeout: 60000 });
+    await untilBuilt(page);
     await expect(page.locator('#build-status')).toContainText('of 2 frames');
   } finally {
     await server.close();

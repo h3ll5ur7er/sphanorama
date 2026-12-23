@@ -9,7 +9,7 @@ import { promisify } from 'node:util';
 
 import { startServer } from '../../tools/static_server.mjs';
 import {
-  basePath, dist, openPage, photosReadBack, reload, repoRoot, shootACell, startCapturing,
+  basePath, dist, openPage, photosReadBack, reload, repoRoot, resume, shootACell, startCapturing,
   test as onAPhone, untilSaved,
 } from './support.mjs';
 
@@ -142,8 +142,7 @@ test('a capture goes on through a deploy, and the next load has the new core', a
   await reload(page);
   await expect(page.locator('html')).toHaveAttribute('data-deploy', '2');
   await expect(page.locator('#core-module')).toHaveAttribute('href', new RegExp(`/core/${core}/`));
-  await page.locator('#resume').click();
-  await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+  await resume(page);
   const photos = await photosReadBack(page);
   expect(photos.length).toBeGreaterThan(0);
   expect(new Set(photos)).toEqual(new Set(['ok']));

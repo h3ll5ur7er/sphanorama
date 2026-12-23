@@ -3,18 +3,12 @@ import { resolve } from 'node:path';
 import { existsSync } from 'node:fs';
 
 import {
-  aimAtACell, beforeTheWorker, commitNewerDatabase, countCandidates, dist, openPage, photosReadBack, reload, serve,
-  shoot, shootACell, startCapturing, storedFiles, untilSaved, viewfinderIsLive,
+  aimAtACell, beforeTheWorker, commitNewerDatabase, countCandidates, dist, loseTheCamera, openPage, photosReadBack,
+  reload, resume, serve, shoot, shootACell, startCapturing, storedFiles, untilCameraOff, untilCapturing, untilNoCore,
+  untilSaved, untilSaving, viewfinderIsLive,
 } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
-
-/** What another app that takes the camera looks like from here. */
-const loseTheCamera = (page) => page.evaluate(() => {
-  for (const track of document.querySelector('video').srcObject.getTracks()) {
-    track.dispatchEvent(new Event('ended'));
-  }
-});
 
 test('a document store that will not open is not read as having nothing', async ({ page }) => {
   // A newer build's database, which an older build meets after a rollback. The host starts empty and
@@ -40,7 +34,7 @@ test('a document store that will not open is not read as having nothing', async 
     // away when one starts and takes the capabilities row with it.
     await page.locator('#enable').click();
     await page.locator('#ask-go').click();
-    await expect(page.locator('#stage')).toContainText(/\d+ cells planned/, { timeout: 15000 });
+    await untilCapturing(page);
     await expect(page.locator('#core-caps')).toBeHidden();
     await expect(page.locator('#panel-toggle')).toBeVisible();
     await expect(page.locator('#panel-toggle')).toContainText('not saving');
@@ -54,9 +48,8 @@ test('a store that stops saving mid-session says so, and stops once it saves', a
   // the save that failed, and hear the next one go through (ADR 0079).
   const server = await serve();
   try {
-    await page.goto(server.appUrl);
-    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
-    await expect(page.locator('#core-caps')).toContainText('SIMD');
+    await openPage(page, server);
+    await untilSaving(page, true);
     await expect(page.locator('#core-caps')).not.toContainText('not saving');
 
     const origin = new URL(server.appUrl).origin;
@@ -67,14 +60,16 @@ test('a store that stops saving mid-session says so, and stops once it saves', a
 
     await cdp.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: 1 });
     await page.evaluate(() => window.sphanoramaCore.project.create('refused'));
-    await expect(page.locator('#core-caps')).toContainText('not saving', { timeout: 15000 });
+    await untilSaving(page, false);
+    await expect(page.locator('#core-caps')).toContainText('not saving');
     await expect(page.locator('#panel-toggle')).toHaveText('details · not saving');
     // And a flush's reply says the same, rather than answering durable.
     expect(await page.evaluate(() => window.sphanoramaHost.flush())).not.toBeNull();
 
     await cdp.send('Storage.overrideQuotaForOrigin', { origin });
     await page.evaluate(() => window.sphanoramaCore.project.create('kept'));
-    await expect(page.locator('#core-caps')).not.toContainText('not saving', { timeout: 15000 });
+    await untilSaving(page, true);
+    await expect(page.locator('#core-caps')).not.toContainText('not saving');
     await expect(page.locator('#panel-toggle')).toHaveText('details');
     expect(await page.evaluate(() => window.sphanoramaHost.flush())).toBeNull();
   } finally {
@@ -88,9 +83,8 @@ test('a store whose site data is cleared mid-session says so for the rest of the
   // said of a disk that no longer has the rest (ADR 0079).
   const server = await serve();
   try {
-    await page.goto(server.appUrl);
-    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
-    await expect(page.locator('#core-caps')).not.toContainText('not saving');
+    await openPage(page, server);
+    await untilSaving(page, true);
     expect(await page.evaluate(async () => {
       await window.sphanoramaCore.project.create('before');
       return window.sphanoramaHost.flush();
@@ -100,7 +94,7 @@ test('a store whose site data is cleared mid-session says so for the rest of the
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('Storage.clearDataForOrigin', { origin, storageTypes: 'indexeddb' });
     // Said at the clear, not at the next write, which a capture under review may never make.
-    await expect(page.locator('#core-caps')).toContainText('not saving', { timeout: 15000 });
+    await untilSaving(page, false);
     // And a flush with nothing to save does not take it back.
     expect(await page.evaluate(() => window.sphanoramaHost.flush())).not.toBeNull();
     await page.evaluate(() => window.sphanoramaCore.project.create('after'));
@@ -145,15 +139,13 @@ test('a boot that fails after the store is heard keeps its failure on screen', a
   const server = await serve();
   try {
     await page.goto(server.appUrl);
-    await expect(page.locator('#stage')).toHaveText('The core failed to load.', { timeout: 15000 });
+    await untilNoCore(page, 'failed');
     await expect(page.locator('#core-caps')).toContainText('no method');
-    // Folded, so the push is seen arriving on the toggle: open, it reads "hide" either way.
-    await page.locator('#panel-toggle').click();
-    await expect(page.locator('#panel-toggle')).toHaveText('details');
+    await untilSaving(page, true);
     const origin = new URL(server.appUrl).origin;
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('Storage.clearDataForOrigin', { origin, storageTypes: 'indexeddb' });
-    await expect(page.locator('#panel-toggle')).toContainText('not saving', { timeout: 15000 });
+    await untilSaving(page, false);
     await expect(page.locator('#core-caps')).toContainText('no method');
   } finally {
     await server.close();
@@ -208,7 +200,7 @@ test('a cell whose photos found no room is open again after a reload', async ({ 
     const used = await page.evaluate(async () => (await navigator.storage.estimate()).usage);
     await cdp.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: used + 300_000 });
     await shootACell(page);
-    await expect(page.locator('#panel-toggle')).toContainText('not saving', { timeout: 15000 });
+    await untilSaving(page, false);
     expect(await cellsDone(page)).toBe(2);
     expect(await page.evaluate(() => window.sphanoramaHost.flush())).toBeNull();
 
@@ -217,9 +209,7 @@ test('a cell whose photos found no room is open again after a reload', async ({ 
     await cdp.send('Storage.overrideQuotaForOrigin', { origin });
     expect(warnings).toEqual([]);
     await expect(page.locator('#library-list li')).toContainText('1 of');
-    await expect(page.locator('#stage')).toContainText('Resume');
-    await page.locator('#resume').click();
-    await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+    await resume(page);
     expect(await cellsDone(page)).toBe(1);
     expect(await countCandidates(page)).toBe(5);
     // And the capture goes on from there.
@@ -242,19 +232,18 @@ test('a cell that finishes as the page goes out of sight is there after a reload
     await page.evaluate(() => {
       const line = document.getElementById('guidance');
       new MutationObserver((_, watching) => {
-        if (!/captured/.test(line.textContent)) return;
+        if (line.dataset.action !== 'CellDone') return;
         watching.disconnect();
         Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
         window.requestAnimationFrame = () => 0;
         document.dispatchEvent(new Event('visibilitychange'));
-      }).observe(line, { childList: true, characterData: true, subtree: true });
+      }).observe(line, { attributeFilter: ['data-action'] });
     });
     expect(await shoot(page, aimed)).toBe(true);
-    await expect(page.locator('#camera-state')).toHaveText('off', { timeout: 15000 });
+    await untilCameraOff(page);
     await page.waitForTimeout(3000);
     await reload(page);
-    await page.locator('#resume').click();
-    await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+    await resume(page);
     expect(await cellsDone(page)).toBe(1);
     expect(await countCandidates(page)).toBe(5);
   } finally {
@@ -273,6 +262,7 @@ test('a capture at rest does not call anything kept once the site data is cleare
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('Storage.clearDataForOrigin',
                    { origin: new URL(server.appUrl).origin, storageTypes: 'indexeddb' });
+    await untilSaving(page, false);
     await expect(page.locator('#stage')).toContainText('may be lost when you close it');
   } finally {
     await server.close();
@@ -290,15 +280,15 @@ test('photos that found no room are saved once there is some, though the capture
     const used = await page.evaluate(async () => (await navigator.storage.estimate()).usage);
     await cdp.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: used + 300_000 });
     await shootACell(page);
-    await expect(page.locator('#panel-toggle')).toContainText('not saving', { timeout: 15000 });
+    await untilSaving(page, false);
     await loseTheCamera(page);
     await expect(page.locator('#stage')).toContainText('Not all of your photos are saved');
 
     await cdp.send('Storage.overrideQuotaForOrigin', { origin });
-    await expect(page.locator('#stage')).toContainText('What you captured is kept', { timeout: 15000 });
+    await untilSaving(page, true);
+    await expect(page.locator('#stage')).toContainText('What you captured is kept');
     await reload(page);
-    await page.locator('#resume').click();
-    await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+    await resume(page);
     expect(await countCandidates(page)).toBe(5);
   } finally {
     await server.close();
@@ -381,16 +371,14 @@ test('a capture from the version before this one is resumed with its photos', as
     const size = await storeAsTheVersionBefore(page);
 
     await openPage(page, server);
-    await page.locator('#resume').click();
-    await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+    await resume(page);
     expect(await cellsDone(page)).toBe(1);
     expect((await photosReadBack(page)).filter((said) => said !== 'ok')).toEqual([]);
     // And it goes on in files of its own, with the next photos beside those at three eighths of the size.
     await shootACell(page);
     await untilSaved(page);
     await reload(page);
-    await page.locator('#resume').click();
-    await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+    await resume(page);
     expect(await photosReadBack(page)).toEqual(Array(10).fill('ok'));
     const files = await storedFiles(page);
     expect(files.filter(({ name }) => name.startsWith('sphanorama-spill-'))).toEqual([]);
@@ -453,14 +441,12 @@ test('a photo that was damaged on the disk is not shown as if it were whole', as
     });
 
     await openPage(page, server);
-    await page.locator('#resume').click();
-    await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+    await resume(page);
     const damaged = (await photosReadBack(page)).filter((said) => said !== 'ok');
     expect(damaged).toEqual([expect.stringContaining('damaged')]);
     // The next resume finds it gone, and the four others.
     await reload(page);
-    await page.locator('#resume').click();
-    await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+    await resume(page);
     expect(await photosReadBack(page)).toEqual(Array(4).fill('ok'));
   } finally {
     await server.close();
@@ -503,7 +489,7 @@ test.describe('a browser that does not hand out its files', () => {
       // A new one is as good here as in a browser with no files: in memory, and deleted at a word.
       await page.locator('#enable').click();
       await page.locator('#ask-go').click();
-      await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
+      await untilCapturing(page);
       await shootACell(page);
       await untilSaved(page);
       expect(await photosReadBack(page)).toEqual(Array(5).fill('ok'));
@@ -514,8 +500,7 @@ test.describe('a browser that does not hand out its files', () => {
       expect((await storedFiles(page)).filter(({ size }) => size > 0)).toEqual(kept);
       await beforeTheWorker(page, '');
       await reload(page);
-      await page.locator('#resume').click();
-      await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+      await resume(page);
       expect(await photosReadBack(page)).toEqual(Array(5).fill('ok'));
     } finally {
       await server.close();
@@ -528,7 +513,7 @@ test.describe('a browser that does not hand out its files', () => {
       await openWith(page, server, REFUSED);
       await page.locator('#enable').click();
       await page.locator('#ask-go').click();
-      await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
+      await untilCapturing(page);
       await shootACell(page);
       await untilSaved(page);
       await reload(page);

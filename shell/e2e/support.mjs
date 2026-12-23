@@ -31,9 +31,11 @@ export const test = phone.extend({
   },
 });
 
+const SOON = { timeout: 15000 };
+
 /** Waits until the page has something to press. The button is there from the start, disabled. */
 export async function untilReady(page) {
-  await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
+  await expect(page.locator('#enable')).toBeEnabled(SOON);
 }
 
 export async function openPage(page, server) {
@@ -46,6 +48,55 @@ export async function reload(page) {
   await untilReady(page);
 }
 
+/*
+ * The waits below read the state that the page keeps in attributes, beside the sentences that say the
+ * same to a person. A test awaits a sentence only where it is about the words.
+ */
+
+/** Waits until a capture that was started, or that goes on, is under way. */
+export const untilCapturing = (page) =>
+  expect(page.locator('#stage')).toHaveAttribute('data-session', 'capturing', SOON);
+
+/** Waits until a stored capture is under way. */
+export const untilResumed = (page) =>
+  expect(page.locator('#stage')).toHaveAttribute('data-session', 'resumed', SOON);
+
+/** Waits until the capture that is open has stopped. */
+export const untilAtRest = (page) =>
+  expect(page.locator('#stage')).toHaveAttribute('data-session', 'resting', SOON);
+
+/** Waits until the page has given up on its core: it `failed`, or was `refused` as another update's. */
+export const untilNoCore = (page, why) =>
+  expect(page.locator('#stage')).toHaveAttribute('data-core', why, SOON);
+
+/** Waits until everything on the page reaches the disk, or until not everything does. */
+export const untilSaving = (page, saving) =>
+  expect(page.locator('#panel-toggle')).toHaveAttribute('data-saving', String(saving), SOON);
+
+/** Waits until the line beside the circle is what the core said last with this action. */
+export const untilGuided = (page, action) =>
+  expect(page.locator('#guidance')).toHaveAttribute('data-action', action, SOON);
+
+/** Waits until the phone is held on this cell, which is open. */
+export async function untilHeldOn(page, cell) {
+  await expect(page.locator(`#guidance[data-cell="${cell}"]`))
+    .toHaveAttribute('data-action', 'HoldStill', SOON);
+}
+
+/** Waits until the cell that the phone is held on has its photos. */
+export const untilCaptured = (page) => untilGuided(page, /^(CellDone|AlreadyCaptured)$/);
+
+/** Waits until a build that was pressed has its picture up. */
+export const untilBuilt = (page) =>
+  expect(page.locator('#build-status')).toHaveAttribute('data-build', 'built', { timeout: 60000 });
+
+/** Waits until the page listens to the sensor. A reading before that is lost, and `#stage` is ahead of it. */
+export const untilSensing = (page) =>
+  expect(page.locator('#motion-state')).toContainText('DeviceOrientation', SOON);
+
+export const untilCameraOff = (page) =>
+  expect.poll(() => page.evaluate(() => document.querySelector('video').srcObject), SOON).toBeNull();
+
 /** What a tab hears when somebody comes back to it. A headless one is never out of sight. */
 export async function lookAt(page) {
   await page.bringToFront();
@@ -55,7 +106,13 @@ export async function lookAt(page) {
 /** Starts a new capture on a page that is ready. */
 export async function startCapturing(page) {
   await page.locator('#enable').click();
-  await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
+  await untilCapturing(page);
+}
+
+/** Goes on with the capture that is offered back. */
+export async function resume(page) {
+  await page.locator('#resume').click();
+  await untilResumed(page);
 }
 
 /** One reading of the sensor, in place of whatever `shoot` was still sending. */
@@ -92,12 +149,15 @@ export async function untilSaved(page) {
   await page.evaluate(() => window.sphanoramaHost.flush());
 }
 
-/** Takes the camera away, as another app does. */
-export const loseTheCamera = (page) => page.evaluate(() => {
-  for (const track of document.querySelector('video').srcObject.getTracks()) {
-    track.dispatchEvent(new Event('ended'));
-  }
-});
+/** Takes the camera away from a capture, as another app does, and waits until the page has seen it. */
+export async function loseTheCamera(page) {
+  await page.evaluate(() => {
+    for (const track of document.querySelector('video').srcObject.getTracks()) {
+      track.dispatchEvent(new Event('ended'));
+    }
+  });
+  await untilAtRest(page);
+}
 
 /** Every candidate the session holds, over all cells: whether a capture kept anything at all. */
 export async function countCandidates(page) {
@@ -211,10 +271,7 @@ export function deviceOrientationLookingAt(target) {
  * The first cell is a pole's, and any cell on the horizon is its own reflection top to bottom.
  */
 export async function aimAtACell(page, { offAxis = false } = {}) {
-  // A reading before the page listens is lost, and it listens after `#stage` says it is capturing.
-  await expect(page.locator('#motion-state')).toContainText('DeviceOrientation', {
-    timeout: 15000,
-  });
+  await untilSensing(page);
 
   const empty = await page.evaluate(async (all) => {
     const plan = await window.sphanoramaCore.captureSession.getPlan();
@@ -247,8 +304,7 @@ export async function aimAtACell(page, { offAxis = false } = {}) {
   expect(Math.abs(dot), `aimed at ${JSON.stringify(target.orientation)}`).toBeGreaterThan(0.9999);
 
   await hold(page, { alpha, beta, gamma });
-  await expect(page.locator('#guidance'))
-    .toContainText(`cell ${target.id} · hold still`, { timeout: 15000 });
+  await untilHeldOn(page, target.id);
   // The angles come back with the cell so that a caller can keep holding it.
   return { id: target.id, alpha, beta, gamma, orientation: target.orientation };
 }
@@ -295,7 +351,7 @@ export async function shootACell(page, options) {
   const aimed = await aimAtACell(page, options);
   await viewfinderIsLive(page);
   expect(await shoot(page, aimed)).toBe(true);
-  await expect(page.locator('#guidance')).toContainText(/captured/, { timeout: 15000 });
+  await untilCaptured(page);
   return aimed;
 }
 

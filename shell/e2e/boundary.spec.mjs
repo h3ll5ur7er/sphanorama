@@ -3,7 +3,9 @@ import { existsSync } from 'node:fs';
 
 import { MOTION_SAMPLE_LAYOUT } from '../src/access/capture-host.ts';
 import { StatusCodeValues } from '../src/bridge/codec.generated.ts';
-import { aimAtACell, dist, serve, shoot, untilSaved, viewfinderIsLive } from './support.mjs';
+import {
+  captureOneCell, dist, openPage, reload, serve, startCapturing, untilNoCore, untilSaving, viewfinderIsLive,
+} from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
 
@@ -31,10 +33,8 @@ test('every camera capability the core reads crosses the seam it reads it throug
   // *shape and plausibility* rather than exact numbers a runner is entitled to change.
   const server = await serve();
   try {
-    await page.goto(server.appUrl);
-    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
-    await page.locator('#enable').click();
-    await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
+    await openPage(page, server);
+    await startCapturing(page);
     await viewfinderIsLive(page);
 
     const seen = await page.evaluate(async () => {
@@ -109,8 +109,7 @@ test('calls a manager through the generated facade', async ({ page }) => {
   // halves and the real WASM build meet.
   const server = await serve();
   try {
-    await page.goto(server.appUrl);
-    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
+    await openPage(page, server);
     // ProjectManager.list needs no resource-access port, so what it proves is the marshalling,
     // not a pipeline that is not built.
     await expect(page.locator('#facade')).toContainText(/\d+ methods · \d+ projects/,
@@ -127,8 +126,7 @@ test('the core tells the page which motion layout it reads', async ({ page }) =>
   // would also see; this one says why, and agrees with a bump made on both sides together.
   const server = await serve();
   try {
-    await page.goto(server.appUrl);
-    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
+    await openPage(page, server);
     const layout = await page.evaluate(() => window.sphanoramaCore.motionSampleLayout());
     expect(layout).toBe(MOTION_SAMPLE_LAYOUT);
   } finally {
@@ -166,7 +164,7 @@ for (const [what, reported] of [
     const server = await serve();
     try {
       await page.goto(server.appUrl);
-      await expect(page.locator('#stage')).toContainText('different updates', { timeout: 15000 });
+      await untilNoCore(page, 'refused');
       await expect(page.locator('#enable')).toBeHidden();
     } finally {
       await server.close();
@@ -180,21 +178,13 @@ test('a core from another update is refused at boot, and a stored capture is not
   // there: on a page with nothing stored it ships hidden and proves nothing.
   const server = await serve();
   try {
-    await page.goto(server.appUrl);
-    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
-    await page.locator('#enable').click();
-    await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
-    const aimed = await aimAtACell(page);
-    await viewfinderIsLive(page);
-    expect(await shoot(page, aimed)).toBe(true);
-    await expect(page.locator('#guidance'))
-      .toContainText(/captured|cell done/i, { timeout: 15000 });
-    await untilSaved(page);
+    await openPage(page, server);
+    await captureOneCell(page);
 
     await page.addInitScript(answerForTheCore, { layout: MOTION_SAMPLE_LAYOUT + 1 });
     await page.reload();
 
-    await expect(page.locator('#stage')).toContainText('different updates', { timeout: 15000 });
+    await untilNoCore(page, 'refused');
     await expect(page.locator('#resume')).toBeHidden();
     await expect(page.locator('#enable')).toBeHidden();
   } finally {
@@ -207,8 +197,7 @@ test('a manager failure crosses the boundary as a status, not a crash', async ({
   // trap the page would go blank with nothing to explain it.
   const server = await serve();
   try {
-    await page.goto(server.appUrl);
-    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
+    await openPage(page, server);
     const outcome = await page.evaluate(async () => {
       const core = window.sphanoramaCore;
       const refused = await core.project.create('');          // an untitled project is refused
@@ -267,8 +256,7 @@ test('an exception out of a port ends the core, and keeps what it had written', 
   const server = await serve();
   try {
     await serveAHostThatThrows(page, 'poison');
-    await page.goto(server.appUrl);
-    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
+    await openPage(page, server);
 
     const said = await page.evaluate(async () => {
       const { project } = window.sphanoramaCore;
@@ -283,11 +271,10 @@ test('an exception out of a port ends the core, and keeps what it had written', 
     expect(said[0]).toBe('answered');
     expect(said[1]).toMatch(/core stopped.*the host threw/);
     expect(said[2], 'the module was entered again').toBe(said[1]);
-    await expect(page.locator('#core-caps')).toContainText('not saving');
+    await untilSaving(page, false);
 
     await page.unroute('**/core/*/sphanorama-core.js');
-    await page.reload();
-    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
+    await reload(page);
     const titles = await page.evaluate(async () =>
       (await window.sphanoramaCore.project.list()).value.map((project) => project.title));
     expect(titles).toEqual(['written just before']);
@@ -305,8 +292,7 @@ test('a core that stops is said to have, even where its documents will not save'
     await serveAHostThatThrows(page, 'poison', `IDBObjectStore.prototype.put = function hold() {
       this.get('').onsuccess = () => hold.call(this);
     };`);
-    await page.goto(server.appUrl);
-    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
+    await openPage(page, server);
     const said = await page.evaluate(async () => {
       const { project } = window.sphanoramaCore;
       await project.create('never saved');
@@ -338,8 +324,7 @@ test('a title comes back as it was given, or is refused', async ({ page }) => {
   // or is one that decoding it carelessly would change.
   const server = await serve();
   try {
-    await page.goto(server.appUrl);
-    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
+    await openPage(page, server);
     for (const bytes of [[0x61, 0, 0x62], [0], [0x61, 0x62, 0xf0], [0xf7, 0x80, 0x80, 0x80]]) {
       expect(await createFromBytes(page, bytes), `title ${bytes}`)
         .toBe(StatusCodeValues.indexOf('InvalidArgument'));
@@ -373,8 +358,7 @@ test('a stored title that is not text loses only what is not', async ({ page }) 
         transaction.onerror = () => failed(transaction.error);
       };
     }));
-    await page.goto(server.appUrl);
-    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
+    await openPage(page, server);
     const title = await page.evaluate(async () =>
       (await window.sphanoramaCore.project.list()).value[0].title);
     expect(title).toBe('\ufffd全 \ufffd');

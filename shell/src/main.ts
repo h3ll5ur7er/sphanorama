@@ -68,6 +68,7 @@ function openPanel(open: boolean) {
   const folds = !open && panel.dataset.open === 'true';
   panel.dataset.open = String(open);
   panelToggle.setAttribute('aria-expanded', String(open));
+  panelToggle.dataset.saving = String(saving && photosKept);
   panelToggle.textContent = panelToggleLabel(open, saving && photosKept);
   // Everything else that can be pressed is in the panel.
   if (folds) panelToggle.focus();
@@ -376,6 +377,7 @@ function wireBuild(core: SphanoramaCore, remote: RemoteCore, canFill: () => bool
       exporter.withdraw();
       await cancel();
       closing = false;
+      delete ui.status.dataset.build;
       ui.status.textContent = nothingBuilt;
       ui.progress.value = 0;
     },
@@ -431,6 +433,12 @@ function wireLibrary(core: SphanoramaCore, remote: RemoteCore, session: Session)
     /** After something changed. A core that is gone lists nothing, and is reported elsewhere. */
     refresh() { read(false).catch(() => library.show([], null)); },
   };
+}
+
+/** Says why there is no core to work with, and marks which of the two it is for whoever waits to know. */
+function noCore(why: 'failed' | 'refused', line: string) {
+  stage.dataset.core = why;
+  stage.textContent = line;
 }
 
 async function main() {
@@ -501,11 +509,11 @@ async function main() {
       });
     } else {
       el('enable').hidden = true;
-      stage.textContent = CORE_FROM_ANOTHER_UPDATE;
+      noCore('refused', CORE_FROM_ANOTHER_UPDATE);
     }
   } catch (cause) {
     // The worker, the module inside it or the document store: the detail says which.
-    stage.textContent = 'The core failed to load.';
+    noCore('failed', 'The core failed to load.');
     // The row is the failure's now, and a later push about saving must not redraw it.
     shownCapabilities = null;
     coreCaps.textContent = String(cause);

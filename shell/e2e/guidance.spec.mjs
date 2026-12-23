@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { quaternionFromDeviceOrientation } from '../src/access/orientation.ts';
 import {
   aimAtACell, deviceOrientationLookingAt, dist, expectReadable, hold, openPage, rotate, shoot,
-  shootACell, startCapturing, test, viewfinderIsLive,
+  shootACell, startCapturing, test, untilAtRest, untilCameraOff, untilGuided, untilSensing, viewfinderIsLive,
 } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
@@ -13,9 +13,6 @@ const LEVEL = { alpha: 0, beta: 90, gamma: 0 };
 
 const planned = (page) => page.evaluate(async () =>
   (await window.sphanoramaCore.captureSession.getPlan()).value);
-
-const listening = (page) => expect(page.locator('#motion-state'))
-  .toContainText('DeviceOrientation', { timeout: 15000 });
 
 /** The attitude of a phone held level, `round` degrees to the left of straight ahead and `up`. */
 function lookingAt(round, up) {
@@ -42,7 +39,7 @@ test('starting plans a sphere for the camera, and maps all of it before anything
   async ({ page, server }) => {
   await openPage(page, server);
   await startCapturing(page);
-  await expect(page.locator('#guidance')).toContainText(/cell \d+/, { timeout: 15000 });
+  await untilGuided(page, /./);
   const plan = await planned(page);
   expect(plan.nodes.length).toBeGreaterThan(8);
   expect(plan.spec.horizontalFovDeg).toBeGreaterThan(0);
@@ -54,8 +51,9 @@ test('starting plans a sphere for the camera, and maps all of it before anything
   await expect(page.locator('#coverage-map .cell')).toHaveCount(plan.nodes.length);
 
   // The map's centre line is painted over the cell straight ahead, and must not take its press.
-  await page.locator('#coverage-map .cell[style*="left: 50%"]').first().click({ timeout: 5000 });
-  await expect(page.locator('#strip-heading')).toContainText(/nothing captured/i);
+  const ahead = page.locator('#coverage-map .cell[style*="left: 50%"]').first();
+  await ahead.click({ timeout: 5000 });
+  await expect(ahead).toHaveAttribute('aria-pressed', 'true');
   // Said outright, since today the line is also too thin for the press to land on.
   expect(await page.evaluate(() => getComputedStyle(
     document.querySelector('#coverage-map'), '::after').pointerEvents)).toBe('none');
@@ -65,8 +63,8 @@ test('the cells you can see are marked where the picture shows them', async ({ p
   await page.setViewportSize({ width: 400, height: 900 });
   await openPage(page, server);
   await startCapturing(page);
-  await listening(page);
-  await expect(page.locator('#camera-state')).toContainText(/\d+×\d+/, { timeout: 15000 });
+  await untilSensing(page);
+  await viewfinderIsLive(page);
 
   // Off the cell straight ahead, because the crop cannot move the middle of the picture.
   const aside = { ...LEVEL, alpha: 12 };
@@ -149,7 +147,7 @@ for (const [begun, first, then] of [
     await page.addInitScript(turningCamera, first.picture);
     await openPage(page, server);
     await startCapturing(page);
-    await listening(page);
+    await untilSensing(page);
     await viewfinderIsLive(page);
     const plan = await planned(page);
 
@@ -179,7 +177,7 @@ test('the off-screen arrow stays away while the target is in view, and a capture
   await openPage(page, server);
   await expect(page.locator('#target-arrow')).toBeHidden();
   await startCapturing(page);
-  await listening(page);
+  await untilSensing(page);
   for (let alpha = 0; alpha < 360; alpha += 45) {
     await hold(page, { ...LEVEL, alpha });
     await page.evaluate(() => new Promise((done) => { requestAnimationFrame(() => done()); }));
@@ -236,7 +234,7 @@ test('once a cell has its photos an arrow leads to the next one, on whichever si
 test('a phone held still leaves the page as it is', async ({ page, server }) => {
   await openPage(page, server);
   await startCapturing(page);
-  await listening(page);
+  await untilSensing(page);
   const written = await page.evaluate(async () => {
     // Between two cells, so that nothing counts down.
     const reading = { alpha: 17, beta: 112, gamma: 0 };
@@ -347,7 +345,8 @@ test('a complete sphere switches the camera off and leads to the preview', async
     };
   });
   await page.locator('#enable').click();
-  await expect(page.locator('#stage')).toContainText(/complete.*preview/, { timeout: 15000 });
-  await expect(page.locator('#camera-state')).toHaveText('off');
+  await untilAtRest(page);
+  await expect(page.locator('#stage')).toContainText(/complete.*preview/);
+  await untilCameraOff(page);
   await expect(page.locator('#build-button')).toBeVisible();
 });

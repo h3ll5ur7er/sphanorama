@@ -132,6 +132,22 @@ describe('building a preview', () => {
     expect(ui.status.textContent).toMatch(/built/i);
   });
 
+  it('marks how far the build is beside the line that says it', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { core } = scriptedCore([progress('Complete', 1), progress('Failed', 0)], [gap(0.01)]);
+    const ui = elements();
+    const marks: (string | undefined)[] = [];
+    const client = createBuildClient(ui, core, drawing(), async () => { marks.push(ui.status.dataset.build); });
+    await client.build();
+    // Before the start, the poll, the picture and the gaps.
+    expect(marks).toEqual(['building', 'building', 'building', 'built']);
+    expect(ui.status.dataset.build).toBe('built');
+    await client.fill();
+    expect(ui.status.dataset.build).toBe('built');
+    await client.build();
+    expect(ui.status.dataset.build).toBe('failed');
+  });
+
   it('waits for the page before every call it makes to the core', async () => {
     // A burst needs the core on consecutive ticks, and a press can come in the middle of one: the
     // start and the preview are calls on the core's thread as much as a poll is.

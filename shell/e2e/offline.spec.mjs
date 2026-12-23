@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { existsSync } from 'node:fs';
 
-import { dist, serve } from './support.mjs';
+import { dist, openPage, serve, untilReady } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
 
@@ -15,8 +15,7 @@ test('the shell really works offline, not just registers a worker', async ({ bro
   const server = await serve();
   let closed = false;
   try {
-    await page.goto(server.appUrl);
-    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
+    await openPage(page, server);
 
     // Registration is deliberately not awaited by the app — offline support must never delay
     // first paint — so wait for the worker to take control.
@@ -38,7 +37,7 @@ test('the shell really works offline, not just registers a worker', async ({ bro
     // The whole app, from a cold navigation with nothing to reach: the shell, the bundle, and
     // the WASM core — the entry most likely to be missing, since it is staged in after the
     // build and would not appear on a hand-written precache list.
-    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
+    await untilReady(page);
     await expect(page.locator('#core-caps')).toContainText('SIMD');
   } finally {
     if (!closed) await server.close();
