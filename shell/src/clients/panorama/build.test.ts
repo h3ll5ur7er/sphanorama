@@ -746,11 +746,37 @@ describe('filling the gaps a build found', () => {
     can = true;
     await client.build();
     expect(ui.fill.hidden).toBe(false);
-    // And asked again at the press: a loop that stopped since the build withdraws the offer.
+  });
+
+  it('sends a press after a retake to the cell first, and to a new build after it', async () => {
+    // The core refuses both before the cell is captured and after, since its photos are newer than the gaps.
+    const { core } = scriptedCore([progress('Complete', 1)], [gap(0.01)]);
+    core.fill = async () => ({ ok: false, status: { code: 'FailedPrecondition',
+      detail: '1 cell of the plan is still to shoot; fill once it is' } as Status });
+    const ui = elements();
+    let can = true;
+    const filled = vi.fn();
+    const client = createBuildClient(ui, core, drawing(), immediately, filled, () => can);
+    await client.build();
     can = false;
     await client.fill();
-    expect(calls.some((c) => c.startsWith('fill'))).toBe(false);
+    expect(ui.status.textContent).toMatch(/retaking has to be captured first.*"Build a preview" again/);
     expect(ui.fill.hidden).toBe(true);
+    expect(ui.button.disabled).toBe(false);
+    expect(filled).not.toHaveBeenCalled();
+  });
+
+  it('blames no retake for a core that is gone', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { core } = scriptedCore([progress('Complete', 1)], [gap(0.01)]);
+    core.fill = async () => { throw new Error('the worker went away'); };
+    const ui = elements();
+    let can = true;
+    const client = createBuildClient(ui, core, drawing(), immediately, () => {}, () => can);
+    await client.build();
+    can = false;
+    await client.fill();
+    expect(ui.status.textContent).toMatch(/did not answer/);
   });
 
   it('offers nothing from a build started before the capture could act on it', async () => {

@@ -1,6 +1,7 @@
 # 0106 — A retake opens its cell until a burst fills it
 
-**Status:** accepted; extends [0041](0041-aim-decides-which-cell-a-burst-belongs-to.md)
+**Status:** accepted; extends [0041](0041-aim-decides-which-cell-a-burst-belongs-to.md); amends
+[0086](0086-a-fill-appends-cells-to-the-live-session.md)
 
 ## Context
 
@@ -20,7 +21,9 @@ arrow leads there and the hold fires as on any open cell. The new photos join th
 ## Consequences
 
 - A burst that is dropped has not retaken the cell, which stays open.
-- A finished sphere is unfinished again until the retake is done. Filling gaps waits for it too.
+- A finished sphere is unfinished again until the retake is done.
+- Gaps found before the retake cannot be filled any more, because its photos are newer. Until the cell is
+  captured, a press on that button says so: the cell first, then a new build.
 - A build made in between uses the old photos.
 - The old photo stays the chosen one where it ranks higher. The panel lets you pick the new one.
 

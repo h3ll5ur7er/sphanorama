@@ -3,7 +3,8 @@
 **Status:** accepted; the third of ADR 0084's three steps, and amends where that ADR said a fill
 resumes; extends [0077](0077-a-capture-keeps-the-plan-it-was-begun-with.md), whose plan is kept as
 begun and now grows; amended by [0089](0089-contracts-declare-only-what-is-called.md), which removed
-the frames a client could offer: every candidate comes from a burst
+the frames a client could offer: every candidate comes from a burst; amended by
+[0106](0106-a-retake-opens-its-cell-until-a-burst-fills-it.md): a press is answered during a retake too
 
 ## Context
 
