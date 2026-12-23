@@ -242,9 +242,10 @@ Result<CapturePlan> RingsCoveragePlannerEngine::Plan(const CapturePlanSpec& spec
     return Err<CapturePlan>(StatusCode::InvalidArgument, kComponent,
                             "the lens field of view is unknown; nothing can be tessellated");
   }
-  if (spec.horizontalFovDeg > 180.0 || spec.verticalFovDeg > 180.0) {
+  // A flat picture cannot be 180 degrees wide, and a document with such a lens is refused (ADR 0077).
+  if (spec.horizontalFovDeg >= 180.0 || spec.verticalFovDeg >= 180.0) {
     return Err<CapturePlan>(StatusCode::InvalidArgument, kComponent,
-                            "a field of view wider than 180 degrees is not a lens");
+                            "a field of view of 180 degrees or more is not a lens");
   }
   if (spec.overlapTarget < 0.0 || spec.overlapTarget >= 1.0) {
     // An overlap of 1 is a step of zero degrees: infinitely many cells.

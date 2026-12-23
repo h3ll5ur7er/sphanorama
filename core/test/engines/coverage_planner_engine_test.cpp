@@ -276,13 +276,22 @@ TEST(CoveragePlanner, ABandIsCompleteBetweenItsOuterRings) {
   }
 }
 
+// The widest lens the planner takes.
+const double kWidestFovDeg = std::nextafter(180.0, 0.0);
+
+TEST(CoveragePlanner, RefusesALensNoFlatPictureCanHave) {
+  RingsCoveragePlannerEngine planner;
+  EXPECT_EQ(planner.Plan(Spec(180.0, 90.0), Intrinsics{}).status.code, StatusCode::InvalidArgument);
+  EXPECT_EQ(planner.Plan(Spec(90.0, 180.0), Intrinsics{}).status.code, StatusCode::InvalidArgument);
+}
+
 TEST(CoveragePlanner, ABandWhoseLimitIsTheHorizonKeepsIt) {
-  // A full 180 degree field leaves a band only its horizon ring. Counted from a pole, these ring
-  // counts put that ring a few ulps above the horizon, the ring was dropped, the empty plan
-  // failed its check and was laid again tighter than asked; a review found these (ADR 0076).
+  // The widest field there is leaves a band only its horizon ring. Counted from a pole, these ring
+  // counts put that ring a few ulps above the horizon, and a plan without it is laid again tighter
+  // than asked (ADR 0076).
   for (const int halfRings : {39, 78, 156, 161, 169, 175}) {
     const double step = 90.0 / (halfRings - 0.3);
-    CapturePlanSpec lens = Spec(180.0, 180.0, 1.0 - step / 180.0);
+    CapturePlanSpec lens = Spec(kWidestFovDeg, kWidestFovDeg, 1.0 - step / 180.0);
     lens.acceptanceConeDeg = 1.0;
     lens.coverPoles = false;
     const CapturePlan plan = Plan(lens);
@@ -324,8 +333,8 @@ TEST(CoveragePlanner, ADirectionIsCalledOpenOnlyOnceEveryCellNearItWasAsked) {
     return Plan(lens).nodes.size();
   };
   EXPECT_EQ(cells(UprightSpec(27.5, 16.0 / 9.0, true), 4.0), 793u);
-  EXPECT_EQ(cells(Spec(180.0, 101.25, 0.0), 43.0), 143u);
-  EXPECT_EQ(cells(Spec(180.0, 101.25, 0.0), 47.0), 862u);
+  EXPECT_EQ(cells(Spec(kWidestFovDeg, 101.25, 0.0), 43.0), 143u);
+  EXPECT_EQ(cells(Spec(kWidestFovDeg, 101.25, 0.0), 47.0), 862u);
   EXPECT_EQ(cells(Spec(93.9, 110.0, 0.0), 1.0), 7u);
 }
 
