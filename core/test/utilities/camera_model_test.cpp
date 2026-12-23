@@ -1,8 +1,7 @@
-// The lens as maths. Nothing here is knowable by eye — a focal length that is out by a factor of
-// two still renders a plausible-looking frame, and a flipped Y axis still stitches, upside down.
-// So these are invariants rather than expected outputs (docs/00 §0.2): a direction projected and
-// unprojected is the same direction, the edge of the field of view is the edge of the image, and
-// every way of having no answer is a refusal rather than a pixel.
+// The lens as maths. A focal length out by a factor of two still renders a plausible frame, and a
+// flipped Y axis still stitches, upside down. So most of these are invariants (docs/00 §0.2): a
+// direction projected and unprojected is the same direction, the edge of the field of view is the
+// edge of the image, and having no answer is a refusal and never a pixel.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -21,20 +20,19 @@ constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
 constexpr double kInf = std::numeric_limits<double>::infinity();
 
 // 66 degrees across the short edge of a 960x1280 portrait frame, so fx and fy differ (739 and 1372)
-// and a test that confuses the axes fails. Not the lens the app builds, which puts the angle on the
-// long edge: see `deriveFieldOfView` in `shell/src/access/capture-host.ts`.
+// and a test that confuses the axes fails. The app puts the angle on the long edge: see
+// `deriveFieldOfView` in `shell/src/access/capture-host.ts`.
 Intrinsics Phone() { return LensFromFieldOfView(66.0, 50.0, 960, 1280); }
 
-// A direction `degrees` off the forward axis, turned toward +X (right) when `axis` is 0 and
-// toward +Y (up) when it is 1. Built from sin/cos directly rather than through a quaternion, so a
-// bug in the rotation utilities cannot make this test agree with itself.
+// A direction `degrees` off the forward axis, toward +X (right) when `axis` is 0 and toward +Y (up)
+// when it is 1. Not built from a quaternion, so a bug in the rotation utilities cannot make this
+// agree with itself.
 Vec3 OffAxis(double degrees, int axis) {
   const double t = degrees / kDegPerRad;
   return axis == 0 ? Vec3{std::sin(t), 0, -std::cos(t)} : Vec3{0, std::sin(t), -std::cos(t)};
 }
 
-// A lens with every distortion term non-zero, and strong enough that ignoring the coefficients
-// moves a corner by tens of pixels rather than by rounding.
+// Every distortion term, and strong enough that ignoring them moves a corner by tens of pixels.
 Intrinsics Distorted() {
   Intrinsics lens = Phone();
   lens.k1 = -0.28;
@@ -47,10 +45,8 @@ Intrinsics Distorted() {
 
 // ------------------------------------------------------------------ what counts as a lens
 
-TEST(IsUsableLens, TheIntrinsicsACaptureHoldsTodayAreNotALens) {
-  // CaptureSessionManager fills in width and height and nothing else, because the focal length is
-  // estimated by a build that has not happened. If this ever answers true, something has started
-  // trusting a zero focal length as a measurement.
+TEST(IsUsableLens, AFrameSizeAloneIsNotALens) {
+  // A focal length of zero is not a measurement.
   Intrinsics held;
   held.width = 960;
   held.height = 1280;
@@ -68,11 +64,10 @@ TEST(IsUsableLens, ALensNeedsAnImageWithArea) {
 }
 
 TEST(IsUsableLens, ALensNeedsItsOpticalCentreInsideItsImage) {
-  // Not fussiness about realism: without it the field of view collides with its own silence. Each
-  // half-angle is measured from the optical centre to an edge, so a centre far outside the image
-  // makes one of them negative and nearly cancels the other — at cx = 1e11 both atans round to the
-  // same double just under pi/2 and `HorizontalFovDeg` returns exactly 0.0, which is the contract's
-  // word for "will not say" (types.h), for a lens this function had accepted.
+  // Without this a field of view could read as the contract's word for "will not say" (types.h).
+  // Each half-angle is measured from the optical centre, so a centre far outside makes one of them
+  // negative and it nearly cancels the other: at cx = 1e11 `HorizontalFovDeg` would answer exactly
+  // 0.0.
   Intrinsics lens = Phone();
   lens.cx = 1e11;
   EXPECT_FALSE(IsUsableLens(lens));
@@ -87,7 +82,7 @@ TEST(IsUsableLens, ALensNeedsItsOpticalCentreInsideItsImage) {
   low.cy = -0.5;
   EXPECT_FALSE(IsUsableLens(low));
 
-  // Off centre but inside is a perfectly ordinary calibration and stays a lens.
+  // Off centre but inside is an ordinary calibration.
   Intrinsics decentred = Phone();
   decentred.cx = 300.0;
   EXPECT_TRUE(IsUsableLens(decentred));
@@ -103,8 +98,7 @@ TEST(IsUsableLens, ALensNeedsAPositiveFocalLengthOnBothAxes) {
 }
 
 TEST(IsUsableLens, AFieldThatIsNotANumberIsNotALens) {
-  // Every one of these arrives from JavaScript as a double, where NaN and Infinity are ordinary
-  // values, and each of them slips past a "> 0" test on its own.
+  // These arrive from JavaScript as doubles, where NaN and Infinity are ordinary values.
   const double bad[] = {kNaN, kInf, -kInf};
   for (double value : bad) {
     Intrinsics lens = Phone();
@@ -125,8 +119,7 @@ TEST(IsUsableLens, AFieldThatIsNotANumberIsNotALens) {
 // ---------------------------------------------------- building one from a field of view
 
 TEST(LensFromFieldOfView, AFieldOfViewSurvivesTheTripThroughAFocalLength) {
-  // The round trip is the whole test: a focal length is only ever right relative to the angle it
-  // was meant to subtend, and neither number can be checked by looking at it.
+  // A focal length is only right relative to the angle it was meant to subtend.
   const Intrinsics lens = Phone();
   ASSERT_TRUE(IsUsableLens(lens));
   EXPECT_NEAR(HorizontalFovDeg(lens), 66.0, 1e-9);
@@ -150,14 +143,14 @@ TEST(LensFromFieldOfView, AnAngleThatIsNotALensYieldsNoLens) {
 }
 
 TEST(HorizontalFovDeg, AnUnusableLensSaysNothingRatherThanZeroDegrees) {
-  // 0 is the contract's silence, not a measurement of a pinhole. The planner already refuses it.
+  // 0 is the contract's word for "will not say", and the planner refuses it.
   EXPECT_DOUBLE_EQ(HorizontalFovDeg(Intrinsics{}), 0.0);
   EXPECT_DOUBLE_EQ(VerticalFovDeg(Intrinsics{}), 0.0);
 }
 
 TEST(HorizontalFovDeg, TheAngleIsMeasuredThroughTheLensRatherThanAroundIt) {
-  // Barrel distortion bends the edge of the frame outward, so the lens sees more of the world than
-  // its focal length alone implies: fx says 66 degrees for a frame that subtends nearly 73.
+  // With barrel distortion a lens sees more of the world than its focal length alone implies: fx
+  // says 66 degrees, and the frame subtends nearly 73.
   const Intrinsics lens = Distorted();
   const UnprojectedDirection left = Unproject(lens, Pixel{0.0, lens.cy});
   const UnprojectedDirection right = Unproject(lens, Pixel{960.0, lens.cy});
@@ -165,16 +158,16 @@ TEST(HorizontalFovDeg, TheAngleIsMeasuredThroughTheLensRatherThanAroundIt) {
   ASSERT_TRUE(right.valid);
   const double subtended = AngleBetweenDirections(left.direction, right.direction) * kDegPerRad;
   EXPECT_GT(subtended, 70.0);
-  // The second is a recorded value, measured from this implementation, so it is a baseline and no
-  // more. The third restates the implementation.
+  // The second is a baseline, measured from this implementation. The third is how the function is
+  // defined.
   EXPECT_GT(HorizontalFovDeg(lens), 66.0);
   EXPECT_NEAR(HorizontalFovDeg(lens), 72.8642, 1e-3);
   EXPECT_NEAR(HorizontalFovDeg(lens), subtended, 1e-9);
 }
 
 TEST(HorizontalFovDeg, ALensWhoseEdgeHasNoPreimageSaysNothingRatherThanAnAngle) {
-  // With k1 = -1 the frame's own edge is past the fold: no direction lands there, and an angle read
-  // off the focal length would be a confident 66 degrees for a picture with no left-hand side.
+  // With k1 = -1 the frame's own edge is past the fold, and no direction lands there. The focal
+  // length alone would say 66 degrees.
   Intrinsics lens = Phone();
   lens.k1 = -1.0;
   ASSERT_TRUE(IsUsableLens(lens));
@@ -183,10 +176,9 @@ TEST(HorizontalFovDeg, ALensWhoseEdgeHasNoPreimageSaysNothingRatherThanAnAngle) 
 }
 
 TEST(HorizontalFovDeg, AnOffCentreLensSeesLessThanACentredOneOfTheSameFocalLength) {
-  // The two angles' tangents sum to width/fx however the centre moves, and atan is concave, so a
-  // constrained sum of two of them is largest when they are equal — the centred case. Taking twice
-  // the angle to a half-width instead, the reading that looks right and is one line shorter,
-  // overstates a lens whose centre sits at 300 of 960 by 2.1 degrees.
+  // The two angles' tangents sum to width/fx however the centre moves, and atan is concave, so the
+  // angles' own sum is largest when they are equal. Twice the angle to a half-width would overstate
+  // this lens by 2.1 degrees.
   Intrinsics lens = Phone();
   const double centred = HorizontalFovDeg(lens);
   EXPECT_NEAR(centred, 66.0, 1e-9);
@@ -196,14 +188,15 @@ TEST(HorizontalFovDeg, AnOffCentreLensSeesLessThanACentredOneOfTheSameFocalLengt
   EXPECT_LT(offCentre, centred);
   EXPECT_NEAR(offCentre, 63.854, 1e-3);
 
-  // Still the whole image, though: the far edge is further away than it was.
+  // Still the whole image: the far edge is further away.
   const ProjectedPixel right = Project(lens, OffAxis(41.0, 0));
   ASSERT_TRUE(right.valid);
   EXPECT_GT(right.pixel.x, 900.0);
 }
 
 // A caller skips a frame on this answer, so a direction it rules out that the frame does see is a
-// hole in a picture. Walked along the whole border, since the corner is farthest only for some lenses.
+// hole in a picture. Walked along the whole border, because the corner is farthest only for some
+// lenses.
 TEST(WidestAngleRad, NoPartOfTheFrameLooksFartherOffAndOneCornerLooksThatFar) {
   Intrinsics barrel = Phone();
   barrel.k1 = -0.2;
@@ -253,16 +246,16 @@ TEST(Project, TheForwardAxisLandsOnTheOpticalCentre) {
   for (const Intrinsics& lens : {Phone(), Distorted()}) {
     const ProjectedPixel p = Project(lens, Vec3{0, 0, -1});
     ASSERT_TRUE(p.valid);
-    // Exactly, even distorted: every Brown-Conrady term is a multiple of the radius, and here it
-    // is zero. A model that moved the centre would have a sign error in the tangential terms.
+    // Exactly, even distorted: every Brown-Conrady term is a multiple of the radius, which is zero
+    // here.
     EXPECT_NEAR(p.pixel.x, lens.cx, 1e-12);
     EXPECT_NEAR(p.pixel.y, lens.cy, 1e-12);
   }
 }
 
 TEST(Project, UpInTheWorldIsUpTheImageWhichIsADecreasingY) {
-  // The Y axis flips between camera space and raster space, and a consistently upside-down model
-  // round-trips perfectly while stitching a sphere that is upside down.
+  // Y flips between camera space and raster space, and a model that is upside down both ways
+  // round-trips perfectly.
   const Intrinsics lens = Phone();
   const ProjectedPixel up = Project(lens, OffAxis(10.0, 1));
   ASSERT_TRUE(up.valid);
@@ -279,8 +272,8 @@ TEST(Project, RightInTheWorldIsRightTheImage) {
 }
 
 TEST(Project, TheEdgeOfTheFieldOfViewIsTheEdgeOfTheImage) {
-  // This is what ties the focal length to the angle. If fx were derived from the full width
-  // rather than the half width, this lands at one and a half times the image.
+  // This ties the focal length to the angle. With fx worked out from the full width and not the
+  // half, this would land at one and a half times the image.
   const Intrinsics lens = Phone();
   const ProjectedPixel right = Project(lens, OffAxis(33.0, 0));
   ASSERT_TRUE(right.valid);
@@ -292,11 +285,11 @@ TEST(Project, TheEdgeOfTheFieldOfViewIsTheEdgeOfTheImage) {
 }
 
 TEST(Project, EveryDirectionInsideTheFieldOfViewHasAnImageInsideTheFrame) {
-  // The completeness invariant, in miniature: a lens that claims 66 by 50 degrees must actually
-  // put all of them on the sensor, or a coverage plan tessellated from that claim leaves gaps.
+  // A lens that claims 66 by 50 degrees has to put all of them on the sensor, or a plan laid from
+  // that claim has gaps.
   const Intrinsics lens = Phone();
-  // Counted in integers: accumulating `h += 2.0` from -32.9 stops at 31.1 and never tests the far
-  // edge at all, which is exactly where a field-of-view error would show.
+  // Counted in integers: adding 2.0 from -32.9 stops at 31.1 and never reaches the far edge, where
+  // an error would show.
   for (int hi = 0; hi <= 34; ++hi) {
     const double h = -32.9 + 65.8 * static_cast<double>(hi) / 34.0;
     for (int vi = 0; vi <= 26; ++vi) {
@@ -327,8 +320,8 @@ TEST(Project, TheLengthOfTheDirectionIsNotRead) {
 // ------------------------------------------------------------------ having no answer
 
 TEST(Project, ADirectionBehindTheCameraHasNoImage) {
-  // Without this the divide by depth silently changes sign and the direction lands, mirrored,
-  // somewhere plausible inside the frame.
+  // Without this the divide by depth changes sign, and the direction lands, mirrored, somewhere
+  // plausible inside the frame.
   const Intrinsics lens = Phone();
   EXPECT_FALSE(Project(lens, Vec3{0, 0, 1}).valid);
   EXPECT_FALSE(Project(lens, OffAxis(179.0, 0)).valid);
@@ -345,18 +338,15 @@ TEST(Project, ADirectionThatIsNotAMeasurementHasNoImage) {
   EXPECT_FALSE(Project(lens, Vec3{kNaN, 0, -1}).valid);
   EXPECT_FALSE(Project(lens, Vec3{0, kInf, -1}).valid);
   EXPECT_FALSE(Project(lens, Vec3{0, 0, 0}).valid);
-  // An infinite depth is the one that does not announce itself. The other rows above are caught
-  // twice over, because dividing by a finite depth carries the NaN into the normalised
-  // coordinates where a second check is waiting; here the division *cures* it — 1 / inf is a
-  // perfectly finite zero — and every later test passes. Without the check on the way in, this
-  // answers "dead ahead, exactly on the optical centre" for a direction nobody measured.
+  // 1 / inf is a finite zero, so without a check on the way in this would answer the optical centre
+  // for a direction nobody measured.
   EXPECT_FALSE(Project(lens, Vec3{1, 1, -kInf}).valid);
   EXPECT_FALSE(Project(lens, Vec3{1, 1, kInf}).valid);
 }
 
 TEST(Project, AFocalProductThatOverflowsHasNoImage) {
-  // Everything on the way is finite: r2 = 1e4, radial = 1e305, xd = 1e307. Only `fx * xd` overflows,
-  // and no later check would catch it: without the one on the pixel this answers (inf, 640).
+  // Everything on the way is finite: r2 = 1e4, radial = 1e305, xd = 1e307. Only `fx * xd`
+  // overflows.
   Intrinsics lens = Phone();
   lens.k3 = 1e293;
   ASSERT_TRUE(IsUsableLens(lens));
@@ -368,14 +358,12 @@ TEST(Project, AnUnusableLensProjectsNothing) {
 }
 
 TEST(Project, ARadiusPastTheFirstFoldIsRefusedEvenWhereTheSlopeHasTurnedPositiveAgain) {
-  // The fold check is a statement about the whole way out from the optical centre, not about the
-  // radius it is handed. `RadialSlope` is a cubic in r^2 and a cubic can dip below zero and come
-  // back: with k1 = -1 and k2 = +0.3 it is 1 - 3r^2 + 1.5r^4, negative between r = 0.650 and
-  // r = 1.256 and positive on either side. A check that only asks about the endpoint therefore
-  // re-admits radii the image has already folded over.
+  // The fold check is about the whole way out from the optical centre and not only the radius it is
+  // handed. `RadialSlope` is a cubic in r^2 that can dip below zero and come back: with k1 = -1 and
+  // k2 = +0.3 it is negative between r = 0.650 and r = 1.256.
   //
-  // On this lens 12.65 and 51.93 degrees land 1.4e-06 pixels apart, and the round trip cannot object,
-  // because both directions really do project there.
+  // On this lens 12.65 and 51.93 degrees land 1.4e-06 pixels apart, and the round trip cannot
+  // object, because both directions really do project there.
   Intrinsics lens = Phone();
   lens.k1 = -1.0;
   lens.k2 = 0.3;
@@ -385,12 +373,9 @@ TEST(Project, ARadiusPastTheFirstFoldIsRefusedEvenWhereTheSlopeHasTurnedPositive
 }
 
 TEST(Unproject, ATangentialLensNeverAnswersWithTheOtherPreimage) {
-  // p1 and p2 are not radial, so no care about the radial polynomial says anything about them. Without
-  // the Jacobian's check this lens answers an in-frame pixel with a bearing 86.8 degrees wrong, and
-  // the round trip cannot object: it is the pixel's other preimage.
-  //
-  // Stated as the invariant rather than as the one pixel that caught it: nothing this lens accepts
-  // may come back as a different direction.
+  // p1 and p2 are not radial, so the radial polynomial says nothing about them. Without the
+  // Jacobian's check this lens answers an in-frame pixel with a bearing 86.8 degrees wrong, and the
+  // round trip cannot object: it is the pixel's other preimage.
   Intrinsics lens = Distorted();
   lens.p2 = 0.2;
   ASSERT_TRUE(IsUsableLens(lens));
@@ -408,18 +393,17 @@ TEST(Unproject, ATangentialLensNeverAnswersWithTheOtherPreimage) {
       EXPECT_LT(AngleBetweenDirections(back.direction, d) * kDegPerRad, 1e-3) << h << "," << v;
     }
   }
-  // Refusing everything would satisfy the loop above. About 1415 are accepted; the bound is a tripwire
-  // against wholesale refusal and not a measurement.
+  // Refusing everything would satisfy the loop above. About 1415 are accepted.
   EXPECT_GT(accepted, 200);
 }
 
 TEST(Project, CoefficientsThatOverflowTheDiscriminantAreRefusedRatherThanWavedThrough) {
-  // The fold check solves a quadratic to find the slope's turning points, and `b*b - 4ac` can
-  // overflow: both terms reach infinity and `inf - inf` is NaN. That is "I could not tell", not "no
-  // roots", which would skip both interior checks.
+  // The fold check solves a quadratic for the slope's turning points, and `b*b - 4ac` can overflow
+  // to `inf - inf`, a NaN. That is "could not tell" and not "no roots", which would skip both
+  // interior checks.
   //
-  // The slope here is 1 + M*u*(u - 0.2)*(u - 0.4) with M = 1e155: positive at u = 0.5, negative at
-  // u = 0.3 in between, so these two directions, 15.75 degrees apart, share a pixel to within one ulp.
+  // The slope here is 1 + M*u*(u - 0.2)*(u - 0.4) with M = 1e155: negative at u = 0.3 and positive
+  // at u = 0.5. So these two directions, 15.75 degrees apart, share a pixel to within one ulp.
   constexpr double kM = 1e155;
   Intrinsics lens = Phone();
   lens.k1 = 0.08 * kM / 3.0;
@@ -434,9 +418,8 @@ TEST(Project, CoefficientsThatOverflowTheDiscriminantAreRefusedRatherThanWavedTh
 }
 
 TEST(Unproject, APincushionLensAnswersThePixelItsOwnProjectionProduced) {
-  // Newton's first guess is the distorted coordinate itself. On a barrel lens (k1 < 0) that lies
-  // inside the solution and the iteration walks outward. On a pincushion lens it lies outside, so a
-  // full step can overshoot the fold, or the guess can already be past it.
+  // Newton's first guess is the distorted coordinate itself. On a pincushion lens that lies outside
+  // the solution, so a full step can overshoot the fold, or the guess can already be past it.
   Intrinsics lens = Phone();
   lens.k1 = 0.9;
   lens.k2 = -1.35;
@@ -454,9 +437,9 @@ TEST(Unproject, APincushionLensAnswersThePixelItsOwnProjectionProduced) {
 }
 
 TEST(Unproject, ADampedStepHasToImproveOnWhereItStands) {
-  // A step that is merely somewhere the model is defined can walk the iterate away from the answer and
-  // back, forever, inside the budget. Requiring the residual to fall is what makes it a descent. Of
-  // 462,969 pixels over a grid of lenses 15 are answered only because of that; this is one.
+  // A step to somewhere the model is merely defined can walk the iterate away and back for the
+  // whole budget, so a step has to bring the residual down. Of 462,969 pixels over a grid of lenses
+  // 15 are answered only because of that, and this is one.
   Intrinsics lens = Phone();
   lens.k1 = -0.5;
   lens.k2 = -1.5;
@@ -466,9 +449,8 @@ TEST(Unproject, ADampedStepHasToImproveOnWhereItStands) {
 }
 
 TEST(Unproject, WhateverProjectAcceptsUnprojectTakesBack) {
-  // The completeness invariant the pincushion case is one instance of. Stated as a round trip from a
-  // direction rather than as a sweep over pixels, it cannot be satisfied by refusing more: every pixel
-  // tested here exists because `Project` produced it.
+  // A round trip from a direction, so it cannot be satisfied by refusing more: `Project` produced
+  // every pixel tested here.
   Intrinsics lens = Phone();
   lens.k1 = 2.0;
   lens.k2 = -3.0;
@@ -523,16 +505,15 @@ TEST(Unproject, ADirectionSurvivesTheTripToAPixelAndBack) {
       ASSERT_TRUE(p.valid) << h << "," << v;
       const UnprojectedDirection back = Unproject(lens, p.pixel);
       ASSERT_TRUE(back.valid) << h << "," << v;
-      // A thousandth of a degree. Registration is asked for a median error well under a degree,
-      // so a lens model that loses more than this in a round trip is already the error budget.
+      // Far under what registration is asked for, which is a median well under a degree.
       EXPECT_LT(AngleBetweenDirections(back.direction, d) * kDegPerRad, 1e-3) << h << "," << v;
     }
   }
 }
 
 TEST(Unproject, TheRoundTripSurvivesDistortion) {
-  // The one that matters: Brown-Conrady has no closed-form inverse, so this is the only evidence
-  // the iteration converges to the right place rather than merely to a stable one.
+  // Brown-Conrady has no closed-form inverse, so this is the evidence that the iteration converges
+  // to the right place and not merely to a stable one.
   const Intrinsics lens = Distorted();
   for (int hi = 0; hi <= 16; ++hi) {
     const double h = -32.0 + 4.0 * static_cast<double>(hi);
@@ -550,16 +531,10 @@ TEST(Unproject, TheRoundTripSurvivesDistortion) {
 
 TEST(Project, MeetsTheDatasetGeneratorAcrossLensFamilies) {
   // The twin of `test_the_distortion_matches_the_core_across_lens_families` in
-  // `tools/test_synth_dataset.py`.
-  //
-  // `TheDistortionTermsAreOpenCVsInOpenCVsOrder` below pins one point on one lens with both `xn` and
-  // `yn` positive, which does not say the two implementations agree away from it: across sign
-  // quadrants, at radii where `k3` starts to matter, or on a lens the tangential terms dominate. This
-  // is fifteen points over five families.
-  //
-  // Every value is computed from the published Brown-Conrady form in exact decimal arithmetic,
-  // calling neither implementation, so the two meet an outside reference rather than each other
-  // (ADR 0050).
+  // `tools/test_synth_dataset.py`: fifteen points over five families, across sign quadrants and out
+  // to radii where `k3` matters. Every value is computed from the published Brown-Conrady form in
+  // exact decimal arithmetic, so the two implementations meet an outside reference and not each
+  // other (ADR 0050).
   struct Case {
     double k1, k2, k3, p1, p2, xn, yn, xd, yd;
   };
@@ -601,26 +576,21 @@ TEST(Project, MeetsTheDatasetGeneratorAcrossLensFamilies) {
     EXPECT_NEAR((pixel.pixel.x - lens.cx) / lens.fx, c.xd, 1e-9);
     EXPECT_NEAR((pixel.pixel.y - lens.cy) / lens.fy, c.yd, 1e-9);
 
-    // The Python twin's table has three more columns, the Jacobian's. `DistortAt` is not reachable from
-    // here, so an error in the Jacobian that leaves the solver converging is not caught by this suite.
+    // The Python twin also checks the Jacobian. `DistortAt` is not reachable from here, so a wrong
+    // one that still converges is not caught in this suite.
   }
 }
 
 TEST(Project, TheDistortionTermsAreOpenCVsInOpenCVsOrder) {
-  // The header invites `k1 k2 p1 p2 k3` from a calibration done elsewhere, which is a promise about
-  // which coefficient multiplies what. `DistortionIsNotQuietlyIgnored` below cannot check it: a
-  // consistent k2/k3 swap moves a 30-degree pixel by 4.4px against a 20px threshold, so the whole
-  // suite stays green while the promise is false.
-  //
-  // So: one point, worked out by hand from the published Brown-Conrady form, as decimal constants
-  // rather than as the formula restated — a test that recomputes the implementation cannot disagree
-  // with it. At xn = 0.3, yn = 0.2 with k1..k3 = 0.1, 0.02, 0.003 and p1, p2 = 0.05, 0.07:
+  // The header takes `k1 k2 p1 p2 k3` from a calibration done elsewhere, which is a promise about
+  // which coefficient multiplies what. One point, worked out by hand from the published form, because
+  // a test that repeats the implementation cannot disagree with it. At xn = 0.3, yn = 0.2 with
+  // k1..k3 = 0.1, 0.02, 0.003 and p1, p2 = 0.05, 0.07:
   //   r2     = 0.13
   //   radial = 1 + k1*r2 + k2*r2^2 + k3*r2^3            = 1.013344591
   //   xd     = xn*radial + 2*p1*xn*yn + p2*(r2 + 2xn^2) = 0.3317033773
   //   yd     = yn*radial + p1*(r2 + 2yn^2) + 2*p2*xn*yn = 0.2215689182
-  // A k2/k3 swap moves xd by 7.5e-05 and a p1/p2 swap by 3.8e-03; the tolerance below is 1e-09, so
-  // either is caught by four orders of magnitude.
+  // A k2/k3 swap moves xd by 7.5e-05 and a p1/p2 swap by 3.8e-03, against a tolerance of 1e-09.
   Intrinsics lens = Phone();
   lens.k1 = 0.1;
   lens.k2 = 0.02;
@@ -628,14 +598,14 @@ TEST(Project, TheDistortionTermsAreOpenCVsInOpenCVsOrder) {
   lens.p1 = 0.05;
   lens.p2 = 0.07;
 
-  // yn is the negated camera-space y, so this direction has xn = 0.3 and yn = 0.2 exactly.
+  // yn is the negated camera-space y.
   const ProjectedPixel p = Project(lens, Vec3{0.3, -0.2, -1.0});
   ASSERT_TRUE(p.valid);
   EXPECT_NEAR((p.pixel.x - lens.cx) / lens.fx, 0.3317033773, 1e-9);
   EXPECT_NEAR((p.pixel.y - lens.cy) / lens.fy, 0.2215689182, 1e-9);
 }
 
-// A lens with no coefficient is projected without them, so one that has any single one of the five must
+// A lens with no coefficient is projected without them, so one with any single one of the five must
 // not be taken for it.
 TEST(Project, AnyOneCoefficientAloneBendsTheImage) {
   const Vec3 off{0.3, -0.2, -1.0};
@@ -658,8 +628,8 @@ TEST(Project, AnyOneCoefficientAloneBendsTheImage) {
 }
 
 TEST(Unproject, DistortionIsNotQuietlyIgnored) {
-  // Guards the pair of tests above against the reading that makes both trivially pass: a Project
-  // and an Unproject that both drop the coefficients round-trip perfectly and are both wrong.
+  // A `Project` and an `Unproject` that both dropped the coefficients would round-trip perfectly,
+  // and both be wrong.
   const ProjectedPixel plain = Project(Phone(), OffAxis(30.0, 0));
   const ProjectedPixel bent = Project(Distorted(), OffAxis(30.0, 0));
   ASSERT_TRUE(plain.valid);
@@ -670,9 +640,9 @@ TEST(Unproject, DistortionIsNotQuietlyIgnored) {
 // ---------------------------------------------------- a lens this model cannot describe
 
 TEST(Project, ADistortionThatFoldsTheImageBackOnItselfIsRefusedRatherThanGuessed) {
-  // With k1 = -1 the radial map r -> r(1 - r^2) stops increasing at r = 1/sqrt(3) ~= 0.5774 and
-  // then runs backwards, so beyond that two directions share a pixel and no inverse exists.
-  // tan(20 deg) = 0.364 is inside it; tan(33 deg) = 0.649 is not.
+  // With k1 = -1 the radial map r(1 - r^2) runs backwards past r = 1/sqrt(3) ~= 0.5774, so beyond
+  // that two directions share a pixel. tan(20 deg) = 0.364 is inside it, and tan(33 deg) = 0.649 is
+  // not.
   Intrinsics lens = Phone();
   lens.k1 = -1.0;
   ASSERT_TRUE(IsUsableLens(lens));
@@ -681,13 +651,9 @@ TEST(Project, ADistortionThatFoldsTheImageBackOnItselfIsRefusedRatherThanGuessed
 }
 
 TEST(Unproject, APixelTheSolverCannotAccountForIsRefusedRatherThanAnswered) {
-  // A pixel the solver cannot reach. The damping runs out of useful halvings after seven passes and
-  // leaves the iterate 0.247 normalised units from the answer — not moving slowly, but unable to
-  // find anywhere both defined and closer. A larger budget changes nothing: 20, 63, 200 and 5000 all
-  // stop at the same place. Only comparing the round trip against the input can tell, because
+  // The damping finds nowhere both defined and closer, and stops 0.247 normalised units from the
+  // answer, whatever the budget. Only comparing the round trip with the input can tell, because
   // neither the fold test nor the Jacobian objects to where it landed.
-  //
-  // The one below it is merely hard: a fixed point never reaches it, and Newton does.
   Intrinsics lens = Phone();
   lens.k1 = -0.6;
   lens.k2 = 0.3;
@@ -696,7 +662,7 @@ TEST(Unproject, APixelTheSolverCannotAccountForIsRefusedRatherThanAnswered) {
   ASSERT_TRUE(IsUsableLens(lens));
   EXPECT_FALSE(Unproject(lens, Pixel{348.0, 1452.0}).valid);
 
-  // A pixel only a fixed point cannot reach, answered.
+  // One that a fixed point never reaches, and Newton does.
   Intrinsics slow = Phone();
   slow.k1 = -0.9;
   slow.p2 = 0.6;
@@ -709,10 +675,10 @@ TEST(Unproject, APixelTheSolverCannotAccountForIsRefusedRatherThanAnswered) {
 }
 
 TEST(Unproject, TheTopLeftPixelIsNotAnsweredByTheThingThatMeansRefusal) {
-  // A refused `ProjectedPixel` carries the pixel (0, 0). `Unproject` verifies its answer by projecting
-  // it and comparing to the pixel it was handed, so for an input of exactly (0, 0), and for no other, a
-  // refusal compares equal to the question. On this lens the iteration settles on a point `Project`
-  // refuses, and without the `check.valid` line the corner gets a direction that nothing looks in.
+  // A refused `ProjectedPixel` carries the pixel (0, 0). `Unproject` checks its answer by
+  // projecting it and comparing, so for an input of exactly (0, 0) a refusal compares equal to the
+  // question. On this lens the iteration settles on a point `Project` refuses, so without the check
+  // of `valid` the corner would get a direction.
   Intrinsics lens = Phone();
   lens.k1 = -0.9;
   lens.k2 = -0.6;
@@ -723,9 +689,8 @@ TEST(Unproject, TheTopLeftPixelIsNotAnsweredByTheThingThatMeansRefusal) {
 }
 
 TEST(Unproject, AnUltraWideLensThatNeverFoldsIsSolvedRatherThanRefused) {
-  // This lens never folds anywhere: its radial slope 1 - 0.9u + 0.5u^2 has discriminant -1.19, so it is
-  // positive for every u and every pixel has exactly one preimage. A fixed-point iteration enters a
-  // 2-cycle 0.7 normalised units away on it, at any budget.
+  // The radial slope 1 - 0.9u + 0.5u^2 is positive for every u, so every pixel has exactly one
+  // preimage. A fixed-point iteration enters a 2-cycle 0.7 normalised units away, at any budget.
   Intrinsics lens = LensFromFieldOfView(115.0, 90.0, 960, 1280);
   lens.k1 = -0.3;
   lens.k2 = 0.1;
@@ -737,13 +702,12 @@ TEST(Unproject, AnUltraWideLensThatNeverFoldsIsSolvedRatherThanRefused) {
   ASSERT_TRUE(back.valid);
   EXPECT_NEAR(back.pixel.x, 0.0, 1e-6);
 
-  // And so the field of view is a number rather than the contract's silence. 2*atan(1.6691603).
+  // So the field of view is a number: 2*atan(1.6691603).
   EXPECT_NEAR(HorizontalFovDeg(lens), 118.148044, 1e-4);
 }
 
 TEST(Unproject, EveryPixelOfAnUltraWideFrameIsSolved) {
-  // The invariant behind the test above: on a lens that folds nowhere, nothing in the frame may be
-  // refused.
+  // On a lens that folds nowhere, nothing in the frame may be refused.
   Intrinsics lens = LensFromFieldOfView(115.0, 90.0, 960, 1280);
   lens.k1 = -0.3;
   lens.k2 = 0.1;
@@ -758,12 +722,9 @@ TEST(Unproject, EveryPixelOfAnUltraWideFrameIsSolved) {
 }
 
 TEST(Unproject, ANearFoldPixelIsAnsweredRatherThanGivenUpOn) {
-  // A pixel that exists, has exactly one preimage, and sits close enough to the fold that a
-  // linearly converging inverse lands short of it. With k1 = -0.9 the fold is at r = 0.609, so a
-  // direction at r = 0.55 is comfortably inside, but a fixed-point iteration's ratio approaches 1
-  // near the fold: 20 passes reach 89.6% of the largest invertible pixel radius and this
-  // direction's pixel sits beyond that. Damped Newton answers it immediately, and this keeps any
-  // slower inverse from refusing it.
+  // With k1 = -0.9 the fold is at r = 0.609, so r = 0.55 has exactly one preimage. An inverse that
+  // converges linearly lands short of it this near the fold: twenty passes of a fixed point reach
+  // 89.6% of the largest invertible radius.
   Intrinsics lens = Phone();
   lens.k1 = -0.9;
   const double theta = std::atan(0.55);
@@ -776,10 +737,10 @@ TEST(Unproject, ANearFoldPixelIsAnsweredRatherThanGivenUpOn) {
 }
 
 TEST(Unproject, APixelPastTheLastOneWithAPreimageIsRefused) {
-  // With k1 = -1 the fold sits at r = 0.5774 and the largest *pixel* radius that still has a preimage
-  // is 0.5774 * (1 - 1/3) = 0.3849, i.e. x = cx + 0.3849 * fx = 764.49. What refuses past it is the
-  // round-trip tolerance and not the fold check: the backtracking finds nowhere both defined and
-  // closer, the loop stops where it stands, and the round trip misses.
+  // With k1 = -1 the largest pixel radius with a preimage is 0.5774 * (1 - 1/3) = 0.3849, at x = cx
+  // + 0.3849 * fx = 764.49. What refuses past it is the round-trip tolerance and not the fold
+  // check: the loop stops where it finds nowhere both defined and closer, and the round trip
+  // misses.
   Intrinsics lens = Phone();
   lens.k1 = -1.0;
   const ProjectedPixel inside = Project(lens, OffAxis(20.0, 0));
@@ -792,15 +753,14 @@ TEST(Unproject, APixelPastTheLastOneWithAPreimageIsRefused) {
 }
 
 TEST(Unproject, BelowAThousandPixelFocalLengthEveryAnswerProjectsBackWithinAMillionthOfAPixel) {
-  // The round-trip tolerance pinned by what it lets through rather than by where it refuses.
-  // Approaching the last pixel with a preimage from outside, Newton settles on the fold and the
-  // round trip misses by the distance past it, so there the tolerance alone decides how far out an
-  // answer is still given and how wrong it may be. `k1 = -1` is here to put a fold in the frame.
+  // The round-trip tolerance, by what it lets through. Approaching the last pixel with a preimage
+  // from outside, Newton settles on the fold and the round trip misses by the distance past it, so
+  // there the tolerance alone decides how wrong an answer may be. `k1 = -1` puts a fold in the
+  // frame.
   //
-  // The tolerance is normalised, so in pixels it scales with the focal length, and its comment
-  // promises a millionth of a pixel below f = 1000. Square, at f = 990, so the tolerance is 9.9e-7
-  // px on both axes. Offsets run from a trillionth of a pixel to about eighty, ten to a decade with
-  // one at a millionth exactly, so any tolerance above 1e-6 / f — 1.0101e-9 — fails here.
+  // The tolerance is normalised, so in pixels it grows with the focal length, and its comment
+  // promises a millionth of a pixel below f = 1000. At f = 990, one above 1e-6 / f = 1.0101e-9
+  // fails here.
   Intrinsics lens = Phone();
   lens.fx = 990.0;
   lens.fy = 990.0;
@@ -808,9 +768,8 @@ TEST(Unproject, BelowAThousandPixelFocalLengthEveryAnswerProjectsBackWithinAMill
   // r * (1 + k1 r^2) peaks at r = 1 / sqrt(3), where it is 2 / (3 sqrt(3)).
   const double reach = 2.0 / (3.0 * std::sqrt(3.0));
 
-  // Out from the optical centre along both axes, both diagonals and back, so the miss is judged on
-  // pixels where it has two components as well as one: on an axis a max or a sum of the two would
-  // read the same as their length.
+  // Along both axes and both diagonals, because on an axis a max or a sum of the miss's two
+  // components reads the same as its length.
   const double d = 1.0 / std::sqrt(2.0);
   const Vec3 ways[] = {{1, 0, 0}, {0, 1, 0}, {-1, 0, 0}, {0, -1, 0}, {d, d, 0}, {-d, d, 0}};
   for (const Vec3& way : ways) {
@@ -823,9 +782,9 @@ TEST(Unproject, BelowAThousandPixelFocalLengthEveryAnswerProjectsBackWithinAMill
           const double at = edge + side * distance;
           const Pixel pixel{lens.cx + way.x * at, lens.cy + way.y * at};
           const UnprojectedDirection back = Unproject(lens, pixel);
-          // Loose enough that a pixel with a preimage is never refused for rounding, however close
-          // to the fold it sits; and no answer for one further out than an answer may miss by. The
-          // pair is also what holds `edge` to within about a millionth of a pixel of the real one.
+          // A pixel with a preimage is never refused for rounding, however near the fold, and one
+          // further out than an answer may miss by is never answered. The pair also holds `edge` to
+          // within about a millionth of a pixel of the real one.
           if (side < 0) {
             ASSERT_TRUE(back.valid)
                 << distance << " px inside the edge toward " << way.x << "," << way.y;
@@ -843,22 +802,17 @@ TEST(Unproject, BelowAThousandPixelFocalLengthEveryAnswerProjectsBackWithinAMill
         }
       }
     }
-    // Or the sweep never reached the band the tolerance decides, and the solver answered every
-    // assertion above on its own.
+    // Or the sweep never reached the band the tolerance decides.
     EXPECT_GT(answeredPastTheEdge, 0) << "toward " << way.x << "," << way.y;
   }
 }
 
 TEST(Unproject, EveryDirectionIsHeldToTheToleranceInItsOwnFocalLengths) {
-  // The square lens above cannot tell `fx` from `fy`, and the round trip is judged on both. On
-  // `Phone()` they differ by nearly a factor of two, and the miss is measured in each axis's own
-  // focal length: 7.4e-7 px across, 1.37e-6 px down, and the ellipse between them elsewhere. A
-  // radial lens folds at the same normalised radius in every direction, so a step past it by a
-  // share of the tolerance is answered below one share and refused above, all the way round. Every
-  // 15 degrees rather than on the axes alone, because on an axis one component is zero and any way
-  // of combining the two reads the same: dividing by whichever axis's focal length is larger passes
-  // both axes and answers 1.46 shares at 30 degrees. The answered share pins the other side: a
-  // tolerance below 0.9e-9, or a norm stricter off the axes such as their sum, fails here too.
+  // The square lens above cannot tell `fx` from `fy`, and here they differ by nearly a factor of
+  // two. A radial lens folds at the same normalised radius in every direction, so a step past the
+  // fold by a share of the tolerance is answered below one share and refused above, all the way
+  // round. Every 15 degrees and not on the axes alone, where any way of combining the two
+  // components reads the same.
   Intrinsics lens = Phone();
   lens.k1 = -1.0;
   const double reach = 2.0 / (3.0 * std::sqrt(3.0));
@@ -874,11 +828,9 @@ TEST(Unproject, EveryDirectionIsHeldToTheToleranceInItsOwnFocalLengths) {
 }
 
 TEST(Unproject, OnATangentialLensTheLastAnswerOnEveryRayIsHeldToTheTolerance) {
-  // On a radial lens every miss points along the pixel's own radius, so a check that measured only
-  // that part of the miss would pass both tests above. Tangential terms turn the miss off the
-  // radius. Here the fold is wherever it lands, so it is found rather than assumed: along each ray
-  // from the optical centre, bisect to the last pixel answered before one refused at the frame's
-  // edge, and ask how far that answer misses in each axis's own focal length.
+  // On a radial lens every miss points along the pixel's own radius, so a check of only that part
+  // of the miss would pass both tests above. Tangential terms turn it. The fold is wherever it
+  // lands here, so it is bisected for along each ray from the optical centre.
   Intrinsics lens = Phone();
   lens.k1 = -1.0;
   lens.p1 = 0.3;
@@ -910,18 +862,12 @@ TEST(Unproject, OnATangentialLensTheLastAnswerOnEveryRayIsHeldToTheTolerance) {
     EXPECT_LE(miss, 1e-9 * (1.0 + 1e-6))
         << degrees << " degrees, at " << pixel.x << "," << pixel.y;
   }
-  // Or the frame holds no fold on most rays and the loop above asserted nothing. 18 of 24 today.
+  // Or the frame holds no fold on most rays and the loop above asserted nothing. 18 of 24 have one.
   EXPECT_GE(raysWithAnEdge, 12);
 }
 
-// The share of a frame's own pixels that `Unproject` refuses, sampled at every pixel centre.
-//
-// Measured on a frame rather than a grid because the frame is what the question is about: a
-// keypoint the detector found is at a pixel of a real image, and the number of *those* with no
-// bearing behind them is what decides whether the engine's refused-row path is ever taken.
-//
-// Written once, because a half-pixel shift in one copy and not the other is inside the percentages'
-// tolerance.
+// How many of a frame's pixels `Unproject` refuses, at every pixel centre, because a keypoint is at
+// a pixel of a real image.
 long RefusedCountOfFrame(const Intrinsics& lens) {
   long refused = 0;
   for (int32_t y = 0; y < lens.height; ++y) {
@@ -932,16 +878,14 @@ long RefusedCountOfFrame(const Intrinsics& lens) {
   return refused;
 }
 
-// The same answer as a share, which is the unit the claim it checks is written in.
 double RefusedPercentOfFrame(const Intrinsics& lens) {
   const long total = static_cast<long>(lens.width) * static_cast<long>(lens.height);
   return 100.0 * static_cast<double>(RefusedCountOfFrame(lens)) / static_cast<double>(total);
 }
 
 TEST(Unproject, TheTwoLensesTheEngineCitesRefuseTheFractionsItCites) {
-  // `Bearing` in `feature_registration_engine.cpp` argues that its refused-row path is reachable, and
-  // the argument is these two figures (ADR 0060). Frame size is not a parameter of the answer: from
-  // 80x60 to 1280x960 the wide lens spans 0.146 points and the ultra-wide 0.169, a third of the
+  // `Bearing` in `feature_registration_engine.cpp` rests on these two figures (ADR 0060). They
+  // hardly depend on the size of the frame: from 80x60 to 1280x960 they span a third of the
   // tolerance here.
   Intrinsics wide = LensFromFieldOfView(78.0, 60.0, 320, 240);
   wide.k1 = -0.20;
@@ -953,25 +897,22 @@ TEST(Unproject, TheTwoLensesTheEngineCitesRefuseTheFractionsItCites) {
 }
 
 TEST(Unproject, TheFoldReachesTheFrameBeforeItReachesAnyDatasetsLens) {
-  // Every dataset this repository renders uses a lens that refuses no pixel of its own frame, because
-  // `tools/synth_dataset.py` will not render a frame with a rayless pixel in it. So a test that hoped
-  // to reach the engine's refused row by adding distortion to a dataset would pass without taking it.
-  //
-  // Bisected, the first pixel centre goes at k1 = -0.2334.
+  // Every rendered dataset uses a lens that refuses no pixel of its own frame, because
+  // `tools/synth_dataset.py` will not render one that does. So distortion added to a dataset does
+  // not reach the engine's refused row. The first pixel centre goes at k1 = -0.2334.
   Intrinsics rendered = LensFromFieldOfView(66.0, 50.0, 320, 240);
   rendered.k1 = -0.23;
   EXPECT_EQ(RefusedPercentOfFrame(rendered), 0.0);
 
-  // The count, not merely that there is one: it pins where the boundary is. The same under gcc and
-  // clang at five optimisation settings, and against the renderer's own solver.
+  // The count pins where the boundary is. It is the same under gcc and clang at five optimisation
+  // settings, and in the renderer's own solver.
   Intrinsics folding = rendered;
   folding.k1 = -0.24;
   EXPECT_EQ(RefusedCountOfFrame(folding), 48);
 }
 
-// What half a pixel does to one bearing. The offset is (-0.5, -0.5), so both axes move, and one axis
-// alone, `atan(0.5 / fx)`, understates it. A fitted rotation absorbs most of it, so this is several
-// times the error the offset leaves in a fit (ADR 0061).
+// What half a pixel does to one bearing. Both axes move, so one alone, `atan(0.5 / fx)`,
+// understates it. A fitted rotation absorbs most of it (ADR 0061).
 TEST(Unproject, TheHalfPixelOffsetMovesABearingFurtherThanItMovesAFit) {
   const Intrinsics lens = LensFromFieldOfView(66.0, 50.0, 640, 480);
 
@@ -994,17 +935,17 @@ TEST(Unproject, TheHalfPixelOffsetMovesABearingFurtherThanItMovesAFit) {
       largest = std::max(largest, moved);
     }
   }
-  // Largest at the centre, smallest at a corner — the opposite of a radial distortion, which is the
-  // sign that this is a translation in the image plane rather than a lens term.
+  // Largest at the centre and smallest at a corner, as a shift of the image plane is and a radial
+  // distortion is not.
   EXPECT_NEAR(largest, 0.0805, 1e-4);
   EXPECT_NEAR(smallest, 0.0494, 1e-4);
-  // One axis is not the answer.
+  // One axis alone.
   EXPECT_NEAR(std::atan(0.5 / lens.fx) * kDegPerRad, 0.0581, 1e-4);
 }
 
-// Which way is up, asserted directly, because a sweep of turns about +Y cannot see it: flipping the y
-// sign in `Project` and `Unproject` together still closes the round trip, and commutes with a turn
-// about y, so the fitted rotation does not change. The accuracy dataset's ring turns about that axis.
+// Asserted directly, because a sweep of turns about +Y cannot see it: flipping y in `Project` and
+// `Unproject` together closes the round trip and commutes with the turn. The accuracy dataset's
+// ring turns about that axis.
 TEST(Unproject, ImageYRunsDownAndCameraYRunsUp) {
   const Intrinsics lens = LensFromFieldOfView(66.0, 50.0, 640, 480);
 
@@ -1020,8 +961,8 @@ TEST(Unproject, ImageYRunsDownAndCameraYRunsUp) {
 
 // ------------------------------------------------------------------ a lens as a frame was held
 
-// Radial distortion only, and fx and fy apart: the lens a frame turned a quarter can still be
-// read through, and one on which a turn that swapped the wrong pair would land somewhere else.
+// Radial distortion only, and fx and fy apart: a lens a frame turned a quarter can still be read
+// through, and one on which a turn that swapped the wrong pair would show.
 Intrinsics RadialPhone() {
   Intrinsics lens = Phone();
   lens.k1 = -0.28;
@@ -1044,9 +985,9 @@ TEST(LensForFrame, AFrameOfTheLensesOwnShapeIsReadThroughTheLensItself) {
 }
 
 TEST(LensForFrame, ADirectionLandsWhereTheTurnedFrameHoldsThePixelItLandedOnBefore) {
-  // A phone turned a quarter about the way it looks: the camera's right becomes its down, or its
-  // up, and the frame comes back the other way round. Whichever way it turned, a direction seen
-  // through the turned lens lands on the turned frame's copy of the pixel it landed on before.
+  // The camera's right becomes its down, or its up, and the frame comes back the other way round.
+  // Whichever way the phone turned, a direction lands on the turned frame's copy of the pixel it
+  // landed on before.
   const Intrinsics lens = RadialPhone();
   const Intrinsics turned = LensForFrame(lens, lens.height, lens.width);
   ASSERT_TRUE(IsUsableLens(turned));
@@ -1087,10 +1028,9 @@ TEST(LensForFrame, AFrameOfNeitherShapeHasNoLens) {
 }
 
 TEST(LensForFrame, ATurnThatDependsOnWhichWayThePhoneTurnedIsRefused) {
-  // A centre off the middle of the frame lands somewhere different for a clockwise turn than for
-  // an anticlockwise one, and so does tangential distortion. The frame's shape cannot say which
-  // way it turned, so a lens that needs to know has no reading for it.
-  // Each coordinate of the centre and each tangential term alone, so none stands in for another.
+  // The frame's shape cannot say which way it turned. A centre off the middle lands somewhere else
+  // for each way, and so does tangential distortion, so such a lens has no reading for a turned
+  // frame. Each term alone, so that none stands in for another.
   Intrinsics offCentre = Phone();
   offCentre.cx += 3;
   EXPECT_FALSE(IsUsableLens(LensForFrame(offCentre, offCentre.height, offCentre.width)));
@@ -1104,21 +1044,21 @@ TEST(LensForFrame, ATurnThatDependsOnWhichWayThePhoneTurnedIsRefused) {
     EXPECT_FALSE(IsUsableLens(LensForFrame(tangential, tangential.height, tangential.width)))
         << (first ? "p1" : "p2");
   }
-  // So does a rolling shutter: the turned frame reads out along what the lens calls its columns.
+  // A rolling shutter too: the turned frame reads out along what the lens calls its columns.
   Intrinsics rolling = Phone();
   rolling.rollingShutterLineTimeNs = 10000;
   EXPECT_FALSE(IsUsableLens(LensForFrame(rolling, rolling.height, rolling.width)));
 }
 
 TEST(LensForFrame, ACentreTheArithmeticLeftAnUlpFromTheMiddleStillTurns) {
-  // A centre worked out from another size of frame can land a rounding away from the middle: from 1280
-  // by 960, 1288 by 966 gives 483.00000000000006. That is a centred lens, and refusing it would refuse
-  // every turned frame under it.
+  // A centre worked out for another size of frame can land a rounding away from the middle: from
+  // 1280 by 960, 1288 by 966 gives 483.00000000000006. Refusing that would refuse every turned
+  // frame under it.
   Intrinsics lens = LensFromFieldOfView(66.0, 52.2, 1288, 966);
   lens.cy = std::nextafter(lens.cy, kInf);
   ASSERT_NE(lens.cy, 483.0) << "the premise: the centre is not the exact middle";
   EXPECT_TRUE(IsUsableLens(LensForFrame(lens, 966, 1288)));
-  // And no further: a centre a hundredth of a pixel off reads differently turned each way.
+  // And no further: a hundredth of a pixel off reads differently turned each way.
   lens.cy = 483.01;
   EXPECT_FALSE(IsUsableLens(LensForFrame(lens, 966, 1288)));
 }

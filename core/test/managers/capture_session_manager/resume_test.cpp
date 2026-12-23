@@ -11,13 +11,9 @@ namespace sphanorama {
 namespace {
 
 TEST_F(ResumedSession, AResumeOnADeviceWithNoMotionSensorIsRefusedWithoutTouchingTheCamera) {
-  // ADR 0044 applies to the second door as well as the first, and a resume is where it is easiest
-  // to miss: the capability is read from the device rather than from the document — a sphere says
-  // which sphere it is, never what the phone it came back on can sense — so a session begun on a
-  // phone with a sensor can be resumed on one without, or on the same phone after the user
-  // declined the permission this time.
-  //
-  // Refused before `Open`, like `Begin`, and this fixture's camera counts asks rather than state.
+  // ADR 0044 applies to a resume too. What the device senses is asked of the device and not of the
+  // document, so a session begun on a phone with a sensor can come back on one without, or after
+  // the user declined the permission. Refused before `Open`, as in `Begin`.
   auto store_with_sink = NewStore();
   FakeCameraAccess first_camera(store_with_sink);
   CaptureSessionManager first = Manager({.camera = &first_camera, .frames = store_with_sink.get()});
@@ -33,8 +29,7 @@ TEST_F(ResumedSession, AResumeOnADeviceWithNoMotionSensorIsRefusedWithoutTouchin
   EXPECT_EQ(second.Resume(kProject).status.code, StatusCode::SensorUnavailable);
   EXPECT_EQ(second_camera.Opens(), 0);
 
-  // And the capture is still there to be resumed on a device that can. A refusal that had taken
-  // the document or the frames with it would turn "not on this phone" into "not ever".
+  // The capture is still there to be resumed on a device that can.
   FakeCameraAccess third_camera(store_with_sink);
   CaptureSessionManager third = Manager({.camera = &third_camera, .frames = store_with_sink.get()});
   EXPECT_TRUE(third.Resume(kProject).ok());
@@ -59,19 +54,12 @@ TEST_F(ResumedSession, ARetakeNobodyMadeIsForgottenWithItsSession) {
 }
 
 TEST_F(ResumedSession, AResumeCheckpointsTheSpecItWasPlannedFromRatherThanTheDeviceItCameBackOn) {
-  // `CapturePlanSpec.motion` is filled from the live capability at `Begin` and stored, and a review
-  // round called the stored value stale because `Resume` decides on the live one instead. A fix
-  // that put the live capability back into the session's spec was written, and reverted once it
-  // became clear what it meant: a resume replanned from exactly these bytes, so a spec field that
-  // follows the device made the tessellation follow the device — and node ids are indices into a
-  // tessellation, so the resume after that would file every restored candidate under a different
-  // cell. The field is not a record of this phone; it is an input the sphere was planned with. A
-  // resume takes the stored cells now and replans only a version-2 document (ADR 0077), but the
-  // spec is still the record of what was asked for, and a version-2 document is replanned from it.
+  // `CapturePlanSpec.motion` is what the capture was begun with, and not a record of this phone. A
+  // version-2 document is replanned from the stored spec, so a field that followed the device would
+  // let the tessellation follow it too, and the candidates would be filed under other cells (ADR
+  // 0077).
   //
-  // Both versions passed all 511 tests, which is why this exists. Nothing reads `motion` back
-  // today (`docs/03-architecture.md` says no planner does), so behaviour cannot tell them apart —
-  // but the document can, and the document is where the damage would be.
+  // No planner reads `motion`, so only the document can show it.
   auto store_with_sink = NewStore();
   FakeCameraAccess first_camera(store_with_sink);
   CaptureSessionManager first = Manager({.camera = &first_camera, .frames = store_with_sink.get()});
@@ -83,7 +71,7 @@ TEST_F(ResumedSession, AResumeCheckpointsTheSpecItWasPlannedFromRatherThanTheDev
     auto document = projects->ReadDocument(kProject, "session");
     EXPECT_TRUE(document.ok()) << document.status.detail;
     if (!document.ok()) return -1;
-    // The `spec` line's last field, which is where `EncodeSessionDocument` puts the capability.
+    // The `spec` line's last field is the capability.
     std::istringstream lines(document.value);
     for (std::string line; std::getline(lines, line);) {
       if (line.rfind("spec ", 0) != 0) continue;
@@ -99,8 +87,8 @@ TEST_F(ResumedSession, AResumeCheckpointsTheSpecItWasPlannedFromRatherThanTheDev
   ASSERT_EQ(begun, static_cast<int>(MotionCapability::GyroAccel))
       << "the fixture expects the capability its sensor reports";
 
-  // Back on a device that senses more than the one it started on, and it captures another cell —
-  // so `Checkpoint` runs and rewrites the document from the plan's spec.
+  // Back on a device that senses more, and it captures another cell, so the document is written
+  // again from the plan's spec.
   FakeMotionSensorAccess richer(MotionCapability::GyroAccelMag);
   richer.Stream(true);
   FakeCameraAccess second_camera(store_with_sink);
@@ -115,8 +103,8 @@ TEST_F(ResumedSession, AResumeCheckpointsTheSpecItWasPlannedFromRatherThanTheDev
       << "the document now records the phone that resumed the capture rather than the sphere that "
          "was planned";
 
-  // And from a version-2 document, which is replanned and then written back as version 3 with the
-  // spec it carried: once upgraded, nothing replans it, so a device leaking in here stays.
+  // From a version-2 document too, which is replanned and written back as version 3. After that
+  // nothing replans it, so a device that leaked in here would stay.
   auto written = projects->ReadDocument(kProject, kSessionDocumentKey);
   ASSERT_TRUE(written.ok());
   std::istringstream lines(written.value);
@@ -140,11 +128,10 @@ TEST_F(ResumedSession, AResumeCheckpointsTheSpecItWasPlannedFromRatherThanTheDev
 }
 
 TEST_F(ResumedSession, ASessionWorthResumingIsVisibleInTheProjectListing) {
-  // The two halves of ADR 0036 meeting: this manager writes the session document, and
-  // `ProjectManager::List` is what tells the page one is there without opening a camera to find
-  // out. They agree on a key in a store they share and on nothing else - so a checkpoint written
-  // under a name the listing does not look for would leave a captured sphere unoffered, with
-  // both managers' own suites green. This is the only test that would notice.
+  // This manager writes the session document, and `ProjectManager::List` tells the page that there
+  // is one without opening a camera (ADR 0036). They agree only on a key in a store they share. A
+  // checkpoint under a name the listing does not look for would leave a captured sphere unoffered,
+  // with both managers' own tests green.
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
   CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
@@ -171,7 +158,7 @@ TEST_F(ResumedSession, ASessionWorthResumingIsVisibleInTheProjectListing) {
 }
 
 TEST_F(ResumedSession, ACaptureBegunAgainReplacesItsProjectsPhotos) {
-  // Nothing names them any more, and nothing else would ever take them off the disk.
+  // Nothing names them any more, and nothing else would take them off the disk.
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
   CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
@@ -189,7 +176,8 @@ TEST_F(ResumedSession, ACaptureBegunAgainReplacesItsProjectsPhotos) {
 }
 
 TEST_F(ResumedSession, ResumingRemovesNothing) {
-  // By the call and not only its effect, since a removal that found nothing looks the same.
+  // Checked by the call and not only its effect, because a removal that found nothing looks the
+  // same.
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
   CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
@@ -211,8 +199,8 @@ TEST_F(ResumedSession, ResumingRemovesNothing) {
 }
 
 TEST_F(ResumedSession, AnAbandonedSphereCannotBeHalfResumed) {
-  // After starting over on a project, the old capture is gone in both respects: its photos, and the
-  // document that named them.
+  // Starting over on a project takes both the old capture's photos and the document that named
+  // them.
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
   CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
@@ -232,22 +220,19 @@ TEST_F(ResumedSession, AnAbandonedSphereCannotBeHalfResumed) {
   CaptureSessionManager third = Manager({.camera = &third_camera, .frames = third_store.get()});
   ASSERT_TRUE(third.Resume(kProject).ok());
 
-  // Empty, not the old sphere's candidates: what came back describes the capture that started
-  // over. A resume that produced the abandoned cell here would be pointing at pixels the Begin
-  // above threw away.
+  // What comes back is the capture that started over. The abandoned one's candidates would point at
+  // pixels `Begin` threw away.
   auto restored = third.Candidates(node);
   ASSERT_TRUE(restored.ok()) << restored.status.detail;
   EXPECT_TRUE(restored.value.empty()) << "the abandoned sphere came back without its pixels";
 
-  // And the pixels went with the paperwork, which nothing would name again.
   EXPECT_EQ(sink.HeldCount(), 0u) << "the abandoned sphere's frames are still on the disk";
 }
 
 TEST_F(ResumedSession, BringsBackTheCandidatesAndTheBytesBehindThem) {
-  // The reload case, and the last code-shaped item in Phase 1's exit criterion. A call comes in
-  // mid-capture and the tab is evicted; coming back has to find the cells already captured *and*
-  // the pixels behind them. Coverage without pixels would be worse than starting over — a map
-  // that says done, pointing at frames nothing can ever build from.
+  // The tab is evicted during a capture. Coming back has to find the captured cells and the pixels
+  // behind them, because a map that says done, over frames nothing can build from, is worse than
+  // starting over.
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
   CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
@@ -272,15 +257,13 @@ TEST_F(ResumedSession, BringsBackTheCandidatesAndTheBytesBehindThem) {
   ASSERT_EQ(after.value.size(), before.value.size());
   EXPECT_EQ(after.value.front().id.value, before.value.front().id.value);
   EXPECT_EQ(after.value.front().frame.id.value, before.value.front().frame.id.value);
-  // Ranked order, not the order they were written down in: `Candidates` promises best-first, and
-  // a restore that hands back its own document order would quietly replace the engine's answer.
+  // Best first, as `Candidates` promises, and not in the document's own order.
   for (size_t i = 0; i < after.value.size(); ++i) {
     EXPECT_EQ(after.value[i].id.value, before.value[i].id.value) << "candidate " << i;
   }
 
-  // The bytes, not only the paperwork. This is the assertion the whole feature is for: the frame
-  // was allocated by a store that no longer exists, and pinning it here has to fault it in from
-  // the sink under the identity the document carried.
+  // The bytes too. The store that allocated this frame is gone, so the pin has to read it from the
+  // sink under the identity the document carried.
   const FrameRef& frame = after.value.front().frame;
   auto pinned = second_store->Pin(frame);
   ASSERT_TRUE(pinned.ok()) << pinned.status.detail;
@@ -290,7 +273,7 @@ TEST_F(ResumedSession, BringsBackTheCandidatesAndTheBytesBehindThem) {
 
 TEST_F(ResumedSession, AResumedCaptureIsSavedWithEveryCandidateItCameBackWith) {
   // A resume that restores everything can still write a document that names none of it, and the
-  // photographs are then lost at the resume after that one. So the comparison is across two.
+  // photos are lost at the resume after that one. So this resumes twice.
   struct Kept {
     uint64_t node, candidate, frame;
     std::vector<uint8_t> bytes;
@@ -336,9 +319,8 @@ TEST_F(ResumedSession, AResumedCaptureIsSavedWithEveryCandidateItCameBackWith) {
 }
 
 TEST_F(ResumedSession, ComesBackFromASessionThatWasNeverEnded) {
-  // The case the feature exists for, and the one a document written only by End would miss: a
-  // tab evicted while the phone is still being pointed around never reaches End at all. What is
-  // on disk has to be whatever was true at the last cell, not whatever a clean exit wrote.
+  // A tab evicted while the phone is being pointed around never reaches `End`, so a document
+  // written only there would miss this.
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
   CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
@@ -347,7 +329,7 @@ TEST_F(ResumedSession, ComesBackFromASessionThatWasNeverEnded) {
   ASSERT_TRUE(FireBurstOn(first, clock, node, BurstSpec{}).ok());
   const size_t captured = first.Candidates(node).value.size();
   ASSERT_GT(captured, 0u);
-  // And now the tab goes away. No End, no close, no chance to tidy up.
+  // The tab goes away here, with no `End`.
 
   auto second_store = NewStore();
   FakeCameraAccess second_camera(second_store);
@@ -357,13 +339,10 @@ TEST_F(ResumedSession, ComesBackFromASessionThatWasNeverEnded) {
 }
 
 TEST_F(ResumedSession, ComesBackToTheSamePlanTheSessionWasCapturedAgainst) {
-  // Node ids are indices into a tessellation, so a resumed session that replanned from whatever
-  // the camera reports today would hand every restored candidate to a different cell if the
-  // phone came back in another orientation. The plan the candidates were captured against is
-  // part of the session, and it is stored rather than recomputed from the lens: as the plan's own
-  // cells, since ADR 0077, and before that as the field of view it was replanned from.
-  // The real tessellation, not the fixture's: a planner that ignores the field of view lays the same
-  // plan from either lens, and could not tell the two apart.
+  // Node ids are indices into a tessellation. Replanned from the camera of the day, a session would
+  // give its candidates to other cells, so the plan comes from the document (ADR 0077). With the
+  // real tessellation, because a planner that ignores the field of view lays the same plan from
+  // either lens.
   RingsCoveragePlannerEngine rings;
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
@@ -377,9 +356,7 @@ TEST_F(ResumedSession, ComesBackToTheSamePlanTheSessionWasCapturedAgainst) {
 
   auto second_store = NewStore();
   FakeCameraAccess second_camera(second_store);
-  // A different lens on the way back — a much wider field of view, which is the input the
-  // tessellation is actually made from. A Resume that replanned from the camera in front of it
-  // would come back with a coarser sphere and hand every restored candidate to another cell.
+  // A much wider lens on the way back, which would make a coarser sphere.
   CameraCapabilities wider = second_camera.Configured();
   wider.horizontalFovDeg = 110.0;
   wider.verticalFovDeg = 90.0;
@@ -410,32 +387,26 @@ TEST_F(ResumedSession, ASessionDoesNotBeginWhereTheFilesCannotBeHad) {
   sink.FailOpens(true);
   EXPECT_EQ(manager.Begin(kProject, Spec()).status.code, StatusCode::Busy);
 
-  // And the camera goes back. The lens has to be read before the plan can be made, so this
-  // refusal is reachable only with the camera already open — and an indicator left lit for a
-  // session that never started is the user watching the app watch them.
+  // The camera has to be open before the plan can be made, so this refusal has one to close.
   EXPECT_FALSE(camera.IsOpen()) << "the refused Begin left the camera open";
 
-  // Not half-begun either: the manager has no session, so the next attempt is a first attempt.
+  // Not half-begun either.
   EXPECT_FALSE(manager.GetPlan().ok());
   sink.FailOpens(false);
   EXPECT_TRUE(manager.Begin(kProject, Spec()).ok());
 }
 
 TEST_F(ResumedSession, ASessionThatCannotBePlannedLeavesThePhotosAlone) {
-  // Ordering, stated as a test because it is invisible from the outside once it is right. Removing
-  // the project's photos is the one irreversible thing Begin does, so it goes after everything that
-  // can refuse.
+  // Removing the project's photos is the one thing `Begin` cannot undo, so it comes after
+  // everything that can refuse.
   auto inner = NewStore();
   StubbornStore stubborn(inner, 0);
   FakeCameraAccess camera(inner);
 
   CapturePlanSpec impossible = Spec();
-  // A strategy the rings planner does not lay, which it refuses. It has to be a *real* planner: the
-  // fixture's plans anything, so nothing would refuse and the assertion below would pass
-  // against a Begin that removes first. And it has to be a field nothing before the planner reads:
-  // the field of view is substituted from the camera when the spec leaves it unset, which the first
-  // arrangement here did and began perfectly happily. Nothing reads the strategy but the planner,
-  // so it stays the planner's refusal wherever a spec check sits; the code says which refused.
+  // A strategy the rings planner refuses. With a real planner, because the fixture's plans
+  // anything. And in a field only the planner reads, because `Begin` fills in a field of view the
+  // spec leaves unset from the camera.
   impossible.strategy = TessellationStrategy::Geodesic;
   RingsCoveragePlannerEngine rings;
   CaptureSessionManager planned = Manager({.planner = &rings, .camera = &camera,
@@ -451,9 +422,7 @@ bool second_store_pin(IFrameStoreAccess& store, const FrameRef& frame) {
   return store.Release(frame).ok();
 }
 
-// A pose engine that will not start, so a resume can be made to fail *after* it has taken the
-// frames back. Everything before that point has already happened by then, which is the state the
-// test below is about.
+// A pose engine that will not start, so a resume fails after it has taken the frames back.
 class UnwillingPoseEngine final : public IPoseEngine {
  public:
   Result<PoseState> Initial(PoseMode, MotionCapability) override {
@@ -468,13 +437,10 @@ class UnwillingPoseEngine final : public IPoseEngine {
 };
 
 TEST_F(ResumedSession, AFailedRestoreLeavesTheCaptureWhereItWas) {
-  // The frames a resume adopts are not the resume's to throw away. They are the capture, they are
-  // still named by the document on disk, and `Forget` takes the sink's copy with it — so undoing
-  // a half-finished restore by forgetting what it had taken would delete the user's sphere to
-  // tidy up after a failure, and every later attempt would pin-fail against an empty file.
-  //
-  // Nothing is undone, and nothing needs to be: a frame the store has taken back under the
-  // identity the document gave it is exactly the frame the next attempt asks for.
+  // The document on disk still names the frames a resume adopts, and `Forget` takes the sink's copy
+  // with it. Undoing a half-finished restore by forgetting what it had taken would delete the
+  // user's sphere. So nothing is undone: a frame the store has taken back under its identity is the
+  // frame the next attempt asks for.
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
   CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
@@ -494,8 +460,8 @@ TEST_F(ResumedSession, AFailedRestoreLeavesTheCaptureWhereItWas) {
     EXPECT_FALSE(attempt.Resume(kProject).ok());
   }
 
-  // Straight into a second attempt, against the same store — which is what a page retrying gets,
-  // since the store lives as long as the worker does.
+  // Against the same store, which is what a page that retries gets, since the store lives as long
+  // as the worker does.
   FakeCameraAccess second_camera(inner);
   CaptureSessionManager second = Manager({.camera = &second_camera, .frames = inner.get()});
   ASSERT_TRUE(second.Resume(kProject).ok());
@@ -510,9 +476,7 @@ TEST_F(ResumedSession, AFailedRestoreLeavesTheCaptureWhereItWas) {
 }
 
 TEST_F(ResumedSession, AResumeThatFailsAfterTakingTheFramesCanStillBeTriedAgain) {
-  // The same property one step later: everything is adopted and then the pose engine refuses. The
-  // frames are in the store by that point, and an attempt that walked them back would hit exactly
-  // the destructive path above — while one that leaves them makes the retry cheaper, not broken.
+  // One step later: every frame is adopted and then the pose engine refuses.
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
   CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
@@ -584,14 +548,13 @@ TEST_F(ResumedSession, ABeginThatIsRefusedLeavesTheLastCaptureToResume) {
 }
 
 TEST_F(ResumedSession, DoesNotAskForTheCameraForAResumeThatCannotHappen) {
-  // Everything a resume needs to know before it can succeed is on disk: the document, the plan
-  // that comes out of it, and whether the store will take the frames back. None of it needs a
-  // camera — `Begin` opens one first only because the lens is an input to its plan, and Resume
-  // has the lens in the document. So a resume that is going to fail must not have lit the
-  // indicator and asked for permission on the way to failing.
+  // Everything a resume needs to know is on disk: the document, its plan, and whether the store
+  // will take the frames back. `Begin` opens a camera first because the lens goes into its plan,
+  // and a resume has the lens in the document. So one that is going to fail must not have asked for
+  // permission and lit the indicator first.
   //
-  // The failure driven here is a browser that gives the page no files, which has no photo of any
-  // capture an earlier page took.
+  // The failure here is a browser that gives the page no files, and so no photo of an earlier
+  // capture.
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
   CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
@@ -608,15 +571,14 @@ TEST_F(ResumedSession, DoesNotAskForTheCameraForAResumeThatCannotHappen) {
 }
 
 TEST_F(ResumedSession, ASessionThatCannotBeReadIsNotReportedAsAbsent) {
-  // `NotFound` says there is nothing to come back to. A read that failed has not said that, so the
-  // store's own status comes back, and what the page shows names the store's failure rather than
-  // an absence (ADR 0078).
+  // `NotFound` says there is nothing to come back to, which a failed read does not. So the store's
+  // own status comes back (ADR 0078).
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
   CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
   ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
   ASSERT_TRUE(first.End().ok());
-  // Two codes, so an answer of the manager's own choosing cannot pass for the store's.
+  // Two codes, so an answer the manager chose itself cannot pass for the store's.
   for (const StatusCode code : {StatusCode::StorageQuotaExceeded, StatusCode::CodecFailure}) {
     projects->RefuseReadsOf(kSessionDocumentKey, code);
     auto second_store = NewStore();
@@ -630,8 +592,8 @@ TEST_F(ResumedSession, ASessionThatCannotBeReadIsNotReportedAsAbsent) {
 }
 
 TEST_F(ResumedSession, WillNotResumeOverALiveSession) {
-  // The same rule Begin has, for the same reason: replacing a live session drops its candidate
-  // map with the frames still in the store and nothing left holding the handles.
+  // As in `Begin`: replacing a live session would drop its candidates, with their frames still in
+  // the store and nothing holding the handles.
   auto store_with_sink = NewStore();
   FakeCameraAccess fresh_camera(store_with_sink);
   CaptureSessionManager manager_ = Manager({.camera = &fresh_camera,

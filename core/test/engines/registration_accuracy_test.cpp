@@ -1,12 +1,7 @@
-/**
- * **How wrong are the rotations?** This is the measurement Phase 2 exits on.
- *
- * It joins three pieces: `tools/synth_dataset.py` renders frames and the truth of where the camera looked
- * (ADR 0050), `support/synthetic_dataset` reads them into a frame store (ADR 0053), and
- * `support/rotation_scoring` says how wrong a set of rotations is once the arbitrary world frame is
- * removed (ADR 0049). The frames are rendered for the run and not committed (ADR 0053), and the test
- * skips where the generator is not available.
- */
+// How wrong the rotations are. `tools/synth_dataset.py` renders frames and the truth of where each
+// looked (ADR 0050), `support/synthetic_dataset` reads them (ADR 0053) and
+// `support/rotation_scoring` says how wrong a set of rotations is with the arbitrary world frame
+// removed (ADR 0049).
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -48,22 +43,17 @@ void Release(IFrameStoreAccess& store, const FrameRef& frame) {
       << " — a surviving pin is the usual cause, and a handle it never allocated is the other";
 }
 
-/**
- * Everything the measurement allocated, given back on every path out — a failed assertion included.
- *
- * It then asks the store whether it is empty, which `Release` cannot: that catches a frame that
- * will not go, and not one nobody asked it to let go of.
- */
+// Everything the measurement allocated, given back on every path out. It then asks the store
+// whether it is empty, which catches a frame nobody asked it to let go of.
 class Owned {
  public:
-  /** Whether this one also asserts the store ended empty — true for the outermost holder only. */
+  // True of the outermost holder only.
   enum class Then { kExpectEmpty, kJustGiveBack };
 
   explicit Owned(MemoryFrameStoreAccess& store, Then then = Then::kExpectEmpty)
       : store_(store), then_(then) {}
   ~Owned() {
     for (const FeatureSet& set : sets) {
-      // It allocated nothing.
       if (set.count == 0) continue;
       Release(store_, set.descriptors);
       Release(store_, set.keypoints);
@@ -89,22 +79,10 @@ class Owned {
   Then then_;
 };
 
-/**
- * The relative rotation this engine answers with, turned into the absolute one the scorer wants.
- *
- * `truth.json` records device -> world per frame, so a direction in the world reaches frame `i`'s
- * camera space as `conjugate(q_i) * w`. Two frames therefore relate by
- * `bearing_b = conjugate(q_b) * q_a * bearing_a`, which is what `EstimatePairwise` measures — so
- * `R_ab = conjugate(q_b) * q_a` and `q_b = q_a * conjugate(R_ab)`.
- *
- * Derived rather than discovered by trying both: an inverted convention scores as a large error on
- * every frame, and "try the other one and keep whichever scores better" is how a harness ends up
- * certifying the convention it was supposed to check.
- *
- * The prior below is built with the same convention, so inverting both puts it 60 degrees from the
- * truth at twelve frames, past the engine's prior bound, and every step refuses. Inverting one of the
- * two leaves 60 degrees of error a step.
- */
+// The absolute rotation from the relative one the engine answers with. `truth.json` is device to
+// world, so a direction in frame `a`'s camera reaches `b`'s by `R_ab = conjugate(q_b) * q_a`, and
+// so `q_b = q_a * conjugate(R_ab)`. Derived and not tried both ways: keeping whichever scores
+// better would certify the convention that this has to check.
 Quat Chain(const Quat& previousAbsolute, const Quat& relative) {
   return Normalize(Multiply(previousAbsolute, Conjugate(relative)));
 }
@@ -117,7 +95,7 @@ TEST_P(Accuracy, ConsecutiveFramesOfARingRegisterToWithinTheStatedBound) {
   if (!test::CanMeasure(rendered)) return;
 
   MemoryFrameStoreAccess store{1 << 28};
-  // Declared before anything is allocated, so it outlives every `ASSERT_*` below and unwinds last.
+  // Before anything is allocated, so it outlives every `ASSERT_*` below and unwinds last.
   Owned owned{store};
   const Result<SyntheticDataset> dataset = LoadSyntheticDataset(store, rendered.path());
   ASSERT_TRUE(dataset.ok()) << dataset.status.detail;
@@ -133,29 +111,26 @@ TEST_P(Accuracy, ConsecutiveFramesOfARingRegisterToWithinTheStatedBound) {
     sets.push_back(features.value);
   }
 
-  // Anchored at the first frame's truth, so the chain measures the *rotations between* frames and
-  // not the arbitrary choice of where to start. The gauge removal in `ScoreRotations` would absorb a
-  // different anchor anyway; starting from truth keeps the two independent.
   std::vector<Quat> estimated{dataset.value.frames.front().trueRotation};
   std::vector<Quat> truth{dataset.value.frames.front().trueRotation};
   int unregistered = 0;
   for (size_t at = 1; at < sets.size(); ++at) {
-    // Three degrees out, about as far as a phone's is, and about another axis than the ring's. The search
-    // is seeded with the prior, so one that was right would be answered with whatever the pixels said.
+    // Three degrees out, about as far as a phone's is. The search is seeded with the prior, so at
+    // the truth it would be handed the answer.
     const Quat prior = test::PairPriorThreeDegreesOut(dataset.value.frames[at - 1].trueRotation,
                                                       dataset.value.frames[at].trueRotation);
     const Result<PairwiseResult> pair =
         engine.EstimatePairwise(sets[at - 1], sets[at], prior, dataset.value.lens);
     if (!pair.ok() || !pair.value.accepted) {
       ++unregistered;
-      // Truth carried forward flatters the score, so how many steps this was is asserted below.
+      // The truth carried forward flatters the score, so how many steps this was is asserted below.
       estimated.push_back(dataset.value.frames[at].trueRotation);
       truth.push_back(dataset.value.frames[at].trueRotation);
       continue;
     }
-    // The matches carried are the inliers counted, each within the engine's inlier gate of where the
-    // returned rotation puts it — so a `Refine` refitting from them refits this pair and not some
-    // other set (ADR 0066). The ten-thousandth covers the matches being floats.
+    // The matches carried are the inliers counted, each within the engine's 0.35 degrees of where
+    // the rotation puts it, so `Refine` refits this pair and not some other set (ADR 0066). The
+    // ten-thousandth is for the matches being floats.
     EXPECT_EQ(pair.value.inlierMatches.size(), static_cast<size_t>(pair.value.inliers)) << at;
     for (const PixelMatch& match : pair.value.inlierMatches) {
       const UnprojectedDirection from = Unproject(dataset.value.lens, Pixel{match.ax, match.ay});
@@ -172,8 +147,7 @@ TEST_P(Accuracy, ConsecutiveFramesOfARingRegisterToWithinTheStatedBound) {
 
   const test::RotationScore score = test::ScoreRotations(estimated, truth);
   ASSERT_TRUE(score.valid) << "the scorer could not align the two sets";
-  // A premise of the figures and not a check on the engine: a ring whose gauge had two answers would be
-  // scored by either.
+  // Otherwise the figures below are one of several answers.
   ASSERT_TRUE(score.alignmentIsUnique)
       << "the gauge alignment is degenerate, so the residual below is one of several answers";
 
@@ -184,21 +158,21 @@ TEST_P(Accuracy, ConsecutiveFramesOfARingRegisterToWithinTheStatedBound) {
       static_cast<int>(GetParam()), kFrames, steps - unregistered, steps, score.medianDeg,
       score.meanDeg, score.maxDeg);
 
-  // An engine that answered with its prior would fail here, because three degrees out it agrees with no
-  // match. So would one measured in an easier world than the hall: the checkerboard costs ORB pairs.
+  // An engine that answered with its prior would fail here: three degrees out, it agrees with no
+  // match.
   EXPECT_EQ(steps - unregistered, steps)
       << "only " << (steps - unregistered) << " of " << steps
       << " consecutive pairs produced an accepted rotation";
 
-  // Bounds on this engine, and not what a panorama needs, which is half a degree (`docs/06-roadmap.md`).
-  // About one and a half times ORB's figures, which are the largest.
+  // Bounds on this engine, about one and a half times ORB's figures, and not what a panorama needs,
+  // which is half a degree.
   //
-  // **Where else the table is written.** `docs/06-roadmap.md` publishes it, and nothing fails when
-  // the two disagree, so a change that moves these figures corrects that table in the same commit.
+  // **Where else the table is written:** `docs/06-roadmap.md` publishes it and nothing fails when
+  // the two disagree, so a change that moves these figures corrects that table too.
   //
-  // Today's run, median, mean and worst: ORB 0.0981/0.0946/0.1465, AKAZE 0.0328/0.0418/0.0895, SIFT
-  // 0.0228/0.0237/0.0396, eleven of eleven each. One detector moving alone is a change in this engine.
-  // All three moving a little is a new OpenCV.
+  // Median, mean and worst: ORB 0.0981/0.0946/0.1465, AKAZE 0.0328/0.0418/0.0895, SIFT
+  // 0.0228/0.0237/0.0396. One detector moving alone is a change in this engine. All three moving a
+  // little is a new OpenCV.
   EXPECT_LT(score.medianDeg, 0.15)
       << "median " << score.medianDeg << " degrees over " << kFrames << " chained frames";
 
@@ -206,17 +180,8 @@ TEST_P(Accuracy, ConsecutiveFramesOfARingRegisterToWithinTheStatedBound) {
       << "one frame is " << score.maxDeg << " degrees out, which a median cannot see";
 }
 
-/**
- * The same ring solved through `Refine`, closing pair included, against priors that are wrong.
- *
- * The test above chains eleven pairs and throws the twelfth away; this one hands all twelve to
- * `Refine` with a prior for every frame, each three degrees out about an axis of its own — the
- * order a working phone is out by, and independent per frame, so the priors cannot agree on a
- * wrong shape. The pairs are estimated exactly as above.
- *
- * **What the closing pair is worth here is the number**, because unlike the solver's own fixture
- * the per-pair errors are independent rather than one drift a closure removes exactly.
- */
+// The same ring with its closing pair, solved by `Refine` against priors that are wrong each in its
+// own way.
 TEST_P(Accuracy, TheRingSolvedWithItsClosingPairIsWithinTheStatedBound) {
   constexpr int kFrames = test::kSolvedRingFrames;
   Rendered rendered(kFrames, test::kSolvedRingWidth, test::kSolvedRingHeight, World::Photograph);
@@ -244,27 +209,25 @@ TEST_P(Accuracy, TheRingSolvedWithItsClosingPairIsWithinTheStatedBound) {
   ASSERT_TRUE(solved.ok()) << solved.status.detail;
   ASSERT_EQ(solved.value.rotations.size(), truth.size());
   EXPECT_TRUE(solved.value.converged);
-  // Fitted even handed the rendered lens: the figures below are the refitted pairs' solve.
+  // Fitted although it was handed the true lens: the figures below are the solve of the refitted
+  // pairs.
   EXPECT_NE(solved.value.focalScale, 1.0);
   EXPECT_EQ(solved.value.edgesUsed, kFrames) << "not every pair was accepted";
 
   const test::RotationScore score = test::ScoreRotations(solved.value.rotations, truth);
   ASSERT_TRUE(score.valid && score.alignmentIsUnique);
-  // `[solved]` rather than `[accuracy]`: the gate counts `[accuracy]` lines against the chained
-  // test's instantiations to prove the measurement ran.
   std::fprintf(stderr, "[solved] detector=%d edges=%d median=%.4f deg mean=%.4f max=%.4f\n",
                static_cast<int>(GetParam()), solved.value.edgesUsed, score.medianDeg,
                score.meanDeg, score.maxDeg);
 
-  // Facing where the priors agree, which is the one thing they are there to decide.
+  // Facing where the priors agree, which is what they are there to decide.
   EXPECT_LT(test::FacingAwayFromThePriorsDeg(dataset.value.frames, score),
             test::kSolvedRingFacingBoundDeg);
 
-  // Today's run, median, mean and worst: ORB 0.0418/0.0627/0.1678, AKAZE 0.0327/0.0344/0.0681, SIFT
-  // 0.0109/0.0120/0.0300. Written also in `docs/06-roadmap.md`. ORB's worst frame is one draw of several:
-  // over this ring and six more rendered from the same hall at other headings it runs from 0.084 to 0.168.
-  // One pair after another ORB's median is 0.098, so the median's bound fails a solve that has lost the
-  // closing pair.
+  // Median, mean and worst: ORB 0.0418/0.0627/0.1678, AKAZE 0.0327/0.0344/0.0681, SIFT
+  // 0.0109/0.0120/0.0300. ORB's worst frame depends on the view: over this ring and six more at
+  // other headings in the hall it runs from 0.084 to 0.168. The median's bound fails a solve that
+  // has lost the closing pair, since ORB's is 0.098 without it.
   EXPECT_LT(score.medianDeg, test::kSolvedRingMedianBoundDeg);
   EXPECT_LT(score.maxDeg, test::kSolvedRingMaxBoundDeg);
 }
@@ -273,12 +236,9 @@ struct TurnedBound {
   double median, max;
 };
 
-/**
- * The photograph ring with every `step`th frame from `first` taken with the phone turned a quarter,
- * which hands those frames back the other way round (ADR 0082), each with its truth turned with it.
- * Each is read through the lens turned with it, so the ring registers, the loop sees the focal
- * length, and the ring solves within `bounds`, one per detector.
- */
+// The photograph ring with every `step`th frame from `first` taken with the phone turned a quarter,
+// which hands those frames back the other way round, each with its truth turned with it (ADR 0082).
+// `bounds` has one entry per detector.
 void SolveTurnedRing(FeatureDetector detector, size_t first, size_t step, const char* label,
                      const TurnedBound (&bounds)[static_cast<size_t>(FeatureDetector::Count)]) {
   constexpr int kFrames = test::kSolvedRingFrames;
@@ -331,32 +291,26 @@ void SolveTurnedRing(FeatureDetector detector, size_t first, size_t step, const 
   EXPECT_LT(score.maxDeg, bound.max);
 }
 
-// Every pair between frames held a quarter turn apart, sharing 28 degrees of the world where the
-// unturned ring's share 36. The half pixel between OpenCV's keypoints and the camera model costs these
-// pairs more than any other (ADR 0061, ADR 0082). Today's run, median and worst: ORB 0.1039/0.1749,
-// AKAZE 0.0696/0.0874, SIFT 0.0296/0.0512. Bounds at about one and a half times each.
-TEST_P(Accuracy, ARingTakenWithThePhoneTurnedEveryOtherFrameSolvesAsTheUnturnedOneDoes) {
+// Every pair is between frames a quarter turn apart, sharing 28 degrees of the world where the
+// unturned ring's share 36. The half pixel between OpenCV's keypoints and the camera model costs
+// these pairs most (ADR 0061). Median and worst: ORB 0.1039/0.1749, AKAZE 0.0696/0.0874, SIFT
+// 0.0296/0.0512. Bounds at about one and a half times each.
+TEST_P(Accuracy, ARingTakenWithThePhoneTurnedEveryOtherFrameSolvesWithinItsBound) {
   constexpr TurnedBound kBounds[] = {{0.16, 0.27}, {0.10, 0.13}, {0.045, 0.08}};
   SolveTurnedRing(GetParam(), 1, 2, "turned", kBounds);
 }
 
-// No pair across a quarter turn, and neighbours sharing 20 degrees, less than the ring above. Today's run,
-// median and worst: ORB 0.0654/0.1397, AKAZE 0.0562/0.0719, SIFT 0.0372/0.0458. Better than the ring above
-// for ORB and AKAZE on less of the world, which is what registering across a quarter turn costs those two
-// (ADR 0082). Bounds at about one and a half times each, except AKAZE's, which are below the ring above's
-// figures so that this is held.
-TEST_P(Accuracy, ARingTakenWithThePhoneTurnedThroughoutSolvesAsTheUnturnedOneDoes) {
+// No pair is across a quarter turn, and neighbours share 20 degrees. Median and worst: ORB
+// 0.0654/0.1397, AKAZE 0.0562/0.0719, SIFT 0.0372/0.0458. Bounds at about one and a half times
+// each, except AKAZE's: they are below its figures in the ring above, which has pairs across a
+// quarter turn and is worse for it.
+TEST_P(Accuracy, ARingTakenWithThePhoneTurnedThroughoutSolvesWithinItsBound) {
   constexpr TurnedBound kBounds[] = {{0.10, 0.21}, {0.06, 0.08}, {0.055, 0.071}};
   SolveTurnedRing(GetParam(), 0, 1, "turned-all", kBounds);
 }
 
-/**
- * A focal length out by the margin a phone's reported field of view can be is fitted from the ring,
- * and the ring then solves as though it had been right (ADR 0066).
- *
- * The same guess goes to `EstimatePairwise` and to `Refine`, as it would on a phone: nothing else
- * knows the lens. Measured first, bounded after, as the rest of this file is.
- */
+// A focal length out by as much as a phone's guessed field of view can be is fitted from the ring
+// (ADR 0066). The same guess goes to `EstimatePairwise` and to `Refine`, as on a phone.
 TEST_P(Accuracy, AFocalLengthOutIsFittedFromTheRing) {
   constexpr int kFrames = 12;
   Rendered rendered(kFrames, 640, 480, World::Photograph);
@@ -404,10 +358,10 @@ TEST_P(Accuracy, AFocalLengthOutIsFittedFromTheRing) {
                  static_cast<int>(GetParam()), scale, 100.0 * fxOut, score.medianDeg, score.maxDeg,
                  solved.value.medianEdgeErrorDeg);
     EXPECT_NE(solved.value.focalScale, 1.0) << scale;
-    // Today's run, the furthest of the four scales: the focal length out by 0.055% (ORB) and 0.012% (AKAZE
-    // and SIFT), medians 0.068, 0.034 and 0.016, worst frames 0.216, 0.069 and 0.033, and edge medians
-    // 0.043, 0.007 and 0.004. Per detector, because a bound that lets ORB by would let by a fit of the
-    // other two that had gone wrong.
+    // The furthest of the four scales: the focal length out by 0.055% (ORB) and 0.012% (AKAZE and
+    // SIFT), medians 0.068, 0.034 and 0.016, worst frames 0.216, 0.069 and 0.033, edge medians
+    // 0.043, 0.007 and 0.004. Per detector, because a bound that lets ORB by would let by a wrong
+    // fit of the other two.
     struct Bound {
       double focal, median, max, edge;
     };
@@ -421,8 +375,8 @@ TEST_P(Accuracy, AFocalLengthOutIsFittedFromTheRing) {
     EXPECT_LT(score.maxDeg, bound.max) << scale;
     EXPECT_LT(solved.value.medianEdgeErrorDeg, bound.edge) << scale;
 
-    // And with 1.5 px added to every match, which is a sharp frame by a phone's standard: still fitted,
-    // though the loops then close much less well at the least.
+    // With 1.5 px of noise on every match, which is a sharp frame by a phone's standard, the loops
+    // close much less well at the least and it is still fitted.
     if (scale != 1.05) continue;
     constexpr double kNoisyFocal[] = {0.004, 0.001, 0.001};
     static_assert(std::size(kNoisyFocal) == static_cast<size_t>(FeatureDetector::Count));
@@ -439,11 +393,6 @@ TEST_P(Accuracy, AFocalLengthOutIsFittedFromTheRing) {
 }
 
 INSTANTIATE_TEST_SUITE_P(EveryDetector, Accuracy,
-                         // From the engine's own list, as the extraction suite already does, rather
-                         // than the three restated here — a detector added to `FeatureDetector`
-                         // would otherwise reach `Make()` and never be measured. That matters more
-                         // for this suite than for any other: CI now gates on the name
-                         // `EveryDetector/Accuracy.*`, so "every detector" has to be true of it.
                          ::testing::ValuesIn(kAllFeatureDetectors));
 
 }  // namespace

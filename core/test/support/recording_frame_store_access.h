@@ -8,17 +8,10 @@
 
 namespace sphanorama {
 
-// A frame store that forwards everything and lies about one thing.
-//
-// `MemoryFrameStoreAccess` is the only implementation either platform has, and it refuses
-// `GpuTexture` outright — a store with no GPU tier says so rather than pretending (ADR 0020). So
-// the one case a residency *restore* cannot be exercised against the real store is the one where
-// getting it wrong is silent: a frame that lived in a tier this build has never seen, faulted
-// into the heap to be looked at, and left there.
-//
-// This says a frame is wherever it is told to say, and writes down every `Demote` it is asked
-// for. What it does not do is pretend to hold pixels: reads go to the real store underneath, so
-// a preview taken through it is a real preview of real bytes.
+// A frame store that says a frame is in the tier it is told to name, and writes down every
+// `Demote`. The real store refuses `GpuTexture` (ADR 0020), so whether a caller puts a frame back
+// in a tier it does not know cannot be tested against it. Pixels come from the real store
+// underneath.
 class RecordingFrameStoreAccess final : public IFrameStoreAccess {
  public:
   explicit RecordingFrameStoreAccess(IFrameStoreAccess& real) : real_(real) {}
@@ -28,8 +21,8 @@ class RecordingFrameStoreAccess final : public IFrameStoreAccess {
 
   const std::vector<Residency>& demotions() const { return demotions_; }
 
-  // A store that will not let a frame go, or put it back: what a caller does with each refusal is
-  // otherwise unreachable, since the real store refuses neither for a frame it holds.
+  // A store that will not let a frame go, or put it back. The real one refuses neither for a frame
+  // it holds.
   void RefuseReleases(bool refuse) { refuse_releases_ = refuse; }
   void RefuseDemotions(bool refuse) { refuse_demotions_ = refuse; }
   // A store that cannot say where a frame is, which is not the same as saying it is gone.
@@ -55,9 +48,7 @@ class RecordingFrameStoreAccess final : public IFrameStoreAccess {
   Status Demote(const FrameRef& frame, Residency target) override {
     demotions_.push_back(target);
     if (refuse_demotions_) return Fail(StatusCode::Internal, "RecordingFrameStoreAccess", "no");
-    // Forwarded rather than swallowed, so a demotion the real store would refuse still refuses
-    // here — the point is what was *asked* for, and a fake that always succeeded would hide a
-    // caller that depends on it succeeding.
+    // Forwarded, so a demotion the real store would refuse is refused here too.
     return real_.Demote(frame, target);
   }
 

@@ -14,8 +14,8 @@ namespace sphanorama {
 namespace {
 
 TEST_F(CaptureSession, ARetakeOfTheCellBeingFiredAtAbandonsThatBurst) {
-  // The burst was taken for the set the caller is about to change, and its rollback mark points
-  // into a vector a replacing retake is about to empty.
+  // Its frames were taken for the set of candidates the caller is about to change, and its rollback
+  // mark points into a list a replacing retake empties.
   Begin();
   BurstSpec burst;
   burst.frameCount = 4;
@@ -33,9 +33,9 @@ TEST_F(CaptureSession, ARetakeOfTheCellBeingFiredAtAbandonsThatBurst) {
 }
 
 TEST_F(CaptureSession, ARetakeThatCannotGiveTheLocksBackSaysSoAndChangesNothing) {
-  // A retake that answered Ok while the camera stayed pinned to the abandoned burst's exposure
-  // would send the user off to re-aim at a viewfinder that cannot respond. Reported before the
-  // candidate set is touched, so a caller that sees this and asks again gets the retake it wanted.
+  // An Ok while the camera stayed locked to the dropped burst's exposure would send the user off to
+  // aim again at a viewfinder that cannot respond. Refused before the candidates are touched, so
+  // asking again gets the retake.
   Begin();
   BurstSpec burst;
   burst.frameCount = 2;
@@ -50,14 +50,14 @@ TEST_F(CaptureSession, ARetakeThatCannotGiveTheLocksBackSaysSoAndChangesNothing)
   EXPECT_EQ(manager->Candidates(node).value.size(), 2u)
       << "the evidence was discarded by a retake that reported failure";
 
-  // And the second attempt does what was asked, because the burst itself is already gone.
+  // The second attempt does what was asked.
   camera->FailUnlock(false);
   EXPECT_TRUE(manager->RequestRetake(node, true).ok());
   EXPECT_TRUE(manager->Candidates(node).value.empty());
 }
 
 TEST_F(CaptureSession, CandidatesAccumulateAcrossBursts) {
-  // A retake adds evidence rather than replacing it, so the pool has to grow.
+  // A retake adds photos to a cell and replaces none.
   Begin();
   BurstSpec burst;
   burst.frameCount = 2;
@@ -80,8 +80,8 @@ TEST_F(CaptureSession, RetakeKeepsExistingEvidenceByDefault) {
 }
 
 TEST_F(CaptureSession, RetakeCanDiscardWhenAskedTo) {
-  // Both behaviours are real: a ghosted cell may be worth re-shooting from scratch, while a
-  // blurred one is worth adding to.
+  // Both are wanted: a ghosted cell may be worth shooting from scratch, and a blurred one worth
+  // adding to.
   Begin();
   BurstSpec burst;
   burst.frameCount = 2;
@@ -91,8 +91,8 @@ TEST_F(CaptureSession, RetakeCanDiscardWhenAskedTo) {
   EXPECT_TRUE(manager->Candidates(node).value.empty());
 }
 
-// The document is what a build reads (ADR 0070), so a cell emptied here and left written down would
-// be built from frames the store has already forgotten — or refused for naming them.
+// A build reads the document (ADR 0070). A cell emptied here and left in it would be built from
+// frames the store has forgotten, or refused for naming them.
 TEST_F(CaptureSession, ADiscardingRetakeIsWrittenDown) {
   Begin();
   BurstSpec burst;
@@ -110,8 +110,7 @@ TEST_F(CaptureSession, ADiscardingRetakeIsWrittenDown) {
 }
 
 TEST_F(CaptureSession, DiscardedFramesAreReleasedFromTheStore) {
-  // 48 cells of bursts is roughly 15 GB. A replace-retake that leaked its old frames would run
-  // the device out of memory inside one session.
+  // A retake that leaked its old frames would run the phone out of memory inside one session.
   Begin();
   BurstSpec burst;
   burst.frameCount = 3;
@@ -124,11 +123,9 @@ TEST_F(CaptureSession, DiscardedFramesAreReleasedFromTheStore) {
   EXPECT_LT(store->Budget().value.heapUsedBytes, held);
 }
 
-//
-// Ranks by identity, newest first, whatever order the cell happens to be in.
-//
-// `ReversedQualityEngine` reverses the *current* vector, so a candidate's place moves with every
-// burst. What a trim reaches for needs a candidate that stays at the bottom.
+// Ranks by identity, newest first, whatever order the cell is in, so a candidate that ranks last
+// stays last. `ReversedQualityEngine` reverses the order it is given, so there a candidate's place
+// moves with every burst.
 class NewestFirstQualityEngine final : public IFrameQualityEngine {
  public:
   Result<QualityScore> Score(const FrameRef&) override {
@@ -147,12 +144,9 @@ class NewestFirstQualityEngine final : public IFrameQualityEngine {
   }
 };
 
-// An engine that does not name every candidate it was handed.
-//
-// `IFrameQualityEngine::Rank` says "ranked best-first" and does not say "all of them", and
-// `Reorder` has always tolerated the gap by keeping whatever the ranking left out rather than
-// dropping it. What a trim does with those is the question this arrangement asks: a candidate the
-// engine declined to compare is not one it called worst.
+// An engine that does not name every candidate it was handed. `IFrameQualityEngine::Rank` promises
+// "best first" and does not promise all of them. A candidate the engine did not compare is not one
+// it called worst.
 class ForgetfulQualityEngine final : public IFrameQualityEngine {
  public:
   static constexpr size_t kUnnamed = 3;
@@ -169,8 +163,8 @@ class ForgetfulQualityEngine final : public IFrameQualityEngine {
     std::sort(ranked.begin(), ranked.end(), [](CandidateId a, CandidateId b) {
       return a.value > b.value;
     });
-    // The lowest identities go unmentioned — the first burst's frames, which a newest-first
-    // ranking puts at exactly the end of the cell a trim reaches for.
+    // The lowest identities go unnamed: the first burst's frames, which a newest-first ranking puts
+    // where a trim reaches.
     if (ranked.size() > kUnnamed) ranked.resize(ranked.size() - kUnnamed);
     else ranked.clear();
     return Ok(std::move(ranked));
@@ -180,9 +174,6 @@ class ForgetfulQualityEngine final : public IFrameQualityEngine {
 // A cell that kept every frame ever shot at it would fill the disk and the strip it is chosen from.
 class CaptureSessionRetakes : public CaptureSession {
  protected:
-  // Newest first, by identity rather than by position, so a candidate that ranks last stays
-  // last however often the cell is reordered. Which frames a trim keeps and which it reaches for
-  // is then a fact the test can state.
   NewestFirstQualityEngine newestFirst;
   ForgetfulQualityEngine forgetful;
 
@@ -198,8 +189,7 @@ class CaptureSessionRetakes : public CaptureSession {
 };
 
 TEST_F(CaptureSessionRetakes, ACellStopsGrowingOnceItHasEnoughToChooseFrom) {
-  // Retakes are the point of the feature, so they accumulate into the same cell and the best of
-  // everything shot wins. What they must not do is accumulate without end.
+  // Retakes add to one cell and the best of everything shot wins, but not without end.
   auto manager = Rebuilt();
   ASSERT_TRUE(manager->Begin(kProject, Spec()).ok());
   const NodeId node = AimedNode(*manager);
@@ -212,14 +202,11 @@ TEST_F(CaptureSessionRetakes, ACellStopsGrowingOnceItHasEnoughToChooseFrom) {
 
   auto kept = manager->Candidates(node);
   ASSERT_TRUE(kept.ok()) << kept.status.detail;
-  // The property rather than the number. What the cap is set to is the manager's business and
-  // asserting the constant back at it would prove only that the constant is the constant; what
-  // has to hold is that twenty frames shot at one cell do not all stay in it.
+  // The property and not the constant: twenty frames shot at one cell do not all stay in it.
   EXPECT_LT(kept.value.size(), 20u) << "twenty frames were shot at one cell and it kept them all";
   EXPECT_GE(kept.value.size(), 5u) << "a cell has to keep enough of a burst to choose from";
 
-  // And stops there: two more retakes must not move it, or the bound is a slower growth rather
-  // than a bound.
+  // And it stops there, or this would be slower growth and no bound.
   const size_t settled = kept.value.size();
   for (int retake = 0; retake < 2; ++retake) {
     ASSERT_TRUE(FireBurstOn(*manager, clock, node, burst).ok()) << "later retake " << retake;
@@ -249,8 +236,8 @@ std::set<uint64_t> IdsOf(const std::vector<Candidate>& cell) {
 }
 
 TEST_F(CaptureSessionRetakes, ARetakeKeepsItsOwnPhotosHoweverTheyRank) {
-  // Somebody who asks for a cell again wants to choose from the new ones, and the ranking does not know
-  // what was wrong with the old ones.
+  // Somebody who asks for a cell again wants to choose from the new photos, and the ranking does
+  // not know what was wrong with the old ones.
   OldestFirstQualityEngine oldestFirst;
   CaptureSessionManager manager = Manager({.quality = &oldestFirst});
   ASSERT_TRUE(manager.Begin(kProject, Spec()).ok());
@@ -335,8 +322,7 @@ TEST_F(CaptureSessionRetakes, WhatACellStopsKeepingItAlsoStopsHolding) {
   const std::vector<Candidate> first = manager->Candidates(node).value;
   ASSERT_EQ(first.size(), 5u);
 
-  // Every frame of the next burst outranks every frame of this one, so these are the ones
-  // that go.
+  // Every frame of the next burst outranks every frame of this one, so these are the ones that go.
   ASSERT_TRUE(FireBurstOn(*manager, clock, node, burst).ok());
   auto kept = manager->Candidates(node);
   ASSERT_TRUE(kept.ok());
@@ -359,7 +345,7 @@ TEST_F(CaptureSessionRetakes, WhatACellStopsKeepingItAlsoStopsHolding) {
 }
 
 TEST_F(CaptureSessionRetakes, ABurstOnItsOwnIsLeftAlone) {
-  // The cap is a ceiling, not a quota. A cell that has been shot once holds what it was shot.
+  // The cap is a ceiling and not a quota.
   auto manager = Rebuilt();
   ASSERT_TRUE(manager->Begin(kProject, Spec()).ok());
   const NodeId node = AimedNode(*manager);
@@ -372,14 +358,10 @@ TEST_F(CaptureSessionRetakes, ABurstOnItsOwnIsLeftAlone) {
 }
 
 TEST_F(CaptureSessionRetakes, WhatTheRankingDidNotNameIsNotWhatItCalledWorst) {
-  // `Reorder` puts everything the ranking named first and appends the rest in the order it found
-  // them, which leaves an unranked candidate at the bottom of the cell — indistinguishable, by
-  // position alone, from one the engine judged and placed last. A trim that reads position as
-  // judgement therefore ends frames the engine never compared, and ends them silently.
-  //
-  // So a trim forgets only what the ranking actually named. What that costs is stated rather than
-  // hidden: a cell whose engine leaves candidates out can exceed the cap, which is the state
-  // before ADR 0037 rather than a new one, and `Allocate`'s refusal is still underneath it.
+  // `Reorder` puts what the ranking named first and the rest after it, so an unranked candidate is
+  // at the bottom, where one the engine judged worst would be. A trim that read the place as a
+  // judgement would drop frames nobody compared. So it drops only what the ranking named, and a
+  // cell with unranked frames can go over the cap (ADR 0037).
   auto manager = RebuiltForgetful();
   ASSERT_TRUE(manager->Begin(kProject, Spec()).ok());
   const NodeId node = AimedNode(*manager);
@@ -387,7 +369,7 @@ TEST_F(CaptureSessionRetakes, WhatTheRankingDidNotNameIsNotWhatItCalledWorst) {
   BurstSpec burst;
   burst.frameCount = 5;
   ASSERT_TRUE(FireBurstOn(*manager, clock, node, burst).ok());
-  // The first burst's lowest identities are the ones this engine never mentions again.
+  // The first burst's lowest identities, which this engine never names again.
   std::vector<Candidate> unnamed = manager->Candidates(node).value;
   ASSERT_EQ(unnamed.size(), 5u);
   std::sort(unnamed.begin(), unnamed.end(), [](const Candidate& a, const Candidate& b) {
@@ -411,9 +393,7 @@ TEST_F(CaptureSessionRetakes, WhatTheRankingDidNotNameIsNotWhatItCalledWorst) {
         << "candidate " << missed.id.value << "'s frame was forgotten without being judged";
   }
 
-  // And they are at the *end* of the cell, which is why keeping them costs a judged candidate
-  // nothing: `Reorder` places everything the engine named first, so an unranked candidate can
-  // never sit ahead of a ranked one and take its place under the cap.
+  // They are at the end of the cell, so keeping them costs a judged candidate nothing.
   const size_t named = kept.value.size() - ForgetfulQualityEngine::kUnnamed;
   for (size_t position = 0; position < kept.value.size(); ++position) {
     const bool isUnnamed = std::any_of(unnamed.begin(), unnamed.end(),
@@ -425,15 +405,15 @@ TEST_F(CaptureSessionRetakes, WhatTheRankingDidNotNameIsNotWhatItCalledWorst) {
         << ", which is the wrong side of the ranked prefix";
   }
 
-  // And the ones it did name are still trimmed, or this passes by having switched the cap off.
+  // The ones it did name are still trimmed, or this would pass with the cap switched off.
   EXPECT_LT(kept.value.size(), 20u) << "twenty frames were shot at one cell and it kept them all";
   EXPECT_GT(kept.value.size(), ForgetfulQualityEngine::kUnnamed)
       << "the ranked candidates were all dropped, so the assertions above proved nothing";
 }
 
 TEST_F(CaptureSessionRetakes, ARetakeEmptiesTheCellThoughTheStoreWillNotLetAFrameGoYet) {
-  // The cell is a hole again, as asked. The frame is the store's to charge for until it lets go, so
-  // the manager keeps the handle and asks again. A pin is what the store refuses to forget under.
+  // The cell is a hole again, as asked. The store charges for the frame until it lets go, so the
+  // manager keeps the handle and asks again. A pin is what the store refuses to forget under.
   auto manager = Rebuilt();
   ASSERT_TRUE(manager->Begin(kProject, Spec()).ok());
   const NodeId node = AimedNode(*manager);
@@ -462,7 +442,7 @@ TEST_F(CaptureSessionRetakes, ATrimmedFrameTheStoreWillNotLetGoOfIsForgottenLate
   for (int retake = 0; retake < 2; ++retake) {
     ASSERT_TRUE(FireBurstOn(*manager, clock, node, burst).ok()) << "retake " << retake;
   }
-  // The one ranked last, which is where the next trim reaches first.
+  // Ranked last, which is where the next trim reaches first.
   const Candidate doomed = manager->Candidates(node).value.back();
   ASSERT_TRUE(store->Pin(doomed.frame).ok());
 
@@ -477,11 +457,9 @@ TEST_F(CaptureSessionRetakes, ATrimmedFrameTheStoreWillNotLetGoOfIsForgottenLate
 }
 
 TEST_F(CaptureSessionRetakes, AFrameTheStoreNoLongerHasLosesItsCandidateAnyway) {
-  // The other side of that refusal, and the reason it is not simply "keep it whenever `Forget`
-  // says no". `NotFound` is not the store declining to let go — it is the store not holding the
-  // frame at all, so there is no handle worth keeping and no bytes anyone is being charged for.
-  // A candidate kept here would be a row in a strip pointing at nothing, and it would never
-  // leave, because every later trim would get the same answer.
+  // `NotFound` is not a store that will not let go. It does not hold the frame at all, so there is
+  // no handle worth keeping. A candidate kept here would point at nothing and never leave, because
+  // every later trim would get the same answer.
   auto manager = Rebuilt();
   ASSERT_TRUE(manager->Begin(kProject, Spec()).ok());
   const NodeId node = AimedNode(*manager);
@@ -494,9 +472,7 @@ TEST_F(CaptureSessionRetakes, AFrameTheStoreNoLongerHasLosesItsCandidateAnyway) 
   const std::vector<Candidate> before = manager->Candidates(node).value;
   ASSERT_FALSE(before.empty());
 
-  // Taken out from under the manager, so its own Forget answers NotFound when the trim reaches
-  // this candidate. Nothing in the core does this today; the arrangement is what makes the
-  // branch reachable at all.
+  // Taken out from under the manager, which nothing in the core does.
   const Candidate& vanished = before.back();
   ASSERT_TRUE(store->Forget(vanished.frame).ok());
 
@@ -509,11 +485,8 @@ TEST_F(CaptureSessionRetakes, AFrameTheStoreNoLongerHasLosesItsCandidateAnyway) 
   })) << "a candidate whose frame the store does not have was kept as evidence";
 }
 
-//
-// `Rank` is where "best" is decided (V6), and the manager already asks it on every committed
-// burst — and threw the answer away, so `Candidates` handed back capture order. A review client
-// showing that strip would either display frames in the order the shutter fired, which is not an
-// opinion about anything, or rank them itself, which is the engine's job in the client's hands.
+// `Rank` decides what "best" is (V6). In capture order, the strip would either show no opinion at
+// all or leave the ranking to the client.
 
 TEST_F(CaptureSession, CandidatesComeBackRankedRatherThanInCaptureOrder) {
   ReversedQualityEngine reversed;
@@ -530,9 +503,9 @@ TEST_F(CaptureSession, CandidatesComeBackRankedRatherThanInCaptureOrder) {
   EXPECT_GT(strip[1].id.value, strip[2].id.value);
 }
 
-// The document keeps the ranking too, and a build depends on it: a cell nobody picked from is built
-// from the first candidate the document lists for it (ADR 0070). Read back through the codec
-// rather than through `Candidates`, which is the manager's memory and not what a reload has.
+// A build takes the first candidate the document lists for a cell nobody picked from (ADR 0070).
+// Read back through the codec, because `Candidates` is the manager's memory and not what a reload
+// has.
 TEST_F(CaptureSession, TheDocumentListsACellsCandidatesRankedToo) {
   ReversedQualityEngine reversed;
   CaptureSessionManager ranked = Manager({.quality = &reversed});
@@ -560,10 +533,8 @@ TEST_F(CaptureSession, TheDocumentListsACellsCandidatesRankedToo) {
 }
 
 TEST_F(CaptureSession, ARankingThatNamesACandidateTwiceDoesNotDuplicateIt) {
-  // The other way a ranking can be wrong. Keeping candidates the ranking forgot is already
-  // handled; a ranking that names one twice would grow the cell instead, and a cell holding two
-  // entries with the same id has two frames as far as everything downstream can tell — the strip
-  // shows both in force, and cooling and forgetting each run twice over one frame.
+  // A cell with two entries under one id has two frames as far as everything after it can tell: the
+  // strip would show both in force, and cooling and forgetting would run twice over one frame.
   ReversedQualityEngine reversed;
   reversed.RepeatTheBest(true);
   CaptureSessionManager ranked = Manager({.quality = &reversed});
@@ -595,7 +566,8 @@ TEST_F(CaptureSession, GuidanceLeadsToACellAskedForAgainBeforeAnyOtherOpenOne) {
   };
   for (const NodeId id : shot) shoot(id);
 
-  // Looks everywhere. Inside a cell guidance names that one (ADR 0041), and elsewhere the nearest of these.
+  // Looks everywhere. Inside a cell guidance names that one (ADR 0041), and elsewhere the nearest
+  // of these.
   const auto leadsTo = [&](const std::vector<NodeId>& wanted) {
     int seeking = 0;
     for (double elevation = -80.0; elevation <= 80.0; elevation += 20.0) {

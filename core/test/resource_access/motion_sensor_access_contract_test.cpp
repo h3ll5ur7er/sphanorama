@@ -1,5 +1,5 @@
-// The motion-sensor contract. Sensor absence is a supported outcome rather than an error path,
-// because on iOS it is one tap away at all times.
+// The motion-sensor contract. A device without a sensor is a supported outcome, because on iOS it
+// is one tap away.
 #include <gtest/gtest.h>
 
 #include <memory>
@@ -60,8 +60,8 @@ TYPED_TEST(MotionSensorAccessContract, DrainNeverWritesPastTheCallersBuffer) {
 }
 
 TYPED_TEST(MotionSensorAccessContract, SamplesArriveInTimestampOrder) {
-  // Pose integration assumes monotonic time; out-of-order samples would silently corrupt the
-  // orientation estimate rather than fail.
+  // Pose integration assumes that time goes forward, and samples out of order would corrupt the
+  // orientation and not fail.
   ASSERT_TRUE(this->sensor->Start(100).ok());
   std::vector<ImuSample> out(8);
   auto drained = this->sensor->Drain(out);

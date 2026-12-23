@@ -9,12 +9,9 @@
 
 namespace sphanorama {
 
-// A camera that hands out synthetic frames through a real frame store, so that a capture-session
-// test exercises the same allocate/pin/spill path the phone will.
-//
-// Every frame is filled with a distinct value, which is what lets a selection test assert that
-// the frame it picked is the frame that reaches the build. Since ADR 0018 a burst is just
-// several peeks, so the fill lives in PeekPreviewFrame and one counter covers both.
+// A camera that hands out synthetic frames through a real frame store, so a capture test takes the
+// allocate, pin and spill path a phone does. Every frame is filled with its own value, so a test
+// can tell which frame reached the build.
 class FakeCameraAccess final : public ICameraAccess {
  public:
   explicit FakeCameraAccess(std::shared_ptr<IFrameStoreAccess> store = nullptr);
@@ -28,14 +25,10 @@ class FakeCameraAccess final : public ICameraAccess {
 
   std::shared_ptr<IFrameStoreAccess> store() const { return store_; }
 
-  // Test affordances.
   int FramesTaken() const { return frames_taken_; }
   bool IsOpen() const { return open_; }
-  /**
-   * How many times the camera has been asked for, which is not the same question as whether it
-   * is open now: opening is what lights the indicator and raises the permission prompt, and a
-   * path that opens and then closes on its way to failing has already done both.
-   */
+  // How many times the camera has been asked for, whether or not it opened: asking is what lights
+  // the indicator and raises the prompt.
   int Opens() const { return opens_; }
   struct Locks {
     bool exposure = false;
@@ -60,10 +53,8 @@ class FakeCameraAccess final : public ICameraAccess {
   void SetCapabilities(const CameraCapabilities& caps) { capabilities_ = caps; }
   // What was last set, open or not, for a test that changes one field.
   CameraCapabilities Configured() const { return capabilities_; }
-  /**
-   * Where this camera's fills start. Every instance counts from 1 otherwise, so two captures write
-   * identical bytes, and a test about one's frames landing on another's needs them different.
-   */
+  // Where this camera's fills start. Every instance counts from 1 otherwise, so a test about one
+  // capture's frames landing on another's needs them set apart.
   void FillFrom(uint8_t value) { next_fill_ = value; }
   /** Makes opening fail. The ask is still counted, since a refused open has raised the prompt. */
   void FailOpen(bool fail) { fail_open_ = fail; }

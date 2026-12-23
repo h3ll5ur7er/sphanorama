@@ -1,5 +1,5 @@
-// A camera that goes while a capture is running, as when a phone call takes it. Nobody closed it, so
-// every call to it is refused from then on, and what was captured before has to come through that.
+// A camera that goes while a capture is running, as when a phone call takes it. Nobody closed it,
+// and every call to it is refused from then on. What was captured before has to come through that.
 #include "managers/capture_session_manager/capture_rig.h"
 
 #include <memory>
@@ -39,7 +39,7 @@ TEST_F(LostCamera, MidBurstCostsThatBurstAndNothingElse) {
   EXPECT_EQ(lens->FramesTaken(), before);
   EXPECT_EQ(Photos(), 5u) << "the cell has what it had before the burst";
 
-  // Over, rather than waiting for a camera that will not come back.
+  // The burst is over, and does not wait for a camera that will not come back.
   EXPECT_TRUE(capture->OnMotion().ok());
   EXPECT_TRUE(capture->End().ok());
   EXPECT_EQ(sink.HeldCount(), 5u);

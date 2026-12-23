@@ -35,21 +35,15 @@ inline std::string Quoted(const std::string& raw) {
   return out + "'";
 }
 
-/**
- * What a dataset is rendered from. Accuracy is measured in the photograph (ADR 0059): on a
- * checkerboard a match onto the wrong square agrees with as many neighbours as one onto the right
- * square. The checkerboard stays because it is the only world here where a pair is answered and
- * still not accepted (ADR 0056).
- */
+// What a dataset is rendered from. Accuracy is measured in the photograph (ADR 0059): on a
+// checkerboard a match onto the wrong square agrees with as many neighbours as one onto the right
+// square. The checkerboard is here because it is the only world where a pair is answered and still
+// not accepted (ADR 0056).
 enum class World { Photograph, Checkerboard };
 
-/**
- * A ring rendered by `tools/synth_dataset.py`, or the reason there is none.
- *
- * Python rather than C++, since a dataset rendered through the code under test cancels any error
- * the two share (ADR 0050). `--locked`, so that a stale lock file is a refusal and not a test run
- * that rewrites it and measures against dependencies nobody chose (ADR 0048).
- */
+// A ring rendered by `tools/synth_dataset.py`, or the reason there is none. In Python, since a
+// dataset rendered through the code under test cancels any error the two share (ADR 0050).
+// `--locked`, so that a stale lock file is refused and not rewritten (ADR 0048).
 class Rendered {
  public:
   /** `referenceWidth`, when given, also writes the panorama as a preview that wide should draw
@@ -128,14 +122,10 @@ class Rendered {
   bool missingInput_ = false;
 };
 
-/**
- * Whether there is anything to measure; where there is not, the calling test is over and only has
- * to return.
- *
- * A machine without `uv`, or without a network for its first run, skips. A missing photograph
- * fails everywhere, since it is the measurement's own input. And everything fails under
- * `SPHANORAMA_REQUIRE_ACCURACY=1`, which CI sets: `ctest` counts a skip as a pass.
- */
+// Whether there is anything to measure; if not, the calling test is over and only has to return. A
+// machine without `uv`, or without a network for its first run, skips. A missing photograph fails
+// everywhere. Under `SPHANORAMA_REQUIRE_ACCURACY=1`, which CI sets, everything fails: `ctest`
+// counts a skip as a pass.
 inline bool CanMeasure(const Rendered& rendered) {
   if (rendered.ok()) return true;
   const char* required = std::getenv("SPHANORAMA_REQUIRE_ACCURACY");

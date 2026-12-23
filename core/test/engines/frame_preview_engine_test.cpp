@@ -1,10 +1,6 @@
-// V16 — how a frame the core is holding is made small enough to look at.
-//
-// The output is an image, and nobody can write down the right value of a resampled pixel in
-// advance. So these are invariants: a reduction of a flat frame is flat and the same colour, a
-// reduction keeps the shape it was given, structure that was on the left is still on the left,
-// and a channel that was red comes back red. The one thing asserted as a number is the size,
-// because the size is the whole reason this exists.
+// Nobody can write down the right value of a resampled pixel, so these are invariants: a flat frame
+// stays flat and the same colour, the shape is kept, what was on the left is still on the left, and
+// red comes back red. The one number asserted is the size, which is what the reduction is for.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -80,8 +76,7 @@ class FramePreviewEngine : public ::testing::Test {
 };
 
 TEST_F(FramePreviewEngine, ReducesToTheLongEdgeAskedFor) {
-  // The number this whole component exists to produce. 1280x960 at a long edge of 128 is a tenth
-  // in each direction, which is 48 KB against the frame's 4.9 MB.
+  // A tenth each way: 48 KB against the frame's 4.9 MB.
   const FrameRef frame = Flat(1280, 960, {10, 20, 30});
 
   auto reduced = engine.Reduce(frame, 128);
@@ -90,14 +85,11 @@ TEST_F(FramePreviewEngine, ReducesToTheLongEdgeAskedFor) {
   EXPECT_EQ(reduced.value.height, 96);
   EXPECT_EQ(reduced.value.format, PixelFormat::RGBA8);
   EXPECT_EQ(reduced.value.frame.value, frame.id.value);
-  // Tightly packed RGBA, which is what makes it an ImageData on the other side with nothing in
-  // between: four bytes a pixel and no stride of its own.
+  // Tightly packed RGBA, which is what an `ImageData` takes.
   EXPECT_EQ(reduced.value.pixels.size(), static_cast<size_t>(128 * 96 * 4));
 }
 
 TEST_F(FramePreviewEngine, KeepsTheShapeItWasGiven) {
-  // A preview drawn at the wrong aspect ratio is a review client showing a scene that is not the
-  // one that was captured, which is worse than showing nothing.
   const FrameRef portrait = Flat(480, 640, {128, 128, 128});
 
   auto reduced = engine.Reduce(portrait, 64);
@@ -110,9 +102,7 @@ TEST_F(FramePreviewEngine, KeepsTheShapeItWasGiven) {
 }
 
 TEST_F(FramePreviewEngine, AFrameAlreadyInsideTheBoundComesBackAtItsOwnSize) {
-  // Reducing is what this does. Enlarging would be inventing pixels, which is a different
-  // operation with different failure modes, and a strip that upscaled a 32-pixel frame to 128
-  // would be claiming detail the capture never had.
+  // Enlarging would claim detail the capture never had.
   const FrameRef small = Flat(32, 24, {200, 100, 50});
 
   auto reduced = engine.Reduce(small, 128);
@@ -126,9 +116,8 @@ TEST_F(FramePreviewEngine, AFrameAlreadyInsideTheBoundComesBackAtItsOwnSize) {
 }
 
 TEST_F(FramePreviewEngine, AFlatFrameReducesToTheSameFlatColour) {
-  // The invariant that says the averaging is an averaging: the mean of a constant is that
-  // constant, in every channel, at every output pixel. A reduction that returned zeros, or that
-  // swapped a channel, or that read past a row, all fail here.
+  // The mean of a constant is that constant. A reduction that returned zeros, swapped a channel or
+  // read past a row fails here.
   const FrameRef flat = Flat(640, 480, {30, 90, 210});
 
   auto reduced = engine.Reduce(flat, 64);
@@ -141,15 +130,12 @@ TEST_F(FramePreviewEngine, AFlatFrameReducesToTheSameFlatColour) {
       ASSERT_EQ(pixel[2], 210) << "at " << x << "," << y;
     }
   }
-  // Opaque, because a canvas draws the alpha it is given and a preview full of zero alpha is an
-  // invisible one that every other assertion here would still pass.
+  // A preview with no alpha is invisible, and every other assertion here would still pass.
   EXPECT_EQ(reduced.value.pixels[3], 255);
 }
 
 TEST_F(FramePreviewEngine, StructureSurvivesTheReduction) {
-  // The point of showing the frame rather than its numbers: what is on the left of the capture is
-  // on the left of the preview. Averaging into blocks cannot move it, and a reduction that
-  // sampled the wrong rows or transposed the image would put it somewhere else.
+  // A reduction that sampled the wrong rows or transposed the image would move it.
   const FrameRef split = SplitLeftRight(640, 480);
 
   auto reduced = engine.Reduce(split, 64);
@@ -160,8 +146,7 @@ TEST_F(FramePreviewEngine, StructureSurvivesTheReduction) {
 }
 
 TEST_F(FramePreviewEngine, ABgraFrameComesBackWithItsChannelsInOrder) {
-  // Red and blue are the two channels a byte-order mistake swaps, and a swap is invisible in a
-  // grey test frame.
+  // A swap of red and blue does not show in a grey frame.
   const FrameRef bgra = Flat(64, 64, {240, 10, 5}, PixelFormat::BGRA8);
 
   auto reduced = engine.Reduce(bgra, 32);
@@ -173,8 +158,7 @@ TEST_F(FramePreviewEngine, ABgraFrameComesBackWithItsChannelsInOrder) {
 }
 
 TEST_F(FramePreviewEngine, AGreyFrameComesBackGrey) {
-  // Gray8 has one channel and a canvas has four. Replicating it is the only reading that shows
-  // the frame; taking it as the red channel alone would tint every imported grey frame crimson.
+  // Read as the red channel alone, a grey frame would come back crimson.
   const FrameRef grey = Flat(64, 64, {180, 180, 180}, PixelFormat::Gray8);
 
   auto reduced = engine.Reduce(grey, 32);
@@ -186,8 +170,7 @@ TEST_F(FramePreviewEngine, AGreyFrameComesBackGrey) {
 }
 
 TEST_F(FramePreviewEngine, ALongEdgeOverTheCapIsRefused) {
-  // The cap is the budget (ADR 0038). Clamping instead of refusing would hand back something
-  // other than what was asked for and let a caller believe it had the frame.
+  // The cap is the budget (ADR 0038). A preview smaller than asked for would pass for the frame.
   const FrameRef frame = Flat(1280, 960, {128, 128, 128});
 
   auto reduced = engine.Reduce(frame, kFramePreviewMaxEdge + 1);
@@ -202,9 +185,7 @@ TEST_F(FramePreviewEngine, ALongEdgeOfNothingIsRefused) {
 }
 
 TEST_F(FramePreviewEngine, AFormatWithNoReadablePixelsSaysSoRatherThanGuessing) {
-  // An encoded frame needs a decoder this engine is not handed. Returning grey, or the bytes of
-  // the JPEG interpreted as pixels, would be a preview of nothing that still looked like an
-  // answer.
+  // This engine has no decoder. The bytes of a JPEG read as pixels would be a preview of nothing.
   FrameRef encoded = Flat(64, 64, {128, 128, 128});
   encoded.format = PixelFormat::EncodedJpeg;
 
@@ -212,16 +193,9 @@ TEST_F(FramePreviewEngine, AFormatWithNoReadablePixelsSaysSoRatherThanGuessing) 
 }
 
 TEST_F(FramePreviewEngine, AFrameThinnerThanOneBlockIsNotReadPastItsEdge) {
-  // The block is sized from the *longest* edge, so a very wide, very short frame gets a block
-  // taller than the frame is. `rows` is then forced up to 1 — a preview of no rows is not an
-  // image — and the sampling window went on being `block` tall regardless, reading rows that do
-  // not exist. Off the end of the allocation, which is a crash on a good day and somebody else's
-  // pixels on a bad one, and the same failure the handle-versus-bytes check above guards the
-  // other approach to.
-  //
-  // The colour is what makes this assert rather than merely execute. A flat frame reduces to its
-  // own colour, so anything sampled from beyond the last row drags the average off it — and the
-  // sanitizer build fails outright, which is the sharper of the two signals.
+  // The block is sized from the longest edge, so a wide, short frame gets a block taller than
+  // itself. A flat frame reduces to its own colour, so anything read from beyond the last row
+  // shows, and the sanitizer build fails outright.
   const Rgb colour{200, 100, 50};
   for (const auto& shape : {std::pair<int32_t, int32_t>{64, 1}, {1, 64}, {96, 3}, {3, 96}}) {
     const FrameRef frame = Flat(shape.first, shape.second, colour);

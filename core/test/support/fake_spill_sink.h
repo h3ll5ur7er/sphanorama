@@ -10,10 +10,9 @@
 
 namespace sphanorama {
 
-// A spill sink that keeps what it is given, so a test can assert the bytes actually left the
-// store rather than only that a counter moved. Its failure switches exist because every
-// interesting thing a real sink does — an OPFS handle on a phone with no quota left — is a
-// failure, and a sink that cannot fail would let the store's recovery paths go untested.
+// A spill sink that keeps what it is given, so a test can assert that the bytes left the store. It
+// can be made to fail in each way a real one does: every interesting thing a full phone's file does
+// is a failure.
 class FakeSpillSink final : public ISpillSink {
  public:
   Status Write(uint64_t frame, std::span<const uint8_t> bytes, uint64_t hash) override;
@@ -24,18 +23,17 @@ class FakeSpillSink final : public ISpillSink {
   Status Remove(ProjectId project) override;
   Result<bool> HasPhotosOf(ProjectId project) override;
 
-  // Test affordances, and what they say of a frame is about the open project's, as the calls are.
+  // What these say of a frame is about the open project's, as the calls are.
   bool Holds(uint64_t frame) const { return Files().count(frame) != 0; }
   const std::vector<uint8_t>& Held(uint64_t frame) const { return Files().at(frame).bytes; }
   // One bit of a stored photo, changed behind everybody's back.
   void Damage(uint64_t frame) { projects_[open_].at(frame).bytes.front() ^= 1; }
-  // A photo stored before hashes were.
+  // A photo stored without a hash.
   void ForgetHash(uint64_t frame) { projects_[open_].at(frame).hash = 0; }
   int Writes() const { return writes_; }
   int Drops() const { return drops_; }
-  // The detail carried by a refused write, settable to nothing on purpose: `Fail`'s detail
-  // argument defaults to empty, so a sink that refuses and says nothing is conforming rather than
-  // broken, and a store that cannot tell that from "no refusal at all" reports only the ceiling.
+  // The detail may be empty: a sink that refuses and says nothing is conforming, and the store must
+  // not read that as no refusal.
   void FailWrites(bool fail, std::string detail = "no room to spill this frame") {
     fail_writes_ = fail;
     write_refusal_ = std::move(detail);

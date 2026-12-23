@@ -1,6 +1,6 @@
-// A capture whose documents stop reaching the disk. The browser's store accepts a document before it
-// saves it, so the manager is never told, and a tab killed then leaves an older document over a spill
-// tier that has moved on: frames it names are gone, and frames it never heard of are there.
+// A capture whose documents stop reaching the disk. The browser's store accepts a document before
+// it saves it, so the manager is never told. A tab killed then leaves an older document over a
+// spill tier that has moved on: it names frames that are gone, and not all that are there.
 #include "managers/capture_session_manager/capture_rig.h"
 
 #include <memory>
@@ -86,7 +86,7 @@ TEST_F(UnsavedDocuments, ACellShotMeanwhileIsAHoleAgainAndCanBeShotAgain) {
 }
 
 TEST_F(UnsavedDocuments, ACellEmptiedMeanwhileIsAHoleRatherThanPhotosThatAreGone) {
-  // Beside one that stays, since a capture that has lost every photo is refused.
+  // Beside one that stays, because a capture that has lost every photo is refused.
   projects->FailSaves(false);
   Shoot(cells[1]);
   projects->FailSaves(true);

@@ -1,7 +1,6 @@
 // The preview: every direction of the sphere coloured from the frame that looks at it most
-// squarely. What is knowable without eyes is where a direction lands and which frame it comes
-// from, so that is what these assert; whether the result is a good picture is the round trip
-// against a rendered dataset's own panorama, in composition_accuracy_test.cpp.
+// squarely. These assert where a direction lands and which frame it comes from. How close the
+// picture is to the photograph is `composition_accuracy_test.cpp`'s.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -30,32 +29,30 @@ namespace {
 
 using Rgb = std::array<uint8_t, 3>;
 
-// Counts pins per frame, so a test can say every pin was released on every path; fills what it
-// allocates with garbage; and can give the refusals and the handles the memory store never does —
-// a pin, a release or a demotion declined, and an allocation described as another shape than it is.
+// Counts pins for each frame, fills what it allocates with garbage, and gives the refusals and the
+// handles the memory store never does.
 class PinCountingStore final : public IFrameStoreAccess {
  public:
   enum class Whose { Nobody, Allocated, HandedIn };
-  // A code of its own for each refusal, none of them one the engine writes itself, so a test can
-  // tell the store's code passed through from the engine's own.
+  // A code of its own for each refusal, none of them one the engine writes, so the store's code
+  // passed through is told from the engine's.
   static constexpr StatusCode kPinRefused = StatusCode::CodecFailure;
   static constexpr StatusCode kReleaseDeclined = StatusCode::FailedPrecondition;
   static constexpr StatusCode kTierUnknown = StatusCode::Cancelled;
   static constexpr StatusCode kDemoteRefused = StatusCode::SensorUnavailable;
   bool refusePinOfAllocated = false;
   bool refusePinOfHandedIn = false;
-  // Allocates this many pixels more a row than asked and says so only through the stride: a real
-  // padded allocation, where `describeAllocated` can only relabel one.
+  // Allocates this many pixels more a row and says so only through the stride.
   int32_t padAllocatedPixels = 0;
-  // Pins a span this many bytes short of the store's allocation: a padded layout whose span ends
-  // where the last row ends, before that row's padding.
+  // Pins a span this many bytes short, as a padded layout whose span ends before the last row's
+  // padding.
   int64_t trimTailOfAllocated = 0;
   int64_t trimTailOfHandedIn = 0;
   bool refuseResidency = false;
-  // A put-back the store will not make. The memory store writes nothing to put back a frame it only
-  // lent, so a failing sink cannot stand in for this.
+  // The memory store writes nothing to put back a frame it only lent, so a failing sink cannot
+  // stand in for this.
   bool refuseDemote = false;
-  // Refused once each, so the refusal is the call under test's to report rather than permanent.
+  // Declined `releaseRefusals` times and then allowed.
   Whose refuseRelease = Whose::Nobody;
   int releaseRefusals = 1;
   // When valid, only this frame's release is declined, so a refusal can be told which one it was.
@@ -73,8 +70,7 @@ class PinCountingStore final : public IFrameStoreAccess {
     if (!allocated.ok()) return allocated;
     allocated.value.width = w;
     allocated_.push_back(allocated.value.buffer.value);
-    // The contract does not promise zeroed bytes, and the memory store happens to give them, so
-    // an engine relying on that would pass here and paint garbage on a store that does not.
+    // The contract does not promise zeroed bytes, and the memory store happens to give them.
     Result<std::span<uint8_t>> bytes = real_.Pin(allocated.value);
     if (bytes.ok()) {
       std::fill(bytes.value.begin(), bytes.value.end(), uint8_t{0xA5});
@@ -230,8 +226,8 @@ class NearestCentreComposition : public ::testing::Test {
     return answer.status;
   }
   StatusCode Refused(int32_t maxWidth = 64) { return Refusal(maxWidth).code; }
-  // The engine's own refusal, by the phrase only its guard writes: a store refusing the same input
-  // later with the same code would otherwise pass for it.
+  // By a phrase only the engine's guard writes, since the store may refuse the same input later
+  // with the same code.
   ::testing::AssertionResult RefusedSaying(const std::string& phrase, int32_t maxWidth = 64) {
     const Status status = Refusal(maxWidth);
     if (status.code == StatusCode::InvalidArgument &&
@@ -256,8 +252,7 @@ TEST_F(NearestCentreComposition, IsTwiceAsWideAsHighAndNoWiderThanAsked) {
   EXPECT_EQ(smallest.height, 1);
 }
 
-// Forward is the centre of the panorama, and only what the frame sees is covered: alpha is
-// coverage, and a direction no frame sees is transparent black rather than a colour.
+// Forward is the centre of the panorama, and a direction no frame sees is transparent black.
 TEST_F(NearestCentreComposition, AFrameLookingForwardCoversTheCentreAndNothingBehind) {
   Look(Quat{}, Rgb{10, 20, 30});
   const Preview preview = Render(256);
@@ -266,8 +261,8 @@ TEST_F(NearestCentreComposition, AFrameLookingForwardCoversTheCentreAndNothingBe
   EXPECT_EQ(preview.At(0, 64), (std::array<uint8_t, 4>{0, 0, 0, 0}));
   EXPECT_EQ(preview.At(128, 0), (std::array<uint8_t, 4>{0, 0, 0, 0}));
 
-  // Sixty degrees of a 256-wide panorama is 42.7 columns along the equator, and 46.8 degrees of
-  // its 128 rows is 33.3 down the middle: each counts both of that axis's edges.
+  // Of a 256-wide panorama, 60 degrees is 42.7 columns along the equator and 46.8 degrees is 33.3
+  // rows down the middle. The slack is for both edges.
   int32_t covered = 0;
   for (int32_t x = 0; x < preview.width; ++x) covered += preview.At(x, 64)[3] == 255 ? 1 : 0;
   EXPECT_NEAR(covered, 256.0 * 60.0 / 360.0, 1.5);
@@ -276,14 +271,12 @@ TEST_F(NearestCentreComposition, AFrameLookingForwardCoversTheCentreAndNothingBe
   EXPECT_NEAR(tall, 128.0 * 46.8 / 180.0, 1.5);
 }
 
-// Where a frame's image ends is where it stops covering: a direction the lens puts half a source
-// pixel past any edge is left uncovered, and one half a pixel inside it is covered.
+// A direction half a source pixel past any edge is not covered, and one half a pixel inside it is.
 TEST_F(NearestCentreComposition, AFrameCoversUpToItsEdgeAndNoFurther) {
   constexpr int32_t kPreview = 256;
   const Vec3 centre = *EquirectDirection(Pixel{128.5, 64.5}, kPreview, kPreview / 2);
-  // The turn — about the vertical for a column, in elevation for a row — that lands the preview's
-  // centre pixel at `target` of the frame, found by bisection on the projection itself, so it
-  // holds for whatever lens the fixture has.
+  // The turn that lands the preview's centre pixel at `target` of the frame, found by bisection on
+  // the projection, so it holds for any lens.
   const auto turnLanding = [&](double target, bool row) {
     const auto turn = [&](double degrees) {
       return row ? FromAzimuthElevation(0.0, degrees) : FromAzimuthElevation(degrees, 0.0);
@@ -318,9 +311,8 @@ TEST_F(NearestCentreComposition, AFrameCoversUpToItsEdgeAndNoFurther) {
   }
 }
 
-// Skipping the frames that face away from a pixel must not skip one that sees it. Asked of each way a
-// lens can be, since the corner of the frame is what a careless bound loses first, and a barrel's
-// looks farther off than its focal length says.
+// Skipping frames that face away from a pixel must not skip one that sees it. A careless bound
+// loses the corner of the frame first, and a barrel lens sees farther than its focal length says.
 TEST_F(NearestCentreComposition, AFrameCoversEverythingItsLensSeesAndNothingElse) {
   Intrinsics barrel = lens;
   barrel.k1 = -0.2;
@@ -351,8 +343,7 @@ TEST_F(NearestCentreComposition, AFrameCoversEverythingItsLensSeesAndNothingElse
   }
 }
 
-// Turned a quarter to the left, the frame lands a quarter of the way across: `FromAzimuthElevation`
-// turns toward -X, and longitude increases toward +X.
+// `FromAzimuthElevation` turns toward -X, and longitude increases toward +X.
 TEST_F(NearestCentreComposition, ARotationMovesWhereTheFrameLands) {
   Look(FromAzimuthElevation(90.0, 0.0), Rgb{10, 20, 30});
   const Preview preview = Render(256);
@@ -361,10 +352,8 @@ TEST_F(NearestCentreComposition, ARotationMovesWhereTheFrameLands) {
   EXPECT_EQ(preview.At(192, 64)[3], 0);
 }
 
-// The colour at a direction is the frame's colour where that direction lands through the lens,
-// interpolated between pixel centres: a frame whose red is its column shows, at each covered
-// direction, the column the lens puts it at less the half pixel to that column's centre — and in
-// the half pixel between the outermost centres and the frame's edge, the outermost pixel.
+// Interpolated between pixel centres. In the half pixel between the outermost centres and the
+// frame's edge it is the outermost pixel's colour.
 TEST_F(NearestCentreComposition, TheColourIsTheFramesWhereTheDirectionLands) {
   const Quat turned = FromAzimuthElevation(10.0, 5.0);
   Look(turned, [](int32_t x, int32_t y) {
@@ -396,8 +385,7 @@ TEST_F(NearestCentreComposition, TheColourIsTheFramesWhereTheDirectionLands) {
   EXPECT_GT(atTheEdge, 10) << "the premise: some of them land in the half pixel at the edge";
 }
 
-// Where a preview's pixel covers several of a frame's, its colour is their mean and not whichever of
-// them it happens to fall on: columns of 0 and 200 by turns, about five to a pixel, are grey.
+// Columns of 0 and 200 by turns, about five to a pixel, come out grey.
 TEST_F(NearestCentreComposition, DetailFinerThanAPixelIsAveragedAway) {
   Look(FromAzimuthElevation(13.0, 7.0), [](int32_t x, int32_t) {
     const uint8_t stripe = x % 2 == 0 ? 0 : 200;
@@ -408,7 +396,7 @@ TEST_F(NearestCentreComposition, DetailFinerThanAPixelIsAveragedAway) {
   for (int32_t y = 0; y < preview.height; ++y) {
     for (int32_t x = 0; x < preview.width; ++x) {
       if (preview.At(x, y)[3] == 0) continue;
-      // Away from the border, where a pixel is cut short and may keep one stripe more of one colour.
+      // Not at the border, where a pixel is cut short and may hold one stripe more of one colour.
       const bool border = x == 0 || preview.At(x - 1, y)[3] == 0 || preview.At(x + 1, y)[3] == 0 ||
                           preview.At(x, y - 1)[3] == 0 || preview.At(x, y + 1)[3] == 0;
       if (border) continue;
@@ -419,8 +407,8 @@ TEST_F(NearestCentreComposition, DetailFinerThanAPixelIsAveragedAway) {
   EXPECT_GT(inside, 20) << "the premise: some pixels are whole";
 }
 
-// And the mean is about the pixel's middle: over a ramp it is the ramp there, so what is averaged
-// does not move, by the half of a source pixel that ADR 0068 measured either.
+// Over a ramp, the mean about a pixel's middle is the ramp there. A mean about anything else would
+// be half a source pixel off (ADR 0068).
 TEST_F(NearestCentreComposition, AveragingMovesNothing) {
   const Quat turned = FromAzimuthElevation(13.0, 7.0);
   Look(turned, [](int32_t x, int32_t y) {
@@ -435,7 +423,7 @@ TEST_F(NearestCentreComposition, AveragingMovesNothing) {
     for (int32_t x = 0; x < preview.width; ++x) {
       const Vec3 world = *EquirectDirection(Pixel{x + 0.5, y + 0.5}, kPreview, kPreview / 2);
       const ProjectedPixel at = Project(lens, Rotate(Conjugate(turned), world));
-      // Two pixels of the frame in from its edge, so that all of the preview's pixel is inside it.
+      // Far enough in that all of the preview's pixel is inside the frame.
       if (!at.valid || at.pixel.x < 3.0 || at.pixel.x > kWidth - 3.0 || at.pixel.y < 3.0 ||
           at.pixel.y > kHeight - 3.0) {
         continue;
@@ -450,8 +438,7 @@ TEST_F(NearestCentreComposition, AveragingMovesNothing) {
   EXPECT_NEAR(down / whole, 0.0, 0.05) << "rows of the frame";
 }
 
-// A pixel at the frame's edge is partly off it, and what is off it is no colour of the frame's: a
-// frame of one colour is that colour in every pixel it covers, whatever the preview's size.
+// What a pixel covers beyond the frame's edge must not darken it, whatever the preview's size.
 TEST_F(NearestCentreComposition, AFrameOfOneColourIsThatColourToItsEdge) {
   for (const double roll : {0.0, 0.3, 0.8}) {
     for (const double elevation : {0.0, 50.0, 80.0}) {
@@ -475,9 +462,8 @@ TEST_F(NearestCentreComposition, AFrameOfOneColourIsThatColourToItsEdge) {
   }
 }
 
-// A lens whose distortion folds inside its frame has no image past the fold, and a pixel lying across
-// it has no size to read off its far side. It takes the colour under its middle: over a ramp, the
-// ramp there.
+// A lens whose distortion folds inside its frame has no image past the fold, and a pixel across it
+// has no size to read off its far side. It takes the colour under its middle.
 TEST_F(NearestCentreComposition, APixelAcrossTheFoldTakesWhatIsUnderItsMiddle) {
   Look(Quat{}, [](int32_t x, int32_t y) {
     return Rgb{static_cast<uint8_t>(x * 3), static_cast<uint8_t>(y * 4), 7};
@@ -513,8 +499,8 @@ TEST_F(NearestCentreComposition, AFocalLengthPastAnyLensStillDraws) {
   EXPECT_EQ(preview.width, 64);
 }
 
-// Where two frames see a direction, the one looking at it most squarely colours it: two frames
-// twenty degrees either side of forward overlap across the middle forty, and meet at forward.
+// Two frames twenty degrees either side of forward overlap across the middle forty, and meet at
+// forward.
 TEST_F(NearestCentreComposition, WhereFramesOverlapTheOneLookingMostSquarelyWins) {
   Look(FromAzimuthElevation(20.0, 0.0), Rgb{200, 0, 0});   // toward -X: the left of the panorama
   Look(FromAzimuthElevation(-20.0, 0.0), Rgb{0, 0, 200});  // toward +X: the right
@@ -526,8 +512,7 @@ TEST_F(NearestCentreComposition, WhereFramesOverlapTheOneLookingMostSquarelyWins
   EXPECT_EQ(preview.At(190, 90), (std::array<uint8_t, 4>{0, 0, 200, 255}));
 }
 
-// A solution that placed nothing is a sphere nothing sees, not a refusal.
-// Whatever its lens, since a default solution has none and there is nothing to project through it.
+// And not a refusal, whatever the lens, since a default solution has none.
 TEST_F(NearestCentreComposition, NothingPlacedIsNothingCovered) {
   solution.intrinsics = Intrinsics{};
   ASSERT_FALSE(IsUsableLens(solution.intrinsics)) << "the premise";
@@ -566,9 +551,8 @@ TEST_F(NearestCentreComposition, InputThatIsNotAPreviewIsRefused) {
   solution = good;
 }
 
-// A phone turned a quarter about the way it looks hands back its frame the other way round, and
-// the lens it looked through is the same glass turned with it (`LensForFrame`). So a frame turned,
-// with its rotation rolled to match, colours the panorama exactly as it did unturned.
+// `LensForFrame` turns the lens with the frame, so a frame turned, with its rotation rolled to
+// match, colours exactly what it did.
 TEST_F(NearestCentreComposition, AFrameTurnedAQuarterColoursWhatItColouredUnturned) {
   const auto pattern = [](int32_t x, int32_t y) {
     return Rgb{static_cast<uint8_t>(x * 4), static_cast<uint8_t>(y * 5),
@@ -579,9 +563,8 @@ TEST_F(NearestCentreComposition, AFrameTurnedAQuarterColoursWhatItColouredUnturn
   Look(FromAzimuthElevation(70.0, -5.0), Rgb{200, 10, 10});
   const Preview unturned = Render(256);
 
-  // The picture turned clockwise: the old left edge is the new top, so the new pixel (i, j) is the
-  // old pixel (j, height - 1 - i), and the new right is the old up -- a roll a quarter turn about
-  // the camera's forward axis, which is -Z.
+  // The picture turned clockwise: the new pixel (i, j) is the old (j, height - 1 - i), and the new
+  // right is the old up. That is a roll of a quarter turn about -Z, the camera's forward axis.
   frames[0] = Paint(PixelFormat::RGBA8,
                     [&](int32_t i, int32_t j) { return pattern(j, kHeight - 1 - i); }, kHeight,
                     kWidth);
@@ -605,8 +588,8 @@ TEST_F(NearestCentreComposition, AFrameTurnedAQuarterColoursWhatItColouredUnturn
 }
 
 TEST_F(NearestCentreComposition, AFrameTurnedUnderALensThatCannotTurnIsRefused) {
-  // A centre off the middle of the frame lands somewhere different turned either way, and the
-  // frame cannot say which way it turned.
+  // A centre off the middle lands somewhere else turned either way, and a frame does not say which
+  // way it was turned.
   Look(Quat{}, Rgb{10, 20, 30});
   solution.intrinsics.cx += 2;
   ASSERT_EQ(Refused(), StatusCode::Ok) << "the premise: the lens reads its own frame";
@@ -615,8 +598,7 @@ TEST_F(NearestCentreComposition, AFrameTurnedUnderALensThatCannotTurnIsRefused) 
   EXPECT_TRUE(RefusedSaying("another size than the lens"));
 }
 
-// Each preview pixel names its frame in two bytes, so a solution that names more frames than that
-// can count is refused before anything is pinned or allocated.
+// Each pixel names its frame in two bytes.
 TEST_F(NearestCentreComposition, MoreFramesThanAPreviewCanTellApartIsRefused) {
   const FrameRef frame = Paint(PixelFormat::RGBA8, [](int32_t, int32_t) { return Rgb{}; });
   frames.assign(65536, frame);
@@ -629,8 +611,7 @@ TEST_F(NearestCentreComposition, MoreFramesThanAPreviewCanTellApartIsRefused) {
   EXPECT_EQ(Refused(2), StatusCode::Ok) << "one fewer is a preview: the last index is 65,534";
 }
 
-// The store's own code for a frame it does not hold: it cannot say the frame's tier, so the frame is
-// refused before it is pinned.
+// Refused before it is pinned, since the store cannot say its tier.
 TEST_F(NearestCentreComposition, AFrameTheStoreDoesNotHoldIsTheStoresRefusal) {
   Look(Quat{}, Rgb{1, 2, 3});
   Look(FromAzimuthElevation(30.0, 0.0), Rgb{4, 5, 6});
@@ -640,7 +621,7 @@ TEST_F(NearestCentreComposition, AFrameTheStoreDoesNotHoldIsTheStoresRefusal) {
   EXPECT_EQ(store.outstanding(), 0) << "the first frame's pin is released";
 }
 
-// A preview the store has no room for is the store's refusal, before any frame is pinned.
+// Before any frame is pinned.
 TEST_F(NearestCentreComposition, AnAnswerTheStoreCannotHoldIsTheStoresRefusal) {
   Look(Quat{}, Rgb{1, 2, 3});
   const int64_t before = real.Budget().value.heapUsedBytes;
@@ -648,8 +629,8 @@ TEST_F(NearestCentreComposition, AnAnswerTheStoreCannotHoldIsTheStoresRefusal) {
   EXPECT_EQ(real.Budget().value.heapUsedBytes, before);
 }
 
-// Five frames of noise that overlap, with holes between them, so that every kind of pixel is there: seen by
-// one, by several, and by none.
+// Noise in frames that overlap and leave holes, so there are pixels seen by one frame, by several
+// and by none.
 struct InPieces : NearestCentreComposition {
   void SetUp() override {
     NearestCentreComposition::SetUp();
@@ -692,14 +673,14 @@ TEST_F(InPieces, ItIsTheSamePictureByteForByte) {
     for (const FrameRef& frame : frames) {
       EXPECT_EQ(read[frame.id.value] + store.PinnedEver(frame), 1) << "a frame is read once";
     }
-    // And the call after the last changes nothing.
+    // The call after the last changes nothing.
     EXPECT_TRUE(Piece(draft, rows).ok());
     EXPECT_TRUE(Bytes(draft) == whole.bytes);
     EXPECT_TRUE(real.Forget(draft.preview).ok());
   }
 }
 
-// Which frame colours what was settled without them, so where they are in the meantime is no matter.
+// Which frame colours what is settled without reading them.
 TEST_F(InPieces, AFrameMovedBetweenTwoPiecesIsReadAndLeftWhereItWasMovedTo) {
   FakeSpillSink sink;
   MemoryFrameStoreAccess spilling{1 << 20, &sink};
@@ -747,7 +728,8 @@ TEST_F(InPieces, AFrameGoneBetweenTwoPiecesIsTheStoresRefusalAndNothingStaysPinn
   EXPECT_TRUE(real.Forget(draft.preview).ok()) << "still the caller's to forget";
 }
 
-// The store was opened for another capture, say. A picture begun is not begun again behind its caller.
+// The store was opened for another capture, say. The picture is not begun again behind its caller's
+// back.
 TEST_F(InPieces, APictureGoneBetweenTwoPiecesIsTheStoresRefusal) {
   PreviewDraft draft;
   ASSERT_TRUE(Piece(draft).ok());
@@ -769,7 +751,7 @@ TEST_F(InPieces, ADraftOfAnotherPictureIsRefused) {
   EXPECT_TRUE(real.Forget(draft.preview).ok());
 }
 
-// Against the contract, and still nothing outside the frame may be read for it.
+// The contract does not allow this, and still nothing outside the frame may be read for it.
 TEST_F(InPieces, AFrameTurnedBetweenTwoPiecesColoursNothingItNoLongerSees) {
   PreviewDraft draft;
   while (draft.rowsSettled < kAcross / 2) ASSERT_TRUE(Piece(draft).ok());
@@ -781,8 +763,8 @@ TEST_F(InPieces, AFrameTurnedBetweenTwoPiecesColoursNothingItNoLongerSees) {
   EXPECT_TRUE(real.Forget(draft.preview).ok());
 }
 
-// A picture the store would not pin, would not let go of, or describes as another than it was asked
-// for. Its caller has the handle in every case, and nothing else could name it to the store again.
+// A picture the store would not pin, would not let go of, or describes as another shape than asked
+// for. Its caller has the handle in every case, and nothing else could name it to the store.
 TEST_F(InPieces, ARefusedPictureIsLeftToItsCaller) {
   PreviewDraft unpinned;
   store.refusePinOfAllocated = true;
@@ -812,12 +794,12 @@ TEST_F(InPieces, ARefusedPictureIsLeftToItsCaller) {
   }
 }
 
-// Whichever call the store will not let the picture go after, a caller that puts that right can go on.
+// Whichever call it was refused after.
 TEST_F(InPieces, AfterARefusalPutRightItGoesOnToTheSamePicture) {
   const auto refusedAfterEachCall = [&] {
     const Preview whole = Render(kAcross);
     int calls = std::numeric_limits<int>::max();
-    // The last time round none is refused.
+    // In the last round none is refused.
     for (int refused = 0; refused <= calls; ++refused) {
       SCOPED_TRACE("refused after call " + std::to_string(refused));
       PreviewDraft draft;
@@ -839,13 +821,13 @@ TEST_F(InPieces, AfterARefusalPutRightItGoesOnToTheSamePicture) {
     }
   };
   refusedAfterEachCall();
-  // One that looks where the first does colours nothing, and is not read on any way there.
+  // One that looks where the first does colours nothing, so it is never read.
   Look(Quat{}, Rgb{200, 200, 200});
   refusedAfterEachCall();
   EXPECT_EQ(store.PinnedEver(frames.back()), 0);
 }
 
-// Declined once and not asked again: the frame is left as the refusal says, for its caller to let go.
+// The frame stays pinned, as the refusal says, for its caller to let go.
 TEST_F(InPieces, AFrameTheStoreWillNotLetGoOfIsARefusal) {
   PreviewDraft draft;
   while (draft.rowsSettled < kAcross / 2) ASSERT_TRUE(Piece(draft).ok());
@@ -857,9 +839,8 @@ TEST_F(InPieces, AFrameTheStoreWillNotLetGoOfIsARefusal) {
   EXPECT_TRUE(real.Forget(draft.preview).ok());
 }
 
-// A sphere is larger than the heap on a phone (ADR 0023), so its preview borrows one frame at a time
-// and puts each back where it found it: eight spilled frames in a store with room for four of them
-// beside the answer.
+// A sphere is larger than the heap on a phone (ADR 0023), so the preview borrows one frame at a
+// time and puts each back: eight spilled frames in a store with room for four beside the answer.
 TEST(NearestCentrePreview, IsMadeOfASphereLargerThanTheHeapAndLeavesItWhereItWas) {
   constexpr int64_t kFrameBytes = int64_t{kWidth} * kHeight * 4;
   constexpr int64_t kPreviewBytes = 64 * 32 * 4;
@@ -900,9 +881,8 @@ TEST(NearestCentrePreview, IsMadeOfASphereLargerThanTheHeapAndLeavesItWhereItWas
   EXPECT_TRUE(store.Forget(preview.value).ok());
 }
 
-// The preview is written through the stride the store gives it, which may be wider than a row.
-// Pixel for pixel the preview a tightly packed store gives, from a frame whose every row differs,
-// so a row written at the wrong offset cannot land on one of the same colour.
+// The store may give rows a stride wider than their pixels. Every row of the frame differs, so one
+// written at the wrong offset cannot land on its own colour.
 TEST_F(NearestCentreComposition, TheAnswerIsWrittenThroughItsOwnStride) {
   Look(Quat{}, [](int32_t x, int32_t y) {
     return Rgb{static_cast<uint8_t>(x * 3), static_cast<uint8_t>(y * 4), 7};
@@ -912,19 +892,18 @@ TEST_F(NearestCentreComposition, TheAnswerIsWrittenThroughItsOwnStride) {
   const Preview padded = Render(256);
   ASSERT_EQ(padded.width, packed.width);
   EXPECT_TRUE(padded.bytes == packed.bytes);
-  // Every row it writes is held even where the span stops before the last row's padding.
+  // Every row it writes is there even where the span stops before the last row's padding.
   store.trimTailOfAllocated = 16 * 4;
   const Preview trimmed = Render(256);
   ASSERT_EQ(trimmed.width, packed.width);
   EXPECT_TRUE(trimmed.bytes == packed.bytes);
-  // And one byte fewer is a last row not held. A trim shortens only the span the store answers,
-  // not its allocation, so an overrun past it is invisible: the bound's refusal is what to assert.
+  // One byte fewer and the last row is not all there. The trim shortens only the span and not the
+  // allocation, so an overrun would not show: the refusal is what to assert.
   store.trimTailOfAllocated = 16 * 4 + 1;
   EXPECT_EQ(Refused(256), StatusCode::InvalidArgument) << "one byte short of the last row";
 }
 
-// And a frame is read through its own stride: a handle naming the left half of a wider allocation
-// is read as that half, never as rows run together.
+// A handle naming the left half of a wider allocation is read as that half.
 TEST_F(NearestCentreComposition, AFrameIsReadThroughItsOwnStride) {
   FrameRef wide = Paint(PixelFormat::RGBA8, [](int32_t x, int32_t y) {
     return x < kWidth ? Rgb{static_cast<uint8_t>(x * 3), static_cast<uint8_t>(y * 4), 7}
@@ -934,10 +913,10 @@ TEST_F(NearestCentreComposition, AFrameIsReadThroughItsOwnStride) {
   frames.push_back(wide);
   solution.frames.push_back(wide.id);
   solution.rotations.push_back(Quat{});
-  // And the span ends where the last row ends: its padding is never read, so it need not be held.
+  // The last row's padding is never read, so the span need not hold it.
   store.trimTailOfHandedIn = kWidth * 4;
   const Preview preview = Render(512);
-  // One byte fewer and the last row is not held: refused, before anything is read past it.
+  // One byte fewer and the last row is not all there.
   store.trimTailOfHandedIn = kWidth * 4 + 1;
   EXPECT_EQ(Refused(64), StatusCode::InvalidArgument) << "one byte short of the last row";
   store.trimTailOfHandedIn = kWidth * 4;
@@ -959,21 +938,19 @@ TEST_F(NearestCentreComposition, AFrameIsReadThroughItsOwnStride) {
   EXPECT_GT(checked, 100);
 }
 
-// A frame that colours none of the preview is never read: here a second frame looking exactly as
-// the first does, which loses every tie.
+// The second frame looks where the first does and loses every tie.
 TEST_F(NearestCentreComposition, AFrameThatColoursNothingIsNeverRead) {
   Look(Quat{}, Rgb{1, 2, 3});
   Look(Quat{}, Rgb{4, 5, 6});
-  // Not even asked its tier: a frame the store no longer holds, where it colours nothing, is no
-  // refusal.
+  // Not even asked its tier, so a frame the store no longer holds is no refusal here.
   ASSERT_TRUE(real.Forget(frames[1]).ok());
   EXPECT_EQ(Render(64).At(32, 16), (std::array<uint8_t, 4>{1, 2, 3, 255}));
   EXPECT_EQ(store.PinnedEver(frames[0]), 1);
   EXPECT_EQ(store.PinnedEver(frames[1]), 0);
 }
 
-// A frame's number past 255 needs both of its bytes: the 257th, the only one looking forward, colours
-// the centre, where a lost high byte would name the first, which faces away.
+// The 257th frame is the only one looking forward. A lost high byte would name the first, which
+// faces away.
 TEST_F(NearestCentreComposition, AFramesNumberPastOneByteIsReadWhole) {
   const FrameRef away = Paint(PixelFormat::RGBA8, [](int32_t, int32_t) { return Rgb{1, 1, 1}; });
   for (int k = 0; k < 256; ++k) {
@@ -995,8 +972,7 @@ TEST_F(NearestCentreComposition, ARefusedPinLeavesTheCallersPinAlone) {
   EXPECT_FALSE(real.Release(frames[0]).ok()) << "and only that one";
 }
 
-// A frame its caller already holds pinned is read and left pinned, once: the preview's own pin
-// comes and goes, and it does not try to demote a frame somebody else is holding.
+// The preview's own pin comes and goes, and it does not demote a frame somebody else is holding.
 TEST_F(NearestCentreComposition, AFrameItsCallerHoldsPinnedIsReadAndLeftPinned) {
   Look(Quat{}, Rgb{1, 2, 3});
   ASSERT_TRUE(real.Pin(frames[0]).ok());
@@ -1006,8 +982,7 @@ TEST_F(NearestCentreComposition, AFrameItsCallerHoldsPinnedIsReadAndLeftPinned) 
   EXPECT_FALSE(real.Release(frames[0]).ok()) << "and it was the only one left";
 }
 
-// A frame whose tier the store cannot say is not read: reading it would fault it in with nothing to
-// say where to put it back.
+// Reading it would fault it in with nothing to say where to put it back.
 TEST_F(NearestCentreComposition, AFrameWhoseTierTheStoreCannotSayIsNotRead) {
   Look(Quat{}, Rgb{1, 2, 3});
   const int64_t before = real.Budget().value.heapUsedBytes;
@@ -1017,8 +992,8 @@ TEST_F(NearestCentreComposition, AFrameWhoseTierTheStoreCannotSayIsNotRead) {
   EXPECT_EQ(store.PinnedEver(frames[0]), 0) << "and the frame was never read";
 }
 
-// While a pixel waits for its frame, its colour bytes hold that frame's number, counted from one; once
-// painted they are a colour. A frame of a colour that spells another's number keeps its pixels.
+// While a pixel waits for its frame, its colour bytes hold that frame's number, counted from one. A
+// painted colour that spells another frame's number must stay.
 TEST_F(NearestCentreComposition, APaintedColourIsNotTakenForAFramesNumber) {
   Look(FromAzimuthElevation(20.0, 0.0), Rgb{2, 0, 200});  // red 2, green 0: the second frame's
   Look(FromAzimuthElevation(-20.0, 0.0), Rgb{0, 0, 90});
@@ -1028,8 +1003,7 @@ TEST_F(NearestCentreComposition, APaintedColourIsNotTakenForAFramesNumber) {
   EXPECT_EQ(preview.At(190, 90), (std::array<uint8_t, 4>{0, 0, 90, 255}));
 }
 
-// One spilled frame looking forward, in a store with a sink, for the cases that are about where a
-// frame is left afterwards.
+// One spilled frame looking forward, for the cases about where a frame is left afterwards.
 struct SpilledForward {
   FakeSpillSink sink;
   MemoryFrameStoreAccess store;
@@ -1037,7 +1011,7 @@ struct SpilledForward {
   GlobalSolution solution;
   std::vector<FrameRef> frames;
   // `adopted`: spilled by an earlier session and adopted from its document, which carries no
-  // content hash — a frame of a resumed capture.
+  // content hash.
   explicit SpilledForward(bool spill = true, int64_t ceiling = int64_t{1} << 24,
                           bool adopted = false)
       : store(ceiling, &sink) {
@@ -1063,8 +1037,6 @@ struct SpilledForward {
   int64_t HeapUsed() { return store.Budget().value.heapUsedBytes; }
 };
 
-// A refusal after the frame was pinned still puts it back: the heap it was spilled out of is not
-// taken back by a preview that was never made.
 TEST(NearestCentrePreview, AFrameRefusedAfterItWasPinnedIsStillPutBackWhereItWas) {
   SpilledForward spilled;
   spilled.frames[0].stride = kWidth * 4 * 2;
@@ -1074,8 +1046,7 @@ TEST(NearestCentrePreview, AFrameRefusedAfterItWasPinnedIsStillPutBackWhereItWas
   EXPECT_EQ(spilled.HeapUsed(), 0) << "neither the frame nor the answer is left in the heap";
 }
 
-// A frame the store will not put back is a promise the preview could not keep, so it is a refusal
-// that says so rather than an answer with a frame quietly left in the heap.
+// Rather than an answer with a frame quietly left in the heap.
 TEST(NearestCentrePreview, AFrameTheStoreWillNotPutBackIsARefusal) {
   FakeSpillSink sink;
   MemoryFrameStoreAccess real{int64_t{1} << 24, &sink};
@@ -1095,8 +1066,8 @@ TEST(NearestCentrePreview, AFrameTheStoreWillNotPutBackIsARefusal) {
   EXPECT_EQ(answer.status.code, PinCountingStore::kDemoteRefused) << "the store's own code";
   EXPECT_EQ(real.Budget().value.heapUsedBytes, kWidth * kHeight * 4)
       << "the answer is given back; the frame is where the store left it";
-  // The contract's recovery: a frame whose tier changed is out of place — this one released, so
-  // not pinned — and goes back in the tier it had.
+  // The contract's recovery: a frame whose tier changed is out of place, and goes back to the tier
+  // it had.
   const Result<Residency> now = real.ResidencyOf(frame.value);
   ASSERT_TRUE(now.ok());
   EXPECT_NE(now.value, Residency::Spilled) << "its tier changed";
@@ -1106,8 +1077,7 @@ TEST(NearestCentrePreview, AFrameTheStoreWillNotPutBackIsARefusal) {
   EXPECT_EQ(real.Budget().value.heapUsedBytes, 0) << "and it is back where it was found";
 }
 
-// A preview only reads, so the frames it borrows go back to the sink without being written again —
-// a frame of a resumed capture, adopted from a document that carries no hash, included.
+// That includes a frame of a resumed capture, whose document carries no hash.
 TEST(NearestCentrePreview, ReadingASpilledFrameWritesNothingBack) {
   for (const bool adopted : {false, true}) {
     SpilledForward spilled(true, int64_t{1} << 24, adopted);
@@ -1121,8 +1091,7 @@ TEST(NearestCentrePreview, ReadingASpilledFrameWritesNothingBack) {
   }
 }
 
-// A frame that cannot be pinned is refused with the store's own code: here a spilled one with no room
-// left to fault it into beside the preview.
+// A spilled frame with no room left to fault it in beside the preview.
 TEST(NearestCentrePreview, AFrameThatCannotBePinnedIsTheStoresOwnRefusal) {
   SpilledForward full(true, int64_t{kWidth} * kHeight * 4 + 64 * 32 * 4 - 1);
   Result<FrameRef> answer = WholePreview(full.engine, full.store, full.solution, full.frames, 64);
@@ -1131,7 +1100,7 @@ TEST(NearestCentrePreview, AFrameThatCannotBePinnedIsTheStoresOwnRefusal) {
   EXPECT_EQ(full.HeapUsed(), 0) << "the preview is given back";
 }
 
-// And one found in the heap is left there, in a store that could have spilled it.
+// In a store that could have spilled it.
 TEST(NearestCentrePreview, AFrameFoundInTheHeapIsLeftInTheHeap) {
   SpilledForward resident(false);
   Result<FrameRef> answer = WholePreview(resident.engine, resident.store, resident.solution, resident.frames, 64);
@@ -1140,11 +1109,10 @@ TEST(NearestCentrePreview, AFrameFoundInTheHeapIsLeftInTheHeap) {
   EXPECT_TRUE(resident.store.Forget(answer.value).ok());
 }
 
-// A frame left pinned is named, by its place in the solution and its id: its caller may hold pins
-// of its own on the others, and `ResidencyOf` cannot say which pin is whose.
-// The second of four, so neither the first nor the last borrowed nor its own place counted from the
-// end; and its buffer relabelled, since the memory store issues the id and the buffer from one
-// counter and would otherwise let a name spelt from either pass for the other.
+// By its place in the solution and its id, because its caller may hold pins of its own on the
+// others and `ResidencyOf` does not say whose a pin is. The second of four, so not the first, the
+// last, or the same place counted from the end. Its buffer is relabelled because the memory store
+// counts ids and buffers together, and a name spelt from the buffer would pass.
 TEST_F(NearestCentreComposition, AFrameLeftPinnedIsNamed) {
   Look(Quat{}, Rgb{1, 2, 3});
   Look(FromAzimuthElevation(90.0, 0.0), Rgb{4, 5, 6});
@@ -1161,15 +1129,14 @@ TEST_F(NearestCentreComposition, AFrameLeftPinnedIsNamed) {
   EXPECT_TRUE(store.Release(frames[1]).ok()) << "the frame it names is the one still pinned";
 }
 
-// A handle naming an id the store has not issued yet is not a frame — and `Allocate` is about to
-// issue it, to the preview, so it would be read as the preview itself. A handle from a session the
-// store never adopted can carry one, since a new store counts from 1 again.
+// A handle can carry an id the store has not issued yet, since a new store counts from 1 again.
+// `Allocate` would issue it to the preview, which would then be read as its own frame.
 TEST_F(NearestCentreComposition, AHandleNamingThePreviewIsRefused) {
   Look(Quat{}, Rgb{1, 2, 3});
   Result<FrameRef> probe = real.Allocate(2, 2, PixelFormat::RGBA8);
   ASSERT_TRUE(probe.ok());
   ASSERT_TRUE(real.Forget(probe.value).ok());
-  // Only the id: the store names frames by it, so a guard asking the buffer would miss this.
+  // Only the id, since the store names frames by it.
   frames[0].id = FrameId{probe.value.id.value + 1};
   solution.frames[0] = frames[0].id;
   const int64_t before = real.Budget().value.heapUsedBytes;
