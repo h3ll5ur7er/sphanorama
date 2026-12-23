@@ -40,8 +40,8 @@ el('build').textContent =
   typeof __SPHANORAMA_BUILD__ === 'string' ? __SPHANORAMA_BUILD__ : 'unknown';
 
 /*
- * The panel covers most of the picture, so it folds when a capture starts, and from then on it is
- * the user's (ADR 0028). Its button names the press, and `aria-expanded` names the state.
+ * The panel covers most of the picture, so it folds when a capture starts, and the user has it from
+ * then until the capture stops (ADR 0028). Its button names the press, and `aria-expanded` the state.
  */
 const panel = el('panel');
 const panelToggle = el('panel-toggle');

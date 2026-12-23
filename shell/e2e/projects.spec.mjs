@@ -6,15 +6,11 @@ import { dist, openPage, reload, test } from './support.mjs';
 test.skip(!existsSync(dist), 'run: npm run build');
 
 test('a project written through the core survives a reload', async ({ page, server }) => {
-  // The whole point of the port, end to end: a manager in C++ writes through a synchronous
-  // contract, the page persists it asynchronously behind that, and it is there next time.
-  // Everything below the facade is exercised here — dispatch, codec, port, host, IndexedDB.
   await openPage(page, server);
 
   const created = await page.evaluate(async () => {
     const result = await window.sphanoramaCore.project.create('kitchen sphere');
-    // Durability is eventual by design (ADR 0014), so the test asks for it rather than
-    // racing the flush timer.
+    // A write reaches the disk later (ADR 0014), so the test waits for it.
     await window.sphanoramaHost.flush();
     return result.ok ? result.value : null;
   });
@@ -32,9 +28,8 @@ test('a project written through the core survives a reload', async ({ page, serv
 });
 
 test('a tab that loaded before another created a project does not create over it', async ({ page, context, server }) => {
-  // Each tab holds the documents it loaded, so neither sees what the other writes after. Ids
-  // counted one past the highest a tab could see were the same id in both, and the stale tab's
-  // title went over the other's project on disk (ADR 0081).
+  // Each tab sees only the documents it loaded, so an id counted from those would be the same in
+  // both (ADR 0081).
   const create = (tab, title) => tab.evaluate(async (name) => {
     const result = await window.sphanoramaCore.project.create(name);
     await window.sphanoramaHost.flush();
@@ -59,9 +54,8 @@ test('a tab that loaded before another created a project does not create over it
 });
 
 test('a store holding the last id a double holds creates no project', async ({ page, server }) => {
-  // Past 2^53 two ids are one number, so the host issues nothing rather than an id the bridge
-  // would carry as its neighbour, and the core refuses the create (ADR 0081). Seeded from a page
-  // of the same origin outside the app, so it is on disk before the worker loads.
+  // Past 2^53 two ids are one number (ADR 0081). Written from a page of the same origin outside the
+  // app, so that it is on disk before the worker loads.
   await page.goto(new URL('/not-the-app', server.appUrl).href);
   await page.evaluate(() => new Promise((resolve, reject) => {
     const request = indexedDB.open('sphanorama', 1);
