@@ -11,9 +11,7 @@ import { StatusCodeValues } from './codec.generated';
 
 /** The subset of the Emscripten module the facade touches. */
 export interface FacadeModule {
-  // ArrayBufferLike, not ArrayBuffer: in the threaded build the heap is backed by a
-  // SharedArrayBuffer (ADR 0011), and typing it narrowly would compile for one artifact only.
-  readonly HEAPU8: Uint8Array<ArrayBufferLike>;
+  readonly HEAPU8: Uint8Array;
   UTF8ToString(pointer: number): string;
   _sph_facade_method_count(): number;
   _sph_facade_method_name(id: number): number;

@@ -76,8 +76,8 @@ export function previewIsDrawable(preview: FramePreview): boolean {
 /**
  * The real painter: RGBA8 straight into an `ImageData` and onto the canvas (ADR 0038).
  *
- * The pixels are copied because `ImageData` refuses a buffer that might be shared, which the
- * decoded bytes are in the threaded build (ADR 0011). At a long edge of 128 the copy is 48 KB.
+ * The pixels are copied because `ImageData` refuses a buffer that might be shared, and the type of
+ * the decoded bytes cannot say that they are not. At a long edge of 128 the copy is 48 KB.
  */
 export const paintPreviewOnCanvas: PaintPreview = (canvas, preview) => {
   // Before the context, so a malformed preview is not reported as a canvas that would not draw.

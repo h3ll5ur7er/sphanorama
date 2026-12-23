@@ -5,9 +5,6 @@ file(GLOB_RECURSE SPHANORAMA_CORE_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOU
 list(FILTER SPHANORAMA_CORE_SOURCES EXCLUDE REGEX "/feature_registration_engine\\.cpp$")
 add_library(sphanorama_core ${SPHANORAMA_CORE_SOURCES})
 
-# `bridge/runtime.h` still asks before it composes the OpenCV-backed engine.
-target_compile_definitions(sphanorama_core PUBLIC SPHANORAMA_WITH_OPENCV=1)
-
 target_include_directories(sphanorama_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(sphanorama_core PUBLIC sphanorama_contracts PRIVATE sphanorama_stb)
 

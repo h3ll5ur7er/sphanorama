@@ -60,8 +60,6 @@ describe('a page and a core from different updates', () => {
 
 describe('formatCapabilities', () => {
   it('says plainly when the core is running single-threaded', () => {
-    // The default deployment has no threads (ADR 0011). Showing that is how a slow build gets
-    // diagnosed from a screenshot instead of a debugging session.
     const text = formatCapabilities({
       simd: true, threads: false, sharedMemory: false, hardwareConcurrency: 0,
     }, true, true);

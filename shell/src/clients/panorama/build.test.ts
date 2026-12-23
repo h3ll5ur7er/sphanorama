@@ -388,7 +388,7 @@ describe('building a preview', () => {
 
   it('says why a build failed, and draws nothing', async () => {
     const failure = {
-      code: 'Unsupported', component: 'NullRegistrationEngine', detail: 'no registration here',
+      code: 'Unsupported', component: 'FeatureRegistrationEngine', detail: 'no registration here',
     } as Status;
     const { core, calls } = scriptedCore([progress('Features', 0.2), progress('Failed', 0.2, failure)]);
     const ui = elements();

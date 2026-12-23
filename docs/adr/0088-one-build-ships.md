@@ -17,7 +17,7 @@ and did not wait: a `main` that failed its native tests was published anyway.
 ## Decision
 
 - **One WebAssembly build**, `wasm-release`, without threads. The threaded and contracting builds go,
-  with their presets, budgets and checks. OpenCV stops being optional, since every build has it.
+  with their presets, budgets and checks. OpenCV stops being optional, since every build has it, and the engine that stood in for it goes.
 - **One workflow.** The jobs `rules`, `native`, `asan` and `web` each run one part of
   `tools/gate.sh`. `deploy` needs all of them, runs on `main` only, and publishes the very bundle the
   browser tests ran against.

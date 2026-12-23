@@ -34,7 +34,7 @@ export interface RuntimeCapabilities {
 
 /**
  * State only the host knows. The core answers from the build it is in and cannot see whether the
- * page was served cross-origin isolated, so the caller supplies it (ADR 0011).
+ * page was served cross-origin isolated, so the caller supplies it.
  */
 export interface HostState {
   hardwareConcurrency: number;

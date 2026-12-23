@@ -330,8 +330,7 @@ function reportMotionSource(capability?: string, lostReason = '') {
  * Starts the worker the core runs in and connects to it (ADR 0019).
  *
  * The module URL is resolved here because the page is the side that knows the base path, and the
- * module is fetched at runtime rather than bundled: it is an artifact of the C++ build, and which
- * of the two builds (ADR 0011) is present is decided by what the deploy copied in.
+ * module is fetched at runtime rather than bundled: it is an artifact of the C++ build.
  */
 async function startCore(tier: TierAccess) {
   const worker = new Worker(new URL('./bridge/worker.ts', import.meta.url), { type: 'module' });

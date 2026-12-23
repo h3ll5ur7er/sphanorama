@@ -58,9 +58,8 @@ async function boot(seq: number, coreUrl: string, access: ResidentAccess): Promi
   ({ spill, documents } = stores);
   stores.documents.onPersistChange((failing) => scope.postMessage({ kind: 'persisting', failing }));
 
-  // Imported at runtime rather than bundled: the module is an artifact of the C++ build, and the
-  // two builds (ADR 0011) are selected by which one the deploy copied in. The page resolved the
-  // URL, because it is the side that knows the base path.
+  // Imported at runtime rather than bundled: the module is an artifact of the C++ build. The page
+  // resolved the URL, because it is the side that knows the base path.
   const factory = (await import(/* @vite-ignore */ coreUrl)).default;
   const host = { ...documents, ...captureHost };
   runtime = await loadCoreRuntime(async () => factory({ sphHost: host, sphSpill: spill }));

@@ -33,7 +33,6 @@
 
 #include "engines/registration_engine/feature_registration_engine.h"
 #include "utilities/quaternion.h"
-#include "engines/registration_engine/null_registration_engine.h"
 #include "resource_access/frame_store_access/memory_frame_store_access.h"
 #include "utilities/pixel_format.h"
 #include "support/fake_spill_sink.h"
@@ -2138,32 +2137,6 @@ TEST(DetectorDefaults, TheAkazeParametersCopiedFromOpenCvAreStillOpenCvs) {
   EXPECT_EQ(theirs->getNOctaves(), 4);
   EXPECT_EQ(theirs->getNOctaveLayers(), 4);
   EXPECT_EQ(theirs->getDiffusivity(), cv::KAZE::DIFF_PM_G2);
-}
-
-TEST(NullRegistration, RefusesEverythingRatherThanPretending) {
-  // Kept beside the real one so the pair is visible: the null engine is what a build without OpenCV
-  // gets (ADR 0052), and it refuses rather than returning an identity that would look like a stitch.
-  //
-  // All three, because this is the engine `bridge/runtime.h` still holds — the browser has OpenCV
-  // since ADR 0069, and no composition root selects the real engine yet: an `Ok` from any of them
-  // would be an identity registration or an empty solution that looks like a stitch.
-  NullRegistrationEngine engine;
-  // The code, not just the refusal. A reviewer changed this one to `InvalidArgument` and all 714
-  // tests stayed green: the two methods added when this gap was first closed assert their codes and
-  // the one that was already here did not, so the fix covered its own additions and not the line it
-  // was standing next to.
-  const Result<FeatureSet> extracted = engine.ExtractFeatures(FrameRef{});
-  EXPECT_FALSE(extracted.ok());
-  EXPECT_EQ(extracted.status.code, StatusCode::Unsupported);
-
-  const Result<PairwiseResult> pair =
-      engine.EstimatePairwise(FeatureSet{}, FeatureSet{}, Quat{}, Intrinsics{});
-  EXPECT_FALSE(pair.ok()) << "an identity rotation here would look like a registration";
-  EXPECT_EQ(pair.status.code, StatusCode::Unsupported);
-
-  const Result<GlobalSolution> refined = engine.Refine({}, {}, Intrinsics{});
-  EXPECT_FALSE(refined.ok()) << "an empty solution here would look like a solved sphere";
-  EXPECT_EQ(refined.status.code, StatusCode::Unsupported);
 }
 
 }  // namespace

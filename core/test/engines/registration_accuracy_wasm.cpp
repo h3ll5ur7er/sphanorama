@@ -7,8 +7,8 @@
  *
  * A program rather than a GoogleTest binary, because none is built for WebAssembly, and handed a
  * rendered dataset rather than rendering one: there is no shell to run the generator from here.
- * `tools/gate.sh` and CI render it, run this under node for both WebAssembly builds, and count its
- * `[wasm-solved]` lines against `--detectors`, so a run that measured nothing is a failure.
+ * `tools/wasm_accuracy.sh` renders it, runs this under node, and counts its `[wasm-solved]` lines
+ * against `--detectors`, so a run that measured nothing is a failure.
  */
 #include <cstdio>
 #include <cstring>

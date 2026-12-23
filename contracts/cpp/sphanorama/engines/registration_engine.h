@@ -25,8 +25,7 @@ class IRegistrationEngine {
   // spilled frame back into the heap and leaves it resident, which is a cost a caller working
   // through cold frames should expect.
   //
-  // An implementation may refuse with `Unsupported` (a format with no luma plane to read, or an
-  // implementation that does no registration at all — the null one refuses everything this way),
+  // An implementation may refuse with `Unsupported` (a format with no luma plane to read),
   // `InvalidArgument` (geometry the store is not holding), `NotFound` (a handle naming no frame),
   // `FrameStoreExhausted` (no room for the answer), or `Internal` (the implementation's own
   // machinery refused; the OpenCV-backed one reports OpenCV's assertions this way).
@@ -92,21 +91,6 @@ class IRegistrationEngine {
   //   the contract and the code could drift apart without a test noticing: the test was checking the
   //   code, and nothing checks this sentence.
   // - `Internal` when the compute library throws, which is how it reports what it does not model.
-  // - `Unsupported` — from `NullRegistrationEngine`, which is what a build without OpenCV gets
-  //   (ADR 0052). It was missing from this list until a reviewer read the list against the
-  //   composition roots rather than against the implementation in front of it, and `ExtractFeatures`
-  //   documents it at the top of this file.
-  //
-  //   **What that means today needs stating carefully, because the first version of this bullet got
-  //   it backwards.** It said `Unsupported` is "the only status this method returns in any shipping
-  //   browser build", which reads as a fact about what browsers see. `PanoramaBuildManager` is the
-  //   one caller (ADR 0070), and every composition root hands it the null engine today, so outside
-  //   tests `Unsupported` is what a build on a store with a spill tier sees until a root selects
-  //   the real one (one without is refused before any engine is asked). What
-  //   stays conditional is the build: a root that selects it gets the null engine wherever OpenCV
-  //   is absent, which since ADR 0069 is only a build configured without it, not the browser — so a
-  //   caller written against the codes above and not this one is writing for the build it will
-  //   usually get, and wrong about the other.
   //
   // An `Ok` result is not the same as an accepted one: see `PairwiseResult::accepted`, which is
   // false when a rotation was found and a minority of the correspondences agree with it (ADR 0056).
@@ -176,13 +160,12 @@ class IRegistrationEngine {
   // confidence is zero, because then nothing says which way the reconstruction faces.
   // An accepted pair whose `inlierMatches` are not empty and are not as many as its `inliers`, or
   // are not all finite pixels inside the frames their priors name, is `InvalidArgument` too.
-  // `Unsupported` from `NullRegistrationEngine`, which has no pairs to solve with. `Internal` for a
-  // refusal from the solver these checks did not anticipate, which nothing short of 2^31 priors or
-  // accepted pairs reaches today, and for anything the implementation's own machinery throws — the
-  // OpenCV-backed one converts OpenCV's exceptions and the standard library's, allocation failure
-  // among them, as its other methods do. A malformed prior or pair is `InvalidArgument` whatever the other priors say. A
-  // frame with no prior is not a refusal: it is placed through its pairs, or named in
-  // `droppedFrames`.
+  // `Internal` for a refusal from the solver these checks did not anticipate, which nothing short of
+  // 2^31 priors or accepted pairs reaches today, and for anything the implementation's own machinery
+  // throws — the OpenCV-backed one converts OpenCV's exceptions and the standard library's,
+  // allocation failure among them, as its other methods do. A malformed prior or pair is
+  // `InvalidArgument` whatever the other priors say. A frame with no prior is not a refusal: it is
+  // placed through its pairs, or named in `droppedFrames`.
   virtual Result<GlobalSolution> Refine(std::span<const PairwiseResult> pairs,
                                         std::span<const FramePrior> priors,
                                         const Intrinsics& initial) = 0;
