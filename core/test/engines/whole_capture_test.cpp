@@ -1,12 +1,9 @@
-/**
- * **What does a whole sphere taken in an ordinary room come out as?** The other accuracy suites
- * measure in one photographed hangar, which has texture everywhere, nothing hung twice and nothing
- * near. These are the rooms that go wrong: drawn (`support/scene.h`), photographed from the plan the
- * page asks for, and put through features, pairs and `Refine` as a build does it.
- *
- * The bounds are what the engine does today with a little slack, however bad, so that a change to
- * what it makes of these rooms is seen.
- */
+// What a whole sphere taken in an ordinary room comes out as. The photograph the other accuracy
+// suites use has texture everywhere, nothing hung twice and nothing near. These are the rooms that
+// go wrong: drawn (`support/scene.h`), photographed from the plan the page asks for, and registered
+// as a build does it.
+//
+// The bounds are what the engine does with a little slack, however bad.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -208,8 +205,7 @@ TEST_F(WholeCapture, AFurnishedRoomAndThenOneWrongPairInIt) {
   EXPECT_NEAR(room.focalScale, 1.0, 0.002);
 
   // The pair with most behind it, twelve degrees out: near enough to its prior that no gate tight
-  // enough to refuse it would let a sensor's own drift by. The pairs beside it agree with each other
-  // and not with it, so the solve leaves it out and the figures are the ones above.
+  // enough to refuse it would let a sensor's own drift by. The pairs beside it contradict it.
   PairwiseResult& strongest = *std::max_element(
       pairs.begin(), pairs.end(),
       [](const PairwiseResult& a, const PairwiseResult& b) { return a.inliers < b.inliers; });
@@ -220,10 +216,10 @@ TEST_F(WholeCapture, AFurnishedRoomAndThenOneWrongPairInIt) {
   EXPECT_LT(misled.maxDeg, 0.18);
 }
 
-// The phone swings round the person holding it, not round its lens, so near things shift between two
-// frames and the solve reads the shift as a longer lens. That scale is worth taking, because it absorbs
-// some of what the shift does to every pair. It is not the camera's, whose focal length here is
-// exactly the one given.
+// The phone swings round the person holding it, so near things shift between two frames and the
+// solve reads the shift as a longer lens. That scale is worth taking, because it absorbs some of
+// what the shift does to every pair. It is not the camera's, whose focal length is exactly the one
+// given.
 TEST_F(WholeCapture, AFurnishedRoomAtArmsLength) {
   const Capture capture = Take(test::FurnishedRoom(), 0.2);
   const Outcome room = Solve("furnished room, 20 cm arm", capture, Pairs(capture));

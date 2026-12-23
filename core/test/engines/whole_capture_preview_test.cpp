@@ -1,8 +1,5 @@
-/**
- * What a preview makes of detail finer than its own pixels. A phone's frame has about three pixels
- * for each of a preview's along each axis, so a preview that reads one of them draws a pattern the
- * room does not have, and keeps all of the sensor's noise.
- */
+// A phone's frame has about three pixels for each of a preview's along each axis, so a preview that
+// reads one of them draws a pattern the room does not have, and keeps all of the sensor's noise.
 #include <gtest/gtest.h>
 
 #include <cmath>
@@ -57,8 +54,8 @@ TEST(WholeCapturePreview, StripesFinerThanItsPixels) {
   std::printf("[preview] stripes finer than its pixels: %.1f levels off their average grey\n",
               contrast);
   EXPECT_NEAR(sum / seen, 0.0, 3.0);
-  // Averaging the frame's pixels under each of the preview's leaves about 31, which is in the frame
-  // itself: its own pixels are 2.75 to a stripe. One sample instead of the average leaves 75.
+  // Averaging leaves about 31, which is in the frame itself: its own pixels are 2.75 to a stripe.
+  // One sample instead of the average leaves 75.
   EXPECT_LT(contrast, 35.0);
 
   EXPECT_TRUE(store.Release(preview.value).ok());

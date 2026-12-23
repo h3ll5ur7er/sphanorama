@@ -1,6 +1,6 @@
-// V7 — how two frames are matched, on correspondences made here rather than detected. A photograph
-// decides how many of its matches are right and where they lie; these tests are about what the
-// search does with a given share of right ones, so they say it themselves.
+// How two frames are matched, on correspondences made here. In a photograph nobody knows how many
+// of the matches are right or where they lie, and these tests are about what the search does with a
+// given share of right ones.
 #include <gtest/gtest.h>
 
 #include <cmath>

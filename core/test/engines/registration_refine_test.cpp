@@ -1,8 +1,5 @@
-// `IRegistrationEngine::Refine` over pairs and priors built by hand, so every answer is known.
-//
-// Apart from the engine's other tests because it needs no pixels: the pairs are the rotations an
-// exact `EstimatePairwise` would have answered with, and the registered frames' own accuracy is
-// `registration_accuracy_test.cpp`'s job.
+// `IRegistrationEngine::Refine` over pairs and priors built by hand, so every answer is known. It
+// needs no pixels: the pairs are the rotations an exact `EstimatePairwise` would answer with.
 
 #include <gtest/gtest.h>
 
@@ -40,15 +37,15 @@ double SeparationDeg(const Quat& a, const Quat& b) { return AngleBetween(a, b) *
 
 FrameId Frame(int i) { return FrameId{static_cast<uint64_t>(100 + i)}; }
 
-// A ring turning about `y`, frame `i` at `30 i` degrees, the size the accuracy dataset renders.
+// Frame `i` at `30 i` degrees about `y`, as the accuracy datasets are.
 std::vector<Quat> Ring(int frames = kFrames) {
   std::vector<Quat> truth;
   for (int i = 0; i < frames; ++i) truth.push_back(AboutY(360.0 * i / frames));
   return truth;
 }
 
-// A usable lens with every field set to something no default would produce, so "passed through"
-// is checked on all of them.
+// Every field set to something no default would produce, so that "passed through" is checked on all
+// of them.
 Intrinsics Lens() {
   Intrinsics lens;
   lens.fx = 512;
@@ -67,9 +64,8 @@ Intrinsics Lens() {
 }
 
 // What `EstimatePairwise(a, b)` answers for an exact pair: `conjugate(q[b]) * q[a]`, spelled here
-// rather than borrowed from the solver so a convention inverted in both would still be caught.
-// The correspondences are not a multiple of the inliers, so weighing by one cannot pass for the
-// other.
+// and not borrowed from the solver, or a convention inverted in both would pass. The
+// correspondences are not a multiple of the inliers, so weighing by one cannot pass for the other.
 PairwiseResult Pair(int a, int b, const std::vector<Quat>& truth, int32_t inliers = 100,
                     int32_t correspondences = 180) {
   PairwiseResult pair;
@@ -91,8 +87,8 @@ std::vector<PairwiseResult> RingPairs(const std::vector<Quat>& truth) {
   return pairs;
 }
 
-// A prior a working capture would hold: an anchored reading, which is what `ArmBurst` requires
-// before it fires (ADR 0044), for a frame of the shape every lens here starts from.
+// An anchored reading, as `ArmBurst` requires (ADR 0044), for a frame of the shape the lenses here
+// start from.
 FramePrior Prior(int i, const Quat& orientation) {
   FramePrior prior;
   prior.frame = Frame(i);
@@ -103,7 +99,7 @@ FramePrior Prior(int i, const Quat& orientation) {
   return prior;
 }
 
-// No prior, spelled the one way the contract spells it: a pose nobody set, whose confidence is zero.
+// No prior, as the contract spells it: a confidence of zero.
 FramePrior NoPrior(int i) {
   FramePrior prior;
   prior.frame = Frame(i);
@@ -112,7 +108,7 @@ FramePrior NoPrior(int i) {
   return prior;
 }
 
-// The same priors for frames `lens`'s shape, for a test whose lens is not the one they start from.
+// The same priors for frames of `lens`'s shape.
 std::vector<FramePrior> ShapedFor(std::vector<FramePrior> priors, const Intrinsics& lens) {
   for (FramePrior& prior : priors) {
     prior.width = lens.width;
@@ -121,8 +117,7 @@ std::vector<FramePrior> ShapedFor(std::vector<FramePrior> priors, const Intrinsi
   return priors;
 }
 
-// Priors each three degrees out about an axis of their own, which is how far a fused phone
-// orientation is out when it is working.
+// Each three degrees out about an axis of its own, as a fused phone orientation is.
 std::vector<FramePrior> PriorsOut(const std::vector<Quat>& truth, double degrees = 3.0) {
   std::vector<FramePrior> priors;
   for (size_t i = 0; i < truth.size(); ++i) {
@@ -146,17 +141,9 @@ class Refine : public ::testing::Test {
   FeatureRegistrationEngine engine_{store_, FeatureDetector::Orb};
 };
 
-/**
- * Exact pairs and priors degrees out give back the truth, facing where the priors agree.
- *
- * The shape is the pairs' and the gauge is the priors': compared gauge-free the answer is the
- * truth, and the gauge that was removed is the one the priors agree on best. Both halves, because
- * the first alone is satisfied by a solve that ignores the priors and the second by one that
- * ignores the pairs.
- *
- * The priors are given in reverse, so the order the answer comes back in is theirs and not the
- * frames' own.
- */
+// The shape is the pairs' and the gauge is the priors'. Both are asserted: a solve that ignored the
+// priors would pass the first alone, and one that ignored the pairs the second. The priors are
+// given in reverse, so the order of the answer is theirs and not the frames' own.
 TEST_F(Refine, ExactPairsGiveTheTruthFacingWhereThePriorsAgree) {
   const std::vector<Quat> truth = Ring();
   std::vector<FramePrior> priors = PriorsOut(truth);
@@ -190,8 +177,7 @@ TEST_F(Refine, ExactPairsGiveTheTruthFacingWhereThePriorsAgree) {
   ASSERT_TRUE(agreed.valid);
   EXPECT_NEAR(SeparationDeg(shape.alignment, agreed.rotation), 0.0, 1e-3);
 
-  // Passed through, every field of it: these pairs carry no matches, so nothing can fit the focal
-  // length (ADR 0066).
+  // These pairs carry no matches, so nothing can fit the focal length (ADR 0066).
   EXPECT_EQ(solution.intrinsics.fx, lens.fx);
   EXPECT_EQ(solution.intrinsics.fy, lens.fy);
   EXPECT_EQ(solution.intrinsics.cx, lens.cx);
@@ -206,13 +192,8 @@ TEST_F(Refine, ExactPairsGiveTheTruthFacingWhereThePriorsAgree) {
   EXPECT_EQ(solution.intrinsics.rollingShutterLineTimeNs, lens.rollingShutterLineTimeNs);
 }
 
-/**
- * The closing pair is used: a drift every consecutive pair shares comes out.
- *
- * Every pair claims 0.2 degrees too much turn, so a chain arrives 2.4 degrees from where it began.
- * A ring cannot close on those, and the answer that disagrees with each equally is the truth — the
- * uniform drift the solver's own test also uses, here to show the engine hands the closing pair on.
- */
+// Every pair claims 0.2 degrees too much turn, so a chain arrives 2.4 degrees from where it began.
+// A ring cannot close on those, and the answer that disagrees with each equally is the truth.
 TEST_F(Refine, TheClosingPairTakesOutACommonDrift) {
   const std::vector<Quat> truth = Ring();
   std::vector<PairwiseResult> pairs = RingPairs(truth);
@@ -271,12 +252,9 @@ double TurnBetween(FeatureRegistrationEngine& engine, const Claim& says30, const
   return between;
 }
 
-/**
- * A pair counts for how well its matches fix its rotation. Of two that disagree, a few matches over the
- * whole frame outweigh many in one corner of it, which say little of a turn about that corner. So they
- * do where both are in a corner. More matches as well spread count for more, but not in proportion:
- * what a lens a little wrong puts them out by, it puts them all out by.
- */
+// Of two pairs that disagree, a few matches over the whole frame outweigh many in one corner, which
+// say little of a turn about that corner. More matches count for more, but not in proportion: a
+// lens a little wrong puts all of them out alike.
 TEST_F(Refine, APairCountsForWhatItsMatchesFix) {
   EXPECT_NEAR(TurnBetween(engine_, {49, 1}, {49, 1}), 34, 0.01);
   EXPECT_LT(TurnBetween(engine_, {25, 1}, {225, 0.05}), 31);
@@ -286,11 +264,8 @@ TEST_F(Refine, APairCountsForWhatItsMatchesFix) {
   EXPECT_GT(more, 31);
 }
 
-/**
- * Matches all in one place say nothing of a turn about it, so their pair counts for next to nothing
- * beside one that fixes the whole turn, and refuses no solve. In several places, because it is
- * rounding that decides what a sum over such matches looks like.
- */
+// Matches all in one place say nothing of a turn about it. Tried in several places, because
+// rounding decides what a sum over such matches looks like.
 TEST_F(Refine, APairWhoseMatchesAreAllInOnePlaceHardlyCounts) {
   Intrinsics folded = Lens();
   folded.k1 = -0.6;
@@ -317,8 +292,8 @@ TEST_F(Refine, APairWhoseMatchesAreAllInOnePlaceHardlyCounts) {
   }
 }
 
-// Rings of `kFrames`, as many as `truth` holds, whose frames are each paired with the next and the one
-// after. So every pair is crossed by others, and what one of them says can be checked against the rest.
+// Rings of `kFrames`, as many as `truth` holds, with each frame paired with the next and the one
+// after, so every pair is crossed by others that can contradict it.
 std::vector<PairwiseResult> CrossedRingPairs(const std::vector<Quat>& truth) {
   std::vector<PairwiseResult> pairs;
   const int frames = static_cast<int>(truth.size());
@@ -345,12 +320,8 @@ PairwiseResult Turned(PairwiseResult pair, double degrees) {
   return pair;
 }
 
-/**
- * One wrong pair among many is found and left out, whichever it is and however heavy.
- *
- * Three times as heavy as the rest here, so the solve bends its neighbours further than itself and
- * the pair left worst is one of the right ones.
- */
+// Whichever pair it is. Three times as heavy as the rest, so the solve bends its neighbours further
+// than itself, and the pair left worst is one of the right ones.
 TEST_F(Refine, AWrongPairTheOthersContradictIsLeftOut) {
   const std::vector<Quat> truth = Ring();
   const std::vector<PairwiseResult> right = CrossedRingPairs(truth);
@@ -368,7 +339,7 @@ TEST_F(Refine, AWrongPairTheOthersContradictIsLeftOut) {
   }
 }
 
-/** Two pairs that are wrong by the same turn are both left out: being as bad excuses neither. */
+// Being as bad excuses neither.
 TEST_F(Refine, TwoPairsAsWrongAsEachOtherAreBothLeftOut) {
   const std::vector<Quat> truth = Ring();
   const std::vector<PairwiseResult> right = CrossedRingPairs(truth);
@@ -399,7 +370,7 @@ TEST_F(Refine, TwoPairsAsWrongAsEachOtherAreBothLeftOut) {
   }
 }
 
-/** With nothing to contradict it a pair stays, however far from the sensor: without it is a seam. */
+// Without it is a seam.
 TEST_F(Refine, AWrongPairNothingChecksIsKept) {
   const std::vector<Quat> truth = Ring();
   // The crossed ring, and three frames in a line off it.
@@ -417,11 +388,8 @@ TEST_F(Refine, AWrongPairNothingChecksIsKept) {
   EXPECT_EQ(solved.value.pieces, 1);
 }
 
-/**
- * Pairs that are all that joins two parts say how the parts lie, however little they count for, and are
- * never left out for it. The two headings are ten degrees apart, as a drifting compass leaves them, so
- * only the sensor contradicts them.
- */
+// However little they count for. The two rings' headings are ten degrees apart, as a drifting
+// compass leaves them, so only the sensor contradicts the pairs.
 TEST_F(Refine, LightPairsThatAloneJoinTwoPartsAreBelieved) {
   const std::vector<Quat> truth = TwoRings(40);
   std::vector<FramePrior> priors = PriorsOut(truth);
@@ -446,7 +414,7 @@ TEST_F(Refine, LightPairsThatAloneJoinTwoPartsAreBelieved) {
   }
 }
 
-/** Two such pairs that disagree both stay, and the one that counts for more has its way, right or wrong. */
+// The heavier has its way, right or wrong.
 TEST_F(Refine, OfTwoLightPairsAcrossOneJoinTheHeavierDecides) {
   const std::vector<Quat> truth = TwoRings(40);
   for (const double heavierOff : {0.0, 8.0}) {
@@ -463,7 +431,7 @@ TEST_F(Refine, OfTwoLightPairsAcrossOneJoinTheHeavierDecides) {
   }
 }
 
-/** Two such pairs that disagree say little of the frame they hang, and nothing of how the others lie. */
+// They say little of the frame they hang, and nothing of how the others lie.
 TEST_F(Refine, LightPairsThatDisagreeDoNotBendTheOthers) {
   const std::vector<Quat> ring = Ring();
   std::vector<Quat> truth = ring;
@@ -479,10 +447,8 @@ TEST_F(Refine, LightPairsThatDisagreeDoNotBendTheOthers) {
   EXPECT_LT(test::ScoreRotations(others, ring).maxDeg, 0.01);
 }
 
-/**
- * Frames the solve cannot place hide no wrong pair. It has no rotation for them, so against what it has
- * their pairs look as wrong as can be.
- */
+// The solve has no rotation for the island's frames, so against what it has their pairs look as
+// wrong as can be.
 TEST_F(Refine, AnIslandTheSolveCannotPlaceHidesNoWrongPair) {
   const std::vector<Quat> truth = TwoRings(40);
   std::vector<PairwiseResult> pairs = CrossedRingPairs(truth);
@@ -497,12 +463,9 @@ TEST_F(Refine, AnIslandTheSolveCannotPlaceHidesNoWrongPair) {
   EXPECT_LT(test::ScoreRotations(solved.value.rotations, Ring()).maxDeg, 0.01);
 }
 
-/**
- * A loop that does not close says one of its pairs is wrong and not which, so all of them stay.
- *
- * Leaving out a right one would hang the loop's frames off the wrong one with every error figure at
- * zero; kept, the twelve degrees are shared by the three and show.
- */
+// The loop says that one of its pairs is wrong and not which. Leaving out a right one would hang
+// its frames off the wrong one with every error figure at zero; kept, the twelve degrees are shared
+// by the three and show.
 TEST_F(Refine, ALoopNothingCrossesKeepsAllItsPairs) {
   std::vector<Quat> truth = Ring();
   std::vector<PairwiseResult> pairs = CrossedRingPairs(truth);
@@ -517,8 +480,7 @@ TEST_F(Refine, ALoopNothingCrossesKeepsAllItsPairs) {
   EXPECT_EQ(solved.value.pairsLeftOut, 0);
   EXPECT_NEAR(solved.value.maxEdgeErrorDeg, 4.0, 0.1);
 
-  // And it hides nothing. A pair elsewhere that is half as wrong is left out, and this loop still is not
-  // touched.
+  // And it hides nothing: a pair elsewhere that is half as wrong is still found.
   for (size_t wrong = 0; wrong < 2 * kFrames; ++wrong) {
     std::vector<PairwiseResult> another = pairs;
     another[wrong] = Turned(another[wrong], 6);
@@ -531,7 +493,7 @@ TEST_F(Refine, ALoopNothingCrossesKeepsAllItsPairs) {
   }
 }
 
-/** Pairs that are all as far out as each other are how this capture is, and none is left out. */
+// Pairs that are all as far out as each other are how this capture is.
 TEST_F(Refine, PairsThatAreAllRoughAreAllKept) {
   const std::vector<Quat> truth = Ring();
   std::vector<PairwiseResult> pairs = CrossedRingPairs(truth);
@@ -569,7 +531,7 @@ TEST_F(Refine, AThirdPairSaysWhichOfTwoIsWrongIfItCountsForEnough) {
   EXPECT_EQ(leftOutWith({20, 0.1}), 0);
 }
 
-/** One pair in ten is the most that is left out: four of these forty-eight, though five are wrong. */
+// Four of these forty-eight, though five are wrong.
 TEST_F(Refine, NoMoreThanOnePairInTenIsLeftOut) {
   const std::vector<Quat> truth = Ring();
   std::vector<PairwiseResult> right = CrossedRingPairs(truth);
@@ -591,7 +553,8 @@ TEST_F(Refine, NoMoreThanOnePairInTenIsLeftOut) {
   EXPECT_EQ(leftOutOf(5), 4);
 }
 
-/** A pair that stays, because its loop does not say which of its pairs is wrong, is none of those. */
+// A pair that stays, because its loop does not say which is wrong, does not count towards the one
+// in ten.
 TEST_F(Refine, APairThatStaysIsNotOneOfThoseLeftOut) {
   const std::vector<Quat> ring = Ring();
   std::vector<Quat> truth = ring;
@@ -611,13 +574,9 @@ TEST_F(Refine, APairThatStaysIsNotOneOfThoseLeftOut) {
   EXPECT_EQ(solved.value.pieces, 1);
 }
 
-/**
- * What an unaccepted pair carries neither moves the answer nor refuses it.
- *
- * `accepted` false is a minority of the correspondences agreeing (ADR 0056); the solve leaves it
- * out. Here one says the two frames are a half turn apart, and one carries no rotation at all —
- * which the solver would refuse the whole input over if it were handed it, at any weight.
- */
+// Such a pair is a minority of its correspondences agreeing (ADR 0056). One says the two frames are
+// a half turn apart, and one carries no rotation, over which the solver would refuse the whole
+// input.
 TEST_F(Refine, AnUnacceptedPairIsLeftOut) {
   const std::vector<Quat> truth = Ring();
   std::vector<PairwiseResult> pairs = RingPairs(truth);
@@ -641,22 +600,16 @@ TEST_F(Refine, AnUnacceptedPairIsLeftOut) {
   EXPECT_LT(score.maxDeg, 0.01);
 }
 
-/**
- * A prior nothing anchored is not a prior.
- *
- * `confidence` zero means no reading has ever fixed the orientation (ADR 0041): it is a direction
- * relative to wherever the sensor started. Averaged with anchored priors it would turn the whole
- * reconstruction toward that accident. Here one such prior is forty-five degrees out and the
- * answer faces where the other eleven agree, placing its frame through the pairs.
- */
+// Zero confidence is a direction relative to wherever the sensor started (ADR 0041), and averaged
+// in it would turn the whole answer toward that accident. Its frame is placed through its pairs.
 TEST_F(Refine, APriorNothingAnchoredIsNotAPrior) {
   const std::vector<Quat> truth = Ring();
   std::vector<FramePrior> priors = PriorsOut(truth);
   priors[4].pose.orientation =
       Normalize(Multiply(FromAxisAngle(Vec3{0, 0, 1}, 45.0 / kDegPerRad), truth[4]));
   priors[4].pose.confidence = 0.0;
-  // Dead reckoning from an absolute reading is worth half and still counts, and so does the least
-  // confidence above zero: only zero is no prior, so no threshold between them can pass for it.
+  // Dead reckoning from an absolute reading is worth half and counts, and so does the least
+  // confidence above zero.
   priors[7].pose.confidence = 0.5;
   priors[8].pose.confidence = std::numeric_limits<double>::denorm_min();
 
@@ -675,18 +628,10 @@ TEST_F(Refine, APriorNothingAnchoredIsNotAPrior) {
   EXPECT_NEAR(SeparationDeg(score.alignment, agreed.rotation), 0.0, 1e-3);
 }
 
-/**
- * What the solve could not place, and what rests on no pixel, are named by frame.
- *
- * Frames 0 to 2 are joined by accepted pairs. Frame 3 has a prior and no pair: placed, on its prior
- * alone. Frames 4 and 5 have no prior, and the accepted pair between them joins them to
- * nothing that has one: both dropped, and absent from both parallel vectors so neither holds a
- * rotation nobody solved for. Their pair is not counted as used — nothing was placed by it.
- *
- * The priors are given as 4, 0, 5, 1, 2, 3, so the dropped frames are first and in the middle
- * rather than only at the end, which is the one place a walk that stops skipping after its first
- * dropped frame would get right.
- */
+// Frames 0 to 2 are joined by accepted pairs. Frame 3 has a prior and no pair. Frames 4 and 5 have
+// no prior, and a pair that joins them to nothing that has one, so they are dropped. The priors'
+// order puts the dropped frames first and in the middle, where a walk that skips only one of them
+// goes wrong.
 TEST_F(Refine, DroppedAndPriorOnlyFramesAreNamed) {
   const std::vector<Quat> truth{AboutY(0.0),  AboutY(30.0),  AboutY(60.0),
                                 AboutY(90.0), AboutY(120.0), AboutY(150.0)};
@@ -712,19 +657,14 @@ TEST_F(Refine, DroppedAndPriorOnlyFramesAreNamed) {
   ASSERT_EQ(solution.priorOnlyFrames.size(), 1u);
   EXPECT_EQ(solution.priorOnlyFrames[0], Frame(3));
   EXPECT_EQ(solution.edgesUsed, 2) << "the pair between two dropped frames placed nothing";
-  // Frames 0 to 2, and frame 3 on its prior alone — the seam no pixel stands behind is the one
-  // this count exists to show. The dropped frames are no piece at all.
+  // Frames 0 to 2, and frame 3 on its prior alone. The dropped frames are no piece.
   EXPECT_EQ(solution.pieces, 2);
   EXPECT_EQ(solution.priorsUsed, 4);
 }
 
-/**
- * A solve that runs out of sweeps says so.
- *
- * Every pair of a long ring says that its two frames face the same way, where the priors go round once.
- * Pairs that contradict each other by a whole turn are what the solver creeps on, and every other
- * fixture here settles, so without this one `converged` could be a constant.
- */
+// Every pair of a long ring says that its two frames face the same way, where the priors go round
+// once. The solver creeps on pairs that contradict each other by a whole turn, and settles on every
+// other fixture here.
 TEST_F(Refine, ASolveThatRunsOutOfSweepsSaysSo) {
   constexpr int kLong = 150;
   const Result<GlobalSolution> solved = engine_.Refine(RingPairs(std::vector<Quat>(kLong, Quat{})),
@@ -733,15 +673,9 @@ TEST_F(Refine, ASolveThatRunsOutOfSweepsSaysSo) {
   EXPECT_FALSE(solved.value.converged);
 }
 
-/**
- * A ring the accepted pairs cut in two is two pieces, and the answer says so.
- *
- * Nothing but the priors relates one piece to the other, so where they meet is placed to the
- * priors' accuracy rather than the pixels': with two declined pairs, the two seams of this ring
- * come out near two degrees while every accepted pair is exact. No other field shows it — no frame
- * is dropped, none rests on its prior alone, the edge errors are tiny — so the count of pieces is
- * how a caller knows which kind of reconstruction it holds.
- */
+// Only the priors relate one piece to the other, so the two seams of this ring are about two
+// degrees out while every accepted pair is exact. No other field shows it: nothing is dropped,
+// nothing rests on its prior alone, and the edge errors are tiny.
 TEST_F(Refine, APairlessSeamIsReportedAsASecondPiece) {
   const std::vector<Quat> truth = Ring();
   std::vector<PairwiseResult> pairs = RingPairs(truth);
@@ -759,9 +693,6 @@ TEST_F(Refine, APairlessSeamIsReportedAsASecondPiece) {
   EXPECT_EQ(whole.value.pieces, 1);
 }
 
-/**
- * Priors a half turn apart about where a piece sits name its frames as ambiguous, by frame.
- */
 TEST_F(Refine, AmbiguousFramesAreNamed) {
   const std::vector<Quat> truth{AboutY(0.0), AboutY(30.0)};
   const std::vector<FramePrior> priors{
@@ -776,13 +707,8 @@ TEST_F(Refine, AmbiguousFramesAreNamed) {
   EXPECT_EQ(solved.value.ambiguousFrames[1], Frame(1));
 }
 
-/**
- * Every input that is not a problem is refused, with the code that says which kind.
- *
- * Each case is a valid input with one thing wrong, and the detail is checked as well as the code,
- * because several refusals share `InvalidArgument` and a case another check refuses first would
- * otherwise pass for this one.
- */
+// Each case is a valid input with one thing wrong. The detail is checked as well as the code,
+// because several refusals share a code and another check could refuse first.
 TEST_F(Refine, InputThatIsNotAProblemIsRefused) {
   const std::vector<Quat> truth = Ring();
   const std::vector<PairwiseResult> pairs = RingPairs(truth);
@@ -797,7 +723,7 @@ TEST_F(Refine, InputThatIsNotAProblemIsRefused) {
     EXPECT_NE(answer.status.detail.find(because), std::string::npos)
         << "refused for \"" << answer.status.detail << "\", not \"" << because << "\"";
   };
-  // Pairs that name only frames 0 to 3, so a change to the priors of the others is what is tested.
+  // Frames 0 to 3 only, so a change to the priors of the others is what is tested.
   const std::vector<PairwiseResult> firstFour{Pair(0, 1, truth), Pair(1, 2, truth),
                                               Pair(2, 3, truth)};
 
@@ -812,7 +738,7 @@ TEST_F(Refine, InputThatIsNotAProblemIsRefused) {
   refused(firstFour, unnamed, Lens(), StatusCode::InvalidArgument, "a prior names no frame");
 
   refused(pairs, priors, Intrinsics{}, StatusCode::InvalidArgument, "not a usable lens");
-  // Wrong in one field only, so a check that reads only some of them is not enough.
+  // Wrong in one field only.
   Intrinsics oneFieldOut = Lens();
   oneFieldOut.cy = oneFieldOut.height + 1.0;
   refused(pairs, priors, oneFieldOut, StatusCode::InvalidArgument, "not a usable lens");
@@ -822,10 +748,10 @@ TEST_F(Refine, InputThatIsNotAProblemIsRefused) {
   refused(stranger, priors, Lens(), StatusCode::InvalidArgument, "names a frame with no prior");
 
   // Unaccepted too: a frame nobody gave a prior is the caller and the capture disagreeing about
-  // which frames exist, not a measurement to disbelieve.
+  // which frames exist.
   stranger[3].accepted = false;
   refused(stranger, priors, Lens(), StatusCode::InvalidArgument, "names a frame with no prior");
-  // And at the other end, which is looked up separately.
+  // The other end is looked up separately.
   std::vector<PairwiseResult> strangerFirst = pairs;
   strangerFirst[3].a = Frame(99);
   refused(strangerFirst, priors, Lens(), StatusCode::InvalidArgument, "names a frame with no prior");
@@ -839,9 +765,9 @@ TEST_F(Refine, InputThatIsNotAProblemIsRefused) {
   std::vector<PairwiseResult> notRotation = pairs;
   notRotation[3].relativeRotation = Quat{0, 0, 0, 0};
   refused(notRotation, priors, Lens(), StatusCode::InvalidArgument, "carries no rotation");
-  // Its counts written and its rotation not. Were the default the identity, an accepted pair nobody
-  // finished would claim at full weight that its frames share an orientation, and on an open chain
-  // every figure of the answer would read clean over a reconstruction thirty degrees out.
+  // Its counts written and its rotation not. If the default were the identity, an accepted pair
+  // nobody finished would claim that its frames share an orientation, and on an open chain every
+  // figure would read clean.
   PairwiseResult unfinished;
   unfinished.a = pairs[3].a;
   unfinished.b = pairs[3].b;
@@ -852,10 +778,8 @@ TEST_F(Refine, InputThatIsNotAProblemIsRefused) {
   unwritten[3] = unfinished;
   refused(unwritten, priors, Lens(), StatusCode::InvalidArgument, "carries no rotation");
 
-  // Counts no engine fills in. Accepted means a share of the correspondences agree (ADR 0056), so
-  // an accepted pair with no inliers contradicts itself — and weighed at zero it would be quietly
-  // left out, its frames named prior-only or dropped although an accepted pair touches them. Zero
-  // correspondences is what `PairwiseResult` calls a result no engine filled in.
+  // Accepted means that a share of the correspondences agree (ADR 0056), so an accepted pair with
+  // no inliers contradicts itself.
   std::vector<PairwiseResult> counts = pairs;
   counts[3].inliers = -1;
   refused(counts, priors, Lens(), StatusCode::InvalidArgument, "counts no engine fills in");
@@ -866,15 +790,13 @@ TEST_F(Refine, InputThatIsNotAProblemIsRefused) {
   refused(counts, priors, Lens(), StatusCode::InvalidArgument, "counts no engine fills in");
   counts[3].correspondences = 99;
   refused(counts, priors, Lens(), StatusCode::InvalidArgument, "counts no engine fills in");
-  // And the boundary is not refused: every correspondence agreeing is what a frame registered
-  // against itself answers with, and it is the best pair there is.
+  // Every correspondence agreeing is the best pair there is.
   counts[3].correspondences = 100;
   EXPECT_TRUE(engine_.Refine(counts, priors, Lens()).ok()) << "a pair all of whose matches agree";
   counts[3].correspondences = 0;
 
-  // No prior is spelled with `confidence` zero and no other way. A confidence outside [0, 1], or
-  // an orientation that is not a rotation where one is claimed, is a defect upstream; read as no
-  // prior it would leave `priorsUsed` one short and name no frame.
+  // No prior is spelled with a confidence of zero and no other way. Read as no prior, a defect
+  // upstream would leave `priorsUsed` one short and name no frame.
   for (const double confidence : {-1.0, 1.5, std::nan("")}) {
     std::vector<FramePrior> outOfRange = priors;
     outOfRange[5].pose.confidence = confidence;
@@ -885,29 +807,28 @@ TEST_F(Refine, InputThatIsNotAProblemIsRefused) {
     broken[5].pose.orientation = orientation;
     refused(pairs, broken, Lens(), StatusCode::InvalidArgument, "an orientation that is not a rotation");
   }
-  // At zero confidence the orientation is not read, so one that is not a rotation is no defect.
+  // At zero confidence the orientation is not read.
   std::vector<FramePrior> unread = priors;
   unread[5] = NoPrior(5);
   unread[5].pose.orientation = Quat{0, 0, 0, 0};
   EXPECT_TRUE(engine_.Refine(pairs, unread, Lens()).ok()) << "an unset pose is no prior";
 
-  // Nothing measured which way the camera pointed: the same condition `ArmBurst` refuses, and with
-  // the same code, since the remedy is the sensor and not the pixels.
+  // Nothing measured which way the camera pointed. The code is `ArmBurst`'s for the same condition,
+  // since the remedy is the sensor and not the pixels.
   std::vector<FramePrior> unanchored = priors;
   for (FramePrior& prior : unanchored) prior.pose.confidence = 0.0;
   refused(pairs, unanchored, Lens(), StatusCode::FailedPrecondition, "no prior is");
-  // But a broken prior among them is the caller's arithmetic, not the sensor.
+  // A broken prior among them is the caller's defect and not the sensor's.
   std::vector<FramePrior> brokenAmongUnanchored = unanchored;
   brokenAmongUnanchored[5].pose.confidence = std::nan("");
   refused(pairs, brokenAmongUnanchored, Lens(), StatusCode::InvalidArgument, "confidence outside");
 
-  // A malformed pair is the caller's defect whatever the priors say: with none of them anchored it
-  // is still refused as what it is, not as the capture condition.
+  // So is a malformed pair, whatever the priors say.
   refused(stranger, unanchored, Lens(), StatusCode::InvalidArgument, "names a frame with no prior");
   refused(counts, unanchored, Lens(), StatusCode::InvalidArgument, "counts no engine fills in");
 }
 
-// A lens with nothing to correct but its focal length, which is the only field `Refine` fits.
+// Nothing to correct but the focal length, which is all that `Refine` fits.
 Intrinsics TrueLens() {
   Intrinsics lens;
   lens.fx = 500;
@@ -925,13 +846,10 @@ Intrinsics Scaled(Intrinsics lens, double scale) {
   return lens;
 }
 
-// The matches an exact `EstimatePairwise` would carry: a grid of pixels in `a`, through the true
-// lens to a direction, into `b`'s camera by the true relative rotation, and back out through the
-// same lens. Only the ones that land inside `b` are kept, as a real overlap would.
-//
-// The pair's own rotation is left half a degree out, as one fitted under another lens would be,
-// so an answer that kept it rather than refitting from the matches cannot pass for one that did.
-// Frame `a` seen through `lensA` and `b` through `lensB`, for frames held different ways round.
+// The matches an exact `EstimatePairwise` would carry: a grid of pixels in `a`, turned into `b` by
+// the true rotation, where they land inside it. The pair's own rotation is left half a degree out,
+// so an answer that kept it cannot pass for one refitted from the matches. `a` is seen through
+// `lensA` and `b` through `lensB`, for frames held different ways round.
 PairwiseResult Matched(int a, int b, const std::vector<Quat>& truth, const Intrinsics& lensA,
                        const Intrinsics& lensB) {
   PairwiseResult pair = Pair(a, b, truth);
@@ -976,8 +894,8 @@ PairwiseResult Crowded(PairwiseResult pair, const std::vector<Quat>& truth, cons
   return pair;
 }
 
-// The same pair with the turn its matches make under a lens that is not the one they were taken with. Each
-// step turns `a`'s directions by what `b`'s are still off by, and at the best turn that is nothing.
+// The same pair with the turn its matches make under another lens than they were taken with. Each
+// step turns `a`'s directions by what `b`'s are still off by.
 PairwiseResult MeasuredUnder(PairwiseResult pair, const Intrinsics& lens) {
   for (int step = 0; step < 300; ++step) {
     Vec3 off{0, 0, 0};
@@ -1003,34 +921,17 @@ std::vector<PairwiseResult> MatchedRing(const std::vector<Quat>& truth, const In
   return pairs;
 }
 
-/**
- * A focal length eight percent out is fitted from a ring of exact matches, and only the focal
- * length moves (ADR 0066).
- *
- * Eight percent both ways, because a search that only ever looks one way from its start passes one
- * of them. And a ring turning about the horizontal axis as well as one turning about the vertical:
- * a turn about the vertical moves the image sideways and sees only `fx`, so a search that scaled
- * `fx` alone passed on that ring by itself. The matches are exact, so what is left is the search's own tolerance; the rotations
- * come back to the truth because they are refitted under the fitted lens, which a solve that fitted
- * the lens and kept the pairs' own rotations would not do.
- *
- * **And a loop need not wrap.** Three frames turning about one axis were expected to close under any
- * focal length, since scaling three angles that sum to zero leaves them summing to zero — and this
- * test first asserted the triangle was passed through. It came back fitted, to 499.9967 of 500:
- * under a pinhole a turn moves a pixel by the tangent of its angle, not by the angle, so refitted
- * under the wrong focal length a thirty-degree pair and a sixty-degree one are not scaled alike
- * — 2 x 32.324 against 64.220 in a reviewer's rebuild — and the triangle stops closing. Not by
- * tilting: the refitted axes stay exactly vertical. A lone triangle sees the focal length only that
- * faintly, though, and read through a lens model good to a thousandth of the focal length it is not
- * precise enough to take (`ALoopTooRoughToFitDoesNotOverrideTheLensHandedIn`); a grid of such loops, none wrapping,
- * is.
- */
+// Both ways out, because a search that looks one way from its start passes one of them. Rings about
+// both axes, because a turn about the vertical sees only `fx`. A loop need not wrap: a pinhole
+// moves a pixel by the tangent of the turn, so under a wrong focal length two pairs of thirty
+// degrees and one of sixty no longer add up. One such loop is too weak
+// (`ALoopTooRoughToFitDoesNotOverrideTheLensHandedIn`), a grid of them is not.
 TEST_F(Refine, AFocalLengthOutIsFittedFromTheRing) {
   const std::vector<Quat> truth = Ring();
   const Intrinsics lens = TrueLens();
   const std::vector<PairwiseResult> ring = MatchedRing(truth, lens);
   for (const PairwiseResult& pair : ring) ASSERT_GE(pair.inlierMatches.size(), 20u);
-  // Two rows of four, thirty degrees apart each way: four loops, and none of them wraps.
+  // Two rows of four, thirty degrees apart each way: four loops, none of which wraps.
   std::vector<Quat> grid;
   for (int row = 0; row < 2; ++row) {
     for (int column = 0; column < 4; ++column) {
@@ -1049,13 +950,12 @@ TEST_F(Refine, AFocalLengthOutIsFittedFromTheRing) {
 
   std::vector<Quat> tumbling;
   for (int i = 0; i < kFrames; ++i) tumbling.push_back(AboutX(360.0 * i / kFrames));
-  // A lens whose two focal lengths differ, so fitting one of them and copying it is not enough.
+  // Its two focal lengths differ, so fitting one of them and copying it is not enough.
   Intrinsics tall = lens;
   tall.fy = 540;
   const std::vector<PairwiseResult> pitched = MatchedRing(tumbling, tall);
   for (const PairwiseResult& pair : pitched) ASSERT_GE(pair.inlierMatches.size(), 20u);
-  // And a lens that distorts in every term, so a trial that dropped the distortion, or a fit that
-  // returned the lens without any one of them, is wrong by more than the tolerance.
+  // Distorted in every term, so a fit that drops any one of them is out by more than the tolerance.
   Intrinsics barrel = lens;
   barrel.k1 = -0.1;
   barrel.k2 = 0.02;
@@ -1064,7 +964,7 @@ TEST_F(Refine, AFocalLengthOutIsFittedFromTheRing) {
   barrel.p2 = -3e-4;
   const std::vector<PairwiseResult> distorted = MatchedRing(truth, barrel);
   for (const PairwiseResult& pair : distorted) ASSERT_GE(pair.inlierMatches.size(), 20u);
-  // And a pair with exactly three matches, the fewest a fit is taken on, spread across the overlap.
+  // Three matches are the fewest a fit is taken on.
   std::vector<PairwiseResult> three = ring;
   const std::vector<PixelMatch> all = three[4].inlierMatches;
   three[4].inlierMatches = {all.front(), all[all.size() / 2], all.back()};
@@ -1088,8 +988,7 @@ TEST_F(Refine, AFocalLengthOutIsFittedFromTheRing) {
     ASSERT_TRUE(solved.ok()) << solved.status.detail;
     const GlobalSolution& solution = solved.value;
     EXPECT_NEAR(solution.focalScale * scale, 1.0, 3e-5) << scale;
-      // Within 9.1e-6 of the truth in every case measured, which is the search's own resolution:
-    // three times that, so a tolerance ten times looser does not pass.
+    // Every case measured is within 9.1e-6, which is the search's own resolution.
     EXPECT_NEAR(solution.intrinsics.fx / lens.fx, 1.0, 3e-5) << scale;
     EXPECT_NEAR(solution.intrinsics.fy / lens.fy, 1.0, 3e-5) << scale;
     EXPECT_EQ(solution.intrinsics.k1, initial.k1) << scale;
@@ -1113,8 +1012,8 @@ TEST_F(Refine, AFocalLengthOutIsFittedFromTheRing) {
     EXPECT_LT(solution.maxEdgeErrorDeg, 0.01) << scale;
   }
 
-  // Just inside each end of the bracket, so a search narrower than 0.7 to 1.4 is caught here, as a
-  // wider one is by the rows just past it in `ALensNothingCanSeeIsPassedThrough`.
+  // Just inside each end of the bracket, 0.7 to 1.4. `ALensNothingCanSeeIsPassedThrough` has the
+  // rows just past it.
   for (const double scale : {1.0 / 0.705, 1.0 / 1.39}) {
     const Result<GlobalSolution> solved = engine_.Refine(ring, PriorsOut(truth), Scaled(lens, scale));
     ASSERT_TRUE(solved.ok()) << solved.status.detail;
@@ -1123,12 +1022,9 @@ TEST_F(Refine, AFocalLengthOutIsFittedFromTheRing) {
   }
 }
 
-/**
- * Under a guessed lens the right pairs of a capture that is not a whole sphere do not fit together, and
- * the one that fits least looks wrong. Under the lens fitted none does, and all are used.
- *
- * Two rows of five, each frame paired with its neighbours and across the corners.
- */
+// Under a guessed lens the right pairs of a capture that is not a whole sphere do not fit together,
+// and the one that fits least looks wrong. Two rows of five, each frame paired with its neighbours
+// and across the corners.
 TEST_F(Refine, ARightPairThatOnlyTheGuessedLensContradictsIsUsed) {
   constexpr int kColumns = 5;
   std::vector<Quat> truth;
@@ -1152,8 +1048,8 @@ TEST_F(Refine, ARightPairThatOnlyTheGuessedLensContradictsIsUsed) {
     EXPECT_EQ(solved.value.pairsLeftOut, 0) << scale;
     EXPECT_EQ(solved.value.edgesUsed, static_cast<int32_t>(pairs.size())) << scale;
 
-    // One without matches has the turn it came with under any lens, here the right one, which the guess
-    // contradicts most of all. Taken back, it allows no second fit, and the first stands.
+    // A pair without matches has the turn it came with under any lens: here the right one, which
+    // the guess contradicts most of all. Taken back, it allows no second fit, and the first stands.
     pairs.push_back(Pair(0, 3, truth));
     const Result<GlobalSolution> more = engine_.Refine(pairs, PriorsOut(truth), guess);
     ASSERT_TRUE(more.ok()) << more.status.detail;
@@ -1163,10 +1059,7 @@ TEST_F(Refine, ARightPairThatOnlyTheGuessedLensContradictsIsUsed) {
   }
 }
 
-/**
- * A frame hung by two pairs whose matches crowd one spot does not move the focal length the other pairs
- * fix. Its two pairs close a loop, and disagree by what noise makes of so few directions.
- */
+// Its two pairs close a loop, and disagree by what noise makes of matches that crowd one spot.
 TEST_F(Refine, PairsOfCrowdedMatchesDoNotMoveTheFocalLength) {
   const Intrinsics lens = TrueLens();
   const std::vector<Quat> ring = Ring();
@@ -1189,21 +1082,19 @@ TEST_F(Refine, PairsOfCrowdedMatchesDoNotMoveTheFocalLength) {
   }
 }
 
-/**
- * A wrong pair hides behind a wrong lens, which puts every pair out, and is found once the lens is
- * fitted. The fit is then made again without it.
- */
+// Under a wrong lens every pair is out, and a wrong one is found once the lens is fitted. The fit
+// is then made again without it.
 TEST_F(Refine, AWrongPairIsFoundUnderTheFittedLens) {
   const std::vector<Quat> truth = Ring();
   std::vector<PairwiseResult> pairs;
   for (int i = 0; i < kFrames; ++i) {
     for (const int step : {1, 2}) {
-      // One tilted, as if its matches were of something a little way up.
+      // Tilted, as if its matches were of something a little way up.
       const bool wrong = i == 0 && step == 2;
       std::vector<Quat> seen = truth;
       if (wrong) seen[2] = Normalize(Multiply(truth[2], AboutX(4)));
       PairwiseResult pair = Matched(i, (i + step) % kFrames, seen, TrueLens());
-      // What the matches say of the turn under a lens a tenth short, more or less.
+      // About what the matches say of the turn under a lens a tenth short.
       pair.relativeRotation = Normalize(Multiply(AboutY(-33.0 * step), AboutX(wrong ? -4 : 0)));
       pairs.push_back(pair);
     }
@@ -1211,23 +1102,19 @@ TEST_F(Refine, AWrongPairIsFoundUnderTheFittedLens) {
   const Result<GlobalSolution> solved = engine_.Refine(pairs, PriorsOut(truth), Scaled(TrueLens(), 0.9));
   ASSERT_TRUE(solved.ok()) << solved.status.detail;
   EXPECT_EQ(solved.value.pairsLeftOut, 1);
-  // The fit made with the wrong pair is 0.04 out.
+  // A fit made with the wrong pair is 0.04 out.
   EXPECT_NEAR(solved.value.intrinsics.fx, 500.0, 0.01);
   EXPECT_LT(test::ScoreRotations(solved.value.rotations, truth).maxDeg, 0.02);
 }
 
-/**
- * A ring with every other frame taken with the phone turned a quarter, so those frames came back
- * the other way round (ADR 0082). Their matches are pixels of the turned frame, read through the
- * lens turned with it: read through the lens as handed in, the focal lengths swap and the centre
- * moves, and nothing fits. The lens is taller than it is wide, so a reading that swapped nothing
- * fits neither focal length.
- */
+// Every other frame comes back the other way round, as from a phone turned a quarter (ADR 0082).
+// Read through the lens as handed in, the focal lengths swap and the centre moves, and nothing
+// fits. `fy` is not `fx`, so a reading that swapped nothing fits neither.
 TEST_F(Refine, AFrameTurnedAQuarterIsReadThroughTheLensTurnedWithIt) {
   Intrinsics lens = TrueLens();
   lens.fy = 540;
-  // Spelled out rather than asked of `LensForFrame`, so a turn that reads the matches wrong cannot
-  // also make them.
+  // Spelled out and not asked of `LensForFrame`, so a turn that reads the matches wrong cannot also
+  // make them.
   Intrinsics turned = lens;
   turned.fx = lens.fy;
   turned.fy = lens.fx;
@@ -1263,11 +1150,10 @@ TEST_F(Refine, AFrameTurnedAQuarterIsReadThroughTheLensTurnedWithIt) {
     EXPECT_LT(shape.maxDeg, 0.01) << scale;
   }
 
-  // And a match is kept for the search only where it has a direction at the shortest focal length
-  // tried, read as its frame was held. Under a barrel lens folding at 0.86 of that focal length, a
-  // pixel near the top of a turned frame is 0.98 from its centre and has none; read as though the
-  // frame were not turned, it is 0.77 from where the centre would be, and would be kept, and the
-  // search's shortest trial would then fail on it, leaving the lens unfitted.
+  // A match is kept for the search only where it has a direction at the shortest focal length
+  // tried, read as its frame was held. This one, near the top of a turned frame, is past the fold
+  // of the lens; read as if the frame were not turned it is inside, and would be kept and fail the
+  // search.
   Intrinsics barrel = TrueLens();
   barrel.k1 = -0.2;
   Intrinsics barrelTurned = barrel;
@@ -1291,11 +1177,9 @@ TEST_F(Refine, AFrameTurnedAQuarterIsReadThroughTheLensTurnedWithIt) {
   EXPECT_NEAR(folded.value.intrinsics.fx / barrel.fx, 1.0, 3e-5);
 }
 
-/**
- * A frame whose shape is neither the lens's nor the lens's turned a quarter has pixels the lens
- * cannot read, so its pairs' matches mean nothing; and so does one turned under a lens that reads
- * differently turned one way than the other, which the frame's shape cannot say.
- */
+// Its pixels cannot be read, so its pairs' matches mean nothing. Nor can those of a turned frame
+// under a lens that reads differently turned one way than the other, since a shape does not say
+// which way it was turned.
 TEST_F(Refine, AFrameTheLensCannotBeReadThroughIsRefused) {
   const std::vector<Quat> truth = Ring();
   const std::vector<PairwiseResult> pairs = RingPairs(truth);
@@ -1326,9 +1210,8 @@ TEST_F(Refine, AFrameTheLensCannotBeReadThroughIsRefused) {
   offCentre.cx = 330;
   refusedSaying(turnedFrame, offCentre, "a turned frame under an off-centre lens");
 
-  // And a shape the lens reads that is not the one its matches were measured in: a frame declared
-  // turned whose matches run past the turned frame's edge would be read the wrong way round, and
-  // solved, degrees out.
+  // A frame declared turned whose matches run past the turned frame's edge would be read the wrong
+  // way round, and solved, degrees out.
   const std::vector<PairwiseResult> matched = MatchedRing(truth, TrueLens());
   ASSERT_TRUE(engine_.Refine(matched, priors, TrueLens()).ok()) << "the premise";
   const Result<GlobalSolution> misdeclared = engine_.Refine(matched, turnedFrame, TrueLens());
@@ -1337,15 +1220,9 @@ TEST_F(Refine, AFrameTheLensCannotBeReadThroughIsRefused) {
       << misdeclared.status.detail;
 }
 
-/**
- * Where nothing can see the focal length, the lens comes back as it was given, every field of it,
- * and says it was not fitted.
- *
- * An open chain agrees with itself under any focal length. A pair with no matches cannot be
- * refitted under another lens at all, and one with two is refused as surely: Kabsch fits a rotation
- * from two, but with nothing to check them against. And an answer outside the range the search may
- * look in is the search reporting its own bracket, not the lens.
- */
+// An open chain agrees with itself under any focal length, a pair with no matches or two cannot be
+// checked under another lens, and an answer outside the range searched is the search reporting its
+// own bracket.
 TEST_F(Refine, ALensNothingCanSeeIsPassedThrough) {
   const std::vector<Quat> truth = Ring();
   const Intrinsics lens = TrueLens();
@@ -1353,31 +1230,29 @@ TEST_F(Refine, ALensNothingCanSeeIsPassedThrough) {
 
   std::vector<PairwiseResult> chain = ring;
   chain.pop_back();
-  // A pair measured twice agrees with itself under any focal length, so it is no loop.
+  // It agrees with itself under any focal length, so it is no loop.
   std::vector<PairwiseResult> twice = chain;
   twice.push_back(chain[3]);
-  // And measured the other way round, which is the same two frames.
+  // The same two frames the other way round.
   std::vector<PairwiseResult> reversed = chain;
   reversed.push_back(Matched(4, 3, truth, lens));
   std::vector<PairwiseResult> unmatched = ring;
   unmatched[4].inlierMatches.clear();
   unmatched[4].inliers = 100;
   unmatched[4].correspondences = 180;
-  // Two matches, which `KabschRotation` would take, so only `Refine`'s own floor refuses them.
+  // Two matches, which `KabschRotation` would take.
   std::vector<PairwiseResult> twoMatches = ring;
   twoMatches[4].inlierMatches.resize(2);
   twoMatches[4].inliers = 2;
-  // And beside a ring that closes without it, so a thin pair that was dropped rather than refused
-  // would leave a loop to fit on.
+  // Beside a ring that closes without it, so a thin pair dropped instead of refused would leave a
+  // loop to fit on.
   std::vector<PairwiseResult> twoMatchChord = ring;
   twoMatchChord.push_back(Matched(0, 2, truth, lens));
   twoMatchChord.back().inlierMatches.resize(2);
   twoMatchChord.back().inliers = 2;
 
-  // An open chain beside a closed triangle of frames nothing anchors. The solve leaves the triangle
-  // unplaced, so the loop is not one the fit may score: counted, it let the chain's priors fit the
-  // lens to 502.7 of 500 under an earlier rule (a reviewer's probe) — a least that is the priors'
-  // rather than the pixels', which is what the loop check exists to refuse.
+  // An open chain beside a closed triangle of frames nothing anchors. The triangle is left
+  // unplaced, so its loop may not count: the least would then be the priors' and not the pixels'.
   std::vector<Quat> islandTruth = truth;
   islandTruth.insert(islandTruth.end(), truth.begin(), truth.begin() + 3);
   std::vector<PairwiseResult> chainAndIsland = chain;
@@ -1387,8 +1262,8 @@ TEST_F(Refine, ALensNothingCanSeeIsPassedThrough) {
   std::vector<FramePrior> islandPriors = PriorsOut(truth);
   for (int i = kFrames; i < kFrames + 3; ++i) islandPriors.push_back(NoPrior(i));
 
-  // A loop of turns about the viewing axis: every pixel wheels about the centre by the same angle
-  // under any focal length, so the cost is flat and there is no least to find.
+  // Turns about the viewing axis: every pixel wheels about the centre by the same angle under any
+  // focal length, so there is no least to find.
   std::vector<Quat> rolling;
   for (int i = 0; i < kFrames; ++i) {
     rolling.push_back(FromAxisAngle(Vec3{0, 0, 1}, 2.0 * std::numbers::pi * i / kFrames));
@@ -1412,18 +1287,15 @@ TEST_F(Refine, ALensNothingCanSeeIsPassedThrough) {
                {chainAndIsland, islandPriors, 0.92, "an open chain beside an unplaced loop, short"},
                {rolled, PriorsOut(rolling), 1.08, "a loop about the viewing axis"},
                // Each end of the bracket on its own, since each half of the rise test looks only
-               // one way: at a least on the long end the cost short of it rises and past it falls.
-               // Nothing else refuses these — the lens handed in is hundreds of the least's
-               // standard deviations from it — and the rows further out are the same refusal from
-               // a truth well past the end.
+               // one way, and then the same from well past it.
                {ring, priors, 1.0 / 1.41, "a focal length just past the long end of the search"},
                {ring, priors, 1.0 / 0.695, "a focal length just past the short end of the search"},
                {ring, priors, 1.0 / 1.6, "a focal length past the long end of the search"},
                {ring, priors, 1.0 / 0.6, "a focal length past the short end of the search"},
                {ring, priors, 2.5, "a focal length far outside the search"}};
   for (const auto& [pairs, poses, scale, why] : cases) {
-    // Every field away from its default, so passing each through is told apart from resetting
-    // it — the distortion small enough that the fit decision is still about the focal length.
+    // Every field away from its default, so passing it through is told apart from resetting it. The
+    // distortion is small enough that the focal length still decides the fit.
     Intrinsics initial = Scaled(lens, scale);
     initial.k1 = -1e-3;
     initial.k2 = 2e-4;
@@ -1447,7 +1319,7 @@ TEST_F(Refine, ALensNothingCanSeeIsPassedThrough) {
     EXPECT_EQ(out.width, initial.width) << why;
     EXPECT_EQ(out.height, initial.height) << why;
     EXPECT_EQ(out.rollingShutterLineTimeNs, initial.rollingShutterLineTimeNs) << why;
-    // And the rotations are the solve of the pairs' own rotations, not of a trial's: how far the
+    // The rotations are the solve of the pairs' own rotations and not of a trial's: how far the
     // answer says it leaves them is how far it does.
     const std::vector<FrameId>& placed = solved.value.frames;
     const auto at = [&](const FrameId& frame) {
@@ -1464,9 +1336,9 @@ TEST_F(Refine, ALensNothingCanSeeIsPassedThrough) {
   }
 }
 
-// The shapes the noisy tests share: the ring, the ring with its closing pair swapped for one that
-// skips a frame — its one loop thirty and thirty degrees against sixty — a triangle, and two rows of
-// four thirty degrees apart each way, four loops none of which wraps.
+// The ring; the ring with its closing pair swapped for one that skips a frame, so that its one loop
+// is thirty and thirty degrees against sixty; a triangle; and two rows of four thirty degrees apart
+// each way.
 struct NoisyShapes {
   std::vector<Quat> truth = Ring();
   std::vector<Quat> grid;
@@ -1494,21 +1366,11 @@ struct NoisyShapes {
   }
 };
 
-/**
- * A loop too small to see the focal length through the pairs' noise is not a fit, and a ring or a
- * grid carrying the same noise is.
- *
- * Handed the right lens, with 0.8 px of noise on every match — ORB's pair residual on the photograph
- * ring — the skipping ring was fitted every time and up to 1.5% out, the rotations ten times worse
- * than the right lens gave them and the edge error reading clean (round 3). A rule that asked the
- * cost to double within half a percent of its least then took it in six seeds of two hundred, seed
- * 101 among them at 2.2% out (round 4): the cost at the least is the loops' residual, which is
- * independent of how far the noise moved the least, so judging by it selects nothing. Judged by the
- * precision the pairs' own residuals give, the skipping ring and the triangle sit at 0.39% or worse
- * at 0.4 px and the grid at 0.15% or better at 0.8, in every seed — so a handful of seeds decides it,
- * and seed 101 is here for the record. The ring and the grid are the other half: a rule that refused
- * every noisy fit would pass the first half alone.
- */
+// 0.8 px is ORB's residual on the photograph ring. It moves the skipping ring's least by up to 2.2%
+// (seed 101), and the cost there says nothing of that. Judged by the pairs' own residuals, the
+// skipping ring and the triangle are precise to 0.39% or worse at 0.4 px, and the grid to 0.15% or
+// better at 0.8 px, in every seed. The ring and the grid are here because a rule that refused every
+// noisy fit would pass the rest.
 TEST_F(Refine, ALoopTooSmallToSeeThroughTheNoiseIsNotAFit) {
   const NoisyShapes shapes;
   const Intrinsics lens = TrueLens();
@@ -1519,8 +1381,8 @@ TEST_F(Refine, ALoopTooSmallToSeeThroughTheNoiseIsNotAFit) {
           std::tuple{shapes.triangle, shapes.truth, 0.8, false, "a triangle"},
           std::tuple{shapes.triangle, shapes.truth, 0.4, false, "a triangle, at 0.4 px"},
           std::tuple{shapes.gridPairs, shapes.grid, 0.8, true, "a grid"},
-          // Precise to 0.33% at the best: a spread that counted every axis of a pair's rotation as
-          // well measured as the two across its view read it three times tighter, and took it.
+          // Precise to 0.33% at the best. Counting a pair's turn about its own view as well
+          // measured as the other two would read it three times tighter, and take it.
           std::tuple{shapes.gridPairs, shapes.grid, 2.0, false, "a grid, at 2 px"},
           std::tuple{shapes.ring, shapes.truth, 0.8, true, "a ring"}}) {
       const Result<GlobalSolution> solved =
@@ -1528,7 +1390,7 @@ TEST_F(Refine, ALoopTooSmallToSeeThroughTheNoiseIsNotAFit) {
       ASSERT_TRUE(solved.ok()) << why << ": " << solved.status.detail;
       EXPECT_EQ(Fitted(solved.value), fits) << why << ", seed " << seed;
       if (fits) {
-        // 0.39% in the worst of two hundred of the grid's seeds, 0.03% in the ring's.
+        // The worst of two hundred seeds: 0.39% for the grid, 0.03% for the ring.
         EXPECT_NEAR(solved.value.intrinsics.fx / lens.fx, 1.0, 0.006) << why << ", seed " << seed;
       } else {
         EXPECT_EQ(solved.value.intrinsics.fx, lens.fx) << why << ", seed " << seed;
@@ -1537,12 +1399,8 @@ TEST_F(Refine, ALoopTooSmallToSeeThroughTheNoiseIsNotAFit) {
   }
 }
 
-/**
- * One noisy pair of a ring is enough for its focal scale not to be taken, however quiet the rest.
- *
- * The solve puts the loop's misfit where the pairs say least. Pooled with the others' noise this pair's
- * would be hidden, and every seed would be fitted, up to 0.8% out.
- */
+// The solve puts a loop's misfit on the pair that counts least. Pooled with the others' noise this
+// pair's would be hidden, and the fit up to 0.8% out.
 TEST_F(Refine, ANoisyThinPairIsWeighedByItsOwnNoise) {
   const NoisyShapes shapes;
   const Intrinsics lens = TrueLens();
@@ -1558,10 +1416,8 @@ TEST_F(Refine, ANoisyThinPairIsWeighedByItsOwnNoise) {
   }
 }
 
-/**
- * And a pair that reads quieter than the rest is no surer than them: three matches can agree by luck,
- * and taken at its word this pair would have half of these rings fitted.
- */
+// Three matches can agree by luck. Taken at its word this pair would have half of these rings
+// fitted.
 TEST_F(Refine, AThinPairThatHappensToAgreeIsNoSurerThanTheRest) {
   const NoisyShapes shapes;
   for (const uint32_t seed : {1u, 2u, 3u, 4u, 5u, 6u}) {
@@ -1575,10 +1431,8 @@ TEST_F(Refine, AThinPairThatHappensToAgreeIsNoSurerThanTheRest) {
   }
 }
 
-/**
- * A pair measured both ways is one measurement: the grid at 1.5 px is too loose to be fitted and stays
- * so with every pair also carried the other way round, and at 1 px it is precise enough either way.
- */
+// At 1.5 px the grid is too loose to be fitted and stays so with every pair also carried the other
+// way round. At 1 px it is precise enough either way.
 TEST_F(Refine, APairMeasuredBothWaysIsNotTwiceAsSure) {
   const NoisyShapes shapes;
   const Intrinsics lens = TrueLens();
@@ -1607,19 +1461,10 @@ TEST_F(Refine, APairMeasuredBothWaysIsNotTwiceAsSure) {
   }
 }
 
-/**
- * A loop that sees the focal length only roughly does not override the lens it is handed, however
- * far from it its least lies — not the right one, and not one 8% out — and nor do many of them.
- *
- * A lens model a little wrong moves a weak loop's least by more than its noise does: such a loop
- * reads the focal length through the curve of the tangent, and reads distortion through the same
- * curve. Handed the right focal length with an unreported k1 of -0.01 — 2.6 px at the corner — the
- * skipping ring and the triangle put their least 1.6% out on exact matches, 5.0 to 5.1% at -0.03,
- * and a rule that took a least far enough from the lens handed in as refuting it fitted there, the
- * rotations seven times worse (round 6). So the lens handed in stands, right or 8% out; correcting a
- * lens a weak loop cannot see precisely is for a capture with the loops to do it, or for the lens a
- * device keeps.
- */
+// A lens model a little wrong moves a weak loop's least by more than noise does, since both are
+// read through the curve of the tangent. With an unreported k1 of -0.01, which is 2.6 px at the
+// corner, the skipping ring and the triangle put it 1.6% out on exact matches, and about 5% at
+// -0.03.
 TEST_F(Refine, ALoopTooRoughToFitDoesNotOverrideTheLensHandedIn) {
   const NoisyShapes shapes;
   const Intrinsics lens = TrueLens();
@@ -1647,10 +1492,8 @@ TEST_F(Refine, ALoopTooRoughToFitDoesNotOverrideTheLensHandedIn) {
       }
     }
   }
-  // Many weak loops are no stronger than one against a lens model a little wrong: a ring open at one
-  // pair with a chord across every other frame has matches enough for its noise to read under 0.17%
-  // at 0.4 px, and under that same k1 of -0.01 its least lies 1.8% out, the rotations six times
-  // worse. A half-pixel misreading moves it 0.30%, as it does one loop (round 7).
+  // Many weak loops are no stronger than one against a wrong lens model. With a chord across every
+  // other frame the noise reads under 0.17% at 0.4 px, and the least is 1.8% out at a k1 of -0.01.
   for (const double k1 : {-0.005, -0.01}) {
     Intrinsics distorted = lens;
     distorted.k1 = k1;
@@ -1666,10 +1509,8 @@ TEST_F(Refine, ALoopTooRoughToFitDoesNotOverrideTheLensHandedIn) {
       EXPECT_EQ(solved.value.intrinsics.fx, lens.fx) << "chords, " << k1 << ", seed " << seed;
     }
   }
-  // And at the size the page grabs at, twice this lens: the misreading is a fraction of the focal
-  // length, not a count of pixels, since a lens's distortion does not change with the size of the
-  // frame it is read into. Measured in pixels, it halved here, and the chords were fitted 1.6% out,
-  // the rotations six times worse (round 8).
+  // At the size the page grabs at, twice this lens. Distortion is a fraction of the focal length:
+  // counted in pixels it would halve here, and the chords would be fitted.
   Intrinsics doubled = lens;
   doubled.fx *= 2.0;
   doubled.fy *= 2.0;
@@ -1692,8 +1533,8 @@ TEST_F(Refine, ALoopTooRoughToFitDoesNotOverrideTheLensHandedIn) {
       EXPECT_FALSE(Fitted(solved.value)) << "chords at 1280, " << k1 << ", seed " << seed;
     }
   }
-  // A ring has the loops to absorb the same distortion into a focal length a little off and keep its
-  // rotations right, and is fitted: 0.24% short, the rotations within a hundredth of a degree.
+  // A ring has the loops to absorb the same distortion into a focal length a little off: 0.24%
+  // short, the rotations within a hundredth of a degree.
   Intrinsics distorted = lens;
   distorted.k1 = -0.01;
   const Result<GlobalSolution> ring =
@@ -1705,7 +1546,7 @@ TEST_F(Refine, ALoopTooRoughToFitDoesNotOverrideTheLensHandedIn) {
   ASSERT_TRUE(absorbed.valid);
   EXPECT_LT(absorbed.maxDeg, 0.01);
 
-  // And a lens 8% out stands too: 400 seeds of the skipping ring passed it through.
+  // A lens 8% out stands too.
   for (const uint32_t seed : {1u, 2u, 3u, 4u, 5u, 6u}) {
     for (const double scale : {0.92, 1.08}) {
       const Result<GlobalSolution> solved =
@@ -1718,11 +1559,8 @@ TEST_F(Refine, ALoopTooRoughToFitDoesNotOverrideTheLensHandedIn) {
   }
 }
 
-/**
- * Noise and a lens a little wrong are added up, not judged one at a time. The grid at 1.08 px is
- * within the two tenths of a percent a fit is taken at by either alone. In the first seed the two
- * together read 0.202%, and in the second 0.196%.
- */
+// The grid at 1.08 px is within the two tenths of a percent a fit is taken at by either alone.
+// Together they read 0.202% in the first seed and 0.196% in the second.
 TEST_F(Refine, NoiseAndModelErrorEachWithinTheThresholdCanBeOverItTogether) {
   const NoisyShapes shapes;
   for (const auto& [seed, fits] : {std::pair{1u, false}, std::pair{2u, true}}) {
@@ -1734,10 +1572,8 @@ TEST_F(Refine, NoiseAndModelErrorEachWithinTheThresholdCanBeOverItTogether) {
   }
 }
 
-/**
- * A lens that gives its own frame's corner no direction is not fitted: how far a wrong lens could move
- * the least is measured by misreading that corner.
- */
+// How far a wrong lens could move the least is measured by misreading the frame's corner, and here
+// that has no direction.
 TEST_F(Refine, ALensThatFoldsInsideItsFrameIsNotMisreadOrFitted) {
   Intrinsics folded = TrueLens();
   folded.k1 = -0.3;
@@ -1749,19 +1585,15 @@ TEST_F(Refine, ALensThatFoldsInsideItsFrameIsNotMisreadOrFitted) {
   EXPECT_FALSE(Fitted(solved.value));
 }
 
-/**
- * Matches that disagree with the pair's own inlier count, or that are not pixels, are refused.
- *
- * The count is the weight and the matches are what it counts, so a pair carrying both says the
- * same thing twice; where they differ one of them is wrong and nothing here can say which.
- */
+// The count and the matches say the same thing twice, and where they differ nothing here can say
+// which is wrong.
 TEST_F(Refine, MatchesThatAreNotThePairsInliersAreRefused) {
   const std::vector<Quat> truth = Ring();
   const std::vector<PairwiseResult> pairs = MatchedRing(truth, TrueLens());
   const std::vector<FramePrior> priors = PriorsOut(truth);
   ASSERT_TRUE(engine_.Refine(pairs, priors, TrueLens()).ok()) << "the base case must be valid";
 
-  // Both ways, since a check that refused only more matches than inliers passes the other.
+  // Both ways, since a check for more matches than inliers passes the other.
   for (const int32_t off : {-1, 1}) {
     std::vector<PairwiseResult> miscounted = pairs;
     miscounted[3].inliers += off;
@@ -1770,8 +1602,7 @@ TEST_F(Refine, MatchesThatAreNotThePairsInliersAreRefused) {
     EXPECT_NE(counted.status.detail.find("matches"), std::string::npos) << counted.status.detail;
   }
 
-  // Each coordinate on its own, since a check that read some of them passes a match wrong in the
-  // others.
+  // Each coordinate on its own.
   for (float PixelMatch::*field : {&PixelMatch::ax, &PixelMatch::ay, &PixelMatch::bx,
                                    &PixelMatch::by}) {
     for (const float bad : {std::numeric_limits<float>::quiet_NaN(),
@@ -1784,30 +1615,22 @@ TEST_F(Refine, MatchesThatAreNotThePairsInliersAreRefused) {
     }
   }
 
-  // Nor is a match nobody set: a default `PixelMatch` is not a pixel, rather than the image's
-  // corner matched to itself, which is finite, counted, and pulled a fit 3% out in a reviewer's
-  // probe.
+  // A default `PixelMatch` is not a pixel. Were it the image's corner matched to itself, it would
+  // be finite, counted, and pull the fit.
   std::vector<PairwiseResult> unset = pairs;
   unset[3].inlierMatches[2] = PixelMatch{};
   const Result<GlobalSolution> unsetAnswer = engine_.Refine(unset, priors, TrueLens());
   EXPECT_EQ(unsetAnswer.status.code, StatusCode::InvalidArgument);
   EXPECT_NE(unsetAnswer.status.detail.find("matches"), std::string::npos) << unsetAnswer.status.detail;
 
-  // An unaccepted pair's matches are not read, as nothing else it carries is.
   std::vector<PairwiseResult> unread = pairs;
   unread[3].accepted = false;
   unread[3].inliers -= 1;
   EXPECT_TRUE(engine_.Refine(unread, priors, TrueLens()).ok());
 }
 
-/**
- * Frames the solve cannot place take no part in the fit.
- *
- * Two frames with no prior, joined only to each other, are an island the solver leaves unplaced at
- * the identity and out of its edge figures. Their pair was once scored against that identity, and
- * its whole angle — which shrinks as the focal length grows — pulled the fit: a 20-match island
- * moved it to 504.6 of 500, and a full one stopped it (a reviewer's reproduction, round 1).
- */
+// Two frames with no prior, joined only to each other, are left unplaced at the identity. Scored
+// against that, their pair's whole angle would pull the focal length.
 TEST_F(Refine, AnIslandTheSolveCannotPlaceDoesNotMoveTheFit) {
   std::vector<Quat> truth = Ring();
   truth.push_back(AboutY(5));
@@ -1821,8 +1644,7 @@ TEST_F(Refine, AnIslandTheSolveCannotPlaceDoesNotMoveTheFit) {
   PairwiseResult small = full;
   small.inlierMatches.resize(20);
   small.inliers = 20;
-  // And one too thin to refit, which is no reason to pass through: the fewest-matches rule is about
-  // the pairs the fit is scored on, and this one is not.
+  // Too thin to refit, which only matters for a pair the fit is scored on.
   PairwiseResult thin = full;
   thin.inlierMatches.resize(2);
   thin.inliers = 2;
@@ -1839,21 +1661,11 @@ TEST_F(Refine, AnIslandTheSolveCannotPlaceDoesNotMoveTheFit) {
   }
 }
 
-/**
- * A focal length the search cannot score at an end of its range is not an answer.
- *
- * Under a lens that folds, a pixel near the edge of the frame has no direction once the focal length
- * is scaled down far enough. A pair whose matches are all out there lost them at the low end of the
- * bracket, the end's cost went infinite, and infinity passed for a cost that rose: the fit was taken
- * at the scale where that pair's matches ran out, with rotations tens of degrees out (a reviewer's
- * reproduction, round 1). Here the truth is outside the bracket, so the answer is the lens as given.
- *
- * The rows reach that answer two ways, and both are wanted. From -1.5 down, the edge pair keeps
- * fewer than three matches with a direction at the short end, so there is no search at all. At
- * -0.8 and -1.0 it keeps six: the search runs on those six at every scale, and it is the rise test
- * that refuses a truth past its end — which is the path the round-1 defect was on, and which the
- * first three rows never reached (a reviewer's instrumentation, round 2).
- */
+// Under a lens that folds, a pixel near the edge has no direction once the focal length is short
+// enough, and a trial that loses a pair's matches must not pass for one whose cost rose. The truth
+// is outside the bracket, so the lens comes back as given. At -0.8 and -1.0 the edge pair keeps
+// matches enough for the search to run, and the rise test refuses; from -1.5 down there is no
+// search.
 TEST_F(Refine, AScaleThatLosesMatchesIsNotAFit) {
   const std::vector<Quat> truth = Ring();
   const Intrinsics lens = TrueLens();
@@ -1870,7 +1682,7 @@ TEST_F(Refine, AScaleThatLosesMatchesIsNotAFit) {
   for (const double k3 : {-0.8, -1.0, -1.5, -2.0, -3.0}) {
     Intrinsics initial = Scaled(lens, 1.0 / 0.66);
     initial.k3 = k3;
-    // Which of the two ways the row takes, so a row that stopped reaching the search would say so.
+    // Which of the two ways the row takes.
     const Intrinsics shortest = Scaled(initial, 0.7);
     size_t kept = 0;
     for (const PixelMatch& match : edgeOnly.inlierMatches) {
@@ -1888,22 +1700,14 @@ TEST_F(Refine, AScaleThatLosesMatchesIsNotAFit) {
     ASSERT_TRUE(solved.ok()) << k3 << ": " << solved.status.detail;
     EXPECT_FALSE(Fitted(solved.value)) << k3;
     EXPECT_EQ(solved.value.intrinsics.fx, initial.fx) << k3;
-    // Not the rotations: passed through, they are the solve of the pairs' own `relativeRotation`s,
-    // which `Matched` leaves half a degree out on purpose.
+    // Not the rotations: `Matched` leaves the pairs' own half a degree out.
   }
 }
 
-/**
- * The two trials the rise test adds are trials like any other: one that cannot be scored means no
- * fit, rather than an infinite cost that passes for one that rose.
- *
- * A radial lens that folds, with the truth just past the short end of the bracket. The least is at
- * 0.7, and the rise test's shorter trial lies half a percent below it — below where the matches were
- * filtered. One match sits just inside the fold at 0.7, so it has a direction at every scale the
- * search tries and none at that one trial. Scored as infinity and not as a failure, that trial would
- * pass for a rise, and the longer one rises anyway, so the bracket's own end came back as the focal
- * length (round 3, where the ends of the bracket were the trials in question).
- */
+// The least is at the short end of the bracket, 0.7, and the rise test's shorter trial is half a
+// percent below, under where the matches were filtered. One match sits just inside the fold at 0.7,
+// so it has a direction at every scale the search tries and none at that trial. Scored as infinite,
+// the trial would pass for a rise.
 TEST_F(Refine, ATrialTheRiseTestAddsIsScoredLikeTheRest) {
   const std::vector<Quat> truth = Ring();
   Intrinsics handed = Scaled(TrueLens(), 1.0 / 0.695);
@@ -1938,17 +1742,10 @@ TEST_F(Refine, ATrialTheRiseTestAddsIsScoredLikeTheRest) {
   EXPECT_EQ(solved.value.intrinsics.fx, handed.fx);
 }
 
-/**
- * A match that loses its direction at a scale the search tries means the fit is not taken, not only
- * one that loses it at the shortest focal length. Not anywhere in the range: a window narrower than
- * the search's steps, 0.7127 to 0.7155 in a reviewer's probe, goes unseen (round 3).
- *
- * Under tangential distortion the pixels `Unproject` accepts are not a star about the centre, so a
- * match with a direction at the short end can lose it partway along and regain it: one pixel of
- * ninety did, and the golden section settled at the edge of the window where it had none — a lens
- * 3.2% out and a median of 0.31 degrees, reported as fitted (a reviewer's reproduction, round 2).
- * The same ring without that one match is fitted, so it is the match that is refused.
- */
+// Under tangential distortion the pixels `Unproject` accepts are not a star about the centre, so a
+// match can lose its direction partway along and regain it, and the search would settle at the edge
+// of that gap. The ring without the match is fitted. A gap narrower than the search's steps goes
+// unseen.
 TEST_F(Refine, AMatchThatLosesItsDirectionMidRangeIsNotAFit) {
   const std::vector<Quat> truth = Ring();
   Intrinsics handed = Scaled(TrueLens(), 0.6132);
@@ -1965,15 +1762,14 @@ TEST_F(Refine, AMatchThatLosesItsDirectionMidRangeIsNotAFit) {
   ASSERT_TRUE(Fitted(clean.value)) << "the ring without the stray match must fit";
   EXPECT_NEAR(clean.value.intrinsics.fx / lens.fx, 1.0, 3e-5);
 
-  // A pixel the lens as handed takes, and so one an engine working under it could keep; its
-  // partner is built under the same lens.
+  // The lens as handed takes this pixel, so an engine working under it could keep the match.
   const Pixel stray{165.966, 467.627};
   const UnprojectedDirection from = Unproject(handed, stray);
   ASSERT_TRUE(from.valid);
   const Quat exact = Normalize(Multiply(Conjugate(truth[4]), truth[3]));
   const ProjectedPixel to = Project(handed, Rotate(exact, from.direction));
   ASSERT_TRUE(to.valid);
-  // The premise the test rests on: a direction at the short end and none somewhere longer.
+  // The premise: a direction at the short end and none somewhere longer.
   ASSERT_TRUE(Unproject(Scaled(handed, 0.7), stray).valid);
   ASSERT_FALSE(Unproject(Scaled(handed, 1.05), stray).valid);
   ASSERT_FALSE(Unproject(Scaled(handed, 1.3), stray).valid);
@@ -1988,8 +1784,7 @@ TEST_F(Refine, AMatchThatLosesItsDirectionMidRangeIsNotAFit) {
   EXPECT_EQ(solved.value.intrinsics.fx, handed.fx);
 }
 
-// The lens `AMatchThatLosesItsDirectionMidRangeIsNotAFit` is handed, whose tangential terms make
-// the pixels `Unproject` accepts something other than a star about the centre.
+// The lens of the test above.
 Intrinsics Tangential() {
   Intrinsics handed = Scaled(TrueLens(), 0.6132);
   handed.k1 = -0.1696;
@@ -2000,8 +1795,8 @@ Intrinsics Tangential() {
   return handed;
 }
 
-// A match from `stray` in frame 3 to where its direction lands in frame 4, built under `handed`,
-// appended to the ring's pair between them.
+// A match from `stray` in frame 3 to where its direction lands in frame 4, both under `handed`,
+// added to the ring's pair between them.
 void AddStray(std::vector<PairwiseResult>& pairs, const std::vector<Quat>& truth,
               const Intrinsics& handed, const Pixel& stray) {
   const UnprojectedDirection from = Unproject(handed, stray);
@@ -2015,16 +1810,9 @@ void AddStray(std::vector<PairwiseResult>& pairs, const std::vector<Quat>& truth
   pairs[3].inliers += 1;
 }
 
-/**
- * The search's own trials count, not only the two the rise test adds: a match that loses its
- * direction at one scale the golden section tries, far from the least, means no fit.
- *
- * Its third trial is fixed by the bracket whatever the cost, since the first two are and the truth
- * lies between them. This match has no direction in a window around that scale and one everywhere
- * else — at the least and half a percent either side of it among them — so the search's trials are
- * the only thing that sees it (round 4, where the rise test's shorter trial had been refusing the
- * mid-range test's match too, and no test told the two apart).
- */
+// The golden section's third trial follows from the bracket and from the truth being nearer its
+// second than its first. This match has no direction around that scale and one at the least and
+// half a percent either side, so only the search's own trials see it.
 TEST_F(Refine, ATrialTheSearchMakesFarFromTheLeastCounts) {
   const std::vector<Quat> truth = Ring();
   const Intrinsics handed = Tangential();
@@ -2050,12 +1838,9 @@ TEST_F(Refine, ATrialTheSearchMakesFarFromTheLeastCounts) {
   EXPECT_EQ(solved.value.intrinsics.fx, handed.fx);
 }
 
-/**
- * And the rise test's longer trial counts as its shorter one does: a match that loses its direction
- * just past the least's upper step, with the truth just inside the long end of the bracket, means no
- * fit. A radial lens cannot build this — a longer focal length only brings a pixel nearer the centre
- * — and the tangential one can (round 4).
- */
+// A match that loses its direction just past the least's upper step, with the truth just inside the
+// long end of the bracket. A radial lens cannot build this, because a longer focal length only
+// brings a pixel nearer the centre.
 TEST_F(Refine, TheRiseTestsLongerTrialCountsToo) {
   const std::vector<Quat> truth = Ring();
   const Intrinsics handed = Tangential();

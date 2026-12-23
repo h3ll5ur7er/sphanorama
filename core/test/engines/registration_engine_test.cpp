@@ -1,21 +1,6 @@
-// V7 — how frames are aligned. This file covers feature extraction and pairwise matching; the
-// global refinement arrives in its own increment.
-//
-// It said "feature extraction only" until a reviewer read the whole file rather than the diff. The
-// branch that added `EstimatePairwise` added the whole matching half of this file below and never
-// touched these two lines, because a header at the top is outside every range diff — the shape
-// CLAUDE.md
-// records from PR #49's fourteenth round. The first thing a reader met was a sentence telling them
-// the tests they came for were somewhere else.
-//
-// Feature counts are not knowable in advance and would be meaningless if they were: how many
-// corners ORB finds on a checkerboard depends on its threshold, the pyramid, and the content's
-// contrast. So these assert invariants — a floor, a determinism, a refusal, an ordering between
-// textured and blank — rather than numbers, which is the shape the engineering skill asks for and
-// the shape that survives a detector being retuned.
-//
-// The whole file is conditional on OpenCV (ADR 0052), and native: the WASM builds have OpenCV too
-// since ADR 0069, and what they run of registration is `registration_accuracy_wasm.cpp`.
+// Feature extraction and what `EstimatePairwise` does with its inputs. How many features a detector
+// finds depends on its tuning, so these assert invariants: a floor, a refusal, an order, that
+// nothing is found where there is nothing.
 #include <gtest/gtest.h>
 
 #include <opencv2/core.hpp>
@@ -45,50 +30,31 @@ constexpr int32_t kWidth = 128;
 constexpr int32_t kHeight = 128;
 constexpr int32_t kTile = 16;
 
-/**
- * A checkerboard with a quadratic ramp on top: corners for a corner detector, gradients for a blob
- * detector, and no two tiles alike, so a matcher cannot be fooled by repetition.
- *
- * The ramp is quadratic rather than the obvious `(x + y) / 4` because a ramp in `x + y` is constant
- * along every anti-diagonal, which makes the two tiles facing each other across one byte-for-byte
- * equal. 49 of these 64 tiles repeated an earlier tile under that ramp, while the comment beside it
- * claimed none did — so the claim is a test below rather than a sentence here.
- */
+// A checkerboard with a quadratic ramp on top: corners for a corner detector, gradients for a blob
+// detector, and no two tiles alike. Quadratic, because a ramp in `x + y` is constant along an
+// anti-diagonal and makes tiles that face each other across one equal.
 uint8_t TexturedLuma(int32_t x, int32_t y) {
   const int32_t tile = ((x / kTile) + (y / kTile)) % 2 == 0 ? 40 : 210;
   return static_cast<uint8_t>((tile + (x * x + y * y * 3) / 16) % 256);
 }
 
-/**
- * A frame store that pads every row it allocates, which the contract permits and ours never does.
- *
- * It exists to reach the one rollback path that runs with both output frames *pinned*: the packing
- * guard fires after `Pin`, so `OwnedFrame`'s destructor has to release before it forgets. Nothing
- * else in the suite gets there — the reachable refusals all happen before the pins are taken — and
- * a reviewer showed that swapping those two lines leaves every test in the repository green while
- * orphaning the bytes of every refusal that holds a pin.
- */
+// A frame store that hands back another shape than it was asked for, as the contract permits and
+// ours never does. The engine checks that after pinning both of its frames, so this also reaches
+// the one rollback that has to release before it forgets.
 class PaddingFrameStore : public IFrameStoreAccess {
  public:
-  /** How this store lies about what it allocated. */
   enum class Lie {
-    PadRows,     ///< allocate wider than asked and report the asked-for width: stride != width
-    ShortRows,   ///< allocate *fewer* rows than asked and report the asked-for height
+    PadRows,     // more bytes a row than asked for, so `stride != width`
+    ShortRows,   // a row fewer than asked for, and nothing said of it
   };
 
   explicit PaddingFrameStore(int64_t ceiling, Lie lie = Lie::PadRows)
       : inner_(ceiling), lie_(lie) {}
 
   Result<FrameRef> Allocate(int32_t width, int32_t height, PixelFormat format) override {
-    // Two different lies, because the engine's store check has two halves and `PadRows` reaches
-    // only one of them. A store that pads rows keeps the total large enough for any size check to
-    // pass; one that drops a row keeps `stride == width` and fails only the size check.
-    //
-    // **Only the engine's own allocations are lied to.** The descriptor and keypoint frames are
-    // `Gray8`; the frame a test paints is not. Lying about both made the short-rows case refuse at
-    // the *input* geometry guard instead — the test passed, asserting the wrong status code, for
-    // the wrong reason, and neutering the check it was written for changed nothing. Found by
-    // sabotaging it.
+    // Only to the engine's own allocations, which are `Gray8`: a frame painted by a test would be
+    // refused as input, before what these are here for. Each lie fails one half of the engine's
+    // check: padded rows are always large enough in all, and a missing row keeps the stride.
     const bool engineOwn = format == PixelFormat::Gray8;
     const int32_t realWidth = (engineOwn && lie_ == Lie::PadRows) ? width + kPad : width;
     const int32_t realHeight =
@@ -120,7 +86,7 @@ class PaddingFrameStore : public IFrameStoreAccess {
  private:
   static constexpr int32_t kPad = 8;
 
-  /** The entry as the inner store knows it — the padded one, keyed by id. */
+  // The entry as the inner store knows it.
   FrameRef Real(const FrameRef& frame) const {
     for (const FrameRef& padded : padded_) {
       if (padded.id.value == frame.id.value) return padded;
@@ -139,13 +105,8 @@ class Extraction : public ::testing::TestWithParam<FeatureDetector> {
 
   FeatureRegistrationEngine Engine() { return FeatureRegistrationEngine{store, GetParam()}; }
 
-  /**
-   * The lens the textured frames are taken to have been seen through — square, centred, undistorted.
-   *
-   * Undistorted on purpose: these tests are about matching and the rotation fit, and a Brown-Conrady
-   * term here would mean a failure could be either. The distortion path is `camera_model`'s own
-   * tests' subject, and ADR 0054 records that a wrong lens makes this engine wrong quietly.
-   */
+  // Square, centred and undistorted, so that a failure is about the matching. Distortion is
+  // `camera_model_test.cpp`'s.
   static Intrinsics Lens(int32_t edge = kWidth) {
     Intrinsics lens{};
     lens.fx = lens.fy = static_cast<double>(edge);
@@ -154,26 +115,16 @@ class Extraction : public ::testing::TestWithParam<FeatureDetector> {
     return lens;
   }
 
-  /**
-   * A frame of `edge` square whose RGBA8 luma at (x, y) is whatever `paint` says.
-   *
-   * Void with an out-parameter rather than returning the frame, because the assertions have to be
-   * `ASSERT_*` and `ASSERT_*` cannot appear in a function that returns a value. With `EXPECT_*` a
-   * refused `Allocate` left `pinned.value` an empty span and the loop wrote 65,536 pixels through
-   * its null `data()` — killing the binary with no `[  FAILED  ]` line, which is exactly the
-   * crash-reads-as-clean case this file's own comments warn about. The tight-ceiling fixtures below
-   * make a refused `Allocate` an ordinary event rather than a hypothetical.
-   */
+  // A frame of `edge` square whose RGBA8 luma at (x, y) is what `paint` says. Void, because
+  // `ASSERT_*` returns nothing: with `EXPECT_*` a refused `Allocate` would go on to write through a
+  // null span.
   template <typename Painter>
   void Paint(FrameRef* out, Painter paint, int32_t edge = kWidth) {
     ASSERT_NE(out, nullptr);
     const Result<FrameRef> allocated = store.Allocate(edge, edge, PixelFormat::RGBA8);
     ASSERT_TRUE(allocated.ok()) << allocated.status.detail;
     const FrameRef frame = allocated.value;
-    // Given back on every path out, including the `ASSERT_*` below, which returns from this helper
-    // and not from the caller. An earlier version wrote that cleanup as an `if` — correct, and
-    // unreachable: `Pin` cannot fail for a frame this line just allocated in this store, so nothing
-    // ever entered it. A destructor needs no such branch and is right whether or not one exists.
+    // Given back on every path out, the `ASSERT_*` below included.
     struct GiveBack {
       IFrameStoreAccess& frames;
       FrameRef frame;
@@ -181,22 +132,7 @@ class Extraction : public ::testing::TestWithParam<FeatureDetector> {
       bool held = false;
       ~GiveBack() {
         if (keep) return;
-        // **The pin comes off before the frame goes**, which is the ordering the engine keeps and
-        // has a test named for (`ARollbackHoldingPinsGivesTheBytesBackBeforeItForgetsThem`, driven
-        // through `PaddingFrameStore`). `Forget` refuses a pinned frame and keeps the entry, so
-        // forgetting first would leave the store accounting for bytes nobody holds.
-        //
-        // **Everything below this line is unreachable today, and that is measured rather than
-        // assumed.** `ADD_FAILURE()` here leaves 808 tests green and never prints; moved above the
-        // early return it fires on every `Paint`, always with `keep=true, held=false`. Both exits
-        // that could reach it are shut: `Pin` cannot fail for a frame this line just allocated in
-        // this store, and `Pin` cannot hand back a null span for a non-empty allocation.
-        //
-        // It stays as *cleanup* rather than as a guard, which is the distinction: a destructor is
-        // correct by construction and needs no reachability argument, where a branch that decides
-        // behaviour does. What it must not do is claim more than that — an earlier version of this
-        // comment presented these two assertions as load-bearing on the strength of a measurement
-        // taken with the assertion above forced to fire, which is a different program.
+        // The pin comes off first: `Forget` refuses a pinned frame.
         if (held) {
           EXPECT_TRUE(frames.Release(frame).ok()) << "a pin this helper took would not come off";
         }
@@ -239,17 +175,14 @@ class Extraction : public ::testing::TestWithParam<FeatureDetector> {
   FrameRef Textured(int32_t edge = kWidth) {
     FrameRef frame;
     Paint(&frame, TexturedLuma, edge);
-    // `Paint` is void, so its `ASSERT_*` failures return from *it* and not from the caller: without
-    // this the caller would go on to extract from a default-constructed handle and assert against
-    // whatever that produced, reporting a second, invented failure on top of the real one.
+    // A failed `ASSERT_*` in `Paint` returns from `Paint` only, so without this the caller would
+    // extract from a handle that names nothing.
     EXPECT_NE(frame.id.value, 0U) << "the painter did not produce a frame";
     return frame;
   }
 
-  /**
-   * A frame ruled into eight-pixel squares, on which SIFT answers 740 features for a request of 500.
-   * AKAZE answers exactly 500 on it, which the test below names rather than skips.
-   */
+  // A frame ruled into eight-pixel squares, on which SIFT answers 740 features for a request of 500
+  // and AKAZE exactly 500.
   FrameRef Ruled(int32_t edge) {
     FrameRef frame;
     Paint(&frame, [](int32_t x, int32_t y) -> uint8_t {
@@ -259,42 +192,27 @@ class Extraction : public ::testing::TestWithParam<FeatureDetector> {
     return frame;
   }
 
-  /**
-   * The same detector, made independently of the engine's own `Make()` — including its cap.
-   *
-   * The cap has to be here too, and an earlier version left it out on the reasoning that the engine
-   * truncates afterwards so the oracle's extra features could just be trimmed. That is false: a
-   * detector *asked* for 50 features does not return the first 50 an uncapped one returns.
-   * `retainBest` selects by response across the whole set, so the two lists differ from row 0. The
-   * comparison was inert only because no frame in this file reaches the cap; lowering
-   * `kMaxFeaturesPerFrame` to 50 failed all three rows while the engine was entirely correct.
-   *
-   * The cap comes from the engine's header rather than being restated here, so tuning it moves both
-   * sides at once. What stays independent is everything this oracle is for: the detector mapping,
-   * the ordering and the coordinates — an oracle sharing `Make()` would agree with a wrong mapping.
-   */
+  // The same detector as the engine's, made apart from its `Make()`, so that a wrong mapping, order
+  // or coordinate shows. With the engine's cap, because a detector asked for 500 does not answer
+  // with the first 500 of an uncapped one's list.
   static cv::Ptr<cv::Feature2D> OpenCvDetector(FeatureDetector detector) {
     switch (detector) {
       case FeatureDetector::Orb: {
-        // Asked for more than any frame here holds, because which of them the engine keeps is
-        // `Spread`'s subject rather than this oracle's.
+        // More than any frame here holds, because which of them the engine keeps is `SpreadKept`'s
+        // subject.
         cv::Ptr<cv::ORB> orb = cv::ORB::create(100 * kMaxFeaturesPerFrame);
         orb->setFastThreshold(7);
         return orb;
       }
       case FeatureDetector::Sift:  return cv::SIFT::create(kMaxFeaturesPerFrame);
       case FeatureDetector::Akaze: {
-        // OpenCV's defaults taken *from OpenCV*, with the one value this project overrides set
-        // afterwards. This used to restate all seven, which made the oracle a second copy of the
-        // engine's list rather than an independent check of it: a reviewer changed `nOctaveLayers`
-        // in `Make()` and here together, and every test passed while AKAZE ran with a number nobody
-        // chose. Now only `Make()` restates them, so that drift fails the row comparisons.
+        // OpenCV's defaults as OpenCV has them. The engine restates them, and this must not.
         cv::Ptr<cv::AKAZE> akaze = cv::AKAZE::create();
         akaze->setMaxPoints(kMaxFeaturesPerFrame);
         return akaze;
       }
       case FeatureDetector::Count:
-        break;   // not a detector; the engine refuses it and so does this oracle
+        break;   // not a detector, and the engine refuses it
     }
     return {};
   }
@@ -317,8 +235,7 @@ TEST_P(Extraction, FindsFeaturesOnTexturedContent) {
 }
 
 TEST_P(Extraction, ASetSaysTheShapeOfTheFrameItWasFoundIn) {
-  // Not square, so a set that swapped the two would say the frame was held the other way round,
-  // and be read through the lens turned (ADR 0082).
+  // Not square, so a set that swapped the two would be read through the lens turned (ADR 0082).
   FeatureRegistrationEngine engine = Engine();
   const Result<FrameRef> allocated = store.Allocate(kWidth, kHeight / 2, PixelFormat::RGBA8);
   ASSERT_TRUE(allocated.ok()) << allocated.status.detail;
@@ -342,34 +259,23 @@ TEST_P(Extraction, ASetSaysTheShapeOfTheFrameItWasFoundIn) {
 }
 
 TEST_P(Extraction, FindsNothingOnAFlatFrame) {
-  // The invariant that separates "found features" from "returned a number". A frame with no
-  // gradient anywhere has nothing to find, and a detector reporting features on it is reporting
-  // noise — which would then be matched against noise in the next frame.
   FeatureRegistrationEngine engine = Engine();
   const Result<FeatureSet> features = engine.ExtractFeatures(Blank());
 
   ASSERT_TRUE(features.ok()) << features.status.detail;
   EXPECT_EQ(features.value.count, 0);
-  // `count == 0` promises there is nothing to forget, and `ForgetOutputs` branches on that promise.
-  // Unasserted, an engine that allocated two empty frames and reported zero would leak them
-  // silently on every flat frame in a capture.
+  // `count == 0` promises that there is nothing to forget.
   EXPECT_EQ(features.value.descriptors.id.value, 0U) << "count == 0 must mean no frame was taken";
   EXPECT_EQ(features.value.keypoints.id.value, 0U);
   EXPECT_EQ(store.Forget(features.value.descriptors).code, StatusCode::NotFound);
-  // **Stamped even with nothing in it**, which is a fact about where one assignment sits: `Extract`
-  // writes `extractor` above its `count == 0` early return. Move it below and this set comes back
-  // unstamped, `EstimatePairwise`'s provenance guard refuses it instead of the count guard, and
-  // `EstimatePairwiseForgetsNoneOfTheFourFramesItIsHanded` stops driving the guard it is named for
-  // — measured, with the whole suite green either way until this line existed. A reviewer argued in
-  // round 3 that a value no caller reads is not worth a test; round 4 measured that the reordering
-  // restores a defect invisibly, which settles it the other way.
+  // Stamped even with nothing in it: `EstimatePairwise` then refuses it for being empty and not as
+  // another extractor's.
   EXPECT_NE(features.value.extractor, 0)
       << "a set with nothing in it is still this engine's, and the guards downstream rely on it";
 }
 
 TEST_P(Extraction, IsDeterministic) {
-  // Two extractions of the same pixels agree bit for bit. Without this a registration run is not
-  // reproducible, and neither is any accuracy number measured from one.
+  // Without this no accuracy figure could be made twice.
   FeatureRegistrationEngine engine = Engine();
   const FrameRef frame = Textured();
 
@@ -392,8 +298,7 @@ TEST_P(Extraction, IsDeterministic) {
 }
 
 TEST_P(Extraction, TheDescriptorFrameHoldsExactlyTheDescriptorsItClaims) {
-  // ADR 0051's shape, asserted rather than assumed: `count` rows of the detector's descriptor
-  // width, tightly packed. A caller reading these bytes has only `count` and the frame to go on.
+  // ADR 0051's shape. A caller has only `count` and the frame to go on.
   FeatureRegistrationEngine engine = Engine();
   const Result<FeatureSet> features = engine.ExtractFeatures(Textured());
   ASSERT_TRUE(features.ok()) << features.status.detail;
@@ -404,11 +309,8 @@ TEST_P(Extraction, TheDescriptorFrameHoldsExactlyTheDescriptorsItClaims) {
   EXPECT_EQ(descriptors.format, PixelFormat::Gray8);
   EXPECT_EQ(descriptors.stride, descriptors.width) << "tightly packed, per ADR 0051";
 
-  // What the row width should be, asked of OpenCV rather than recomputed from the engine's own
-  // expression. Without this the test is satisfied by any self-consistent width: an engine that
-  // sized rows by `descriptors.cols` and forgot `elemSize()` would allocate 128-byte SIFT rows,
-  // copy 128 bytes into each, and agree with every other assertion in this test. It also re-states
-  // the detector mapping independently, so a `Make()` that handed back the wrong detector is caught.
+  // Asked of OpenCV, because any width that agrees with itself would pass: SIFT's rows are 128
+  // floats and not 128 bytes.
   const cv::Ptr<cv::Feature2D> reference = OpenCvDetector(GetParam());
   ASSERT_TRUE(reference) << "no reference detector for this parameter";
   EXPECT_EQ(descriptors.width,
@@ -424,15 +326,8 @@ TEST_P(Extraction, TheDescriptorFrameHoldsExactlyTheDescriptorsItClaims) {
 }
 
 TEST_P(Extraction, EachDescriptorStaysWithItsKeypoint) {
-  // The pairing, which nothing checked: gathering descriptor rows by their position instead of
-  // through the same permutation as the keypoints left every test in the repository green. A
-  // descriptor filed against the wrong keypoint is not a crash and not a leak — it is a matcher
-  // that confidently corresponds the wrong features, which is the one failure this whole engine
-  // exists to avoid and the hardest to see afterwards.
-  //
-  // Checked against the detector run independently, ordered the way `FeatureSet` promises, so both
-  // halves of each row are compared: the coordinates *and* the descriptor bytes that must belong
-  // to them.
+  // A descriptor filed against another keypoint is a matcher that confidently pairs the wrong
+  // features. Against the detector run on its own, in the order `FeatureSet` promises.
   FeatureRegistrationEngine engine = Engine();
   const FrameRef source = Textured();
   const Result<FeatureSet> features = engine.ExtractFeatures(source);
@@ -480,10 +375,6 @@ TEST_P(Extraction, EachDescriptorStaysWithItsKeypoint) {
 }
 
 TEST_P(Extraction, TheKeypointFrameHoldsACoordinatePairPerFeature) {
-  // The other half of ADR 0051's shape, which nothing asserted. A reviewer zeroed every coordinate,
-  // handed back `features.keypoints = FrameRef{}` and dropped `features.frame`, and the whole file
-  // stayed green. The keypoint-to-descriptor row correspondence is what matching will be built on,
-  // so it is worth more than the descriptors on their own.
   FeatureRegistrationEngine engine = Engine();
   const FrameRef source = Textured();
   const Result<FeatureSet> features = engine.ExtractFeatures(source);
@@ -505,15 +396,8 @@ TEST_P(Extraction, TheKeypointFrameHoldsACoordinatePairPerFeature) {
   ASSERT_TRUE(pinned.ok()) << pinned.status.detail;
   ASSERT_EQ(pinned.value.size(), static_cast<size_t>(features.value.count) * 8);
 
-  // **Row for row against OpenCV's own answer**, not a count of how many rows differ. A reviewer
-  // rewrote these rows in reverse order and the previous version stayed green; so did swapping `x`
-  // with `y`, because the fixture frame is square and the bounds symmetric. Both are exactly the
-  // defects that would make matching correspond the wrong features, and both are invisible to any
-  // assertion that only asks whether the numbers look like coordinates.
-  //
-  // The reference runs the same detector over the same luma independently of the engine, which is
-  // the same trick the descriptor-width assertion uses. It pins the ordering the comment claims
-  // ("x then y") rather than stating it in a string nothing reads.
+  // Row for row against OpenCV: the frame is square, so rows in another order, or `x` and `y`
+  // swapped, would still look like coordinates.
   const cv::Ptr<cv::Feature2D> oracle = OpenCvDetector(GetParam());
   ASSERT_TRUE(oracle);
   const Result<std::span<uint8_t>> sourceBytes = store.Pin(source);
@@ -525,10 +409,8 @@ TEST_P(Extraction, TheKeypointFrameHoldsACoordinatePairPerFeature) {
   cv::Mat ignored;
   oracle->detectAndCompute(grey, cv::noArray(), expected, ignored);
   EXPECT_TRUE(store.Release(source).ok());
-  // Ordered and truncated the way `FeatureSet` says its rows are — best-first, ties in the order the
-  // detector found them — because that is the promise being checked. Comparing against the
-  // detector's raw order would assume the engine hands rows back untouched, which it deliberately
-  // does not: two of the three detectors return an unsorted list.
+  // In the order `FeatureSet` promises: best first, ties as the detector found them. Two of the
+  // three detectors return an unsorted list.
   std::stable_sort(expected.begin(), expected.end(),
                    [](const cv::KeyPoint& a, const cv::KeyPoint& b) { return a.response > b.response; });
   if (expected.size() > static_cast<size_t>(features.value.count)) {
@@ -595,8 +477,8 @@ TEST_P(StrongestKept, TheCapIsAskedForAndNotOnlyTruncatedTo) {
 }
 
 TEST_P(StrongestKept, KeepsTheBestRowsWhenTheDetectorOverrunsTheCapOutright) {
-  // `Ruled` makes SIFT answer 740 for a request of 500. Truncating to any 500 satisfies a count, so
-  // what is asserted is that the 500 kept are the 500 strongest of the list the detector returned.
+  // `Ruled` makes SIFT answer 740 for a request of 500. Any 500 would satisfy a count, so these
+  // have to be the 500 strongest.
   FeatureRegistrationEngine engine = Engine();
   const FrameRef source = Ruled(768);
   const Result<FeatureSet> features = engine.ExtractFeatures(source);
@@ -615,18 +497,14 @@ TEST_P(StrongestKept, KeepsTheBestRowsWhenTheDetectorOverrunsTheCapOutright) {
   oracle->detectAndCompute(grey, cv::noArray(), expected, ignored);
   EXPECT_TRUE(store.Release(source).ok());
 
-  // The precondition, asserted rather than assumed: if OpenCV's counts move and this frame stops
-  // overrunning the cap, the test has quietly stopped exercising the truncation and the fixture is
-  // what to fix. AKAZE is exempt because it answers exactly the cap here — named, not skipped.
+  // AKAZE answers exactly the cap here.
   if (GetParam() != FeatureDetector::Akaze) {
     ASSERT_GT(static_cast<int32_t>(expected.size()), kMaxFeaturesPerFrame)
         << "this fixture exists to overrun the cap and no longer does";
   }
 
-  // Stable, because `FeatureSet` promises ties come back in the order the detector found them. A
-  // plain sort would be just as deterministic and would break that promise wherever responses tie —
-  // and on this fixture they tie in quantity, which is what makes this comparison pin stability
-  // rather than merely repeatability.
+  // Stable, because `FeatureSet` promises ties in the order they were found, and on this frame many
+  // tie.
   std::stable_sort(expected.begin(), expected.end(),
                    [](const cv::KeyPoint& a, const cv::KeyPoint& b) { return a.response > b.response; });
   expected.resize(static_cast<size_t>(kMaxFeaturesPerFrame));
@@ -650,9 +528,9 @@ TEST_P(StrongestKept, KeepsTheBestRowsWhenTheDetectorOverrunsTheCapOutright) {
 class SpreadKept : public Extraction {};
 
 TEST_P(SpreadKept, AFaintHalfOfTheFrameKeepsItsCorners) {
-  // A square mark in every tile of the frame, 150 grey levels brighter than its wall on the left and
-  // 12 on the right. By strength alone all 500 are on the left, and a neighbour that overlaps only
-  // the right is lost.
+  // A square mark in every tile, 150 grey levels brighter than its wall on the left and 12 on the
+  // right. By strength alone all 500 are on the left, and a neighbour that overlaps only the right
+  // is lost.
   constexpr int32_t kEdge = 768;
   FeatureRegistrationEngine engine = Engine();
   FrameRef source;
@@ -699,42 +577,21 @@ TEST_P(SpreadKept, AFaintHalfOfTheFrameKeepsItsCorners) {
 }
 
 TEST_P(Extraction, NoDetectorReturnsMoreFeaturesThanTheBudget) {
-  // Two of the three are unbounded by default: `cv::SIFT::create()` takes `nfeatures = 0` meaning
-  // retain everything, and `cv::AKAZE::create()` takes `max_points = -1` meaning the same. The cap
-  // bounds the store, and it is also what makes "which detector wins" a measurement rather than a
-  // comparison between one asked for 500 features and another asked for all of them.
-  //
-  // **The frame is 768 square because at 128 this test could not fail.** Uncapped on this texture
-  // at 128, SIFT returns 99 and AKAZE 107 — both under the cap, so the assertion held no matter
-  // what the engine did. At 768 they return 1,328 and 2,547. Counted before this test was believed.
-  //
-  // For ORB it is trivially true and stays here only so the suite covers all three: OpenCV's ORB
-  // has always capped itself, and `nfeatures = 0` means *zero* features to it rather than
-  // unlimited, so there is no uncapped ORB for this to be measured against.
+  // Left to themselves SIFT and AKAZE return everything they find. At 768 square that is 1,328 and
+  // 2,547 here; at 128 it is 99 and 107, which no cap would touch.
   FeatureRegistrationEngine engine = Engine();
   const Result<FeatureSet> features = engine.ExtractFeatures(Textured(768));
   ASSERT_TRUE(features.ok()) << features.status.detail;
   EXPECT_LE(features.value.count, kMaxFeaturesPerFrame);
-  // For every detector, including ORB. The `if (GetParam() != Orb)` this replaces removed the one
-  // assertion the ORB row could ever fail — with the cap as its own `nfeatures`, passing 0 by
-  // mistake means *zero features* to OpenCV's ORB rather than unlimited, and only this catches it.
-  // The upper bound above is the trivial half for ORB; this is the half that is not.
+  // OpenCV's ORB reads a cap of 0 as no features, and the others as no limit.
   EXPECT_GT(features.value.count, 0) << "a frame this size has features; a zero here means the cap "
                                         "was applied as a floor rather than a ceiling";
   ForgetOutputs(features.value);
 }
 
 TEST_P(Extraction, ARefusedExtractionGivesBackEveryByteItTook) {
-  // The rollback, which was reachable and untested: a reviewer deleted the `Forget` that unwinds
-  // the descriptor frame and all 640 tests passed, while the deleted line leaked 50,688 bytes per
-  // refused SIFT extraction — permanently, since the only handle naming that frame is dropped.
-  //
-  // This is about the bytes the *engine* took, which is why it is no longer called "leaves the
-  // store exactly as it found it". It does not: reading a frame pins it, and the test below is the
-  // case where that changes something a caller can see.
-  //
-  // The ceiling is set so the input frame and the descriptors fit and the keypoints do not, which
-  // is the one ordering that reaches the second allocation's failure.
+  // The ceiling is set so that the descriptors fit and the keypoints do not, so the second
+  // allocation fails and the first has to be unwound.
   const FrameRef frame = Textured();
   const Result<FeatureSet> sized = Engine().ExtractFeatures(frame);
   ASSERT_TRUE(sized.ok()) << sized.status.detail;
@@ -771,33 +628,20 @@ TEST_P(Extraction, ARefusedExtractionGivesBackEveryByteItTook) {
 }
 
 TEST_P(Extraction, AnswersADegenerateFrameRatherThanLettingOpenCvThrowThroughIt) {
-  // The exception boundary ADR 0047 named and ADR 0052 builds. A one-pixel frame passes every guard
-  // this engine has — the format is readable, the dimensions are positive, the stride is a full row
-  // and the span holds it — and then `cv::ORB` throws `inv_scale_x > 0` out of `resize` and
-  // `cv::AKAZE` throws `s >= 0` out of `setSize`. SIFT answers with nothing and does not throw,
-  // which is the reason the boundary cannot be a list of the detectors that need it.
-  //
-  // What is asserted is that a `Result` comes back at all. Without the `catch`, the exception
-  // unwinds out of the engine: in this binary gtest reports it as a failure, and in the shipped core
-  // it is worse than that, since only this one translation unit is compiled `-fexceptions`.
+  // A one-pixel frame passes every guard of the engine, and then ORB and AKAZE throw (ADR 0052).
+  // SIFT finds nothing and does not.
   FeatureRegistrationEngine engine = Engine();
   const FrameRef onePixel = Textured(1);
 
   const Result<FeatureSet> features = engine.ExtractFeatures(onePixel);
 
-  // Per detector, because the behaviour is per detector and measured. An `if (ok()) … else …` that
-  // accepted either answer could not tell a *converted* throw from a *swallowed* one — a reviewer
-  // replaced the handler with one returning `Ok` and `count == 0`, which for registration is the
-  // opposite answer, and the whole file stayed green.
+  // Told apart by detector, because a throw swallowed into an empty answer would pass a check that
+  // took either.
   if (GetParam() == FeatureDetector::Sift) {
-    // SIFT does not throw here; it finds nothing. That is why the boundary cannot be a list of the
-    // detectors that need one, and why this row is not evidence about the `catch` either way.
     ASSERT_TRUE(features.ok()) << features.status.detail;
     EXPECT_EQ(features.value.count, 0) << "one pixel has no features in it";
     ForgetOutputs(features.value);
   } else {
-    // ORB throws `inv_scale_x > 0` out of `resize`, AKAZE `s >= 0` out of `setSize`. A refusal
-    // carrying OpenCV's own text is the proof that the throw was converted rather than absorbed.
     ASSERT_FALSE(features.ok()) << "a throw was swallowed into a successful empty answer";
     EXPECT_EQ(features.status.code, StatusCode::Internal) << features.status.detail;
     EXPECT_NE(features.status.detail.find("OpenCV"), std::string::npos)
@@ -807,23 +651,16 @@ TEST_P(Extraction, AnswersADegenerateFrameRatherThanLettingOpenCvThrowThroughIt)
       << "the pin was not released on the way out of a throwing call";
 }
 
-/**
- * A store that counts what was forgotten and what was pinned, so "this call forgets none of the
- * four" and "it refused *after* reading them" are both measurable rather than inferred from prose.
- *
- * The contract is emphatic about this and says why: the shape invites the opposite, because
- * `EstimatePairwise` is the method with the obvious-looking reason to release what it was handed.
- * A caller may estimate the same pair twice, or one set against several others, so an
- * implementation that tidied up after itself would destroy the second call's input — and the
- * damage would show up as a `NotFound` somewhere else entirely.
- */
+// Counts what is forgotten and what is pinned. The frames of a `FeatureSet` belong to the caller,
+// who may estimate the same pair twice, so an `EstimatePairwise` that tidied up would destroy the
+// next call's input.
 class CountingForgets final : public IFrameStoreAccess {
  public:
   explicit CountingForgets(IFrameStoreAccess& inner) : inner_(inner) {}
 
   int forgets = 0;
-  // Counted so that a refusal made before anything is touched can be told from one made after the four
-  // frames were pinned: the two carry the same status.
+  // Tells a refusal made before anything is touched from one made after: both carry the same
+  // status.
   int pins = 0;
 
   Status Forget(const FrameRef& f) override {
@@ -852,9 +689,8 @@ class CountingForgets final : public IFrameStoreAccess {
 };
 
 TEST_P(Extraction, ThePriorBoundsTheSearchAndTheAnswerStaysInsideIt) {
-  // Identical frames, so the pixels say "identity" as loudly as pixels can, and a sensor that says a
-  // half turn. Neither may decide alone: the answer has to be near the sensor and agreed on by the
-  // pixels, and nothing here is both.
+  // Two identical frames, so the pixels say identity, and a sensor that says a half turn. The
+  // answer has to be near the sensor and agreed on by the pixels, and nothing here is both.
   FeatureRegistrationEngine engine = Engine();
   const Result<FeatureSet> a = engine.ExtractFeatures(Textured());
   const Result<FeatureSet> b = engine.ExtractFeatures(Textured());
@@ -866,7 +702,6 @@ TEST_P(Extraction, ThePriorBoundsTheSearchAndTheAnswerStaysInsideIt) {
   ASSERT_FALSE(pair.ok()) << "the sensor and the pixels disagree by a half turn and this answered "
                              "anyway, with "
                           << pair.value.inliers << " inliers";
-  // The refusal that means the search came back empty, and not one of the inputs'.
   EXPECT_EQ(pair.status.code, StatusCode::RegistrationFailed)
       << "refused, but not for the reason this test is about: " << pair.status.detail;
 
@@ -874,9 +709,8 @@ TEST_P(Extraction, ThePriorBoundsTheSearchAndTheAnswerStaysInsideIt) {
   ForgetOutputs(b.value);
 }
 
-// The norm a hand-written `sqrt(w*w + x*x + y*y + z*z)` computes, one rounding per step. Each
-// product and partial sum is stored through a `volatile`, so no compiler can fuse or reorder it and
-// this is the same plain sum on every build.
+// The norm summed one rounding a step. Through a `volatile`, so that no compiler fuses or reorders
+// it.
 double PlainSumNorm(const Quat& q) {
   volatile double ww = q.w * q.w;
   volatile double xx = q.x * q.x;
@@ -889,20 +723,16 @@ double PlainSumNorm(const Quat& q) {
   return std::sqrt(sum);
 }
 
-// The same norm with every step fused, which is the other way a sum of squares gets compiled.
+// The same norm with every step fused: the other way a sum of squares is compiled.
 double FusedNorm(const Quat& q) {
   return std::sqrt(std::fma(q.w, q.w, std::fma(q.x, q.x, std::fma(q.y, q.y, q.z * q.z))));
 }
 
 TEST_P(Extraction, APriorOnlyScaledFromAnotherGetsTheSameAnswer) {
-  // **Scale is not evidence.** A prior the gate admits is a rotation at any scale, so it must seed
-  // the search exactly as its unit version does. A norm worked out again after the gate, and rounded
-  // another way than `Norm`, overflows just below the ceiling where the gate's does not, and the seed
-  // becomes exactly the identity: on two identical frames, the answer the pixels want. A prior far
-  // outside the bound is then answered instead of refused.
-  //
-  // The witness is searched for rather than hard-coded: a scale the gate admits and one of the two
-  // ways of rounding the sum reads as overflowing. Which of them differs from `Norm` is the build's.
+  // A prior the gate admits is a rotation at any scale. A norm worked out again after the gate, and
+  // rounded another way than `Norm`, overflows just below the ceiling, and the seed becomes the
+  // identity (ADR 0102): on two identical frames, the answer the pixels want. The witness is
+  // searched for, because which way of rounding differs from `Norm` is the build's.
   std::mt19937_64 rng(0x5eed);
   std::normal_distribution<double> gauss(0.0, 1.0);
   Quat unit{};
@@ -927,9 +757,8 @@ TEST_P(Extraction, APriorOnlyScaledFromAnotherGetsTheSameAnswer) {
   ASSERT_TRUE(a.ok() && b.ok());
 
   const Result<PairwiseResult> fromUnit = engine.EstimatePairwise(a.value, b.value, unit, Lens());
-  // The premise, asserted rather than assumed: the witness lies outside the prior bound, so the
-  // unit prior is refused. That is what lets a prior collapsed to the identity — which the pixels
-  // of two identical frames agree with — show up as an answer where there should be a refusal.
+  // The premise: the prior is outside the bound and refused. Collapsed to the identity it would be
+  // answered.
   ASSERT_EQ(fromUnit.status.code, StatusCode::RegistrationFailed) << fromUnit.status.detail;
   const Result<PairwiseResult> fromScaled =
       engine.EstimatePairwise(a.value, b.value, scaled, Lens());
@@ -942,10 +771,8 @@ TEST_P(Extraction, APriorOnlyScaledFromAnotherGetsTheSameAnswer) {
 }
 
 TEST_P(Extraction, APriorInsideTheBoundDoesNotOverrideThePixels) {
-  // The other half, and the one the bound could have broken: "never as truth". A prior that is
-  // wrong but *plausibly* wrong — well inside the bound — must lose to the pixels, or the bound
-  // would have turned the sensor into the answer. Identical frames again, so the truth is the
-  // identity and the prior is twelve degrees from it.
+  // A prior inside the bound and wrong has to lose to the pixels, or the bound would have made the
+  // sensor the answer.
   FeatureRegistrationEngine engine = Engine();
   const Result<FeatureSet> a = engine.ExtractFeatures(Textured());
   const Result<FeatureSet> b = engine.ExtractFeatures(Textured());
@@ -968,19 +795,8 @@ TEST_P(Extraction, APriorInsideTheBoundDoesNotOverrideThePixels) {
 }
 
 TEST_P(Extraction, EstimatePairwiseForgetsNoneOfTheFourFramesItIsHanded) {
-  // **Including on a refusal**, which is the half the contract had to spell out separately and the
-  // half an implementation is most likely to get wrong: an error path that "cleans up" is the
-  // natural thing to write and is exactly what must not happen here.
-  //
-  // Four refusals are driven, and the last is the one that matters. The others are made before a single
-  // `Pin`, so a `Forget` among the pins could not be reached by any of them. The last is about what a
-  // keypoint says, so all four frames are pinned by then. That is the exit an over-helpful rollback
-  // would live in.
-  //
-  // Still not covered, and said here rather than implied: the exits inside the matching loop — too
-  // few correspondences surviving the ratio test, and the consensus search coming back empty. Both
-  // are post-pin and both are reached by other tests in this file, but not with a store that counts
-  // `Forget`.
+  // On a refusal either, where tidying up is the natural thing to write. The last refusal comes
+  // after the four frames are pinned, where a rollback would live.
   CountingForgets counting{store};
   FeatureRegistrationEngine engine{counting, GetParam()};
   const Result<FeatureSet> a = engine.ExtractFeatures(Textured());
@@ -989,29 +805,13 @@ TEST_P(Extraction, EstimatePairwiseForgetsNoneOfTheFourFramesItIsHanded) {
   ASSERT_TRUE(b.ok()) << b.status.detail;
   const int afterExtraction = counting.forgets;
 
-  // A success.
   const Result<PairwiseResult> ok = engine.EstimatePairwise(a.value, b.value, Quat{1, 0, 0, 0},
                                                             Lens());
   EXPECT_TRUE(ok.ok()) << ok.status.detail;
 
-  // An unusable lens, and an unusable prior. `Quat{0, 0, 0, 0}` spelled out, because `Quat{}` is
-  // the *identity* — the struct default-initialises `w` to 1 — and the first version of this line
-  // used it and was surprised to be refused nothing. A zero quaternion is not a rotation; the
-  // identity is one, and an engine refusing it would be refusing the commonest prior there is.
-  //
-  // **All three pre-pin refusals are checked against the pin count, not just the empty set.** The
-  // comment above claims three of the four refuse before a single `Pin`; until a reviewer moved the
-  // lens and prior guards to *after* the pin loop and watched 805 tests stay green, only the empty
-  // set was checked and the other two thirds of that claim were prose. This is the mutation twelve
-  // review rounds had not found.
-  //
-  // **And the code, not only the place.** Four pin counters say *where* each refusal happened and
-  // nothing said *what* it was: a reviewer changed the lens guard to `Unsupported` and the prior
-  // guard to `Internal` and watched 805 tests stay green. These two calls are the only ones in the
-  // repository that drive either guard, so the `InvalidArgument` the contract promises at
-  // `IRegistrationEngine::EstimatePairwise` was asserted nowhere — and `Unsupported` is the null
-  // engine's own code, which a caller branching on it would read as "this build cannot register"
-  // rather than "your lens is unusable".
+  // Refused before a pin is taken, and as `InvalidArgument`: `Unsupported` would say that this
+  // build cannot register at all. The zero quaternion is spelled out because `Quat{}` is the
+  // identity, the commonest prior there is.
   const int pinsBeforeGuards = counting.pins;
   const Result<PairwiseResult> lensRefusal =
       engine.EstimatePairwise(a.value, b.value, Quat{1, 0, 0, 0}, Intrinsics{});
@@ -1028,35 +828,11 @@ TEST_P(Extraction, EstimatePairwiseForgetsNoneOfTheFourFramesItIsHanded) {
   EXPECT_EQ(counting.pins, pinsBeforePrior)
       << "the prior guard pinned " << (counting.pins - pinsBeforePrior)
       << " frames; an unusable prior is refused before the pixels are touched";
-  // A set with no rows, refused before anything is pinned — and now that pins are observable, that
-  // second half is checked rather than asserted in a comment. Each of the two counts stands on its
-  // own: this one fails if an empty set is refused after pinning, and the post-pin case below fails
-  // if the mismatch is refused before. An earlier version of this comment said "neither number
-  // means anything alone", which over-corrected — they are a pair in the sense that together they
-  // bracket where a refusal may land, not in the sense that either is inert by itself.
-  //
-  // **Both operands, and the code.** The guard is `a.count <= 0 || b.count <= 0`, and only the
-  // first disjunct was driven: deleting `b.count <= 0` left every test green, while an empty *b*
-  // then reached the store and came back `NotFound` from `MemoryFrameStoreAccess` after four pins
-  // — wrong code, wrong component, wrong place, and it would have *satisfied*
-  // `APinRefusalKeepsTheStoresOwnComponent`. Not hypothetical either:
-  // `FindsNothingOnAFlatFrame` shows extraction on a flat frame produces exactly that shape.
-  // The status code went unasserted here for the same reason it did on the lens and prior guards
-  // until the previous commit — this is the third of the three, and the comment above claimed all
-  // three were covered while two were.
-  // **A set from a flat frame, not a `FeatureSet{}`**, and the difference is the whole of whether
-  // this drives the guard it names. A default-constructed set has `extractor == 0`, so the
-  // provenance check refuses it first and the count guard is never reached: deleting
-  // `a.count <= 0 || b.count <= 0` outright left all 808 tests green. `Extract` stamps *before* its
-  // `count == 0` early return, so a flat frame gives back the one shape that is this engine's and
-  // still empty — which is also the shape a capture produces, and which without the count guard
-  // reaches `Pin(FrameRef{})` and answers `NotFound` from the store where the contract promises
-  // `InvalidArgument` from here.
+  // A set with no rows, in either place. From a flat frame and not `FeatureSet{}`, which carries no
+  // stamp and is refused for that first.
   const Result<FeatureSet> nothing = engine.ExtractFeatures(Blank());
   ASSERT_TRUE(nothing.ok()) << nothing.status.detail;
   ASSERT_EQ(nothing.value.count, 0);
-  // Asserted at the point that depends on it as well as where it is written, and against another
-  // of this engine's sets rather than a literal, since the value is the implementation's business.
   ASSERT_EQ(nothing.value.extractor, a.value.extractor)
       << "an empty extraction came back unstamped, so the provenance guard refuses it first and "
          "the count guard below is never reached";
@@ -1078,13 +854,8 @@ TEST_P(Extraction, EstimatePairwiseForgetsNoneOfTheFourFramesItIsHanded) {
       << "an empty set was refused after pinning " << (counting.pins - pinsBeforeEmpty)
       << " frames; the refusal is supposed to precede every `Pin`";
 
-  // **A refusal that lands after the pins**, which is the whole reason this case is here: the
-  // `Forget` assertion below would be true of a call that touched nothing if the refusal came
-  // first. Four pins is what a pair costs — keypoints and descriptors for each set — taken up
-  // front.
-  //
-  // A set that says its frame was smaller than it was is only found out by its keypoints, which have to
-  // be read. So this is past every pin and before the matcher.
+  // A set that says its frame was smaller than it was is found out by its keypoints, which have to
+  // be read first: after the pins, before the matcher.
   FeatureSet smallerA = a.value;
   FeatureSet smallerB = b.value;
   for (FeatureSet* set : {&smallerA, &smallerB}) {
@@ -1104,19 +875,8 @@ TEST_P(Extraction, EstimatePairwiseForgetsNoneOfTheFourFramesItIsHanded) {
       << "EstimatePairwise forgot " << (counting.forgets - afterExtraction)
       << " of the frames it was handed; they belong to the caller, refusal or not";
 
-  // **And the counter that assertion rests on is itself checked.** `EXPECT_EQ(forgets, ...)` above
-  // compares zero with zero, so deleting `++forgets` from `CountingForgets::Forget` left every test
-  // green — the headline assertion of the test named for forgetting was riding an instrument
-  // nothing had exercised. `pins` was already interlocked, because the mismatch case demands
-  // exactly four; `forgets` demanded only that nothing changed, which a dead counter satisfies.
-  // One deliberate `Forget` fixes that, and it costs a frame the test is finished with.
-  //
-  // It goes through `counting` rather than through the `ForgetOutputs` helper, and that detail is
-  // the reason the counter was never exercised in the first place: `ForgetOutputs` forgets through
-  // the *fixture's* `store`, which `counting` wraps but does not observe. So every `ForgetOutputs`
-  // in this file — and there are many — moves frames without moving this counter. The first
-  // version of this check called the helper and failed at `0 vs 0`, which is the counter catching
-  // its own blind spot on the first run.
+  // The counter itself: a dead one would satisfy the check above. Through `counting`, because
+  // `ForgetOutputs` goes to the store underneath.
   const int beforeDeliberateForget = counting.forgets;
   const Result<FeatureSet> spare = engine.ExtractFeatures(Textured());
   ASSERT_TRUE(spare.ok()) << spare.status.detail;
@@ -1126,8 +886,7 @@ TEST_P(Extraction, EstimatePairwiseForgetsNoneOfTheFourFramesItIsHanded) {
       << "`CountingForgets` counted " << (counting.forgets - beforeDeliberateForget)
       << " of two `Forget`s it was asked to make, so the zero-delta assertion above proves nothing";
 
-  // And they are still usable afterwards, which is the property the count is a proxy for: a caller
-  // may estimate the same pair again.
+  // What the count stands for: the caller can estimate the same pair again.
   const Result<PairwiseResult> again = engine.EstimatePairwise(a.value, b.value, Quat{1, 0, 0, 0},
                                                                Lens());
   EXPECT_TRUE(again.ok()) << "the second estimate of the same pair failed, so the first consumed "
@@ -1137,19 +896,8 @@ TEST_P(Extraction, EstimatePairwiseForgetsNoneOfTheFourFramesItIsHanded) {
   ForgetOutputs(b.value);
 }
 
-/**
- * A refusal from the frame store arrives with the store's name on it, not this engine's.
- *
- * **`Status::component` says "which service reported it", and rebuilding a status loses that.**
- * `EstimatePairwise` used to return `Err<PairwiseResult>(pinned->status.code, kComponent, ...)`,
- * which kept the code and the detail and overwrote the one field that answers *who*. So a caller
- * chasing a failed pin was told `FeatureRegistrationEngine` when the store had said `NotFound: no
- * such frame`. `Extract`, in the same class, already returned the status whole — two methods
- * disagreeing about the same promise, with no test on either to notice.
- *
- * Driven with a handle naming no frame, which is exactly the "could not be pinned" case a caller
- * reaches by holding a `FeatureSet` past a `Forget`.
- */
+// `Status::component` says which service refused. The handle names no frame, as one held past a
+// `Forget` does.
 TEST_P(Extraction, APinRefusalKeepsTheStoresOwnComponent) {
   FeatureRegistrationEngine engine = Engine();
   const Result<FeatureSet> a = engine.ExtractFeatures(Textured());
@@ -1170,12 +918,9 @@ TEST_P(Extraction, APinRefusalKeepsTheStoresOwnComponent) {
   ForgetOutputs(b.value);
 }
 
-/**
- * Every guard on the way into `EstimatePairwise`, driven. A `FeatureSet` is a value its caller fills in,
- * so one that mislays a width or doubles a count reaches each of them. Without its guard most of these
- * are refused all the same, after reading past the frame, so each case asks for the sentence of the
- * guard it is for.
- */
+// A `FeatureSet` is a value its caller fills in, so one that mislays a width or doubles a count
+// reaches each of these guards. Without its guard most would be refused all the same, after reading
+// past the frame, so each case asks for its guard's own sentence.
 TEST_P(Extraction, EveryBoundsGuardRefusesRatherThanReadingPastTheFrame) {
   FeatureRegistrationEngine engine = Engine();
   const Result<FeatureSet> a = engine.ExtractFeatures(Textured());
@@ -1191,8 +936,8 @@ TEST_P(Extraction, EveryBoundsGuardRefusesRatherThanReadingPastTheFrame) {
     return pair.status.detail;
   };
 
-  // **A frame the lens cannot be read through**, turned or not: its keypoints have no directions
-  // (ADR 0082). Either set, so neither half of the check stands in for the other.
+  // A frame the lens cannot be read through, turned or not (ADR 0082). Either set, so that neither
+  // half of the check stands in for the other.
   {
     FeatureSet other = a.value;
     other.width = kWidth / 2;
@@ -1210,8 +955,8 @@ TEST_P(Extraction, EveryBoundsGuardRefusesRatherThanReadingPastTheFrame) {
     EXPECT_NE(pair.status.detail.find("another shape than the lens"), std::string::npos)
         << pair.status.detail;
   }
-  // **A set whose keypoints lie outside the frame it names**: a shape the lens reads, but not the
-  // frame the keypoints were found in, which would read every one of them the wrong way round.
+  // A shape the lens reads, but not the frame the keypoints were found in: they would be read the
+  // wrong way round.
   {
     FeatureSet smaller = a.value;
     smaller.width = kWidth / 2;
@@ -1225,8 +970,8 @@ TEST_P(Extraction, EveryBoundsGuardRefusesRatherThanReadingPastTheFrame) {
     EXPECT_NE(pair.status.detail.find("outside the frame"), std::string::npos)
         << pair.status.detail;
   }
-  // **A set whose rows its frames do not have.** Each set in turn, so that neither's check stands in for
-  // the other's. A handle that lies about its own bytes is `frame_readers_test.cpp`'s subject.
+  // Rows its frames do not have, in each set. A handle that lies about its own bytes is
+  // `frame_readers_test.cpp`'s subject.
   const struct {
     const char* what;
     const char* said;
@@ -1255,15 +1000,14 @@ TEST_P(Extraction, EveryBoundsGuardRefusesRatherThanReadingPastTheFrame) {
         << claim.what << ": " << pair.status.detail;
   }
 
-  // Descriptors of another width than the other set's, which the matcher would throw at.
+  // The matcher would throw at these.
   {
     FeatureSet narrow = a.value;
     narrow.descriptors.width -= 4;
     EXPECT_NE(refuses(narrow, "descriptors a word short").find("different descriptor widths"),
               std::string::npos);
   }
-  // Rows that are not a whole number of elements, wide or apart. Only SIFT's elements are wider than a
-  // byte, and half the rows leave room for the two bytes more.
+  // Only SIFT's elements are wider than a byte. Half the rows leave room for the two bytes more.
   if (GetParam() == FeatureDetector::Sift) {
     FeatureSet uneven = a.value;
     uneven.descriptors.width -= 2;
@@ -1281,12 +1025,7 @@ TEST_P(Extraction, EveryBoundsGuardRefusesRatherThanReadingPastTheFrame) {
   ForgetOutputs(b.value);
 }
 
-/**
- * A descriptor row is as wide as the frame says, not as wide as the pinned bytes divide out to.
- *
- * A set may count fewer rows than its frame holds. Its rows are then no wider for that, and the pair
- * registers to the identity it should.
- */
+// A set may count fewer rows than its frame holds, and its rows are then no wider for it.
 TEST_P(Extraction, TheDescriptorWidthComesFromTheFrameAndNotFromTheByteCount) {
   FeatureRegistrationEngine engine = Engine();
   const Result<FeatureSet> a = engine.ExtractFeatures(Textured());
@@ -1309,26 +1048,12 @@ TEST_P(Extraction, TheDescriptorWidthComesFromTheFrameAndNotFromTheByteCount) {
   ForgetOutputs(b.value);
 }
 
-/**
- * Two sets from a foreign extractor are refused, not matched under this engine's metric.
- *
- * The width check that stood here before could only see sets that differed from *each other*. When
- * both come from one foreign extractor they agree, so nothing compared them to the engine reading
- * them: SIFT's 512-byte float rows were matched as 512 Hamming bytes and reported accepted (ADR 0058
- * carries the measurement and the arrangement it was taken on).
- *
- * **Every other detector, not one of them**, because two of the six cross combinations are the ones
- * this decision *costs* something: ORB and AKAZE share `CV_8U` and `NORM_HAMMING`, so before the
- * stamp existed each read the other's rows correctly, and refusing them is a price ADR 0058 accepts
- * rather than a hole it closes. A test that only ever crossed the metric would have pinned the half
- * that was free.
- */
+// Matched under this engine's metric they would answer confidently: SIFT's rows of floats, read as
+// bits, were accepted (ADR 0058). Every other detector, because ORB and AKAZE share a metric and
+// refusing each other's sets is a price that decision pays.
 TEST_P(Extraction, TwoSetsFromAForeignExtractorAreRefused) {
-  // Over the counting store, because every refusal here is `InvalidArgument` and the count is the
-  // only thing that tells the provenance guard's refusal from a later one: the guard runs before a
-  // single `Pin`, and everything past it has already taken four. Without that, one pairing — SIFT
-  // reading AKAZE's 61-byte rows as `CV_32F` — is refused by the divisibility check instead and
-  // passes this test without the guard having run.
+  // Every refusal here is `InvalidArgument`, so the pins tell the guard's own, made before the
+  // first, from a later one.
   CountingForgets counting{store};
   FeatureRegistrationEngine engine{counting, GetParam()};
 
@@ -1348,13 +1073,7 @@ TEST_P(Extraction, TwoSetsFromAForeignExtractorAreRefused) {
 
   const Result<FeatureSet> ours = engine.ExtractFeatures(Textured());
   ASSERT_TRUE(ours.ok()) << ours.status.detail;
-  // **Non-empty, asserted rather than assumed.** The count guard sits immediately above the
-  // provenance guard and answers identically — pre-`Pin`, `InvalidArgument`, this component — so the
-  // pin-count discriminator above cannot tell them apart, and the only thing aiming these cases at
-  // the guard they are named for is that every set here has features. A detector retuned until
-  // `Textured()` yields none would silently convert all of them into count-guard cases that still
-  // pass. The sibling test thirty lines up learned this the hard way and pins its own arrangement
-  // the same way.
+  // An empty set is refused by the guard before this one, and looks the same from here.
   ASSERT_GT(ours.value.count, 0);
 
   for (const FeatureDetector foreignDetector : kAllFeatureDetectors) {
@@ -1366,9 +1085,7 @@ TEST_P(Extraction, TwoSetsFromAForeignExtractorAreRefused) {
     ASSERT_GT(a.value.count, 0);
     ASSERT_GT(b.value.count, 0);
 
-    // **Both positions, because the guard has two operands and `||` short-circuits.** Round 1 of
-    // this PR's review left every case with the bad set in `a`, and deleting `b.extractor != mine`
-    // kept the whole suite green — the defect the second and third calls below exist for.
+    // Both places, because the check has two halves.
     refusedBeforePinning(a.value, b.value, "a pair from one foreign extractor");
     refusedBeforePinning(ours.value, a.value, "a foreign set in the second position");
     refusedBeforePinning(a.value, ours.value, "a foreign set in the first position");
@@ -1377,9 +1094,7 @@ TEST_P(Extraction, TwoSetsFromAForeignExtractorAreRefused) {
     ForgetOutputs(b.value);
   }
 
-  // Zero is the other way a set fails the check, and its partner has to be a set this engine did
-  // produce: paired with a foreign one the foreign stamp refuses the call and the zero is never the
-  // reason for anything.
+  // With a set of this engine's, or the other's stamp would be the reason.
   FeatureSet unstamped = ours.value;
   unstamped.extractor = 0;
   refusedBeforePinning(unstamped, ours.value, "a set no extractor stamped, in the first position");
@@ -1389,15 +1104,8 @@ TEST_P(Extraction, TwoSetsFromAForeignExtractorAreRefused) {
 }
 
 TEST_P(Extraction, RegisteringAFrameAgainstItselfIsTheIdentity) {
-  // **The invariant the engineering skill names for exactly this case**, and the only assertion
-  // about a rotation that can be written before any dataset exists to measure against: a frame
-  // registered against itself has turned by nothing, and every match is an inlier. The descriptors
-  // are identical, so the ratio test has a perfect answer for every row and RANSAC has no outlier
-  // to reject — if this one is not exact, nothing further along will be.
-  //
-  // Two frames rather than one `FeatureSet` passed twice, because the contract allows a caller to
-  // estimate the same set against itself and an implementation that aliased its two inputs would
-  // pass this while failing every real pair.
+  // Nothing has turned and every match is right, so this has to be exact. Two frames and not one
+  // set twice, which an engine that mixed up its inputs would pass.
   FeatureRegistrationEngine engine = Engine();
   const Result<FeatureSet> a = engine.ExtractFeatures(Textured());
   const Result<FeatureSet> b = engine.ExtractFeatures(Textured());
@@ -1406,18 +1114,12 @@ TEST_P(Extraction, RegisteringAFrameAgainstItselfIsTheIdentity) {
   ASSERT_GT(a.value.count, 0);
   ASSERT_EQ(a.value.count, b.value.count);
 
-  // **A prior that is not the answer**, which is what makes this an assertion about the fit. The
-  // first version passed the identity — and `FitRotation` seeds its search with the prior, so the
-  // correct answer was sitting in `best` before a pixel was read. A reviewer gutted the estimator to
-  // `return the prior` and this test passed on all three detectors, `medianResidualPx` included.
-  // Ten degrees is inside the bound, so the identity still has to be *found*
-  // rather than handed over, and the pixels are unanimous about it.
+  // A prior that is not the answer, because the search is seeded with it.
   const Quat offset = FromAxisAngle(Vec3{0.577, 0.577, 0.577}, 10.0 * std::numbers::pi / 180.0);
   const Result<PairwiseResult> pair = engine.EstimatePairwise(a.value, b.value, offset, Lens());
   ASSERT_TRUE(pair.ok()) << pair.status.detail;
 
-  // The rotation, as an angle rather than component by component: the double cover makes -q the
-  // same rotation as q, so comparing `w` to 1 would fail on a correct answer half the time.
+  // As an angle, because q and -q are the same rotation.
   const Quat& turn = pair.value.relativeRotation;
   const double norm = std::sqrt(turn.w * turn.w + turn.x * turn.x + turn.y * turn.y +
                                 turn.z * turn.z);
@@ -1430,7 +1132,6 @@ TEST_P(Extraction, RegisteringAFrameAgainstItselfIsTheIdentity) {
   EXPECT_TRUE(pair.value.accepted);
   EXPECT_EQ(pair.value.a.value, a.value.frame.value);
   EXPECT_EQ(pair.value.b.value, b.value.frame.value);
-  // The shape of the frame the keypoints are pixels of, which says which way round it was held.
   EXPECT_EQ(a.value.width, kWidth);
   EXPECT_EQ(a.value.height, kHeight);
   EXPECT_GT(pair.value.inliers, 0);
@@ -1442,19 +1143,8 @@ TEST_P(Extraction, RegisteringAFrameAgainstItselfIsTheIdentity) {
 }
 
 TEST_P(Extraction, ARollbackHoldingPinsGivesTheBytesBackBeforeItForgetsThem) {
-  // `OwnedFrame`'s destructor releases and only then forgets, and `Forget` on a pinned frame fails.
-  // Swapping the two lines therefore orphans every frame a *pinned* rollback unwinds — measured
-  // here at 13,776 / 9,095 / 53,064 bytes per refusal across ORB, AKAZE and SIFT — while leaving
-  // every test in the repository green, because nothing else reaches a rollback with a pin held.
-  //
-  // An earlier draft of this comment carried 7,872 / 6,527 / 50,688, which are the figures from the
-  // *other* rollback test: they count one unpadded descriptor frame, and this test unwinds two
-  // frames whose rows the store has padded. Numbers measured on one arrangement and quoted under
-  // another is the mistake this repository keeps making, and it was made here by the commit that
-  // added the comment warning about it.
-  //
-  // A padding store is what gets there: the packing guard runs after both `Pin`s, so this is the
-  // one refusal in the engine that unwinds with the pins live.
+  // The engine finds the padded rows after pinning both frames, and `Forget` refuses a pinned one,
+  // so a rollback in the wrong order would leave their bytes in the store for good.
   const FrameRef source = Textured();
   const Result<std::span<uint8_t>> bytes = store.Pin(source);
   ASSERT_TRUE(bytes.ok()) << bytes.status.detail;
@@ -1485,12 +1175,8 @@ TEST_P(Extraction, ARollbackHoldingPinsGivesTheBytesBackBeforeItForgetsThem) {
 }
 
 TEST_P(Extraction, LeavesThePixelsItReadExactlyAsItFoundThem) {
-  // `FeatureSet` promises the frame's pixels are unchanged, and nothing asked.
-  //
-  // **Both formats, because only one of them aliases.** An RGBA8 frame goes through `cvtColor` into
-  // a fresh Mat, so a detector writing in place would scribble on the copy; the `Gray8` branch hands
-  // `cv::Mat` the pinned span itself, which is the case the promise is actually about and the one an
-  // earlier version of this test never reached — a scribble there left every test green.
+  // Both formats: RGBA8 is converted into a copy, and a `Gray8` frame is handed to the detector as
+  // it is.
   for (const PixelFormat format : {PixelFormat::RGBA8, PixelFormat::Gray8}) {
     const Result<FrameRef> allocated = store.Allocate(kWidth, kHeight, format);
     ASSERT_TRUE(allocated.ok()) << allocated.status.detail;
@@ -1528,14 +1214,9 @@ TEST_P(Extraction, LeavesThePixelsItReadExactlyAsItFoundThem) {
 }
 
 TEST_P(Extraction, ReadingASpilledFrameLeavesItInTheHeap) {
-  // Extraction pins, and pinning faults a spilled frame back in and leaves it resident. That is
-  // what `FeatureSet`'s header means by "unchanged but not untouched", and it has a sharp edge
-  // worth pinning down rather than discovering: a refusal for want of heap makes the heap *fuller*,
-  // so extracting across a sphere of cold frames ratchets the ceiling shut one frame at a time.
-  //
-  // Asserted rather than fixed. Demoting the frame again on the way out would be the engine undoing
-  // something it did not set up — the rollback-that-destroys shape this codebase has been bitten by
-  // — and the caller that cooled the frame is the one that knows whether it still wants it cold.
+  // A pin brings a spilled frame back into the heap and it stays there, so extracting across a
+  // sphere of cold frames fills the heap a frame at a time. Cooling it again is up to the caller,
+  // who knows whether it is still wanted.
   FakeSpillSink sink;
   MemoryFrameStoreAccess spilling{1 << 24, &sink};
   const Result<FrameRef> frame = spilling.Allocate(kWidth, kHeight, PixelFormat::RGBA8);
@@ -1560,12 +1241,9 @@ TEST_P(Extraction, ReadingASpilledFrameLeavesItInTheHeap) {
 
   const Result<Residency> after = spilling.ResidencyOf(frame.value);
   ASSERT_TRUE(after.ok());
-  // `HeapEncoded` exactly, not merely "not Spilled": a leaked pin leaves it `HeapPinned`, which is
-  // also not Spilled, so the weaker form passed on a defect this suite has a separate test for.
+  // And not `HeapPinned`, which a leaked pin would leave.
   EXPECT_EQ(after.value, Residency::HeapEncoded)
       << "if this ever comes back Spilled, the contract comment on FeatureSet is the thing to fix";
-  // From this store, not the fixture's — `ForgetOutputs` would ask the wrong one and be told the
-  // frames do not exist, which is a failure about the test rather than about the engine.
   if (features.value.count > 0) {
     EXPECT_TRUE(spilling.Forget(features.value.descriptors).ok());
     EXPECT_TRUE(spilling.Forget(features.value.keypoints).ok());
@@ -1573,12 +1251,8 @@ TEST_P(Extraction, ReadingASpilledFrameLeavesItInTheHeap) {
 }
 
 TEST_P(Extraction, RefusesAStoreThatHandsBackFewerBytesThanItWasAskedFor) {
-  // The other half of the store check, which `PaddingFrameStore`'s row padding could not reach: a
-  // padded frame is always *larger* than asked, so every size comparison passed and only the stride
-  // comparison did any work. Deleting the size half left all 54 registration tests green.
-  //
-  // A store one row short keeps `stride == width` and fails only on the total, which is the exact
-  // shape the `memcpy` loop below it would otherwise walk off the end of.
+  // A store one row short keeps `stride == width`, so only the check of the size sees it. Without
+  // that check the copy runs off the end of the frame.
   const FrameRef source = Textured();
   const Result<std::span<uint8_t>> bytes = store.Pin(source);
   ASSERT_TRUE(bytes.ok()) << bytes.status.detail;
@@ -1599,10 +1273,7 @@ TEST_P(Extraction, RefusesAStoreThatHandsBackFewerBytesThanItWasAskedFor) {
       FeatureRegistrationEngine{shorting, GetParam()}.ExtractFeatures(copied.value);
   ASSERT_FALSE(refused.ok()) << "a short frame was copied into as though it were the right size";
   EXPECT_EQ(refused.status.code, StatusCode::Internal) << refused.status.detail;
-  // How this one fails when it fails, recorded because the signature is easy to misread: without
-  // the guard the copy loop runs off the short frame and glibc aborts with `corrupted size vs.
-  // prev_size` — **exit 134, no `[  FAILED  ]` line, and the rest of the suite never runs.** A
-  // sabotage of this check looks like a clean run to anything reading gtest's summary.
+  // A failure here may be an abort with no `[ FAILED ]` line, and the tests after it do not run.
 }
 
 INSTANTIATE_TEST_SUITE_P(AkazeAndSift, StrongestKept,
@@ -1610,12 +1281,6 @@ INSTANTIATE_TEST_SUITE_P(AkazeAndSift, StrongestKept,
 INSTANTIATE_TEST_SUITE_P(Orb, SpreadKept, ::testing::Values(FeatureDetector::Orb));
 
 INSTANTIATE_TEST_SUITE_P(EveryDetector, Extraction,
-                         // From the engine's own list rather than restated here, and that list is
-                         // held to the enum's size by a `static_assert`, so a detector added to
-                         // `FeatureDetector` cannot reach `Make()` while reaching none of these
-                         // tests. An earlier version of this comment claimed that was already true
-                         // of `ValuesIn` alone; a reviewer added a fourth enumerator and showed it
-                         // was not.
                          ::testing::ValuesIn(kAllFeatureDetectors),
                          [](const ::testing::TestParamInfo<FeatureDetector>& info) {
                            switch (info.param) {
@@ -1628,15 +1293,8 @@ INSTANTIATE_TEST_SUITE_P(EveryDetector, Extraction,
                          });
 
 TEST_P(Extraction, TheTexturedFrameHasNoTwoTilesAlike) {
-  // The property `Textured()` exists to have, asserted rather than described. Matching arrives in
-  // the next increment and a repeating texture would let a wrong correspondence score as a right
-  // one — so this is the test that has to be here before that code is, not after it.
-  //
-  // It reads back the **pixels of the frame `Textured()` paints**, not `TexturedLuma` directly. The
-  // first version called the function, which left `Textured()` free to paint something else
-  // entirely: a reviewer replaced its body with a plain repeating checkerboard, left `TexturedLuma`
-  // untouched, and every test in this file still passed. A test of the ingredient is not a test of
-  // the dish.
+  // What `Textured()` is for: on a texture that repeats, a wrong match scores as a right one. Read
+  // from the frame it paints.
   const FrameRef frame = Textured();
   const Result<std::span<uint8_t>> pinned = store.Pin(frame);
   ASSERT_TRUE(pinned.ok()) << pinned.status.detail;
@@ -1663,8 +1321,8 @@ TEST_P(Extraction, TheTexturedFrameHasNoTwoTilesAlike) {
   EXPECT_TRUE(store.Release(frame).ok());
 }
 
-// The covariance is a sum over the matches, so its singular values grow with their number and the shape
-// they describe does not. The search fits both a drawn pair and a refit of many.
+// The singular values grow with the number of matches, and the shape they describe does not. The
+// search fits both a drawn pair and a refit of many.
 TEST(Degeneracy, ScalingEveryBearingSetTheSameWayDoesNotChangeTheAnswer) {
   // A few bearings a few degrees apart, and then twenty times as many.
   const double largest = 2.9;
@@ -1697,13 +1355,8 @@ TEST(SampleBudget, BelowTheGateItAsksForTheGateAndAboveEverythingItAsksForNothin
 }
 
 TEST(DetectorCoverage, AValueThatIsNotADetectorIsRefusedRatherThanBuilt) {
-  // `FeatureDetector::Count` exists so `kAllFeatureDetectors` can be checked against the enum's
-  // size rather than remembered. That buys a value which is not a detector, and this repository is
-  // strict about sentinels for good reason — so the path it takes is asserted rather than assumed.
-  //
-  // `Make()` answers null for it and `ExtractFeatures` turns that into `Unsupported`, which is the
-  // refusal that already existed for a detector the engine could not build. Before this, that
-  // branch was unreachable: every enumerator named a real detector.
+  // `FeatureDetector::Count` is not a detector. It is there so that the list of them can be held to
+  // the enum's size.
   MemoryFrameStoreAccess store{1 << 20};
   const Result<FrameRef> allocated = store.Allocate(64, 64, PixelFormat::RGBA8);
   ASSERT_TRUE(allocated.ok()) << allocated.status.detail;
@@ -1713,7 +1366,6 @@ TEST(DetectorCoverage, AValueThatIsNotADetectorIsRefusedRatherThanBuilt) {
   EXPECT_FALSE(features.ok()) << "a value that names no detector must not produce features";
   EXPECT_EQ(features.status.code, StatusCode::Unsupported);
 
-  // And it gives the frame back on the way out, like every other refusal in this file.
   const Result<Residency> residency = store.ResidencyOf(allocated.value);
   ASSERT_TRUE(residency.ok());
   EXPECT_EQ(residency.value, Residency::HeapEncoded) << "the refused extraction left it pinned";
@@ -1721,18 +1373,8 @@ TEST(DetectorCoverage, AValueThatIsNotADetectorIsRefusedRatherThanBuilt) {
 }
 
 TEST(DetectorDefaults, TheAkazeParametersCopiedFromOpenCvAreStillOpenCvs) {
-  // `Make()` restates seven of OpenCV's AKAZE defaults because the cap is the eighth argument, and
-  // the oracle in this file restates the same seven a second time. Those two copies are compared
-  // with each other on every run — and never with the authority they were copied from.
-  //
-  // The direction that leaves open is the one that matters: if OpenCV's defaults move under an SHA
-  // bump, both copies keep the old values, agree perfectly, and every test here passes while AKAZE
-  // runs with parameters nobody chose. "Which detector wins is a measurement" would then be
-  // measuring a non-default AKAZE against a default ORB and a default SIFT.
-  //
-  // So this asks OpenCV. It does not loosen ADR 0005's pin — it makes a bump of that pin arrive as
-  // a red test naming the parameter, instead of as a silent change to what "AKAZE" means here.
-  // `max_points` is deliberately absent: that is the one value this project means to override.
+  // `Make()` restates these because the cap is AKAZE's last argument. If OpenCV changes a default,
+  // this fails and names it. `max_points` is the one this project overrides.
   const cv::Ptr<cv::AKAZE> theirs = cv::AKAZE::create();
   ASSERT_TRUE(theirs);
   EXPECT_EQ(theirs->getDescriptorType(), cv::AKAZE::DESCRIPTOR_MLDB);

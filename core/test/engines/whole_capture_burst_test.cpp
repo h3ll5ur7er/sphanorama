@@ -1,8 +1,6 @@
-/**
- * Which frame of one burst is kept, out of what a hand and a dim room produce: a frame taken while
- * the phone turned, a sharp one, one smeared while the camera took longer over it, and a dark one
- * that is mostly noise.
- */
+// Which frame of one burst is kept, out of what a hand and a dim room produce: one taken while the
+// phone turned, a sharp one, one smeared while the camera took longer over it, and a dark one that
+// is mostly noise.
 #include <gtest/gtest.h>
 
 #include <cstdio>
@@ -63,9 +61,8 @@ TEST(WholeCaptureBurst, OneSharpFrameAmongTheOthers) {
   const auto kept = static_cast<size_t>(ranked.value.front().value - 1);
   std::printf("[burst] kept: %s\n", kBurst[kept].what);
 
-  // The smeared frame has the most edge energy of the four, for being the brightest, and the dark
-  // one has the most for its brightness, all of it noise. The first is the sharp one again, taken
-  // while the phone turned.
+  // The smeared frame has the most edge energy, for being the brightest, and the dark one the most
+  // for its brightness, all of it noise.
   EXPECT_EQ(ranked.value.front(), burst[1].id);
   EXPECT_EQ(ranked.value.back(), burst[3].id);
 }
