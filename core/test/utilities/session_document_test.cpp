@@ -1,5 +1,5 @@
-// The one document a capture survives in. Written by one build and read by the next, so the text itself
-// is pinned here, and not only that this build reads what it wrote.
+// The one document a capture survives in. Written by one build and read by the next, so the text
+// itself is pinned here, and not only that this build reads what it wrote.
 #include <gtest/gtest.h>
 
 #include <cmath>
@@ -170,9 +170,9 @@ TEST(SessionDocument, GivesADoubleBackBitForBit) {
   ExpectSame(read, written);
 }
 
-// What a build before this one wrote, with a value in every place: four of them are read by nothing, and
-// the one after the sharpness was a blur no build measured. That is where the brightness goes, so an
-// older photo reads as zero, which is "nobody measured it".
+// What a build before this one wrote, with a value in every place: four of them are read by
+// nothing, and the one after the sharpness was a blur no build measured. That is where the
+// brightness goes, so an older photo reads as zero, which is "nobody measured it".
 TEST(SessionDocument, ReadsAnEarlierBuildsDocument) {
   const std::string older = Replaced(
       Replaced(kText, " 0.75 0 1145.5 117.25 0.625 0 0 0\n", " 0.75 1 1145.5 0 0.625 4.5 5.5 6.5\n"),
@@ -222,8 +222,9 @@ TEST(SessionDocument, APoseThatIsNotOneKeepsItsFrame) {
   }
 }
 
-// What a burst is ranked by. A NaN there leaves the ranking with no order, so a document that holds one
-// is refused, and for that reason none is written: it goes down as a zero, which is "not measured".
+// What a burst is ranked by. A NaN there leaves the ranking with no order, so a document that holds
+// one is refused, and for that reason none is written: it goes down as a zero, which is "not
+// measured".
 TEST(SessionDocument, AMeasurementThatIsNotANumberIsNeitherWrittenNorRead) {
   const std::vector<std::pair<const char*, std::function<double&(Candidate&)>>> places = {
       {" -0.5 ", [](Candidate& c) -> double& { return c.pose.angularVelocity.x; }},
@@ -320,8 +321,8 @@ TEST(SessionDocument, RefusesAnIdentityNoCounterIssues) {
   EXPECT_FALSE(Reads(Replaced(kText, " 101 202 ", " 101 0 ")));
 }
 
-// Two candidates under one identity are one to every reader: a ranking drops the other and nothing gives
-// its frame back. One frame under two is let go by either, from under the other.
+// Two candidates under one identity are one to every reader: a ranking drops the other and nothing
+// gives its frame back. One frame under two is let go by either, from under the other.
 TEST(SessionDocument, RefusesAnIdentityNamedTwice) {
   EXPECT_FALSE(Reads(Replaced(kText, "candidate 29 ", "candidate 31 ")));
   EXPECT_FALSE(Reads(Replaced(kText, " 103 202 ", " 101 202 ")));

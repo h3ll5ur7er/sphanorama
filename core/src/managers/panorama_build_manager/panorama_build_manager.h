@@ -42,8 +42,8 @@ class PanoramaBuildManager final : public IPanoramaBuildManager {
 
   struct Build;
 
-  // One `Poll`'s work: what the page is told is being done, what does it, and to which of the build's
-  // frames or pairs, where the stage has one step for each.
+  // One `Poll`'s work: what the page is told is being done, what does it, and to which of the
+  // build's frames or pairs, where the stage has one step for each.
   struct Step {
     BuildStage stage;
     Status (PanoramaBuildManager::*run)(Build& build, size_t index);

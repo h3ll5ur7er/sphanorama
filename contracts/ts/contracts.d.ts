@@ -442,18 +442,18 @@ export interface BuildProgress {
   tilesTotal: number;
   failure: Status;
   /**
-   * Known once the solve is done, and zero until then. A frame no pair reached is placed by what the
-   * sensor said, which is degrees out, and frames that do not join up are separate pieces.
+   * Known once the solve is done, and zero until then. A frame no pair reached is placed by what
+   * the sensor said, which is degrees out, and frames that do not join up are separate pieces.
    */
   framesTotal: number;
   /**
-   * Known once the solve is done, and zero until then. A frame no pair reached is placed by what the
-   * sensor said, which is degrees out, and frames that do not join up are separate pieces.
+   * Known once the solve is done, and zero until then. A frame no pair reached is placed by what
+   * the sensor said, which is degrees out, and frames that do not join up are separate pieces.
    */
   framesPlacedBySensor: number;
   /**
-   * Known once the solve is done, and zero until then. A frame no pair reached is placed by what the
-   * sensor said, which is degrees out, and frames that do not join up are separate pieces.
+   * Known once the solve is done, and zero until then. A frame no pair reached is placed by what
+   * the sensor said, which is degrees out, and frames that do not join up are separate pieces.
    */
   pieces: number;
 }
@@ -961,39 +961,33 @@ export interface ProjectSummary {
   title: string;
   createdAtMs: number;
   /**
-   * The cells of its capture's plan, and how many of them hold a photo. A total of zero is "not known",
-   * never "empty": there is no capture, this build cannot read it, or it was saved before the cells were.
+   * The cells of its capture's plan, and how many of them hold a photo. A total of zero is "not
+   * known", never "empty": there is no capture, this build cannot read it, or it was saved before
+   * the cells were.
    */
   nodesTotal: number;
   /**
-   * The cells of its capture's plan, and how many of them hold a photo. A total of zero is "not known",
-   * never "empty": there is no capture, this build cannot read it, or it was saved before the cells were.
+   * The cells of its capture's plan, and how many of them hold a photo. A total of zero is "not
+   * known", never "empty": there is no capture, this build cannot read it, or it was saved before
+   * the cells were.
    */
   nodesSatisfied: number;
   hasBuild: boolean;
   /**
-   * Whether this project has a capture session written down — something to come back to.
-   * The fact, not a promise: `ICaptureSessionManager::Resume` is still free to refuse this
-   * document, and a client that treated the flag as a guarantee would have nowhere to put that
-   * refusal. What it buys is that a page never has to *try* a resume to find out whether to
-   * offer one — a successful attempt opens the camera and starts tracking, so probing commits to
-   * a resume nobody asked for (ADR 0036).
+   * Whether a capture is written down here to come back to. The fact, not a promise: `Resume` may
+   * still refuse it. A page reads this and does not try, since a resume that works opens the camera
+   * (ADR 0036).
    */
   hasSession: boolean;
   /**
-   * Whether that session's document names a spill tier other than the one this store holds, or
-   * names frames on a store with no tier, so that `Resume` would refuse it (ADR 0035): zero
-   * matches zero, but such a store adopts no frame. Only one tier is resident at a time, and a tab
-   * beside the one holding it captures into a tier of its own (ADR 0063); this is how a page
-   * offers the capture its own tier can give back rather than the newest anywhere (ADR 0083).
-   * False where there is no session, and for a document this build cannot read, which cannot say
-   * which tier it names; that one says so below.
+   * Whether its photos are in a tier other than the one this store holds, or were in none, so that
+   * `Resume` would refuse it: a second tab captures into a tier of its own (ADR 0063, ADR 0083).
+   * False where there is no session, and where this build cannot read which tier it names.
    */
   sessionInAnotherTier: boolean;
   /**
-   * Whether that session's document is one this build cannot read. It is offered only where no
-   * readable capture in this tier is, so its refusal can say it is kept for a build that can read
-   * it (ADR 0039) without hiding a capture this tier can give back (ADR 0083).
+   * Whether this build cannot read it. The page offers one only where there is no other, to say
+   * that it is kept for a version that can (ADR 0039).
    */
   sessionUnreadable: boolean;
 }
@@ -1095,13 +1089,15 @@ export interface CaptureSessionManager {
 /** V2 — how a panorama is built, including incremental rebuild. */
 export interface PanoramaBuildManager {
   /**
-   * Builds from what the project's capture last managed to write down (ADR 0070): one frame a cell, the
-   * one picked for it where the cell still holds that, and otherwise the best-ranked whose pose was
-   * measured. A cell with no such frame is left out of the panorama, and the build still completes.
-   * Each frame is read through the capture's field of view, the way round it was held (ADR 0082).
-   * Only the checks happen here. `Poll` does the work a step a call, so that no call holds the core's
-   * one thread for a whole build. Starting releases the panorama of a build that has finished; if the
-   * store will not, this refuses with the store's status and the finished build stands.
+   * Builds from what the project's capture last managed to write down (ADR 0070): one frame a cell,
+   * the one picked for it where the cell still holds that, and otherwise the best-ranked whose pose
+   * was measured. A cell with no such frame is left out of the panorama, and the build still
+   * completes. Each frame is read through the capture's field of view, the way round it was held
+   * (ADR 0082).
+   * Only the checks happen here. `Poll` does the work a step a call, so that no call holds the
+   * core's one thread for a whole build. Starting releases the panorama of a build that has
+   * finished; if the store will not, this refuses with the store's status and the finished build
+   * stands.
    *   NotFound            no such project, or it holds no capture
    *   Busy                another build is running
    *   Unsupported         a document this build cannot read; a cubemap, a tier above `Preview` or a
@@ -1111,64 +1107,51 @@ export interface PanoramaBuildManager {
    *                       this page does not hold, or whose frames are not one size either way round;
    *                       a field of view that is not a lens; a pick newer than the document
    *   Internal            a recorded pick that is not a candidate at all
-   * Otherwise the store's own status, whole, where it could not read a document, say which tier it holds
-   * or say where a frame is: none of those says that the thing is absent.
+   * Otherwise the store's own status, whole, where it could not read a document, say which tier it
+   * holds or say where a frame is: none of those says that the thing is absent.
    */
   start(project: ProjectId, spec: BuildSpec): Promise<Result<BuildId>>;
   /**
-   * Does the build's next step and says where it has got to. A step that fails puts back any
-   * capture frame it left out of its tier, and what the store will not put back yet is retried by
-   * `Cancel` and the next `Start`, as the build's own frames are. Putting back only ever cools a
-   * frame and releases only the pin an engine left, once, so a retry leaves a frame something else
-   * has moved or pinned since where that component put it. The preview is not drawn when a frame's
-   * tier cannot be read, since that is what a refusal would need to put it back.
-   * A finished build — `Complete` or
-   * `Failed` — answers the same progress however often it is asked, and `failure` says why one
-   * failed. `fraction` counts steps: it never goes back, and it is one exactly when the build is
-   * complete.
+   * Does the build's next step and says where it has got to. `fraction` counts steps: it never goes
+   * back, and is one exactly when the build is complete. A build that has ended, `Complete` or
+   * `Failed`, answers the same however often it is asked, and `failure` says why one failed.
+   * A step that fails puts back any capture frame it left out of its tier. What the store will not
+   * take back yet is retried by `Cancel` and by the next `Start`. That only ever cools a frame, and
+   * releases only the pin an engine left, so a frame that something else has moved or pinned since
+   * is left alone.
    */
   poll(build: BuildId): Promise<Result<BuildProgress>>;
   /**
    * A complete build's panorama: today only its preview, an equirectangular `RGBA8` frame no wider
-   * than the spec's `outputWidth` or 2048, and no tiles. **The core holds it**, until the build is
-   * cancelled or another is started, so a caller reads it and does not `Forget` it.
-   * `FailedPrecondition` for a build that has not completed, and for one whose panorama the store
-   * no longer holds — a new capture empties the store it is in; the store's own status where it
-   * could not say.
+   * than the spec's `outputWidth` or 2048, and no tiles. **The core holds it** until the build is
+   * cancelled or another is started, so a caller does not `Forget` it. `FailedPrecondition` for a
+   * build that has not completed, and for a preview the store no longer holds, since a new capture
+   * empties it.
    */
   panorama(build: BuildId): Promise<Result<PanoramaRef>>;
   /**
-   * The same preview as pixels, for the page to draw: it has no store to resolve the handle
-   * `Panorama` answers against. The whole preview, unreduced — the caller chose its size in the
-   * spec it started with, and the build already holds it at that size (ADR 0071). Refused as
-   * `Panorama` refuses, and with the store's own status where it would not read the preview or let
-   * go of it after; a pin left by a release the store refused is the build's, and `Cancel` gives it
-   * back with the rest.
+   * The same preview as pixels, for the page to draw, which has no store to look a handle up in. At
+   * its full size, since the caller chose that in the spec (ADR 0071). Refused as `Panorama`
+   * refuses, and with the store's own status where it would not read the preview or let go of it
+   * after.
    */
   panoramaPreview(build: BuildId): Promise<Result<FramePreview>>;
   /**
-   * Where a complete build's sphere is open, and where to aim to fill it: the capture's plan
-   * judged against each frame where the solve placed it, through the solve's lens, which is also
-   * the lens a fill frame is judged through (ADR 0084, ADR 0085). That lens is the capture's own
-   * except where the loops saw its focal length (ADR 0066), so only there does a wrong lens show
-   * as gaps. Asked in a step of its own after the solve, so `Poll` stays one step a call.
-   * Empty is nothing open that the plan asks for: a plan of bands without caps is judged only up to
-   * its highest cell, so its poles are not judged at all. A gap wider than one frame comes back as
-   * several, so the count is of fill frames rather than of holes. A plan
-   * `ICaptureSessionManager::Resume` would not take as the capture's is answered `Unsupported`, as
-   * `Resume` answers it and by the same rules — a spec no plan could be laid from, cells this
-   * build cannot replan or that no document could hold, a candidate filed under no cell — and only
-   * a judgement `FindGaps` itself refuses, such as a fill lens too narrow, with the planner's own
-   * status. Either way the build completes regardless: the panorama does not depend on it.
-   * `FailedPrecondition` for a build that has not completed, or that failed. Answered with the
-   * capture it judged, as the document `Start` read says, which a fill is held to (ADR 0086).
+   * Where a complete build's sphere is open, and where to aim to fill it: the capture's plan judged
+   * against each frame where the solve placed it, through the lens the solve settled on (ADR 0084,
+   * ADR 0085). With the capture it judged, which a fill is held to (ADR 0086).
+   * One entry is one frame to take, so a gap wider than a frame is several. None is nothing open
+   * that the plan asks for: a plan of bands without caps says nothing of the poles.
+   * `FailedPrecondition` for a build that has not completed. `Unsupported` for a plan
+   * `ICaptureSessionManager::Resume` would not take either, by the same rules, and the planner's
+   * own status where it could not judge. The build completes regardless: its panorama does not need
+   * this.
    */
   gaps(build: BuildId): Promise<Result<FoundGaps>>;
   /**
-   * Ends a build, running or finished, and gives back everything it holds — the features it had
-   * read and the panorama it made. After it the build is `NotFound`. A frame the store will not
-   * release or forget is kept, the store's status is answered, and cancelling again retries it; one
-   * the store no longer holds at all is given back already.
+   * Ends a build, running or finished, and gives back everything it holds. After it the build is
+   * `NotFound`. Where the store will not let go of a frame, its status is answered and cancelling
+   * again retries it.
    */
   cancel(build: BuildId): Promise<Result<void>>;
 }
@@ -1177,71 +1160,55 @@ export interface PanoramaBuildManager {
 export interface ProjectManager {
   /**
    * Every project that has a title, which is what makes it one (ADR 0094), and whether it holds a
-   * capture to come back to. Coming back is `ICaptureSessionManager::Resume`, since only that manager
-   * can hand out a live session (ADR 0029); this lets a page offer it without trying it (ADR 0036).
+   * capture to come back to. Coming back is `ICaptureSessionManager::Resume`, since only that
+   * manager can hand out a live session (ADR 0029); this lets a page offer it without trying it
+   * (ADR 0036).
    * It reads each capture's whole document, to say whether this build can read it and whether its
-   * photos are in this tier. Where the store cannot read one, or cannot say which tier it holds, the
-   * listing fails with the store's status: a capture listed as absent is one the page's next press
-   * erases (ADR 0078, ADR 0083).
+   * photos are in this tier. Where the store cannot read one, or cannot say which tier it holds,
+   * the listing fails with the store's status: a capture listed as absent is one the page's next
+   * press erases (ADR 0078, ADR 0083).
    */
   list(): Promise<Result<ProjectSummary[]>>;
   /** `InvalidArgument` for a title that is empty, is not UTF-8, or holds an ASCII control character. */
   create(title: string): Promise<Result<ProjectId>>;
   /**
-   * Removes the project's documents. End a live capture of it first: its next checkpoint writes them
-   * again, under an id that no longer has a title.
+   * Removes the project's documents. End a live capture of it first: its next checkpoint writes
+   * them again, under an id that no longer has a title.
    */
   delete(project: ProjectId): Promise<Result<void>>;
   /**
-   * A manual override of automatic burst selection, read by the next build's `Start` — a partial
-   * rebuild from one dirty node is the design (ADR 0004) and not built yet, so today a pick takes
-   * effect on a new build (ADR 0070). A pick of a candidate the cell no longer holds is accepted
-   * here and gives way to the ranking there.
-   * An unset cell or candidate is refused. Zero is what `GetSelection` answers for "nobody has
-   * chosen here", so writing one would put the two halves of this pair in contradiction: a
-   * document the writer accepted and the reader has to call corrupt.
-   * So is a candidate at or past the candidate counter the project's session document recorded,
-   * and one at or past 2^52 whatever the counter says. Every pick is a point the tab's candidate
-   * counter is stepped past, so one past every counter would move it where no capture has been, and
-   * every identity it then issued would be one this refuses (ADR 0070). The counter is the tab's
-   * rather than the project's, so a candidate another project's capture issued is accepted, and at
-   * the build gives way to the ranking as any pick the cell does not hold does. A project no capture
-   * was ever begun in is `FailedPrecondition`, a document that cannot be read answers as `Start`
-   * does, and a pick of a frame whose checkpoint has not been written is refused as newer than the
-   * document, as the build would refuse it.
+   * The user's own choice of a cell's photo, over the ranking's. It takes effect at the next
+   * build's `Start` (ADR 0070). Rebuilding only what it changes (ADR 0004) is not built yet. A
+   * photo the cell no longer holds is accepted here, and gives way to the ranking there.
+   *   InvalidArgument     an unset cell or candidate, since zero is what `GetSelection` answers for
+   *                       "nobody chose"; a candidate newer than the capture's document, since every
+   *                       later identity is issued past every pick (ADR 0070)
+   *   NotFound            no such project
+   *   FailedPrecondition  a project that holds no capture
+   *   Unsupported         a capture this build cannot read
    */
   setSelection(project: ProjectId, node: NodeId, candidate: CandidateId): Promise<Result<void>>;
   /**
-   * What was chosen for a cell, or nothing.
-   * The counterpart of `SetSelection`, and it exists because nothing else could answer: a pick was
-   * written here and read nowhere, so a review client's only way to show which candidate was in
-   * force was to remember its own writes — which a reload forgets, along with the choice the user
-   * had just made.
-   * **A zero candidate means nobody has chosen here, and it is a success.** `Id::valid()` is
-   * `value != 0` and every counter in these contracts starts at 1, so zero is a value no selection
-   * can have. It is deliberately not `NotFound`: a caller reads a Result's status to tell a call
-   * that failed from one that worked, and folding "no override" into the failure branch would make
-   * a project this build cannot read look exactly like one nobody has edited. A project that does
-   * not exist is still a failure, because that is a question about the project rather than an
-   * answer about the cell — and so is an unset cell, which nothing can have written a selection
-   * for. The sentinel only means something because every other answer is a real one.
+   * What was chosen for a cell. **A zero candidate means nobody has chosen, and it is a success.**
+   * Every identity starts at 1, so no choice can be zero, and as a failure it would look like a
+   * store that could not be read. A project that does not exist and an unset cell are failures.
    */
   getSelection(project: ProjectId, node: NodeId): Promise<Result<CandidateId>>;
   /**
    * Writes a build's panorama to a file and hands it to the device (ADR 0087): its preview, since a
-   * build has nothing else yet, encoded and always tagged as a photo sphere, whatever `attachGPanoXmp`
-   * says, since without the tag the file opens as a wide photograph; then shared where the spec asks
-   * and the device can, and saved otherwise. The client hands across what
+   * build has nothing else yet, encoded and always tagged as a photo sphere, whatever
+   * `attachGPanoXmp` says, since without the tag the file opens as a wide photograph; then shared
+   * where the spec asks and the device can, and saved otherwise. The client hands across what
    * `IPanoramaBuildManager::Panorama` answered: the managers never call each other.
-   * It names no project because it can vouch for none. A `PanoramaRef` is the client's word for what it
-   * holds, and any frame the store has is written under it, so that this is the panorama the file is
-   * named after is the client's to get right.
-   * `InvalidArgument` for a panorama with no preview and for a filename `ExportSpec::filename` does not
-   * allow, since once saved a file's name is all that says what it holds; `FailedPrecondition` for a
-   * preview the store no longer holds, since a new capture empties it; `Unsupported` for a projection
-   * other than equirectangular, a format the codec does not write, and a device with no way to take a
-   * file. Otherwise the codec's own status, or the device's. Nothing is handed over unless the whole
-   * file is.
+   * It names no project because it can vouch for none. A `PanoramaRef` is the client's word for
+   * what it holds, and any frame the store has is written under it, so that this is the panorama
+   * the file is named after is the client's to get right.
+   * `InvalidArgument` for a panorama with no preview and for a filename `ExportSpec::filename` does
+   * not allow, since once saved a file's name is all that says what it holds; `FailedPrecondition`
+   * for a preview the store no longer holds, since a new capture empties it; `Unsupported` for a
+   * projection other than equirectangular, a format the codec does not write, and a device with no
+   * way to take a file. Otherwise the codec's own status, or the device's. Nothing is handed over
+   * unless the whole file is.
    * The manager's own refusals come before the store is asked, and the store before the codec, so a
    * panorama that is gone is said to be before it is encoded.
    */

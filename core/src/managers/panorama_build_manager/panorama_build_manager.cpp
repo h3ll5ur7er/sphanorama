@@ -78,8 +78,9 @@ Result<BuildId> PanoramaBuildManager::Start(ProjectId project, const BuildSpec& 
   for (const auto& [node, candidates] : cells) {
     // By rank, the best frame whose pose was measured: one that was not is paired with nothing and
     // dropped by the solve, and choosing it would leave the cell out of a build that still
-    // completes. A cell with no measured frame gives its best all the same, and loses it. The review
-    // strip marks the same frame (`shell/src/clients/review/candidates.ts`); the two move together.
+    // completes. A cell with no measured frame gives its best all the same, and loses it. The
+    // review strip marks the same frame (`shell/src/clients/review/candidates.ts`); the two move
+    // together.
     const auto measured = std::find_if(candidates.begin(), candidates.end(),
                                        [](const Candidate* c) { return c->pose.confidence > 0.0; });
     const Candidate* chosen = measured != candidates.end() ? *measured : candidates.front();

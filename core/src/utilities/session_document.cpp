@@ -27,8 +27,9 @@ std::string Digits(double value) {
   return out.str();
 }
 
-// A photo is ranked by its measurements, and a NaN among them leaves the ranking with no order. So one
-// that is not a number is written as zero, which is "not measured", and is damage where it is read.
+// A photo is ranked by its measurements, and a NaN among them leaves the ranking with no order. So
+// one that is not a number is written as zero, which is "not measured", and is damage where it is
+// read.
 std::string Measurement(double value) { return Digits(std::isfinite(value) ? value : 0.0); }
 
 // Whatever `Digits` writes, a NaN and an infinity too, which `>>` would refuse.
@@ -92,9 +93,10 @@ std::string EncodeSessionDocument(const SessionDocument& stored) {
         << ' ' << Digits(node.acceptanceConeDeg) << '\n';
   }
 
-  // Four places hold a zero that nothing reads: a flag and three scores no reader wanted. Kept, so that
-  // this build and the one before it can open each other's captures. The brightness has the place after
-  // the sharpness, which every earlier build wrote as zero: the blur it was for was never measured.
+  // Four places hold a zero that nothing reads: a flag and three scores no reader wanted. Kept, so
+  // that this build and the one before it can open each other's captures. The brightness has the
+  // place after the sharpness, which every earlier build wrote as zero: the blur it was for was
+  // never measured.
   for (const Candidate& candidate : stored.candidates) {
     const FrameRef& frame = candidate.frame;
     const PoseSample& pose = candidate.pose;
@@ -133,10 +135,8 @@ bool DecodeSessionDocument(const std::string& text, SessionDocument& out) {
     }
   }
 
-  // Nothing may be left over on a line once this build has read what it knows about. A trailing
-  // field is a document from a shape this one does not have, and the version gate is the only
-  // sanctioned way to read one of those — taking the prefix that fits is how a session comes back
-  // missing whatever the extra field was there to say.
+  // A field left over on a line is from a shape this build does not have, and only the version may
+  // say that one of those can be read.
   const auto exhausted = [](std::istringstream& in) {
     std::string extra;
     return !(in >> extra);
@@ -151,17 +151,13 @@ bool DecodeSessionDocument(const std::string& text, SessionDocument& out) {
     in >> tag;
     if (tag == "session") {
       if (!(in >> out.session >> out.nextCandidate)) return false;
-      // Zero is not an identity: `Id::valid()` is `value != 0` and every counter in this codebase
-      // starts at 1. A document carrying one is one this build cannot honour, and restoring it
-      // would seat the session under a name nothing can legitimately hold.
-      // The session's own identity is bounded like a candidate's, by what crosses to the page as a
-      // double exactly. How near that `Resume` will step a counter is its own, tighter rule.
+      // Bounded by what crosses to the page as a double exactly. How near that `Resume` will step a
+      // counter is its own, tighter rule.
       if (!IssuableIdentity(out.session) || out.nextCandidate == 0) return false;
       if (!exhausted(in)) return false;
       sawSession = true;
     } else if (tag == "tier") {
-      // Zero is legal here, unlike the identities above: it is what a host with no spill tier
-      // reports, and a document written against one has to be able to say so.
+      // Zero is legal here: it is a store with no tier.
       if (!(in >> out.generation)) return false;
       if (!exhausted(in)) return false;
       sawTier = true;
@@ -221,38 +217,33 @@ bool DecodeSessionDocument(const std::string& text, SessionDocument& out) {
           || !candidate.frame.buffer.valid()) {
         return false;
       }
-      // Two candidates under one identity are one to a ranking, which drops the other and leaves its
-      // frame in the store for good. One frame under two is let go by either, from under the other.
+      // Two candidates under one identity are one to a ranking, which drops the other and leaves
+      // its frame in the store for good. One frame under two is let go by either, from under the
+      // other.
       if (!candidates.insert(candidate.id.value).second
           || !frames.insert(candidate.frame.id.value).second) {
         return false;
       }
       // A pose `Refine` would refuse keeps its frame and loses its claim, since one such pose would
-      // fail every build of the capture, and refusing the document would lose the sphere (ADR 0065).
+      // fail every build of the capture, and refusing the document would lose the sphere (ADR
+      // 0065).
       if (PoseSampleDefect(candidate.pose)) candidate.pose.confidence = 0.0;
       if (!exhausted(in)) return false;
       out.candidates.push_back(candidate);
     } else {
-      // An unknown tag is a document from a shape this build does not have, which the version
-      // line should already have caught. Refusing rather than skipping keeps that the only way a
-      // newer document can be read, instead of half-read.
+      // From a shape this build does not have. Skipped, it would be a document half read.
       return false;
     }
   }
-  // The tier line is required, not defaulted. A document that does not say which capture it
-  // belongs to is exactly the document this build must not act on, and a missing line reading as
-  // zero would make it look like one written on a host with no tier at all.
+  // Required, not defaulted: a missing tier line read as zero would look like a store with no tier.
   if (!(sawSession && sawLens && sawSpec && sawTier)) return false;
   // A version-3 document's cells are acted on with no planner to vouch for them, so they have to be
   // a plan a resume could take; one with none lost them.
   if (version == kSessionVersion && PlanDefect(out.nodes, out.spec)) return false;
 
-  // The candidates win where the two disagree, for the same reason the spill index's slots beat
-  // its high-water mark (ADR 0030): only the candidates are acted on. A counter that has fallen
-  // behind them — a write torn between the candidate lines and the session line — would have the
-  // next burst issue ids naming frames the cell is already holding, and a cell with two
-  // candidates under one id has two frames as far as everything downstream can tell. Raised
-  // rather than refused, because nothing is lost by raising it and a capture is lost by refusing.
+  // Only the candidates are acted on, so they win where a counter has fallen behind them: the next
+  // burst would issue identities the cells already hold. Raised and not refused, since that loses
+  // nothing.
   for (const Candidate& candidate : out.candidates) {
     out.nextCandidate = std::max(out.nextCandidate, candidate.id.value + 1);
   }
@@ -298,11 +289,8 @@ std::optional<std::string> PlanDefect(const std::vector<CoverageNode>& nodes,
       return "a cell whose target is not a unit rotation";
     }
     // No wider than the capture asked for: a wider cone arms a burst on a cell the camera is
-    // nowhere near. And under a right angle whatever the spec says, so that this is true of a cell
-    // by itself: nothing here holds the spec to a rule, and a cone as wide as a spec of 1e300
-    // accepts a camera aimed anywhere. The manager holds the spec to a tighter bound on every path
-    // into its plan; this is for a caller that asks nothing else. Written to refuse a NaN, though
-    // no standard library reads one.
+    // nowhere near. Under a right angle too, since a caller may not have held the spec to
+    // `SpecDefect`.
     if (!(node.acceptanceConeDeg > 0.0 && node.acceptanceConeDeg < 90.0
           && node.acceptanceConeDeg <= spec.acceptanceConeDeg)) {
       return "a cell whose cone is not inside the capture's";
@@ -321,13 +309,7 @@ std::optional<CandidateId> ParseSelectionDocument(const std::string& text) {
   const auto* const end = text.data() + text.size();
   const auto parsed = std::from_chars(text.data(), end, chosen);
 
-  // Three clauses answering three questions — did it parse, was all of it a number, is the number
-  // a legal identity — and no input makes the first of them the deciding one: `from_chars` leaves
-  // `chosen` untouched when it fails, and `chosen` starts at zero, so the third catches whatever
-  // the first would have. That overlap is deliberate rather than dead. The third is a rule about
-  // *content* and would still be needed if the parse could not fail; the first is what makes the
-  // zero initialiser not load-bearing, and dropping it would leave the refusal of an overflowing
-  // document resting on a standard guarantee about a variable nobody assigned.
+  // Did it parse, was all of it a number, and is the number an identity a counter could issue.
   if (parsed.ec != std::errc{} || parsed.ptr != end || !IdentityWithHeadroom(chosen)) {
     return std::nullopt;
   }

@@ -68,8 +68,8 @@ Result<std::vector<ProjectSummary>> ProjectManager::List() {
   summaries.reserve(ids.size());
   // Asked once a capture needs placing, so a listing with none does not depend on the tier.
   std::optional<uint64_t> tier;
-  // Read on every listing rather than remembered: a capture is saved while this manager is alive, by
-  // the very tab that would then be told there is nothing to resume.
+  // Read on every listing rather than remembered: a capture is saved while this manager is alive,
+  // by the very tab that would then be told there is nothing to resume.
   for (const ProjectId id : ids) {
     const auto title = store_.ReadDocument(id, kTitleKey);
     if (ProjectExists(id, title, kComponent).code == StatusCode::NotFound) continue;
@@ -79,8 +79,9 @@ Result<std::vector<ProjectSummary>> ProjectManager::List() {
 
     const auto document = store_.ReadDocument(id, kSessionDocumentKey);
     const auto capture = ReadCapture(id, document, kComponent);
-    // Said to have none, a capture is not offered back, and the page's next press empties the tier its
-    // photos are in. A read that failed has not said that, so the listing fails with it (ADR 0078).
+    // Said to have none, a capture is not offered back, and the page's next press empties the tier
+    // its photos are in. A read that failed has not said that, so the listing fails with it (ADR
+    // 0078).
     if (!document.ok() && document.status.code != StatusCode::NotFound) return document.status;
     summary.hasSession = document.ok();
     summary.sessionUnreadable = document.ok() && !capture.ok();
@@ -101,8 +102,7 @@ Result<std::vector<ProjectSummary>> ProjectManager::List() {
 
 Result<ProjectId> ProjectManager::Create(std::string_view title) {
   if (title.empty()) {
-    // An untitled project is indistinguishable from every other one in the listing, which is the
-    // single screen where a user has to tell them apart.
+    // In the listing it could not be told from any other.
     return Err<ProjectId>(StatusCode::InvalidArgument, kComponent, "a project needs a title");
   }
   // The browser's store keeps text, so a title it would change is refused by every build alike.
@@ -122,22 +122,17 @@ Status ProjectManager::Delete(ProjectId project) {
 }
 
 Status ProjectManager::SetSelection(ProjectId project, NodeId node, CandidateId candidate) {
-  // Before the project, because this is about the arguments rather than the store. Zero is what
-  // `GetSelection` answers for "nobody has chosen here", so a document holding zero would be a
-  // contradiction the read path has to call corrupt — a write that creates state its own reader
-  // cannot represent. `Id::valid()` is `value != 0` and every counter in these contracts starts
-  // at 1, so an unset id is a caller mistake and not a choice anybody made. So is one without the
-  // headroom a pick needs, since every pick is stepped past (`IdentityWithHeadroom`).
+  // Zero is what `GetSelection` answers for "nobody has chosen", and every counter is stepped past
+  // every pick, which one without headroom leaves no room for (`IdentityWithHeadroom`).
   if (!node.valid() || !IdentityWithHeadroom(candidate.value)) {
     return Fail(StatusCode::InvalidArgument, kComponent,
                 "a selection needs a real cell and a real candidate");
   }
   if (Status exists = Exists(project); !exists.ok()) return exists;
-  // Only one below the counter its session document recorded. `Begin` and `Resume` step the tab's
-  // counter past every pick, so one past every counter would move it where no capture has been, and
-  // every identity it went on to issue would be one this door refuses (ADR 0070). The counter is the
-  // tab's, so this is where a counter has been rather than what this project holds. A pick of a
-  // frame whose checkpoint has not been written is refused too, as the build would refuse it.
+  // Only one a capture has issued. The next capture's identities start after every pick, so one
+  // from further on would take them where every later pick is refused here too (ADR 0070). The
+  // counter is the tab's, so another project's photo is accepted, and gives way to the ranking at
+  // the build.
   const auto capture =
       ReadCapture(project, store_.ReadDocument(project, kSessionDocumentKey), kComponent);
   // Not `NotFound`, which here means the project.
@@ -149,28 +144,17 @@ Status ProjectManager::SetSelection(ProjectId project, NodeId node, CandidateId 
     return Fail(StatusCode::InvalidArgument, kComponent,
                 "that candidate is newer than this project's capture document");
   }
-  // Read by the next build's `Start` (ADR 0070); a partial rebuild from this one dirty node is
-  // ADR 0004's design and not built yet.
   return store_.WriteDocument(project, SelectionDocumentKey(node), std::to_string(candidate.value));
 }
 
 Result<CandidateId> ProjectManager::GetSelection(ProjectId project, NodeId node) {
-  // The mirror of the rule in `SetSelection`, and it protects the sentinel rather than the store.
-  // Nothing can write `selection/0`, so answering "nobody has chosen here" for it would make a
-  // caller passing an uninitialised id look exactly like a cell that genuinely has no override.
-  // Zero only means something as an answer because every other answer is a real one.
+  // Answered zero, an id nobody set would look like a cell nobody chose for.
   if (!node.valid()) {
     return Err<CandidateId>(StatusCode::InvalidArgument, kComponent, "that is not a cell");
   }
   if (Status exists = Exists(project); !exists.ok()) return exists;
-  // An absent document is the ordinary case — most cells are never overridden — so it answers
-  // zero rather than failing. The contract says why that is not `NotFound`.
-  //
-  // `NotFound` and nothing else, because absence is the sentinel and a failure is not absence.
-  // Every store today refuses a missing document exactly this way and has no other way to fail,
-  // but the contract allows one — and folding a storage error into "nobody has chosen here" would
-  // show the ranking's pick for a cell whose override could not be read, which is the screen
-  // quietly disagreeing with the build, without a word anywhere.
+  // Only `NotFound` is "nobody has chosen". Any other failure answered that way would show the
+  // ranking's photo for a cell whose choice could not be read.
   auto document = store_.ReadDocument(project, SelectionDocumentKey(node));
   if (!document.ok()) {
     if (document.status.code == StatusCode::NotFound) return Ok(CandidateId{0});

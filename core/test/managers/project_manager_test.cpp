@@ -377,8 +377,9 @@ TEST_F(Projects, AListingSaysHowManyCellsOfACaptureHoldAPhoto) {
   EXPECT_EQ(listed().nodesSatisfied, 0);
 }
 
-// A checkpoint creates what it writes to, so one that lands after its project was deleted leaves a capture
-// under an id with no title. No pick is taken in it and no build is made of it, so it is not offered.
+// A checkpoint creates what it writes to, so one that lands after its project was deleted leaves a
+// capture under an id with no title. No pick is taken in it and no build is made of it, so it is
+// not offered.
 TEST_F(Projects, ACaptureLeftUnderADeletedProjectIsNotListed) {
   auto created = Captured("kitchen", 100, 1, true);
   ASSERT_TRUE(created.ok());
@@ -404,7 +405,8 @@ TEST_F(Projects, ATitleThatCannotBeReadIsNotAMissingProject) {
             StatusCode::StorageQuotaExceeded);
   EXPECT_EQ(asking.GetSelection(created.value, NodeId{1}).status.code,
             StatusCode::StorageQuotaExceeded);
-  // Listed without its name, which costs a blank row; left out, its capture would not be offered back.
+  // Listed without its name, which costs a blank row; left out, its capture would not be offered
+  // back.
   auto listed = asking.List();
   ASSERT_TRUE(listed.ok()) << listed.status.detail;
   ASSERT_EQ(listed.value.size(), 1u);
@@ -568,8 +570,9 @@ TEST_F(Projects, ASelectionDocumentThatIsNotACandidateIsRefusedRatherThanGuessed
   EXPECT_EQ(manager->GetSelection(created.value, NodeId{3}).value.value, 7u);
 }
 
-// A pick names a candidate a capture of this project issued: one below its document's counter. A pick
-// of one nobody issued stepped the tab's counter past it, onto identities nobody could pick (ADR 0070).
+// A pick names a candidate a capture of this project issued: one below its document's counter. A
+// pick of one nobody issued stepped the tab's counter past it, onto identities nobody could pick
+// (ADR 0070).
 TEST_F(Projects, APickNamesACandidateACaptureIssued) {
   auto created = Captured("kitchen", 8);
   EXPECT_TRUE(manager->SetSelection(created.value, NodeId{3}, CandidateId{7}).ok());

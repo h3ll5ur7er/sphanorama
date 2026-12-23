@@ -486,8 +486,8 @@ TEST_F(PanoramaBuildManagerTest, StartRefusesAStoreWithNoSpillTier) {
   EXPECT_TRUE(tierless.Forget(frame.value).ok());
 }
 
-// It would reach the solve as two priors for one frame, and be refused there once every extraction and
-// pair had been paid for.
+// It would reach the solve as two priors for one frame, and be refused there once every extraction
+// and pair had been paid for.
 TEST_F(PanoramaBuildManagerTest, StartRefusesOneFrameInTwoCells) {
   CaptureRing(3);
   document_.candidates[2].frame = document_.candidates[0].frame;
@@ -794,7 +794,8 @@ TEST_F(PanoramaBuildManagerTest, ACaptureThatCannotBeReadIsNotAProjectWithNoCapt
 }
 
 // A pick the document never saw — one an earlier build's door recorded, or an edited one — names a
-// frame it does not know, and building from the ranking would use a frame the strip shows as unpicked.
+// frame it does not know, and building from the ranking would use a frame the strip shows as
+// unpicked.
 TEST_F(PanoramaBuildManagerTest, APickNewerThanTheDocumentRefusesTheBuild) {
   CaptureRing(2);
   ASSERT_TRUE(projects_.WriteDocument(kProject, SelectionDocumentKey(NodeId{1}),
@@ -871,8 +872,8 @@ TEST_F(PanoramaBuildManagerTest, EachPollDoesOneStep) {
   EXPECT_EQ(composition_.renders, 1);
 }
 
-// How much of the picture the photos themselves placed. Of every frame the build read, so one the solve
-// left out is among those it is out of, and it is known as soon as the solve has answered.
+// How much of the picture the photos themselves placed. Of every frame the build read, so one the
+// solve left out is among those it is out of, and it is known as soon as the solve has answered.
 TEST_F(PanoramaBuildManagerTest, ProgressSaysHowTheSolvePlacedTheFrames) {
   CaptureRing(5);
   registration_.dropped = {document_.candidates[0].frame.id.value};
@@ -1555,8 +1556,8 @@ TEST_F(PanoramaBuildManagerTest, ThePageIsHandedThePanoramasPixels) {
   {
     auto bytes = store_.Pin(frame);
     ASSERT_TRUE(bytes.ok());
-    // A row is 256 bytes, so the pattern changes with the row as well as along it: one that repeated
-    // every 256 bytes would be satisfied by every row copied from the first.
+    // A row is 256 bytes, so the pattern changes with the row as well as along it: one that
+    // repeated every 256 bytes would be satisfied by every row copied from the first.
     for (size_t i = 0; i < bytes.value.size(); ++i) bytes.value[i] = Patterned(i);
     ASSERT_TRUE(store_.Release(frame).ok());
   }

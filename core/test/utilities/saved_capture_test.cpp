@@ -82,8 +82,8 @@ TEST(SavedCapture, ATierHoldsTheCaptureThatNamesIt) {
   EXPECT_FALSE(TierHolds(3, Capture(0, false)));
 }
 
-// Zero is a store with no tier. Its identities start again with every page, so a frame found there by
-// its number is whichever this page took.
+// Zero is a store with no tier. Its identities start again with every page, so a frame found there
+// by its number is whichever this page took.
 TEST(SavedCapture, AStoreWithNoTierHoldsNobodysFrames) {
   EXPECT_FALSE(TierHolds(0, Capture(0, true)));
   EXPECT_TRUE(TierHolds(0, Capture(0, false))) << "and there are none to miss";

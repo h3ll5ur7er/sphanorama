@@ -11,13 +11,8 @@
 
 namespace sphanorama {
 
-// Project lifecycle and export.
-//
-// Export is the one place bytes leave the device, so this is the only manager holding
-// IExportAccess, and the codec beside it that writes what leaves (ADR 0087).
-//
-// It holds the frame store for one question, which tier it holds, so a listing can say which
-// sessions that tier can give back (ADR 0083).
+// Project lifecycle and export. Export is the one place bytes leave the device, so this is the only
+// manager that holds `IExportAccess`, and the codec that writes what leaves (ADR 0087).
 class ProjectManager final : public IProjectManager {
  public:
   ProjectManager(IProjectStoreAccess& store, IFrameStoreAccess& frames, IImageCodecAccess& codec,
