@@ -36,7 +36,9 @@ enum class GuidanceAction : uint8_t {
 // `Saving` lasts for a few ticks after a cell: its photos go out one a tick and the session document
 // after them, so a client goes on ticking until it is over, also when it has stopped capturing.
 // `NotSaving` is a refusal, by a full disk for one, that later ticks go on trying to undo. A device
-// with no spill tier at all reads `Saved`, since the page knows that before a capture starts.
+// with no spill tier at all reads `Saved`, since the page knows that before a capture starts. A
+// session document that the disk refuses reads `Saved` too, since only the page hears of that
+// (`IProjectStoreAccess::WriteDocument`).
 enum class SaveState : uint8_t { Saved, Saving, NotSaving };
 
 struct CaptureGuidance {

@@ -305,7 +305,9 @@ export type GuidanceAction = 'Seek' | 'HoldStill' | 'Firing' | 'CellDone' | 'Sph
  * `Saving` lasts for a few ticks after a cell: its photos go out one a tick and the session document
  * after them, so a client goes on ticking until it is over, also when it has stopped capturing.
  * `NotSaving` is a refusal, by a full disk for one, that later ticks go on trying to undo. A device
- * with no spill tier at all reads `Saved`, since the page knows that before a capture starts.
+ * with no spill tier at all reads `Saved`, since the page knows that before a capture starts. A
+ * session document that the disk refuses reads `Saved` too, since only the page hears of that
+ * (`IProjectStoreAccess::WriteDocument`).
  */
 export type SaveState = 'Saved' | 'Saving' | 'NotSaving';
 
@@ -1104,6 +1106,12 @@ export interface CameraAccess {
    * exception rather than each camera being one.
    */
   peekPreviewFrame(): Promise<Result<FrameRef>>;
+  /**
+   * Takes these locks, or is `FailedPrecondition` where the camera does not hold every one of them
+   * already: the page sets them first and reads them back, because a burst must not believe in an
+   * exposure that is still moving. With none named it gives them all back, which is asked for and
+   * not waited for, so there `Ok` does not say that the camera let go (ADR 0022).
+   */
   setLocks(exposure: boolean, whiteBalance: boolean, focus: boolean): Promise<Result<void>>;
   close(): Promise<Result<void>>;
 }
@@ -1132,6 +1140,12 @@ export interface ProjectStoreAccess {
   /**
    * A document is UTF-8 text, and anything else is `InvalidArgument`: the browser keeps it as a
    * JavaScript string, which cannot hold other bytes (ADR 0091).
+   * `Ok` says that the document was accepted, and every read here answers it from now on. It does
+   * not say that it was saved: the browser saves behind the call, so a full disk, or a tab killed
+   * first, loses an accepted write and nothing here ever answers for it (ADR 0014). The page hears
+   * of it and tells the user (ADR 0079). So a manager may rely on what this page reads back, and
+   * has to make do with an earlier version of any document, or none, on the next. A removal is
+   * accepted the same way.
    */
   writeDocument(project: ProjectId, key: string, value: string): Promise<Result<void>>;
   deleteProject(project: ProjectId): Promise<Result<void>>;
