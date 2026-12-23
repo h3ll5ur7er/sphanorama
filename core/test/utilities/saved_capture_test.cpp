@@ -14,22 +14,19 @@ Result<std::string> Refused(StatusCode code) {
   return Err<std::string>(code, "a store", "why");
 }
 
-SessionDocument Capture(uint64_t generation, bool withFrame) {
+SessionDocument Capture() {
   SessionDocument capture;
   capture.session = 1;
-  capture.generation = generation;
   CoverageNode cell;
   cell.id = NodeId{1};
   cell.acceptanceConeDeg = capture.spec.acceptanceConeDeg;
   capture.nodes.push_back(cell);
-  if (withFrame) {
-    Candidate candidate;
-    candidate.id = CandidateId{1};
-    candidate.node = cell.id;
-    candidate.frame.id = FrameId{1};
-    candidate.frame.buffer = BufferId{1};
-    capture.candidates.push_back(candidate);
-  }
+  Candidate candidate;
+  candidate.id = CandidateId{1};
+  candidate.node = cell.id;
+  candidate.frame.id = FrameId{1};
+  candidate.frame.buffer = BufferId{1};
+  capture.candidates.push_back(candidate);
   return capture;
 }
 
@@ -58,9 +55,8 @@ TEST(SavedCapture, AStoreThatCouldNotSayHasNotSaidNo) {
 
 TEST(SavedCapture, ACaptureIsReadOrItsAbsenceIsSaid) {
   const Result<SessionDocument> read =
-      ReadCapture(kProject, Ok(EncodeSessionDocument(Capture(3, true))), "Asker");
+      ReadCapture(kProject, Ok(EncodeSessionDocument(Capture())), "Asker");
   ASSERT_TRUE(read.ok()) << read.status.detail;
-  EXPECT_EQ(read.value.generation, 3u);
   EXPECT_EQ(read.value.candidates.size(), 1u);
 
   const Status absent = ReadCapture(kProject, Refused(StatusCode::NotFound), "Asker").status;
@@ -72,21 +68,6 @@ TEST(SavedCapture, ACaptureIsReadOrItsAbsenceIsSaid) {
       ReadCapture(kProject, Ok(std::string("sphanorama-session 999\n")), "Asker").status;
   EXPECT_EQ(unreadable.code, StatusCode::Unsupported);
   EXPECT_EQ(unreadable.component, "Asker");
-}
-
-TEST(SavedCapture, ATierHoldsTheCaptureThatNamesIt) {
-  EXPECT_TRUE(TierHolds(3, Capture(3, true)));
-  EXPECT_FALSE(TierHolds(4, Capture(3, true)));
-  EXPECT_FALSE(TierHolds(0, Capture(3, true)));
-  EXPECT_FALSE(TierHolds(3, Capture(0, true)));
-  EXPECT_FALSE(TierHolds(3, Capture(0, false)));
-}
-
-// Zero is a store with no tier. Its identities start again with every page, so a frame found there
-// by its number is whichever this page took.
-TEST(SavedCapture, AStoreWithNoTierHoldsNobodysFrames) {
-  EXPECT_FALSE(TierHolds(0, Capture(0, true)));
-  EXPECT_TRUE(TierHolds(0, Capture(0, false))) << "and there are none to miss";
 }
 
 }  // namespace

@@ -21,8 +21,6 @@ struct FrameRef {
   PixelFormat format = PixelFormat::Unknown;
   int32_t width = 0, height = 0, stride = 0;
   int64_t timestampNs = 0;
-  // Nothing fills this in: every frame, and every saved capture, carries zero.
-  uint64_t contentHash = 0;
 };
 
 // A frame reduced to something a screen can take — and the one place pixel bytes are a value in

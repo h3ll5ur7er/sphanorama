@@ -1,6 +1,7 @@
 # ADR 0030 — The spill tier has a resident name and carries its own index
 
-**Status:** accepted; its reload fallback narrowed by [0063](0063-a-reload-waits-for-the-resident-spill-pair.md)
+**Status:** accepted; its reload fallback narrowed by [0063](0063-a-reload-waits-for-the-resident-spill-pair.md);
+amended by [0097](0097-each-capture-has-its-own-files.md), which gives each capture files of its own
 
 ## Context
 

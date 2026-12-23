@@ -25,13 +25,14 @@ class IPanoramaBuildManager {
   //   Unsupported         a document this build cannot read; a cubemap, a tier above `Preview` or a
   //                       `ghostAware` build, which are not built yet
   //   InvalidArgument     an output narrower than two pixels
-  //   FailedPrecondition  a capture with nothing in it, none of whose poses was measured, whose photos
-  //                       this page does not hold, or whose frames are not one size either way round;
-  //                       a field of view that is not a lens; a pick newer than the document
+  //   InsufficientCoverage  a capture with nothing in it
+  //   FailedPrecondition  a capture none of whose poses was measured, whose photos this page does not
+  //                       hold, or whose frames are not one size either way round; a field of view that
+  //                       is not a lens; a pick newer than the document
   //   Internal            a recorded pick that is not a candidate at all
   //
-  // Otherwise the store's own status, whole, where it could not read a document, say which tier it
-  // holds or say where a frame is: none of those says that the thing is absent.
+  // Otherwise the store's own status, whole, where it could not read a document or say where a frame
+  // is: neither says that the thing is absent.
   virtual Result<BuildId> Start(ProjectId project, const BuildSpec& spec) = 0;
 
   // Does the build's next step and says where it has got to. `fraction` counts steps: it never goes
@@ -47,8 +48,8 @@ class IPanoramaBuildManager {
   // A complete build's panorama: today only its preview, an equirectangular `RGBA8` frame no wider
   // than the spec's `outputWidth` or 2048, and no tiles. **The core holds it** until the build is
   // cancelled or another is started, so a caller does not `Forget` it. `FailedPrecondition` for a
-  // build that has not completed, and for a preview the store no longer holds, since a new capture
-  // empties it.
+  // build that has not completed, and for a preview the store no longer holds, since opening
+  // another capture lets it go.
   virtual Result<PanoramaRef> Panorama(BuildId build) = 0;
 
   // The same preview as pixels, for the page to draw, which has no store to look a handle up in. At

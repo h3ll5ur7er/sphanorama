@@ -10,9 +10,9 @@ On a phone, in the deployed app:
 - **A guided capture.** The core lays out the cells for the camera's shape and guides to each one. Two
   seconds held still take a burst of five photos (ADR 0043), which it ranks by sharpness, exposure and
   how still the phone was.
-- **Continuing after a reload** or after the browser was closed. The phone keeps one capture at a time;
-  starting another erases it, and the page asks first.
-- **Looking at a cell's photos** and picking another one than the app did.
+- **Continuing after a reload** or after the browser was closed. The phone keeps every capture until you
+  delete it, in a list that also opens the older ones (ADR 0104).
+- **Looking at a cell's photos,** picking another one than the app did, or taking the cell again (ADR 0106).
 - **A preview panorama,** 2048 pixels wide, that you can save as an image. The build also says how much of
   the sphere is still open, and adds cells for what is missing (ADR 0086).
 
@@ -23,8 +23,7 @@ phone swings around you ([how much](#how-accurate-it-is)). The core can write th
 
 ## What is next
 
-1. **The repairs in [FIX-PLAN.md](../FIX-PLAN.md):** a file for each capture, retaking a cell, sharing the panorama,
-   speed.
+1. **The repairs in [FIX-PLAN.md](../FIX-PLAN.md):** sharing the panorama, speed.
 2. **A full-size panorama** (phase 2): even exposure, seams, blending, larger photos. *Done when* a real capture
    exports a file that Google Photos and a VR viewer open as a sphere, and the time a build takes is
    recorded for each kind of phone.
@@ -66,8 +65,7 @@ places, and no rotation puts that right.
 
 In the [issue tracker](https://github.com/h3ll5ur7er/sphanorama/issues):
 [#81](https://github.com/h3ll5ur7er/sphanorama/issues/81), a capture on an iPhone and the peak memory of one,
-is what is left of the first phase;
-[#52](https://github.com/h3ll5ur7er/sphanorama/issues/52) is a defect.
+is what is left of the first phase.
 
 Only written down here:
 
@@ -80,8 +78,8 @@ Only written down here:
   nobody says why (ADR 0044). The page as it is cannot send such samples.
 - **The core's URL does not change between deploys.** The first launch after a deploy can pair the new page
   with the old core. The page notices and asks for a reload (ADR 0092), which it should not have to.
-- **A phone turned during a capture.** Its photos build, but the plan is still laid for how it was held at
-  the start, so they overlap less (ADR 0082).
+- **A phone turned during a capture.** Its photos build and the markers stay on their cells, but the plan is
+  still laid for how it was held at the start, so the photos overlap less (ADR 0082).
 - **Numbers that come from one phone, or from none:** the 150 ms a camera gets to settle after a lock
   (ADR 0032), how slowly the compass is trusted (ADR 0074), how often a real capture leaves gaps.
 - **Half a pixel.** OpenCV and our lens put the centre of a pixel in different places. Correcting it makes

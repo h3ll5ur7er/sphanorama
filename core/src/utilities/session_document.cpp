@@ -73,11 +73,10 @@ std::string EncodeSessionDocument(const SessionDocument& stored) {
   std::ostringstream out;
   out << "sphanorama-session " << kSessionVersion << '\n';
   out << "session " << stored.session << ' ' << stored.nextCandidate << '\n';
-  // A line of its own rather than a field on the session line: it is a statement about the tier
-  // the frames are in, not about the session's counters, and the two are written from different
-  // places.
-  out << "tier " << stored.generation << '\n';
-  // A line nothing reads. Kept, so that this build and the one before it can open each other's captures.
+  // Two lines nothing here reads. Kept, so that this build and the one before it can open each other's
+  // captures. That one takes a tier of zero for photos it does not hold, which is so: it knows nothing
+  // of this capture's files.
+  out << "tier 0\n";
   out << "lens 0 0\n";
   out << "spec " << static_cast<int>(stored.spec.strategy)
       << ' ' << Digits(stored.spec.horizontalFovDeg)
@@ -94,10 +93,12 @@ std::string EncodeSessionDocument(const SessionDocument& stored) {
         << ' ' << Digits(node.acceptanceConeDeg) << '\n';
   }
 
-  // Four places hold a zero that nothing reads: a flag and three scores no reader wanted. Kept, so
-  // that this build and the one before it can open each other's captures. The brightness has the
-  // place after the sharpness, which every earlier build wrote as zero: the blur it was for was
-  // never measured.
+  // Five places are kept and not read, so that this build and an earlier one can open each other's
+  // captures. Four hold a zero. The fifth, after the brightness, said how well the exposure agrees with
+  // the cell's other photos, and an earlier build ranks by it: a one for every photo prefers none. Two
+  // more held a zero in every earlier build. The one after the sharpness, for a blur that was never
+  // measured, has the brightness. The one after the pose, which no earlier build acts on, has whether the
+  // disk had yet to take the photo.
   for (const Candidate& candidate : stored.candidates) {
     const FrameRef& frame = candidate.frame;
     const PoseSample& pose = candidate.pose;
@@ -106,14 +107,15 @@ std::string EncodeSessionDocument(const SessionDocument& stored) {
         << ' ' << frame.id.value << ' ' << frame.buffer.value
         << ' ' << static_cast<int>(frame.format)
         << ' ' << frame.width << ' ' << frame.height << ' ' << frame.stride
-        << ' ' << frame.timestampNs << ' ' << frame.contentHash
+        << ' ' << frame.timestampNs << " 0"
         << ' ' << pose.timestampNs
         << ' ' << Digits(pose.orientation.w) << ' ' << Digits(pose.orientation.x)
         << ' ' << Digits(pose.orientation.y) << ' ' << Digits(pose.orientation.z)
         << ' ' << Measurement(pose.angularVelocity.x) << ' ' << Measurement(pose.angularVelocity.y)
-        << ' ' << Measurement(pose.angularVelocity.z) << ' ' << Digits(pose.confidence) << " 0"
+        << ' ' << Measurement(pose.angularVelocity.z) << ' ' << Digits(pose.confidence)
+        << (stored.unsaved.contains(frame.id.value) ? " 1" : " 0")
         << ' ' << Measurement(quality.sharpness) << ' ' << Measurement(quality.meanLuma)
-        << ' ' << Measurement(quality.exposureAgreement) << " 0 0 0\n";
+        << " 1 0 0 0\n";
   }
   return out.str();
 }
@@ -158,8 +160,7 @@ bool DecodeSessionDocument(const std::string& text, SessionDocument& out) {
       if (!exhausted(in)) return false;
       sawSession = true;
     } else if (tag == "tier") {
-      // Zero is legal here: it is a store with no tier.
-      if (!(in >> out.generation)) return false;
+      if (!Skip(in, 1)) return false;
       if (!exhausted(in)) return false;
       sawTier = true;
     } else if (tag == "lens") {
@@ -195,18 +196,18 @@ bool DecodeSessionDocument(const std::string& text, SessionDocument& out) {
       }
       if (!ReadEnum(in, 7, candidate.frame.format)) return false;
       if (!(in >> candidate.frame.width >> candidate.frame.height >> candidate.frame.stride
-               >> candidate.frame.timestampNs >> candidate.frame.contentHash
-               >> candidate.pose.timestampNs)) {
+               >> candidate.frame.timestampNs)
+          || !Skip(in, 1) || !(in >> candidate.pose.timestampNs)) {
         return false;
       }
+      bool isUnsaved = false;
       Quat& orientation = candidate.pose.orientation;
       Vec3& rate = candidate.pose.angularVelocity;
       QualityScore& quality = candidate.quality;
       if (!ReadDoubles(in, orientation.w, orientation.x, orientation.y, orientation.z)
           || !ReadMeasurements(in, rate.x, rate.y, rate.z)
-          || !ReadDoubles(in, candidate.pose.confidence) || !Skip(in, 1)
-          || !ReadMeasurements(in, quality.sharpness, quality.meanLuma, quality.exposureAgreement)
-          || !Skip(in, 3)) {
+          || !ReadDoubles(in, candidate.pose.confidence) || !ReadEnum(in, 2, isUnsaved)
+          || !ReadMeasurements(in, quality.sharpness, quality.meanLuma) || !Skip(in, 4)) {
         return false;
       }
       // Same rule as the session line above, and it matters more here: a candidate or frame under
@@ -230,13 +231,14 @@ bool DecodeSessionDocument(const std::string& text, SessionDocument& out) {
       // 0065).
       if (PoseSampleDefect(candidate.pose)) candidate.pose.confidence = 0.0;
       if (!exhausted(in)) return false;
+      if (isUnsaved) out.unsaved.insert(candidate.frame.id.value);
       out.candidates.push_back(candidate);
     } else {
       // From a shape this build does not have. Skipped, it would be a document half read.
       return false;
     }
   }
-  // Required, not defaulted: a missing tier line read as zero would look like a store with no tier.
+  // Every build writes all four, so a document without one was cut or edited.
   if (!(sawSession && sawLens && sawSpec && sawTier)) return false;
   // A version-3 document's cells are acted on with no planner to vouch for them, so they have to be
   // a plan a resume could take; one with none lost them.

@@ -8,6 +8,7 @@ flowchart TB
     C1["Capture Client<br/><i>PWA, TypeScript</i>"]
     C2["Review Client<br/><i>PWA, TypeScript</i>"]
     C3["Panorama Client<br/><i>PWA, TypeScript</i>"]
+    C4["Library Client<br/><i>PWA, TypeScript</i>"]
   end
 
   subgraph MG["Managers — use case sequence"]
@@ -47,6 +48,7 @@ flowchart TB
   C2 --> M3
   C3 --> M1
   C3 --> M2
+  C4 --> M3
 
   M1 --> E1
   M1 --> E2
@@ -94,6 +96,7 @@ the call rules.
 **Clients** own *what the user is trying to do and how it is presented*. The Capture Client shows the
 viewfinder, the reticle and the guidance. The Review Client shows the map of cells and each cell's
 photos. The Panorama Client starts a build, follows it, draws its preview and offers to fill gaps.
+The Library Client lists the captures on the phone, and opens and deletes them.
 Clients hold **no** stitching or capture logic: they turn gestures into manager calls, and the answers
 into pixels on screen.
 
@@ -130,6 +133,8 @@ every browser API and every platform quirk lives.
 5. Engines may call exactly one resource access, `IFrameStoreAccess`, because where a frame's bytes
    live is a property of the platform, not of the algorithm, and threading it through every signature
    would invert the dependency for no gain. All other resources reach an engine as function arguments.
+   Whoever reads a frame, an engine or not, opens it as a `PinnedFrame`, which stands beside the store:
+   it holds the shape in the handle to the bytes the store has, and unpins on every way out.
 6. ResourceAccess calls resources only. No business rules, no policy, no cross-resource
    orchestration — with the same exception as rule 5, and for the same reason: a port may call
    `IFrameStoreAccess`. `ICameraAccess::PeekPreviewFrame` returns a `FrameRef`, so a port that
@@ -163,8 +168,8 @@ estimate. Its loop is:
 - `FillGaps(found)` → appends a cell at each gap a build found to the plan, moving none, and
   writes the plan down; the client hands `PanoramaBuildManager::Gaps`' answer across whole, with
   the capture it judged, and gaps of a capture that has taken a frame since are refused (ADR 0086).
-- `RequestRetake(nodeId, replace)` → with `replace`, clears a cell's candidates so that the cell is open
-  again and the dwell can fire on it. No screen calls it yet; see UC-2.
+- `RequestRetake(nodeId, replace)` → opens a cell until a burst fills it, so that guidance leads back to it and the
+  dwell can fire on it; with `replace`, deletes its photos first. See UC-2.
 - `CandidatePreview(node, candidate, maxEdge)` → asks `FramePreviewEngine` for a reduced copy of
   one candidate's frame, and puts the frame back in the tier it found it in. A review client needs to
   *see* the frames, and a cell's full frames are 39 MB against a 128 MB budget (ADR 0038).
@@ -179,7 +184,8 @@ builds a **preview** (ADR 0070).
 it can before a pixel is read. Each `Poll` then does one step, so the core's one thread is never held
 for a whole build: the features of one frame, one pair of neighbouring frames, the solve for all
 rotations and the focal length (`RegistrationEngine`), the gaps (`CoveragePlannerEngine`, asked where
-the solve placed the frames), and the preview (`CompositionEngine`). `PanoramaPreview` hands the
+the solve placed the frames), and a piece of the preview (`CompositionEngine`): which frame colours the
+pixels of some rows, or all that one frame colours (ADR 0098). `PanoramaPreview` hands the
 picture to the page, and `Gaps` says what is still open and which capture it was judged on (ADR 0085,
 ADR 0086).
 
@@ -190,13 +196,13 @@ not built. [04 §4.8](04-runtime-topology.md) says what was left room for.
 Owns projects across sessions: list, create, delete, and export. Not resume — picking a capture back
 up means holding a live session, and that is `CaptureSessionManager`'s (ADR 0029). A project is one
 that has a title (ADR 0094), and `nodesSatisfied` of `nodesTotal` says how many of its capture's cells
-hold a photo. It does report
+hold a photo, not counting one that the disk did not take (ADR 0097). It does report
 *that* there is one: `ProjectSummary.hasSession` says a session document exists, which is metadata
 about a project rather than a session anybody can be handed, and it is what lets a client offer a
-resume instead of discovering one by attempting it (ADR 0036). `sessionInAnotherTier` says that
-session's document names a spill tier other than the one the frame store holds, which it asks
-`IFrameStoreAccess` for, or frames on a store with no tier, and `sessionUnreadable` that this build
-cannot read its document (ADR 0083). Export takes the panorama `PanoramaBuildManager::Panorama`
+resume instead of discovering one by attempting it (ADR 0036). `photosMissing` says that
+the document names photos and this device has none of them, which it asks `IFrameStoreAccess`, and
+`sessionUnreadable` that this build cannot read the document (ADR 0083). Deleting a project deletes its
+photos too (ADR 0097). Export takes the panorama `PanoramaBuildManager::Panorama`
 answers, which the client hands across, asks `IImageCodecAccess` to encode it, always with XMP
 `GPano` metadata, then hands the bytes to `IExportAccess` to share or save. The codec is inside the
 core, over stb's JPEG writer, because the browser's encoders answer asynchronously (ADR 0087). It is
@@ -335,7 +341,7 @@ sequenceDiagram
     end
     M->>C: PeekPreviewFrame()
     C-->>M: FrameRef
-    M->>Q: Score(frame, pose, nodeContext)
+    M->>Q: Score(frame)
     Q-->>M: QualityScore
     M-->>U: Guidance{node, "firing"}
   end
@@ -364,6 +370,15 @@ because a burst files whatever the camera sees under the cell it was armed at. A
 due with the camera outside it drops the burst instead (ADR 0075), and so does a sensor that has gone
 silent, since nothing then says where the camera points (ADR 0093).
 
+During a phone call the browser can leave the camera open and send no pictures, and the viewfinder keeps
+its last one. The page arms no burst then and says why. If it happens in the middle of a burst, the page
+hands the core an empty frame, and the core drops the burst.
+
+The page draws a ring on each cell in the picture, and an arrow at the edge of the screen towards the
+cell to go to when its ring cannot be seen, with the angle to turn. That is the cell guidance names. The
+camera is still in the cell it has just finished, and guidance names that one, so from there the arrow
+points at the nearest cell that has no photos, or at one that was asked for again (ADR 0105, ADR 0106).
+
 Note what the manager does *not* do: it does not decide what "best" means (V6), nor where a
 reticle sits (V4), nor how bytes are stored (V11). It decides *when* to ask each of them — and the
 demotion above is that rule rather than an exception to it. A ranked cell is finished, which is a
@@ -373,13 +388,15 @@ is anywhere cheaper at all, and what happens when the frame is asked for again a
 
 ### UC-2 · Retake a cell
 
-**Half built: the core can do it, and no screen offers it.** `RequestRetake(node, replace: true)` stops a
-burst in flight on that cell and empties it. The cell is open again, so the user goes back to it, aims,
-and UC-1 runs for that cell alone. A retake is never a shutter that fires where the phone happens to
-point: `ArmBurst` refuses while the camera is aimed elsewhere (ADR 0041).
+"Retake this cell" in the review panel calls `RequestRetake(node, replace: false)`, folds the panel, and
+starts the camera and the sensor again where the capture had stopped. The cell counts as open until a burst
+fills it. Guidance leads back to it before any other open cell, and UC-1 runs for it. The new photos join the
+old ones and are ranked with them. A cell keeps eight: the new ones, the one the user picked, and the best of
+the rest. Nothing is written down about a retake that nobody made, so the cell is covered again in the next
+session (ADR 0106). A retake is never a shutter that fires where the phone happens to point: `ArmBurst`
+refuses while the camera is aimed elsewhere (ADR 0041).
 
-With `replace: false` nothing happens that a user can see. The cell stays covered, so guidance answers
-`AlreadyCaptured` and the dwell never fires on it.
+With `replace: true`, which no screen asks for, the old photos are deleted first.
 
 The panorama is then built again from the start. Showing the user *which* cells to retake, because
 something moved through them, and rebuilding only what changed, are not built
@@ -387,10 +404,9 @@ something moved through them, and rebuilding only what changed, are not built
 
 ### UC-3 · Pick a different frame from the burst by hand
 
-The Review Client shows a cell's candidates ranked best-first, each with its scores and with the
-frame itself — `CaptureSessionManager.CandidatePreview` reduces one to something a canvas can take,
-because the scores alone cannot answer whether the thing the user wanted is even in the picture
-(ADR 0038). Choosing one is `ProjectManager.SetSelection(project, node, candidate)`, and the next
+The Review Client shows a cell's candidates ranked best-first, each as a picture, with the ranking's
+own pick called "best". `CaptureSessionManager.CandidatePreview` reduces a frame to something a canvas
+can take, because no score says whether the thing the user wanted is even in the picture (ADR 0038). Choosing one is `ProjectManager.SetSelection(project, node, candidate)`, and the next
 build uses it.
 
 ### UC-4 · No motion sensors (a laptop, or permission denied)
@@ -415,12 +431,12 @@ not use counts as no aim too (ADR 0065).
 ### UC-5 · Coming back to a capture a phone call interrupted
 
 At load the Capture Client calls `ProjectManager.List()` and looks for the newest project that has a
-session whose photos are in the spill file this tab holds (`sessionInAnotherTier` is not set, ADR 0083).
-One that this build can read comes before one that it cannot (`sessionUnreadable`), but where there is
-no other, the unreadable one is offered too: a newer version may still read it, so it must not be
-erased without a question. If there is one, "Resume last capture" is the button that stands out. "Start a new capture" is beside it
-and asks first, because a new capture erases the stored one. It does not ask where the listing says
-that no photo was taken. If the listing failed, the page says that it could not tell, and asks as well
+session whose photos are on this device (`photosMissing` is not set, ADR 0083).
+One that this build cannot read (`sessionUnreadable`) is not offered either: UC-6 says why beside it. If
+there is one, "Resume last capture" is the button that stands out. "Start a new capture" is beside it, and
+leaves the stored ones alone.
+It asks first only where the new capture could not be kept: nothing is being saved, there is no place for
+photos, or too little room (ADR 0104). If the listing failed, the page says that it could not tell
 (ADR 0078).
 
 Resuming needs the same press as starting, because the browser asks for the camera and the sensor on
@@ -431,10 +447,28 @@ so the cells already captured keep counting (ADR 0029).
 
 The two calls answer different questions: the first whether to offer, the second is the only one
 that hands back a session. When `Resume` refuses, the page says why. Most reasons can change by the
-next press, such as another tab holding the camera or the photos. Two cannot change while the page is
-open: a document from a newer version of the app, and a missing sensor (ADR 0039). No refusal touches
+next press, such as another tab holding the camera or the photos. Three cannot change while the page is
+open: a document from a newer version of the app, a capture or its photos that were deleted, and a missing
+sensor (ADR 0039). No refusal touches
 the stored capture.
 
 A session outlives its camera. When the camera is taken away, the page goes out of sight or the sphere
 is complete, the page stops the loop, the sensor and the camera. "Go on", coming back, or a fill that
-adds cells starts them again on the same session, without a call to `Resume`.
+adds cells starts them again on the same session, without a call to `Resume`. While the loop runs the page
+asks the browser to keep the screen on, since nobody touches a phone that is held still, and one that locks
+itself hides the page. A browser that refuses is left to it.
+
+### UC-6 · The captures on the phone
+
+The Library Client draws what `ProjectManager.List()` answers: each capture's title, which is when it was
+made, how many of its cells are done, and why it cannot be opened where it cannot. The page reads the list
+again when a session begins, stops or ends, and when the panel is opened. Without a capture there is no
+list, and the first start has one button.
+
+Opening a capture ends the one that is open. The page lets the core write the last photos, cancels a build,
+calls `CaptureSessionManager.End`, and then resumes the other as UC-5 does. It asks first where the disk has
+refused some of the photos or the browser keeps none, because those are lost with the session. A new capture
+in place of the open one asks the same, before anything about the new one.
+
+Deleting a capture asks first. An open one is ended before `ProjectManager.Delete`, because a session without
+its photos has nothing left to do.

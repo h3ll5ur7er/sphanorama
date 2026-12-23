@@ -55,7 +55,7 @@ jobs:
           path: |
             build/*/_deps/*-src
             build/*/_deps/*-subbuild
-          key: sources-${{ matrix.part }}-${{ hashFiles('cmake/*.cmake', 'core/test/CMakeLists.txt') }}
+          key: sources-${{ matrix.part }}-${{ hashFiles('cmake/*.cmake') }}
       # A cache is never saved over, so each has a key of its own and a run starts from the newest.
       - id: ccache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0

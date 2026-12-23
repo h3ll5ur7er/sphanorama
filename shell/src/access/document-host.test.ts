@@ -37,6 +37,86 @@ function fakeStore(initial: Record<string, string> = {}) {
   return store;
 }
 
+describe('one document that the disk will not take', () => {
+  /** A store that refuses the keys in `refused`, and any removal while `keepsProjects`. */
+  const pickyStore = () => {
+    const store = fakeStore();
+    const refused = new Set<string>();
+    const state = { refused, keepsProjects: false };
+    const { put, remove } = store;
+    store.put = async (key, value) => {
+      if (refused.has(key)) throw new Error(`${key} is too large`);
+      await put(key, value);
+    };
+    store.remove = async (prefix) => {
+      if (state.keepsProjects) throw new Error('not removed');
+      await remove(prefix);
+    };
+    return { store, state };
+  };
+
+  it('does not keep the others off it, and is said and tried again', async () => {
+    const { store, state } = pickyStore();
+    state.refused.add('1/session');
+    const host = await createDocumentHost(store);
+    host.write(1, 'title', 'kitchen');
+    host.write(1, 'session', 'long');
+    host.write(1, 'pick/3', '5');
+    host.write(2, 'title', 'garden');
+    await host.flush();
+    expect(Object.fromEntries(store.rows)).toEqual({ '1/title': 'kitchen', '1/pick/3': '5', '2/title': 'garden' });
+    expect(host.persistFailing()).toContain('1/session is too large');
+
+    host.write(2, 'pick/1', '4');
+    await host.flush();
+    expect(store.rows.get('2/pick/1')).toBe('4');
+    expect(host.persistFailing()).toContain('1/session is too large');
+
+    state.refused.clear();
+    await host.flush();
+    expect(store.rows.get('1/session')).toBe('long');
+    expect(host.persistFailing()).toBeNull();
+  });
+
+  it('but nothing of a project goes there before its title, or no page would ever list it', async () => {
+    const { store, state } = pickyStore();
+    state.refused.add('1/title');
+    const host = await createDocumentHost(store);
+    host.write(1, 'title', 'kitchen');
+    host.write(1, 'session', 'long');
+    host.write(2, 'title', 'garden');
+    host.write(2, 'session', 'short');
+    await host.flush();
+    expect(Object.fromEntries(store.rows)).toEqual({ '2/title': 'garden', '2/session': 'short' });
+    expect(host.persistFailing()).toContain('1/title is too large');
+
+    state.refused.clear();
+    await host.flush();
+    expect(store.rows.get('1/title')).toBe('kitchen');
+    expect(store.rows.get('1/session')).toBe('long');
+    expect(host.persistFailing()).toBeNull();
+  });
+
+  it('nor does a project that will not go, whose own later documents wait for that', async () => {
+    const { store, state } = pickyStore();
+    const host = await createDocumentHost(store);
+    host.write(1, 'title', 'kitchen');
+    await host.flush();
+    state.keepsProjects = true;
+    host.remove(1);
+    host.write(1, 'title', 'again');
+    host.write(2, 'title', 'garden');
+    await host.flush();
+    expect(Object.fromEntries(store.rows)).toEqual({ '1/title': 'kitchen', '2/title': 'garden' });
+    expect(host.persistFailing()).toContain('not removed');
+
+    state.keepsProjects = false;
+    await host.flush();
+    expect(Object.fromEntries(store.rows)).toEqual({ '1/title': 'again', '2/title': 'garden' });
+    expect(host.persistFailing()).toBeNull();
+  });
+});
+
 describe('hydration', () => {
   it('makes persisted documents visible synchronously once hydrated', async () => {
     // The core reads through a synchronous call, so it cannot see what is not resident by then.
@@ -68,6 +148,23 @@ describe('hydration', () => {
     expect(host.loadError()).toContain('no storage');
   });
 
+  it('starts without a store that never answers, and says so', async () => {
+    vi.useFakeTimers();
+    try {
+      const silent = { ...fakeStore(), loadAll: () => new Promise<never>(() => {}) };
+      let host: Awaited<ReturnType<typeof createDocumentHost>> | null = null;
+      void createDocumentHost(silent).then((ready) => { host = ready; });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(host).toBeNull();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(host).not.toBeNull();
+      expect(host!.projectIds()).toEqual([]);
+      expect(host!.loadError()).toContain('did not answer');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('never writes over a store it could not load', async () => {
     // What it could not load may still be there: a capture this host, starting empty, cannot see
     // (ADR 0078).
@@ -97,6 +194,132 @@ describe('hydration', () => {
   it('reports no load error for a store that loaded', async () => {
     const host = await createDocumentHost(fakeStore({ '7/title': 'kitchen' }));
     expect(host.loadError()).toBeNull();
+  });
+});
+
+describe('documents that another tab has changed since they were loaded', () => {
+  it('are read again when that is asked for', async () => {
+    const store = fakeStore({ '1/title': 'kitchen', '1/session': 'one cell', '2/title': 'garden' });
+    const host = await createDocumentHost(store, { now: () => 0, draw: () => 5 });
+    store.rows.set('1/session', 'three cells');
+    store.rows.delete('2/title');
+    const theirs = 7 * 2 ** 20;
+    store.rows.set(`${theirs}/title`, 'hall');
+    expect(host.read(1, 'session')).toBe('one cell');
+
+    await host.refresh();
+    expect(host.read(1, 'title')).toBe('kitchen');
+    expect(host.read(1, 'session')).toBe('three cells');
+    expect(host.projectIds()).toEqual([1, theirs]);
+    expect(host.issueProjectId()).toBeGreaterThan(theirs);
+  });
+
+  it('do not take the place of what waits here to be saved, or removed', async () => {
+    const store = fakeStore({ '1/title': 'kitchen', '1/pick/3': '4', '2/title': 'garden' });
+    const host = await createDocumentHost(store);
+    store.put = async () => { throw new Error('full'); };
+    store.remove = async () => { throw new Error('full'); };
+    host.write(1, 'pick/3', '5');
+    host.write(3, 'title', 'hall');
+    host.remove(2);
+    await host.flush();
+    store.rows.set('1/session', 'theirs');
+
+    await host.refresh();
+    expect(host.read(1, 'pick/3')).toBe('5');
+    expect(host.read(1, 'session')).toBe('theirs');
+    expect(host.read(3, 'title')).toBe('hall');
+    expect(host.projectIds()).toEqual([1, 3]);
+  });
+
+  it('leave the projects in the order they were made, whichever of them waits to be saved', async () => {
+    const store = fakeStore({ '1/title': 'kitchen', '2/title': 'garden' });
+    const host = await createDocumentHost(store);
+    store.put = async () => { throw new Error('full'); };
+    host.write(3, 'title', 'hall');
+    await host.refresh();
+    expect(host.projectIds()).toEqual([1, 2, 3]);
+  });
+
+  it('are as they were where the store does not answer, and the caller hears so', async () => {
+    const store = fakeStore({ '1/title': 'kitchen' });
+    const host = await createDocumentHost(store);
+    store.loadAll = async () => { throw new Error('closed'); };
+    await expect(host.refresh()).rejects.toThrow('closed');
+    await expect(host.refresh(1)).rejects.toThrow('closed');
+    expect(host.read(1, 'title')).toBe('kitchen');
+    vi.useFakeTimers();
+    try {
+      store.loadAll = () => new Promise<never>(() => {});
+      const asked = expect(host.refresh()).rejects.toThrow('did not answer');
+      await vi.advanceTimersByTimeAsync(10_000);
+      await asked;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('cannot be those of a project that is not on the disk yet, which is not asked about', async () => {
+    const store = fakeStore({ '1/title': 'kitchen' });
+    const host = await createDocumentHost(store);
+    store.put = async () => { throw new Error('closed'); };
+    store.loadAll = async () => { throw new Error('closed'); };
+    host.write(2, 'title', 'made here');
+    await expect(host.refresh(2)).resolves.toBeUndefined();
+    await expect(host.refresh(1)).rejects.toThrow('closed');
+  });
+
+  it('are not looked for after a store that would not load, or this page would lose its own', async () => {
+    const store = fakeStore();
+    const { loadAll } = store;
+    store.loadAll = async () => { throw new Error('version error'); };
+    const host = await createDocumentHost(store);
+    host.write(1, 'title', 'kitchen');
+    store.loadAll = loadAll;
+    await host.refresh();
+    expect(host.read(1, 'title')).toBe('kitchen');
+  });
+
+  it('are on the disk, for a project, once nothing of it waits here', async () => {
+    vi.useFakeTimers();
+    try {
+      const store = fakeStore();
+      const host = await createDocumentHost(store);
+      const saved: number[] = [];
+      const tell = (project: number) => { void host.saved(project).then(() => saved.push(project)); };
+      const { put, remove } = store;
+      store.put = async (key, value) => {
+        if (key.startsWith('1/')) throw new Error('too large');
+        await put(key, value);
+      };
+      host.write(1, 'title', 'kitchen');
+      host.write(2, 'title', 'garden');
+      [1, 2, 3].forEach(tell);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(saved).toEqual([3, 2]);
+      store.put = put;
+      await vi.advanceTimersByTimeAsync(300);
+      expect(saved).toEqual([3, 2, 1]);
+
+      store.remove = async () => { throw new Error('busy'); };
+      host.remove(2);
+      tell(2);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(saved).toHaveLength(3);
+      store.remove = remove;
+      await vi.advanceTimersByTimeAsync(300);
+      expect(saved).toEqual([3, 2, 1, 2]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('a project made on this page', () => {
+  it('is told from one that was on the disk', async () => {
+    const host = await createDocumentHost(fakeStore({ '1/title': 'kitchen' }));
+    const made = host.issueProjectId()!;
+    expect([made, 1].map((project) => host.madeHere(project))).toEqual([true, false]);
   });
 });
 

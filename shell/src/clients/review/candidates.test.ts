@@ -10,7 +10,7 @@ function candidate(id: number, sharpness: number, confidence = 1): Candidate {
     node: 1,
     frame: { id },
     pose: { confidence },
-    quality: { sharpness, exposureAgreement: 1, motionBlur: 0, aggregate: sharpness },
+    quality: { sharpness, meanLuma: 128 },
   } as unknown as Candidate;
 }
 

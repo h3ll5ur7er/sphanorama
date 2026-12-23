@@ -50,6 +50,8 @@ export function handClock() {
 /** A track as the platform makes one: `stop` ends it without an event, and losing it sends one. */
 export class FakeTrack extends EventTarget {
   readyState: 'live' | 'ended' = 'live';
+  /** The browser's to change: the camera is still there and sends no pictures. */
+  muted = false;
   stop(): void { this.readyState = 'ended'; }
   lose(): void {
     this.readyState = 'ended';
@@ -79,6 +81,7 @@ export function fakeDevice() {
       return ok(LENS);
     },
     stream: () => stream,
+    muted: () => tracks[tracks.length - 1]?.muted ?? false,
     capabilities: () => LENS,
     offeredModes: () => ({ exposure: ['manual'], whiteBalance: ['manual'], focus: ['manual'] }),
     async setLocks(wanted: LockReport) {

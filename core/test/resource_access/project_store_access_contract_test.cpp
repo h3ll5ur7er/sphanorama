@@ -3,10 +3,14 @@
 #include <gtest/gtest.h>
 
 #include <memory>
+#include <string>
 
 #include "sphanorama/resource_access/project_store_access.h"
 #include "resource_access/project_store_access/memory_project_store_access.h"
 #include "support/fake_project_store_access.h"
+#if defined(PLATFORM_PORTS)
+#include PLATFORM_PORTS
+#endif
 
 namespace sphanorama {
 namespace {
@@ -24,12 +28,20 @@ struct MemoryProjectStoreAccessFactory {
   static std::unique_ptr<IProjectStoreAccess> Create() {
     return std::make_unique<MemoryProjectStoreAccess>();
   }
+  // It saves nowhere.
+  static void FailSaves(IProjectStoreAccess&) {}
 };
 
-// Two implementations now, which is the point of a shared suite: the property that matters is
-// that they agree, and adding one is a line here rather than a second test file (ADR 0010).
+// A build for one platform adds that platform's port (`bridge/test/browser_ports.h`), which compiles
+// nowhere else.
+#if defined(PLATFORM_PORTS)
+using Implementations =
+    ::testing::Types<FakeProjectStoreAccessFactory, MemoryProjectStoreAccessFactory,
+                     platform::ProjectStoreAccessFactory>;
+#else
 using Implementations = ::testing::Types<FakeProjectStoreAccessFactory,
                                          MemoryProjectStoreAccessFactory>;
+#endif
 TYPED_TEST_SUITE(ProjectStoreAccessContract, Implementations);
 
 TYPED_TEST(ProjectStoreAccessContract, ADocumentComesBackAsItWasWritten) {
@@ -37,6 +49,18 @@ TYPED_TEST(ProjectStoreAccessContract, ADocumentComesBackAsItWasWritten) {
   auto read = this->store->ReadDocument(kProject, "plan");
   ASSERT_TRUE(read.ok());
   EXPECT_EQ(read.value, R"({"nodes":48})");
+}
+
+TYPED_TEST(ProjectStoreAccessContract, TextComesBackWholeWhateverIsInIt) {
+  // In a browser it becomes a JavaScript string and back: a NUL, a byte order mark in front, and a
+  // character outside the basic plane are what such a trip loses.
+  using namespace std::string_literals;
+  for (const std::string& text : {""s, "a\0b"s, "\xEF\xBB\xBF{}"s, "\xF0\x9F\x8F\x94 1"s}) {
+    ASSERT_TRUE(this->store->WriteDocument(kProject, "title", text).ok());
+    auto read = this->store->ReadDocument(kProject, "title");
+    ASSERT_TRUE(read.ok()) << read.status.detail;
+    EXPECT_EQ(read.value, text);
+  }
 }
 
 TYPED_TEST(ProjectStoreAccessContract, AMissingDocumentIsNotFoundRatherThanEmpty) {
@@ -54,6 +78,17 @@ TYPED_TEST(ProjectStoreAccessContract, WritingTwiceReplaces) {
   ASSERT_TRUE(this->store->WriteDocument(kProject, "plan", "first").ok());
   ASSERT_TRUE(this->store->WriteDocument(kProject, "plan", "second").ok());
   EXPECT_EQ(this->store->ReadDocument(kProject, "plan").value, "second");
+}
+
+TYPED_TEST(ProjectStoreAccessContract, WhatTheDiskWillNotTakeIsAcceptedAllTheSame) {
+  // Saving happens behind the call (ADR 0014), so no answer here can be read as "it is on disk".
+  ASSERT_TRUE(this->store->WriteDocument(kProject, "plan", "first").ok());
+  ASSERT_TRUE(this->store->WriteDocument(kOther, "plan", "theirs").ok());
+  TypeParam::FailSaves(*this->store);
+  EXPECT_TRUE(this->store->WriteDocument(kProject, "plan", "second").ok());
+  EXPECT_TRUE(this->store->DeleteProject(kOther).ok());
+  EXPECT_EQ(this->store->ReadDocument(kProject, "plan").value, "second");
+  EXPECT_EQ(this->store->ReadDocument(kOther, "plan").status.code, StatusCode::NotFound);
 }
 
 TYPED_TEST(ProjectStoreAccessContract, ProjectsAreIsolatedFromOneAnother) {
@@ -123,7 +158,7 @@ TYPED_TEST(ProjectStoreAccessContract, AnIssuedIdIsOneNoProjectHolds) {
 }
 
 TYPED_TEST(ProjectStoreAccessContract, IdsAscendInTheOrderTheyWereIssued) {
-  // How a page tells the newest capture, which is the only one whose frames the tier holds.
+  // How a page tells the newest capture, which is the one it offers to go on with.
   auto first = this->store->IssueProjectId();
   auto second = this->store->IssueProjectId();
   ASSERT_TRUE(first.ok());
@@ -169,6 +204,26 @@ TYPED_TEST(ProjectStoreAccessContract, NoIdIsIssuedThatADoubleCannotHold) {
   ASSERT_TRUE(last.ok());
   EXPECT_EQ(last.value.value, kLargestExact);
   EXPECT_EQ(this->store->IssueProjectId().status.code, StatusCode::FailedPrecondition);
+}
+
+// What the next page finds, which only the fake can be asked without waiting: the page's own host is
+// covered in document-host.test.ts.
+TEST(FakeProjectStore, WhatWasNotSavedIsGoneFromTheNextPage) {
+  FakeProjectStoreAccess store;
+  ASSERT_TRUE(store.WriteDocument(kProject, "plan", "saved").ok());
+  ASSERT_TRUE(store.WriteDocument(kOther, "plan", "theirs").ok());
+  store.FailSaves(true);
+  ASSERT_TRUE(store.WriteDocument(kProject, "plan", "lost").ok());
+  ASSERT_TRUE(store.DeleteProject(kOther).ok());
+  store.Reopen();
+  EXPECT_EQ(store.ReadDocument(kProject, "plan").value, "saved");
+  EXPECT_EQ(store.ReadDocument(kOther, "plan").value, "theirs") << "a removal is saved too, or not";
+
+  // Room again before the page goes: the host had kept what it could not save.
+  ASSERT_TRUE(store.WriteDocument(kProject, "plan", "kept").ok());
+  store.FailSaves(false);
+  store.Reopen();
+  EXPECT_EQ(store.ReadDocument(kProject, "plan").value, "kept");
 }
 
 }  // namespace

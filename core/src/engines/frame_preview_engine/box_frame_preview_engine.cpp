@@ -3,29 +3,23 @@
 #include <algorithm>
 #include <array>
 
-#include "utilities/pixel_format.h"
+#include "resource_access/frame_store_access/pinned_frame.h"
 
 namespace sphanorama {
 namespace {
 
 constexpr const char* kComponent = "BoxFramePreviewEngine";
 
-/** Colour at (x, y) as {r, g, b}, in the frame's own channel order. */
-std::array<uint32_t, 3> ColourAt(std::span<const uint8_t> bytes, PixelFormat format,
-                                 int64_t stride, int64_t x, int64_t y) {
-  // int64 arithmetic, then one conversion to the span's index type. A 4K frame's last row is past
-  // 2^31 bytes in at four bytes a pixel, so the multiply has to be wide even though the result
-  // always fits a size_t on the platforms this runs on.
-  const int64_t row = y * stride;
+/** Colour of the pixel `x` along a row as {r, g, b}, from the frame's own channel order. */
+std::array<uint32_t, 3> ColourAt(const uint8_t* row, PixelFormat format, int64_t x) {
   if (format == PixelFormat::Gray8) {
     // One channel replicated into three. Taking it as red alone would tint every imported grey
     // frame crimson, which looks like a colour cast in the capture rather than a bug here.
-    const uint32_t value = bytes[static_cast<size_t>(row + x)];
-    return {value, value, value};
+    return {row[x], row[x], row[x]};
   }
-  const size_t at = static_cast<size_t>(row + x * 4);
+  const uint8_t* pixel = row + x * 4;
   const bool bgra = format == PixelFormat::BGRA8;
-  return {bytes[at + (bgra ? 2u : 0u)], bytes[at + 1], bytes[at + (bgra ? 0u : 2u)]};
+  return {pixel[bgra ? 2 : 0], pixel[1], pixel[bgra ? 0 : 2]};
 }
 
 bool HasReadableColour(PixelFormat format) {
@@ -52,47 +46,7 @@ Result<FramePreview> BoxFramePreviewEngine::Reduce(const FrameRef& frame, int32_
                              "this frame's format has no colour this engine can read; a planar "
                              "or encoded frame needs a decoder it is not handed");
   }
-  if (frame.width <= 0 || frame.height <= 0) {
-    return Err<FramePreview>(StatusCode::InvalidArgument, kComponent, "a frame with no pixels");
-  }
-
-  auto pinned = frames_.Pin(frame);
-  if (!pinned.ok()) return pinned.status;
-
-  // Undone on every path out, including the failures below: Pin promises the mapping until
-  // Release, and a pin left behind would hold every candidate a user looked at in the heap for
-  // the rest of the session — and the store refuses to demote a pinned frame, so the residency
-  // restore above this would silently stop working too.
-  struct Unpin {
-    IFrameStoreAccess& frames;
-    const FrameRef& frame;
-    ~Unpin() { (void)frames.Release(frame); }
-  } unpin{frames_, frame};
-
-  const int64_t derived =
-      static_cast<int64_t>(frame.width) * std::max(BytesPerPixel(frame.format), 1);
-  const int64_t stride = frame.stride > 0 ? frame.stride : derived;
-
-  // A stride is bytes per row, so it cannot be less than a row. Rows that overlap are not a frame
-  // anybody allocated.
-  if (stride < derived) {
-    return Err<FramePreview>(StatusCode::FailedPrecondition, kComponent,
-                             "this frame's stride is narrower than one row of its own width");
-  }
-
-  // The handle's dimensions are the caller's claim, and only the store knows how large the
-  // allocation is; believing the handle reads off its end. A frame may end at its last pixel, so the
-  // last row owes no padding, as in the other engines that read one.
-  //
-  // `rows * stride + derived <= available`, asked by division: the product of two `int32_t`s at
-  // their largest and four bytes a pixel is past an `int64_t`.
-  const int64_t available = static_cast<int64_t>(pinned.value.size());
-  const int64_t rowsBeforeLast = static_cast<int64_t>(frame.height) - 1;
-  if (derived > available ||
-      (rowsBeforeLast > 0 && stride > (available - derived) / rowsBeforeLast)) {
-    return Err<FramePreview>(StatusCode::FailedPrecondition, kComponent,
-                             "this frame holds fewer bytes than its handle describes");
-  }
+  SPH_TRY(const PinnedFrame pixels, PinnedFrame::Open(frames_, frame));
 
   // Whole blocks averaged into one output pixel. Integer blocks rather than interpolation for the
   // same reason the sharpness measure downscales this way: a resampler is a second thing to get
@@ -135,9 +89,9 @@ Result<FramePreview> BoxFramePreviewEngine::Reduce(const FrameRef& frame, int32_
     for (int64_t col = 0; col < cols; ++col) {
       std::array<uint64_t, 3> sum{0, 0, 0};
       for (int64_t dy = 0; dy < windowY; ++dy) {
+        const uint8_t* from = pixels.Row(static_cast<int32_t>(row * block + dy));
         for (int64_t dx = 0; dx < windowX; ++dx) {
-          const auto rgb = ColourAt(pinned.value, frame.format, stride, col * block + dx,
-                                    row * block + dy);
+          const auto rgb = ColourAt(from, frame.format, col * block + dx);
           sum[0] += rgb[0];
           sum[1] += rgb[1];
           sum[2] += rgb[2];

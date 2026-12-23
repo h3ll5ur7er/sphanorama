@@ -20,6 +20,7 @@
 #include "engines/composition_engine/nearest_centre_composition_engine.h"
 #include "resource_access/frame_store_access/memory_frame_store_access.h"
 #include "support/fake_spill_sink.h"
+#include "support/whole_preview.h"
 #include "utilities/camera_model.h"
 #include "utilities/equirect.h"
 #include "utilities/quaternion.h"
@@ -31,7 +32,7 @@ using Rgb = std::array<uint8_t, 3>;
 
 // Counts pins per frame, so a test can say every pin was released on every path; fills what it
 // allocates with garbage; and can give the refusals and the handles the memory store never does —
-// a pin, a release or a forget declined, and an allocation described as another shape than it is.
+// a pin, a release or a demotion declined, and an allocation described as another shape than it is.
 class PinCountingStore final : public IFrameStoreAccess {
  public:
   enum class Whose { Nobody, Allocated, HandedIn };
@@ -40,7 +41,6 @@ class PinCountingStore final : public IFrameStoreAccess {
   static constexpr StatusCode kPinRefused = StatusCode::CodecFailure;
   static constexpr StatusCode kReleaseDeclined = StatusCode::FailedPrecondition;
   static constexpr StatusCode kTierUnknown = StatusCode::Cancelled;
-  static constexpr StatusCode kForgetDeclined = StatusCode::StorageQuotaExceeded;
   static constexpr StatusCode kDemoteRefused = StatusCode::SensorUnavailable;
   bool refusePinOfAllocated = false;
   bool refusePinOfHandedIn = false;
@@ -51,7 +51,6 @@ class PinCountingStore final : public IFrameStoreAccess {
   // where the last row ends, before that row's padding.
   int64_t trimTailOfAllocated = 0;
   int64_t trimTailOfHandedIn = 0;
-  bool refuseForgetOfAllocated = false;
   bool refuseResidency = false;
   // A put-back the store will not make. The memory store writes nothing to put back a frame it only
   // lent, so a failing sink cannot stand in for this.
@@ -126,13 +125,11 @@ class PinCountingStore final : public IFrameStoreAccess {
   }
   Status Adopt(const FrameRef& f) override { return real_.Adopt(f); }
   Status Forget(const FrameRef& f) override {
-    if (refuseForgetOfAllocated && Allocated(f)) {
-      return Fail(kForgetDeclined, "PinCountingStore", "declined to forget");
-    }
     return real_.Forget(f);
   }
-  Status Clear() override { return real_.Clear(); }
-  Result<uint64_t> TierGeneration() override { return real_.TierGeneration(); }
+  Status Open(ProjectId project) override { return real_.Open(project); }
+  Status Remove(ProjectId project) override { return real_.Remove(project); }
+  Result<bool> HasPhotosOf(ProjectId project) override { return real_.HasPhotosOf(project); }
 
  private:
   IFrameStoreAccess& real_;
@@ -207,8 +204,8 @@ class NearestCentreComposition : public ::testing::Test {
   };
 
   // Renders, copies the answer out and forgets it, which is the caller's to do.
-  Preview Render(int32_t maxWidth) {
-    Result<FrameRef> answer = engine.RenderPreview(solution, frames, maxWidth);
+  Preview Render(int32_t maxWidth, int32_t rows = std::numeric_limits<int32_t>::max()) {
+    Result<FrameRef> answer = WholePreview(engine, store, solution, frames, maxWidth, rows);
     EXPECT_TRUE(answer.ok()) << answer.status.detail;
     if (!answer.ok()) return {};
     EXPECT_EQ(answer.value.format, PixelFormat::RGBA8);
@@ -227,24 +224,10 @@ class NearestCentreComposition : public ::testing::Test {
   }
 
   Status Refusal(int32_t maxWidth = 64) {
-    Result<FrameRef> answer = engine.RenderPreview(solution, frames, maxWidth);
+    Result<FrameRef> answer = WholePreview(engine, store, solution, frames, maxWidth);
     EXPECT_EQ(store.outstanding(), 0) << "every pin is released on a refusal too";
     if (answer.ok()) (void)real.Forget(answer.value);
     return answer.status;
-  }
-  // What the contract tells a caller handed a preview back: release it if the store still has it
-  // pinned, then forget it.
-  // What it hands back is the preview it allocated, not a frame of the caller's, which would be
-  // forgotten here in the preview's place and pass for it.
-  void CleanUpHandedBack(const FrameRef& preview) {
-    ASSERT_TRUE(store.Allocated(preview)) << "the call's own allocation";
-    for (const FrameRef& frame : frames) ASSERT_FALSE(frame.id == preview.id);
-    Result<Residency> tier = store.ResidencyOf(preview);
-    ASSERT_TRUE(tier.ok());
-    if (tier.value == Residency::HeapPinned) {
-      EXPECT_TRUE(store.Release(preview).ok());
-    }
-    EXPECT_TRUE(store.Forget(preview).ok());
   }
   StatusCode Refused(int32_t maxWidth = 64) { return Refusal(maxWidth).code; }
   // The engine's own refusal, by the phrase only its guard writes: a store refusing the same input
@@ -574,6 +557,10 @@ TEST_F(NearestCentreComposition, InputThatIsNotAPreviewIsRefused) {
   solution.rotations.pop_back();
   EXPECT_EQ(Refused(), StatusCode::InvalidArgument) << "rotations not parallel to the frames";
   solution = good;
+  PreviewDraft draft;
+  EXPECT_EQ(engine.PaintPreview(solution, frames, 64, 0, draft).code, StatusCode::InvalidArgument)
+      << "no rows a call, which would never be finished";
+  EXPECT_FALSE(draft.preview.id.valid());
   solution.intrinsics.fx = 0.0;
   EXPECT_EQ(Refused(), StatusCode::InvalidArgument) << "a lens that cannot project";
   solution = good;
@@ -642,25 +629,13 @@ TEST_F(NearestCentreComposition, MoreFramesThanAPreviewCanTellApartIsRefused) {
   EXPECT_EQ(Refused(2), StatusCode::Ok) << "one fewer is a preview: the last index is 65,534";
 }
 
-// A frame is a value the caller passes in, and the store's allocation is the truth: a handle whose
-// stride or height claims more than the store holds is refused rather than read past.
-TEST_F(NearestCentreComposition, AHandleClaimingMoreThanTheStoreHoldsIsRefused) {
-  Look(Quat{}, Rgb{1, 2, 3});
-  frames[0].stride = kWidth * 4 * 2;
-  EXPECT_EQ(Refused(), StatusCode::InvalidArgument) << "a stride past the allocation";
-  frames[0].stride = kWidth * 4 - 4;
-  EXPECT_EQ(Refused(), StatusCode::InvalidArgument) << "a stride shorter than a row";
-  frames[0].stride = kWidth * 4 + 4;
-  EXPECT_EQ(Refused(), StatusCode::InvalidArgument) << "a stride one pixel past the allocation";
-}
-
 // The store's own code for a frame it does not hold: it cannot say the frame's tier, so the frame is
 // refused before it is pinned.
 TEST_F(NearestCentreComposition, AFrameTheStoreDoesNotHoldIsTheStoresRefusal) {
   Look(Quat{}, Rgb{1, 2, 3});
   Look(FromAzimuthElevation(30.0, 0.0), Rgb{4, 5, 6});
   ASSERT_TRUE(real.Forget(frames[1]).ok());
-  Result<FrameRef> answer = engine.RenderPreview(solution, frames, 64);
+  Result<FrameRef> answer = WholePreview(engine, store, solution, frames, 64);
   EXPECT_EQ(answer.status.code, StatusCode::NotFound);
   EXPECT_EQ(store.outstanding(), 0) << "the first frame's pin is released";
 }
@@ -673,82 +648,213 @@ TEST_F(NearestCentreComposition, AnAnswerTheStoreCannotHoldIsTheStoresRefusal) {
   EXPECT_EQ(real.Budget().value.heapUsedBytes, before);
 }
 
-// And one it allocated but could not pin is forgotten rather than left to account for its bytes.
-TEST_F(NearestCentreComposition, AnAnswerThatCannotBePinnedIsForgotten) {
-  Look(Quat{}, Rgb{1, 2, 3});
-  const int64_t before = real.Budget().value.heapUsedBytes;
-  store.refusePinOfAllocated = true;
-  EXPECT_EQ(Refused(64), PinCountingStore::kPinRefused) << "the store's own refusal";
-  EXPECT_EQ(real.Budget().value.heapUsedBytes, before) << "nothing is left accounted for";
-}
+// Five frames of noise that overlap, with holes between them, so that every kind of pixel is there: seen by
+// one, by several, and by none.
+struct InPieces : NearestCentreComposition {
+  void SetUp() override {
+    NearestCentreComposition::SetUp();
+    uint32_t noise = 11;
+    for (const Quat& looking :
+         {Quat{}, FromAzimuthElevation(30.0, 10.0), FromAzimuthElevation(-35.0, 5.0),
+          FromAzimuthElevation(10.0, 80.0), FromAzimuthElevation(170.0, -70.0)}) {
+      Look(looking, [&noise](int32_t, int32_t) {
+        noise = noise * 1664525u + 1013904223u;
+        return Rgb{static_cast<uint8_t>(noise >> 24), static_cast<uint8_t>(noise >> 16),
+                   static_cast<uint8_t>(noise >> 8)};
+      });
+    }
+  }
+  Status Piece(PreviewDraft& draft, int32_t rows = 5) {
+    return engine.PaintPreview(solution, frames, kAcross, rows, draft);
+  }
+  std::vector<uint8_t> Bytes(const PreviewDraft& draft) {
+    const Result<std::span<uint8_t>> bytes = real.Pin(draft.preview);
+    EXPECT_TRUE(bytes.ok()) << bytes.status.detail;
+    EXPECT_TRUE(real.Release(draft.preview).ok());
+    return {bytes.value.begin(), bytes.value.end()};
+  }
+  static constexpr int32_t kAcross = 130;
+};
 
-// A store may describe what it allocated differently from what was asked — padded rows, or fewer of
-// them — and the preview is written through that description, so it is checked against the bytes
-// before anything is written. Without the check a padded stride writes past the allocation.
-TEST_F(NearestCentreComposition, AnAnswerOfAnotherShapeThanAskedIsRefusedAndForgotten) {
-  Look(Quat{}, Rgb{1, 2, 3});
-  const int64_t before = real.Budget().value.heapUsedBytes;
-  const std::vector<std::pair<const char*, std::function<void(FrameRef&)>>> lies = {
-      {"a stride padded past the allocation", [](FrameRef& f) { f.stride += 64; }},
-      {"a stride padded one pixel past it", [](FrameRef& f) { f.stride += 4; }},
-      {"a stride shorter than a row", [](FrameRef& f) { f.stride -= 4; }},
-      {"another width", [](FrameRef& f) { f.width -= 2; }},
-      {"another height", [](FrameRef& f) { f.height += 1; }},
-      {"another format", [](FrameRef& f) { f.format = PixelFormat::Gray8; }},
-  };
-  for (const auto& [lie, describe] : lies) {
-    store.describeAllocated = describe;
-    EXPECT_FALSE(engine.RenderPreview(solution, frames, 64).value.id.valid())
-        << lie << ": a preview given back is not named";
-    EXPECT_EQ(Refused(64), StatusCode::Internal) << lie;
-    EXPECT_EQ(real.Budget().value.heapUsedBytes, before) << lie << ": the answer is forgotten";
+TEST_F(InPieces, ItIsTheSamePictureByteForByte) {
+  const Preview whole = Render(kAcross);
+  for (const int32_t rows : {1, 7, 64, 65}) {
+    PreviewDraft draft;
+    int32_t calls = 0;
+    std::map<uint64_t, int32_t> read;
+    for (const FrameRef& frame : frames) read[frame.id.value] = -store.PinnedEver(frame);
+    for (; !draft.finished; ++calls) {
+      ASSERT_TRUE(Piece(draft, rows).ok());
+      ASSERT_EQ(store.outstanding(), 0) << "nothing is pinned between two calls";
+    }
+    EXPECT_TRUE(Bytes(draft) == whole.bytes) << rows << " rows a call";
+    EXPECT_LE(calls, (65 + rows - 1) / rows + 5) << rows << " rows a call";
+    for (const FrameRef& frame : frames) {
+      EXPECT_EQ(read[frame.id.value] + store.PinnedEver(frame), 1) << "a frame is read once";
+    }
+    // And the call after the last changes nothing.
+    EXPECT_TRUE(Piece(draft, rows).ok());
+    EXPECT_TRUE(Bytes(draft) == whole.bytes);
+    EXPECT_TRUE(real.Forget(draft.preview).ok());
   }
 }
 
-// A preview the store will not let go of is not an answer: its caller could not forget it.
-TEST_F(NearestCentreComposition, AnAnswerTheStoreWillNotReleaseIsARefusalThatSaysSo) {
-  Look(Quat{}, Rgb{1, 2, 3});
-  store.refuseRelease = PinCountingStore::Whose::Allocated;
-  Result<FrameRef> answer = engine.RenderPreview(solution, frames, 64);
-  ASSERT_FALSE(answer.ok());
-  EXPECT_EQ(answer.status.code, PinCountingStore::kReleaseDeclined) << "the store's own code";
-  EXPECT_NE(answer.status.detail.find("still pinned"), std::string::npos) << answer.status.detail;
-  // And hands it back, since nothing else can name it to the store.
-  ASSERT_TRUE(answer.value.id.valid()) << "the preview it could not give back";
-  EXPECT_EQ(store.outstanding(), 1) << "pinned once, by the release that was declined";
-  CleanUpHandedBack(answer.value);
-  EXPECT_TRUE(real.Clear().ok()) << "nothing is left pinned";
+// Which frame colours what was settled without them, so where they are in the meantime is no matter.
+TEST_F(InPieces, AFrameMovedBetweenTwoPiecesIsReadAndLeftWhereItWasMovedTo) {
+  FakeSpillSink sink;
+  MemoryFrameStoreAccess spilling{1 << 20, &sink};
+  for (FrameRef& frame : frames) {
+    const FrameRef moved = spilling.Allocate(kWidth, kHeight, PixelFormat::RGBA8).value;
+    const Result<std::span<uint8_t>> from = real.Pin(frame), to = spilling.Pin(moved);
+    std::copy(from.value.begin(), from.value.end(), to.value.begin());
+    ASSERT_TRUE(real.Release(frame).ok() && spilling.Release(moved).ok());
+    // Stored once before either picture, since a tier may keep a frame rounded.
+    ASSERT_TRUE(spilling.Demote(moved, Residency::Spilled).ok());
+    frame = moved;
+  }
+  for (size_t i = 0; i < frames.size(); ++i) solution.frames[i] = frames[i].id;
+  NearestCentreCompositionEngine painter{spilling};
+  const FrameRef whole = WholePreview(painter, spilling, solution, frames, kAcross).value;
+  // Half of them come back to the heap before it begins, and all leave it while it is painted.
+  for (size_t i = 0; i < frames.size(); i += 2) {
+    ASSERT_TRUE(spilling.Pin(frames[i]).ok() && spilling.Release(frames[i]).ok());
+  }
+  PreviewDraft draft;
+  for (size_t call = 0; !draft.finished; ++call) {
+    ASSERT_TRUE(painter.PaintPreview(solution, frames, kAcross, 20, draft).ok());
+    const FrameRef& next = frames[call % frames.size()];
+    ASSERT_TRUE(spilling.Demote(next, Residency::Spilled).ok());
+    for (size_t i = 0; i <= std::min(call, frames.size() - 1); ++i) {
+      EXPECT_EQ(spilling.ResidencyOf(frames[i]).value, Residency::Spilled) << i;
+    }
+  }
+  const Result<std::span<uint8_t>> bytes = spilling.Pin(draft.preview), once = spilling.Pin(whole);
+  ASSERT_TRUE(bytes.ok() && once.ok());
+  EXPECT_TRUE(std::ranges::equal(bytes.value, once.value));
+  EXPECT_TRUE(spilling.Release(draft.preview).ok() && spilling.Release(whole).ok());
 }
 
-// Nor is one produced while a frame the caller handed in stays pinned: the preview is forgotten and
-// the release refused is what the caller hears about.
-TEST_F(NearestCentreComposition, AFrameHandedInThatWillNotBeReleasedIsARefusal) {
-  Look(Quat{}, Rgb{1, 2, 3});
-  const int64_t before = real.Budget().value.heapUsedBytes;
+TEST_F(InPieces, AFrameGoneBetweenTwoPiecesIsTheStoresRefusalAndNothingStaysPinned) {
+  PreviewDraft draft;
+  while (draft.framesPainted == 0) ASSERT_TRUE(Piece(draft).ok());
+  const FrameRef gone = frames[draft.framesPainted];
+  ASSERT_TRUE(real.Forget(gone).ok());
+  const Status refused = Piece(draft);
+  EXPECT_EQ(refused.code, StatusCode::NotFound);
+  EXPECT_NE(refused.detail.find("id " + std::to_string(gone.id.value)), std::string::npos)
+      << refused.detail;
+  EXPECT_EQ(store.outstanding(), 0);
+  EXPECT_TRUE(real.Forget(draft.preview).ok()) << "still the caller's to forget";
+}
+
+// The store was opened for another capture, say. A picture begun is not begun again behind its caller.
+TEST_F(InPieces, APictureGoneBetweenTwoPiecesIsTheStoresRefusal) {
+  PreviewDraft draft;
+  ASSERT_TRUE(Piece(draft).ok());
+  ASSERT_TRUE(real.Forget(draft.preview).ok());
+  EXPECT_EQ(Piece(draft).code, StatusCode::NotFound);
+}
+
+TEST_F(InPieces, ADraftOfAnotherPictureIsRefused) {
+  PreviewDraft draft;
+  ASSERT_TRUE(Piece(draft).ok());
+  const std::vector<uint8_t> before = Bytes(draft);
+  EXPECT_EQ(engine.PaintPreview(solution, frames, kAcross + 2, 5, draft).code,
+            StatusCode::InvalidArgument) << "another width";
+  frames.pop_back();
+  solution.frames.pop_back();
+  solution.rotations.pop_back();
+  EXPECT_EQ(Piece(draft).code, StatusCode::InvalidArgument) << "another set of frames";
+  EXPECT_TRUE(Bytes(draft) == before);
+  EXPECT_TRUE(real.Forget(draft.preview).ok());
+}
+
+// Against the contract, and still nothing outside the frame may be read for it.
+TEST_F(InPieces, AFrameTurnedBetweenTwoPiecesColoursNothingItNoLongerSees) {
+  PreviewDraft draft;
+  while (draft.rowsSettled < kAcross / 2) ASSERT_TRUE(Piece(draft).ok());
+  constexpr size_t kCentre = (size_t{kAcross} / 4 * kAcross + kAcross / 2) * 4;
+  ASSERT_EQ(Bytes(draft)[kCentre], 1) << "the first frame's, which looks that way";
+  solution.rotations[0] = FromAzimuthElevation(180.0, 0.0);
+  while (!draft.finished) ASSERT_TRUE(Piece(draft).ok());
+  EXPECT_EQ(Bytes(draft)[kCentre + 3], 0);
+  EXPECT_TRUE(real.Forget(draft.preview).ok());
+}
+
+// A picture the store would not pin, would not let go of, or describes as another than it was asked
+// for. Its caller has the handle in every case, and nothing else could name it to the store again.
+TEST_F(InPieces, ARefusedPictureIsLeftToItsCaller) {
+  PreviewDraft unpinned;
+  store.refusePinOfAllocated = true;
+  EXPECT_EQ(Piece(unpinned).code, PinCountingStore::kPinRefused);
+  EXPECT_TRUE(real.Forget(unpinned.preview).ok());
+  store.refusePinOfAllocated = false;
+
+  PreviewDraft unreleased;
+  store.refuseRelease = PinCountingStore::Whose::Allocated;
+  EXPECT_EQ(Piece(unreleased).code, PinCountingStore::kReleaseDeclined);
+  EXPECT_EQ(store.outstanding(), 1);
+  EXPECT_TRUE(store.Release(unreleased.preview).ok());
+  EXPECT_TRUE(real.Forget(unreleased.preview).ok());
+
+  const std::vector<std::pair<const char*, std::function<void(FrameRef&)>>> lies = {
+      {"rows further apart than they are", [](FrameRef& f) { f.stride += 4; }},
+      {"another width", [](FrameRef& f) { f.width -= 2; }},
+      {"another height", [](FrameRef& f) { f.height += 1; }},
+      {"another format", [](FrameRef& f) { f.format = PixelFormat::BGRA8; }},
+  };
+  for (const auto& [lie, describe] : lies) {
+    store.describeAllocated = describe;
+    PreviewDraft draft;
+    EXPECT_EQ(Piece(draft).code, StatusCode::InvalidArgument) << lie;
+    EXPECT_EQ(store.outstanding(), 0) << lie;
+    EXPECT_TRUE(real.Forget(draft.preview).ok()) << lie;
+  }
+}
+
+// Whichever call the store will not let the picture go after, a caller that puts that right can go on.
+TEST_F(InPieces, AfterARefusalPutRightItGoesOnToTheSamePicture) {
+  const auto refusedAfterEachCall = [&] {
+    const Preview whole = Render(kAcross);
+    int calls = std::numeric_limits<int>::max();
+    // The last time round none is refused.
+    for (int refused = 0; refused <= calls; ++refused) {
+      SCOPED_TRACE("refused after call " + std::to_string(refused));
+      PreviewDraft draft;
+      for (calls = 0; !draft.finished; ++calls) {
+        ASSERT_LT(calls, 100);
+        store.releaseRefusals = 1;
+        store.refuseRelease = calls == refused ? PinCountingStore::Whose::Allocated
+                                               : PinCountingStore::Whose::Nobody;
+        const Status piece = Piece(draft);
+        if (calls != refused) {
+          ASSERT_TRUE(piece.ok()) << piece.detail;
+          continue;
+        }
+        ASSERT_EQ(piece.code, PinCountingStore::kReleaseDeclined);
+        ASSERT_TRUE(store.Release(draft.preview).ok());
+      }
+      EXPECT_TRUE(Bytes(draft) == whole.bytes);
+      EXPECT_TRUE(real.Forget(draft.preview).ok());
+    }
+  };
+  refusedAfterEachCall();
+  // One that looks where the first does colours nothing, and is not read on any way there.
+  Look(Quat{}, Rgb{200, 200, 200});
+  refusedAfterEachCall();
+  EXPECT_EQ(store.PinnedEver(frames.back()), 0);
+}
+
+// Declined once and not asked again: the frame is left as the refusal says, for its caller to let go.
+TEST_F(InPieces, AFrameTheStoreWillNotLetGoOfIsARefusal) {
+  PreviewDraft draft;
+  while (draft.rowsSettled < kAcross / 2) ASSERT_TRUE(Piece(draft).ok());
   store.refuseRelease = PinCountingStore::Whose::HandedIn;
-  Result<FrameRef> answer = engine.RenderPreview(solution, frames, 64);
-  EXPECT_EQ(answer.status.code, PinCountingStore::kReleaseDeclined) << "the store's own code";
-  EXPECT_NE(answer.status.detail.find("still pinned"), std::string::npos) << answer.status.detail;
-  EXPECT_FALSE(answer.value.id.valid()) << "the preview was given back, so none is named";
-  EXPECT_EQ(real.Budget().value.heapUsedBytes, before) << "the preview is forgotten";
-  // The state the refusal reports, exactly: the frame holds this call's pin, for its caller.
+  EXPECT_EQ(Piece(draft).code, PinCountingStore::kReleaseDeclined);
   EXPECT_EQ(store.outstanding(), 1);
   EXPECT_TRUE(store.Release(frames[0]).ok());
   EXPECT_FALSE(real.Release(frames[0]).ok()) << "that was the only pin";
-}
-
-// Where giving the answer back fails too, the refusal says the bytes are still charged.
-TEST_F(NearestCentreComposition, AnAnswerThatCanBeNeitherPinnedNorForgottenSaysItIsStillCharged) {
-  Look(Quat{}, Rgb{1, 2, 3});
-  store.refusePinOfAllocated = true;
-  store.refuseForgetOfAllocated = true;
-  Result<FrameRef> answer = engine.RenderPreview(solution, frames, 64);
-  ASSERT_FALSE(answer.ok());
-  EXPECT_EQ(answer.status.code, PinCountingStore::kPinRefused) << "the pin's code, handed back";
-  EXPECT_NE(answer.status.detail.find("still charged"), std::string::npos) << answer.status.detail;
-  ASSERT_TRUE(answer.value.id.valid()) << "the preview it could not forget";
-  store.refuseForgetOfAllocated = false;
-  CleanUpHandedBack(answer.value);
+  EXPECT_TRUE(real.Forget(draft.preview).ok());
 }
 
 // A sphere is larger than the heap on a phone (ADR 0023), so its preview borrows one frame at a time
@@ -776,7 +882,7 @@ TEST(NearestCentrePreview, IsMadeOfASphereLargerThanTheHeapAndLeavesItWhereItWas
     solution.rotations.push_back(FromAzimuthElevation(45.0 * k, 0.0));
   }
 
-  Result<FrameRef> preview = engine.RenderPreview(solution, frames, 64);
+  Result<FrameRef> preview = WholePreview(engine, store, solution, frames, 64);
   ASSERT_TRUE(preview.ok()) << preview.status.detail;
   for (const FrameRef& frame : frames) {
     EXPECT_EQ(store.ResidencyOf(frame).value, Residency::Spilled) << "put back where it was found";
@@ -814,17 +920,7 @@ TEST_F(NearestCentreComposition, TheAnswerIsWrittenThroughItsOwnStride) {
   // And one byte fewer is a last row not held. A trim shortens only the span the store answers,
   // not its allocation, so an overrun past it is invisible: the bound's refusal is what to assert.
   store.trimTailOfAllocated = 16 * 4 + 1;
-  EXPECT_EQ(Refused(256), StatusCode::Internal) << "one byte short of the last row";
-}
-
-// A preview of one row or two, where the bound's branches for few rows are the only guards.
-TEST_F(NearestCentreComposition, AnAnswerOfOneOrTwoRowsIsHeldToItsBytes) {
-  Look(Quat{}, Rgb{1, 2, 3});
-  store.trimTailOfAllocated = 4;
-  EXPECT_EQ(Refused(2), StatusCode::Internal) << "a one-row answer shorter than its row";
-  store.trimTailOfAllocated = 0;
-  store.describeAllocated = [](FrameRef& f) { f.stride += 4; };
-  EXPECT_EQ(Refused(4), StatusCode::Internal) << "a two-row answer whose stride runs past";
+  EXPECT_EQ(Refused(256), StatusCode::InvalidArgument) << "one byte short of the last row";
 }
 
 // And a frame is read through its own stride: a handle naming the left half of a wider allocation
@@ -863,15 +959,6 @@ TEST_F(NearestCentreComposition, AFrameIsReadThroughItsOwnStride) {
   EXPECT_GT(checked, 100);
 }
 
-// A stride shorter than a row is knowable from the handle, so it is refused before the frame is
-// pinned: a spilled frame is not faulted in only to be turned away.
-TEST_F(NearestCentreComposition, AStrideShorterThanARowIsRefusedUnread) {
-  Look(Quat{}, Rgb{1, 2, 3});
-  frames[0].stride = kWidth * 4 - 4;
-  EXPECT_TRUE(RefusedSaying("shorter than its row"));
-  EXPECT_EQ(store.PinnedEver(frames[0]), 0);
-}
-
 // A frame that colours none of the preview is never read: here a second frame looking exactly as
 // the first does, which loses every tie.
 TEST_F(NearestCentreComposition, AFrameThatColoursNothingIsNeverRead) {
@@ -885,41 +972,9 @@ TEST_F(NearestCentreComposition, AFrameThatColoursNothingIsNeverRead) {
   EXPECT_EQ(store.PinnedEver(frames[1]), 0);
 }
 
-// A refusal whose preview the store will then not release says that too.
-TEST_F(NearestCentreComposition, AnAnswerRefusedWhoseReleaseIsDeclinedSaysItIsStillCharged) {
-  Look(Quat{}, Rgb{1, 2, 3});
-  store.describeAllocated = [](FrameRef& f) { f.height += 1; };
-  store.refuseRelease = PinCountingStore::Whose::Allocated;
-  const Result<FrameRef> answer = engine.RenderPreview(solution, frames, 64);
-  const Status& refused = answer.status;
-  EXPECT_EQ(refused.code, StatusCode::Internal);
-  EXPECT_NE(refused.detail.find("would not release the preview"), std::string::npos)
-      << refused.detail;
-  EXPECT_EQ(refused.detail.find("would not forget"), std::string::npos)
-      << "a preview still pinned is not asked to be forgotten: " << refused.detail;
-  EXPECT_EQ(store.outstanding(), 1) << "the preview's own pin, which is what it says";
-  ASSERT_TRUE(answer.value.id.valid()) << "and it is handed back to be released";
-  CleanUpHandedBack(answer.value);
-}
-
-// A preview released but not forgotten is handed back to be forgotten, and says which it was.
-TEST_F(NearestCentreComposition, AnAnswerRefusedWhoseForgetIsDeclinedIsHandedBack) {
-  Look(Quat{}, Rgb{1, 2, 3});
-  store.describeAllocated = [](FrameRef& f) { f.width -= 2; };
-  store.refuseForgetOfAllocated = true;
-  const Result<FrameRef> answer = engine.RenderPreview(solution, frames, 64);
-  EXPECT_EQ(answer.status.code, StatusCode::Internal);
-  EXPECT_NE(answer.status.detail.find("would not forget the preview"), std::string::npos)
-      << answer.status.detail;
-  EXPECT_EQ(store.outstanding(), 0) << "it was released";
-  ASSERT_TRUE(answer.value.id.valid());
-  store.refuseForgetOfAllocated = false;
-  CleanUpHandedBack(answer.value);
-}
-
-// A frame index past 255 needs both of its bytes: frame 256 of 257, the only one looking forward,
-// colours the centre, where a lost high byte would name frame 0, which faces away.
-TEST_F(NearestCentreComposition, AFrameIndexPastOneByteIsReadWhole) {
+// A frame's number past 255 needs both of its bytes: the 257th, the only one looking forward, colours
+// the centre, where a lost high byte would name the first, which faces away.
+TEST_F(NearestCentreComposition, AFramesNumberPastOneByteIsReadWhole) {
   const FrameRef away = Paint(PixelFormat::RGBA8, [](int32_t, int32_t) { return Rgb{1, 1, 1}; });
   for (int k = 0; k < 256; ++k) {
     frames.push_back(away);
@@ -962,13 +1017,13 @@ TEST_F(NearestCentreComposition, AFrameWhoseTierTheStoreCannotSayIsNotRead) {
   EXPECT_EQ(store.PinnedEver(frames[0]), 0) << "and the frame was never read";
 }
 
-// While a pixel waits for its frame, its colour bytes hold that frame's index; once painted they
-// are a colour. A frame painted in a colour that spells another frame's index keeps its pixels.
-TEST_F(NearestCentreComposition, APaintedColourIsNotTakenForAFrameIndex) {
-  Look(FromAzimuthElevation(20.0, 0.0), Rgb{1, 0, 200});  // red 1, green 0: frame 1's index
+// While a pixel waits for its frame, its colour bytes hold that frame's number, counted from one; once
+// painted they are a colour. A frame of a colour that spells another's number keeps its pixels.
+TEST_F(NearestCentreComposition, APaintedColourIsNotTakenForAFramesNumber) {
+  Look(FromAzimuthElevation(20.0, 0.0), Rgb{2, 0, 200});  // red 2, green 0: the second frame's
   Look(FromAzimuthElevation(-20.0, 0.0), Rgb{0, 0, 90});
   const Preview preview = Render(360);
-  EXPECT_EQ(preview.At(170, 90), (std::array<uint8_t, 4>{1, 0, 200, 255}))
+  EXPECT_EQ(preview.At(170, 90), (std::array<uint8_t, 4>{2, 0, 200, 255}))
       << "where both frames see, the squarer one's colour stays";
   EXPECT_EQ(preview.At(190, 90), (std::array<uint8_t, 4>{0, 0, 90, 255}));
 }
@@ -1013,22 +1068,10 @@ struct SpilledForward {
 TEST(NearestCentrePreview, AFrameRefusedAfterItWasPinnedIsStillPutBackWhereItWas) {
   SpilledForward spilled;
   spilled.frames[0].stride = kWidth * 4 * 2;
-  Result<FrameRef> answer = spilled.engine.RenderPreview(spilled.solution, spilled.frames, 64);
+  Result<FrameRef> answer = WholePreview(spilled.engine, spilled.store, spilled.solution, spilled.frames, 64);
   EXPECT_EQ(answer.status.code, StatusCode::InvalidArgument);
   EXPECT_EQ(spilled.store.ResidencyOf(spilled.frames[0]).value, Residency::Spilled);
   EXPECT_EQ(spilled.HeapUsed(), 0) << "neither the frame nor the answer is left in the heap";
-}
-
-// A refusal that hands the preview back keeps its own code: here the handle's, refused after the
-// preview was pinned, whose release the store then declines.
-TEST_F(NearestCentreComposition, ARefusalHandingThePreviewBackKeepsItsOwnCode) {
-  Look(Quat{}, Rgb{1, 2, 3});
-  frames[0].stride = kWidth * 4 * 2;
-  store.refuseRelease = PinCountingStore::Whose::Allocated;
-  const Result<FrameRef> answer = engine.RenderPreview(solution, frames, 64);
-  EXPECT_EQ(answer.status.code, StatusCode::InvalidArgument) << answer.status.detail;
-  ASSERT_TRUE(answer.value.id.valid()) << "the preview it could not release";
-  CleanUpHandedBack(answer.value);
 }
 
 // A frame the store will not put back is a promise the preview could not keep, so it is a refusal
@@ -1047,11 +1090,9 @@ TEST(NearestCentrePreview, AFrameTheStoreWillNotPutBackIsARefusal) {
   solution.frames.push_back(frame.value.id);
   solution.rotations.push_back(Quat{});
   store.refuseDemote = true;
-  Result<FrameRef> answer = engine.RenderPreview(solution, frames, 64);
+  Result<FrameRef> answer = WholePreview(engine, store, solution, frames, 64);
   ASSERT_FALSE(answer.ok());
   EXPECT_EQ(answer.status.code, PinCountingStore::kDemoteRefused) << "the store's own code";
-  EXPECT_NE(answer.status.detail.find("tier it was found in"), std::string::npos)
-      << answer.status.detail;
   EXPECT_EQ(real.Budget().value.heapUsedBytes, kWidth * kHeight * 4)
       << "the answer is given back; the frame is where the store left it";
   // The contract's recovery: a frame whose tier changed is out of place — this one released, so
@@ -1072,7 +1113,7 @@ TEST(NearestCentrePreview, ReadingASpilledFrameWritesNothingBack) {
     SpilledForward spilled(true, int64_t{1} << 24, adopted);
     const int written = spilled.sink.Writes();
     Result<FrameRef> answer =
-        spilled.engine.RenderPreview(spilled.solution, spilled.frames, 64);
+        WholePreview(spilled.engine, spilled.store, spilled.solution, spilled.frames, 64);
     ASSERT_TRUE(answer.ok()) << answer.status.detail;
     EXPECT_EQ(spilled.sink.Writes(), written) << (adopted ? "adopted" : "spilled here");
     EXPECT_EQ(spilled.store.ResidencyOf(spilled.frames[0]).value, Residency::Spilled);
@@ -1084,7 +1125,7 @@ TEST(NearestCentrePreview, ReadingASpilledFrameWritesNothingBack) {
 // left to fault it into beside the preview.
 TEST(NearestCentrePreview, AFrameThatCannotBePinnedIsTheStoresOwnRefusal) {
   SpilledForward full(true, int64_t{kWidth} * kHeight * 4 + 64 * 32 * 4 - 1);
-  Result<FrameRef> answer = full.engine.RenderPreview(full.solution, full.frames, 64);
+  Result<FrameRef> answer = WholePreview(full.engine, full.store, full.solution, full.frames, 64);
   EXPECT_EQ(answer.status.code, StatusCode::FrameStoreExhausted) << answer.status.detail;
   EXPECT_EQ(full.store.ResidencyOf(full.frames[0]).value, Residency::Spilled);
   EXPECT_EQ(full.HeapUsed(), 0) << "the preview is given back";
@@ -1093,23 +1134,10 @@ TEST(NearestCentrePreview, AFrameThatCannotBePinnedIsTheStoresOwnRefusal) {
 // And one found in the heap is left there, in a store that could have spilled it.
 TEST(NearestCentrePreview, AFrameFoundInTheHeapIsLeftInTheHeap) {
   SpilledForward resident(false);
-  Result<FrameRef> answer = resident.engine.RenderPreview(resident.solution, resident.frames, 64);
+  Result<FrameRef> answer = WholePreview(resident.engine, resident.store, resident.solution, resident.frames, 64);
   ASSERT_TRUE(answer.ok()) << answer.status.detail;
   EXPECT_EQ(resident.store.ResidencyOf(resident.frames[0]).value, Residency::HeapEncoded);
   EXPECT_TRUE(resident.store.Forget(answer.value).ok());
-}
-
-// A handle refused after its pin, whose release the store then declines, says so: the frame is
-// still pinned, and its caller cannot forget it until that pin goes.
-TEST_F(NearestCentreComposition, AFrameRefusedAfterItWasPinnedWhoseReleaseIsDeclinedSaysSo) {
-  Look(Quat{}, Rgb{1, 2, 3});
-  frames[0].stride = kWidth * 4 * 2;
-  store.refuseRelease = PinCountingStore::Whose::HandedIn;
-  const Status refused = engine.RenderPreview(solution, frames, 64).status;
-  EXPECT_EQ(refused.code, StatusCode::InvalidArgument) << "the refusal is still the handle's";
-  EXPECT_NE(refused.detail.find("declined to release"), std::string::npos) << refused.detail;
-  EXPECT_EQ(store.outstanding(), 1) << "still pinned, as it says";
-  EXPECT_TRUE(real.Release(frames[0]).ok());
 }
 
 // A frame left pinned is named, by its place in the solution and its id: its caller may hold pins
@@ -1125,7 +1153,7 @@ TEST_F(NearestCentreComposition, AFrameLeftPinnedIsNamed) {
   frames[1].buffer = BufferId{frames[1].buffer.value + 1000};
   store.refuseRelease = PinCountingStore::Whose::HandedIn;
   store.refuseReleaseOnlyOf = frames[1].id;
-  const Status refused = engine.RenderPreview(solution, frames, 64).status;
+  const Status refused = WholePreview(engine, store, solution, frames, 64).status;
   const std::string named =
       "frame 1 of the solution (id " + std::to_string(frames[1].id.value) + ")";
   EXPECT_NE(refused.detail.find(named), std::string::npos) << refused.detail;
@@ -1147,56 +1175,6 @@ TEST_F(NearestCentreComposition, AHandleNamingThePreviewIsRefused) {
   const int64_t before = real.Budget().value.heapUsedBytes;
   EXPECT_TRUE(RefusedSaying("the preview itself"));
   EXPECT_EQ(real.Budget().value.heapUsedBytes, before) << "the preview is forgotten";
-}
-
-// A frame its caller already held pinned was never out of its tier, so a declined release asks only
-// for this call's pin to be released: there is nothing to put back, and a demotion to `HeapPinned`
-// is one the store refuses.
-TEST_F(NearestCentreComposition, AFrameFoundPinnedWhoseReleaseIsDeclinedIsNotToBePutBack) {
-  Look(Quat{}, Rgb{1, 2, 3});
-  ASSERT_TRUE(real.Pin(frames[0]).ok());
-  store.refuseRelease = PinCountingStore::Whose::HandedIn;
-  const Status refused = engine.RenderPreview(solution, frames, 64).status;
-  EXPECT_NE(refused.detail.find("declined to release"), std::string::npos) << refused.detail;
-  EXPECT_EQ(refused.detail.find("put back"), std::string::npos) << refused.detail;
-  EXPECT_TRUE(real.Release(frames[0]).ok()) << "this call's pin";
-  EXPECT_EQ(real.ResidencyOf(frames[0]).value, Residency::HeapPinned) << "the caller's, still";
-  EXPECT_TRUE(real.Release(frames[0]).ok()) << "and the caller's own";
-}
-
-// A declined release is not followed by a demotion nobody hears about: the frame is left exactly as
-// reported — pinned, in the heap — and not half put back.
-TEST(NearestCentrePreview, AFrameWhoseReleaseIsDeclinedIsLeftAsReported) {
-  for (const auto& [tier, name] : {std::pair{Residency::Spilled, "Spilled"},
-                                   std::pair{Residency::HeapEncoded, "HeapEncoded"}}) {
-    FakeSpillSink sink;
-    MemoryFrameStoreAccess real{int64_t{1} << 24, &sink};
-    PinCountingStore store{real};
-    NearestCentreCompositionEngine engine{store};
-    GlobalSolution solution;
-    solution.intrinsics = LensFromFieldOfView(60.0, 46.8, kWidth, kHeight);
-    Result<FrameRef> frame = real.Allocate(kWidth, kHeight, PixelFormat::RGBA8);
-    ASSERT_TRUE(frame.ok());
-    ASSERT_TRUE(real.Demote(frame.value, tier).ok());
-    const int64_t found = real.Budget().value.heapUsedBytes;
-    const std::vector<FrameRef> frames = {frame.value};
-    solution.frames.push_back(frame.value.id);
-    solution.rotations.push_back(Quat{});
-    store.refuseRelease = PinCountingStore::Whose::HandedIn;
-    sink.FailWrites(true);
-    const Status refused = engine.RenderPreview(solution, frames, 64).status;
-    EXPECT_NE(refused.detail.find("still pinned"), std::string::npos) << name << ": " << refused.detail;
-    EXPECT_NE(refused.detail.find(std::string("put back in ") + name), std::string::npos)
-        << "the tier the caller has to restore, which only the call knew: " << refused.detail;
-    EXPECT_EQ(real.ResidencyOf(frame.value).value, Residency::HeapPinned) << name;
-    // Doing what it says restores what the call found.
-    EXPECT_TRUE(real.Release(frame.value).ok()) << name << ": the pin the refusal names";
-    sink.FailWrites(false);
-    EXPECT_TRUE(real.Demote(frame.value, tier).ok()) << name;
-    EXPECT_EQ(real.ResidencyOf(frame.value).value, tier) << name;
-    EXPECT_EQ(real.Budget().value.heapUsedBytes, found)
-        << name << ": the preview was given back, the frame put back";
-  }
 }
 
 }  // namespace

@@ -3,8 +3,8 @@ import { resolve } from 'node:path';
 import { existsSync } from 'node:fs';
 
 import {
-  aimAtACell, commitNewerDatabase, countCandidates, dist, openPage, reload, serve, shoot, shootACell,
-  startCapturing, untilSaved, viewfinderIsLive,
+  aimAtACell, commitNewerDatabase, countCandidates, dist, openPage, photosReadBack, reload, serve,
+  shoot, shootACell, startCapturing, storedFiles, untilSaved, viewfinderIsLive,
 } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
@@ -18,15 +18,14 @@ const loseTheCamera = (page) => page.evaluate(() => {
 
 test('a document store that will not open is not read as having nothing', async ({ page }) => {
   // A newer build's database, which an older build meets after a rollback. The host starts empty and
-  // nothing fails, but a capture may still be on disk, and a new one would empty the tier holding its
-  // frames, so the line must not invite that press as "continue" (ADR 0078).
+  // nothing fails, but a capture may still be on disk, so the line must not say that none is (ADR 0078).
   const server = await serve();
   try {
     await commitNewerDatabase(page, server);
     await page.goto(server.appUrl);
     await expect(page.locator('#stage')).toContainText('the saved projects did not load',
                                                        { timeout: 15000 });
-    await expect(page.locator('#stage')).toContainText('a new capture would clear one');
+    await expect(page.locator('#stage')).toContainText('A new capture would not be saved');
     await expect(page.locator('#stage')).toContainText('VersionError');
     await expect(page.locator('#stage')).not.toContainText('start a new capture');
     // Said where it stays up for the life of the page, since the stage line is rewritten by the
@@ -182,25 +181,6 @@ test('a listing that failed is not read as one with nothing waiting', async ({ p
     await page.goto(server.appUrl);
     await expect(page.locator('#stage'))
       .toContainText('could not tell whether a capture is waiting', { timeout: 15000 });
-    await expect(page.locator('#stage')).toContainText('a new capture would clear one');
-  } finally {
-    await server.close();
-  }
-});
-
-test('a page whose storage is switched off still loads', async ({ page }) => {
-  // Chromium refuses switched-off storage by throwing from the `sessionStorage` property itself, and
-  // the tab claim reads it on the way to loading the core (ADR 0063).
-  await page.addInitScript(() => {
-    Object.defineProperty(window, 'sessionStorage', {
-      get() { throw new DOMException("Failed to read the 'sessionStorage' property", 'SecurityError'); },
-    });
-  });
-  const server = await serve();
-  try {
-    await page.goto(server.appUrl);
-    await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
-    await expect(page.locator('#enable')).toBeEnabled();
   } finally {
     await server.close();
   }
@@ -213,7 +193,7 @@ test('a cell whose photos found no room is open again after a reload', async ({ 
   // Why a reloaded page could not have the stored photos is only ever said here.
   const warnings = [];
   page.on('console', (message) => {
-    if (message.type() === 'warning' && message.text().includes('spill')) warnings.push(message.text());
+    if (message.type() === 'warning' && message.text().includes('sphanorama files')) warnings.push(message.text());
   });
   const server = await serve();
   try {
@@ -226,7 +206,7 @@ test('a cell whose photos found no room is open again after a reload', async ({ 
     const origin = new URL(server.appUrl).origin;
     const cdp = await page.context().newCDPSession(page);
     const used = await page.evaluate(async () => (await navigator.storage.estimate()).usage);
-    await cdp.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: used + 1_000_000 });
+    await cdp.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: used + 300_000 });
     await shootACell(page);
     await expect(page.locator('#panel-toggle')).toContainText('not saving', { timeout: 15000 });
     expect(await cellsDone(page)).toBe(2);
@@ -236,6 +216,7 @@ test('a cell whose photos found no room is open again after a reload', async ({ 
     await reload(page);
     await cdp.send('Storage.overrideQuotaForOrigin', { origin });
     expect(warnings).toEqual([]);
+    await expect(page.locator('#library-list li')).toContainText('1 of');
     await expect(page.locator('#stage')).toContainText('Resume');
     await page.locator('#resume').click();
     await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
@@ -307,7 +288,7 @@ test('photos that found no room are saved once there is some, though the capture
     const origin = new URL(server.appUrl).origin;
     const cdp = await page.context().newCDPSession(page);
     const used = await page.evaluate(async () => (await navigator.storage.estimate()).usage);
-    await cdp.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: used + 1_000_000 });
+    await cdp.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: used + 300_000 });
     await shootACell(page);
     await expect(page.locator('#panel-toggle')).toContainText('not saving', { timeout: 15000 });
     await loseTheCamera(page);
@@ -322,4 +303,249 @@ test('photos that found no room are saved once there is some, though the capture
   } finally {
     await server.close();
   }
+});
+
+/** Leaves the app for a page of the same origin, where a test can get at its files and documents. */
+async function leaveTheApp(page, server) {
+  await page.goto(new URL('/not-the-app', server.appUrl).href);
+}
+
+/**
+ * Stores the only capture as the version before did: in one pair of files, with a number that only the
+ * session document repeats (ADR 0097), and the photos at four bytes a pixel (ADR 0103). Answers how many
+ * bytes they take.
+ */
+function storeAsTheVersionBefore(page) {
+  return page.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    const names = [];
+    for await (const name of root.keys()) names.push(name);
+    const photos = names.find((name) => /^sphanorama-capture-\d+$/.test(name));
+    const project = photos.split('-').at(-1);
+
+    let newest = null;
+    for (const copy of [`${photos}.index-a`, `${photos}.index-b`]) {
+      const text = (await (await (await root.getFileHandle(copy)).getFile()).text()).trimEnd();
+      const index = text === '' ? null : JSON.parse(text.slice(8));
+      if (index !== null && index.n > (newest?.n ?? 0)) newest = index;
+      await root.removeEntry(copy);
+    }
+    const packed = new Uint8Array(await (await (await root.getFileHandle(photos)).getFile()).arrayBuffer());
+    await root.removeEntry(photos);
+    const spill = await (await root.getFileHandle('sphanorama-spill-resident', { create: true }))
+      .createWritable();
+    const slots = [];
+    let end = 0;
+    for (const [frame, offset, length] of newest.slots) {
+      const pixels = length / 1.5;
+      const raw = new Uint8Array(pixels * 4).fill(255);
+      // The brightness comes first, a byte a pixel.
+      for (let at = 0; at < pixels; ++at) raw.fill(packed[offset + at], 4 * at, 4 * at + 3);
+      await spill.write(raw);
+      slots.push([frame, end, raw.length]);
+      end += raw.length;
+    }
+    await spill.close();
+    const index = await (await root.getFileHandle('sphanorama-spill-resident.index', { create: true }))
+      .createWritable();
+    await index.write(JSON.stringify({
+      v: 2, g: 4711, end, slots, free: [],
+    }).padEnd(16384));
+    await index.close();
+
+    await new Promise((resolve, reject) => {
+      const request = indexedDB.open('sphanorama', 1);
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const documents = request.result.transaction('documents', 'readwrite').objectStore('documents');
+        documents.get(`${project}/session`).onsuccess = ({ target }) => {
+          if (!/^tier 0$/m.test(target.result)) reject(new Error('no tier line'));
+          documents.put(target.result.replace(/^tier 0$/m, 'tier 4711'), `${project}/session`);
+        };
+        documents.transaction.oncomplete = () => { request.result.close(); resolve(undefined); };
+        documents.transaction.onabort = () => reject(documents.transaction.error);
+      };
+    });
+    return end;
+  });
+}
+
+test('a capture from the version before this one is resumed with its photos', async ({ page }) => {
+  const server = await serve();
+  try {
+    await openPage(page, server);
+    await startCapturing(page);
+    await shootACell(page);
+    await untilSaved(page);
+    await leaveTheApp(page, server);
+    const size = await storeAsTheVersionBefore(page);
+
+    await openPage(page, server);
+    await page.locator('#resume').click();
+    await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+    expect(await cellsDone(page)).toBe(1);
+    expect((await photosReadBack(page)).filter((said) => said !== 'ok')).toEqual([]);
+    // And it goes on in files of its own, with the next photos beside those at three eighths of the size.
+    await shootACell(page);
+    await untilSaved(page);
+    await reload(page);
+    await page.locator('#resume').click();
+    await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+    expect(await photosReadBack(page)).toEqual(Array(10).fill('ok'));
+    const files = await storedFiles(page);
+    expect(files.filter(({ name }) => name.startsWith('sphanorama-spill-'))).toEqual([]);
+    expect(Math.max(...files.map((file) => file.size))).toBe(size * 11 / 8);
+  } finally {
+    await server.close();
+  }
+});
+
+test('a phone with no room left can make some by deleting what the version before left', async ({ page }) => {
+  // The first start after the update: nothing of this version is on the disk, and nothing fits.
+  const server = await serve();
+  try {
+    await openPage(page, server);
+    await startCapturing(page);
+    await shootACell(page);
+    await untilSaved(page);
+    await leaveTheApp(page, server);
+    await storeAsTheVersionBefore(page);
+    const used = await page.evaluate(async () => {
+      await (await navigator.storage.getDirectory()).removeEntry('sphanorama-probe');
+      return (await navigator.storage.estimate()).usage;
+    });
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Storage.overrideQuotaForOrigin',
+                   { origin: new URL(server.appUrl).origin, quotaSize: used });
+
+    await openPage(page, server);
+    await page.locator('#enable').click();
+    await expect(page.locator('#stage')).toContainText('There is no room for more photos', { timeout: 15000 });
+    const capture = page.locator('#library-list li');
+    await expect(capture).toContainText('1 of');
+    await capture.getByRole('button', { name: 'Delete' }).click();
+    await capture.locator('.capture-ask').getByRole('button', { name: 'Delete' }).click();
+    await expect(page.locator('#library')).toBeHidden();
+    await expect.poll(() => storedFiles(page)).toEqual([]);
+  } finally {
+    await server.close();
+  }
+});
+
+test('a photo that was damaged on the disk is not shown as if it were whole', async ({ page }) => {
+  const server = await serve();
+  try {
+    await openPage(page, server);
+    await startCapturing(page);
+    await shootACell(page);
+    await untilSaved(page);
+    await leaveTheApp(page, server);
+    // One byte of the first photo.
+    await page.evaluate(async () => {
+      const root = await navigator.storage.getDirectory();
+      for await (const [name, handle] of root.entries()) {
+        if (!/^sphanorama-capture-\d+$/.test(name)) continue;
+        const [was] = new Uint8Array(await (await handle.getFile()).slice(1000, 1001).arrayBuffer());
+        const file = await handle.createWritable({ keepExistingData: true });
+        await file.write({ type: 'write', position: 1000, data: new Uint8Array([was ^ 1]) });
+        await file.close();
+      }
+    });
+
+    await openPage(page, server);
+    await page.locator('#resume').click();
+    await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+    const damaged = (await photosReadBack(page)).filter((said) => said !== 'ok');
+    expect(damaged).toEqual([expect.stringContaining('damaged')]);
+    // The next resume finds it gone, and the four others.
+    await reload(page);
+    await page.locator('#resume').click();
+    await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+    expect(await photosReadBack(page)).toEqual(Array(4).fill('ok'));
+  } finally {
+    await server.close();
+  }
+});
+
+test.describe('a browser that does not hand out its files', () => {
+  // The service worker would answer for the worker's script before the test can.
+  test.use({ serviceWorkers: 'block' });
+
+  /** Loads the app with a worker whose file system answers like this. */
+  async function openWith(page, server, getDirectory) {
+    await page.unrouteAll();
+    await page.route('**/assets/worker-*.js', async (route) => {
+      const script = await route.fetch();
+      await route.fulfill({
+        response: script, body: `navigator.storage.getDirectory = ${getDirectory};\n${await script.text()}`,
+      });
+    });
+    await openPage(page, server);
+  }
+  const SILENT = '() => new Promise(() => {})';
+  const REFUSED = "async () => { throw new DOMException('no', 'SecurityError'); }";
+
+  const rows = (page) => page.locator('#library-list li');
+  const deleteRow = async (row) => {
+    await row.getByRole('button', { name: 'Delete' }).click();
+    await row.locator('.capture-ask').getByRole('button', { name: 'Delete' }).click();
+  };
+
+  test('is not taken for one that has none: nothing is said to be lost, and nothing is deleted',
+    async ({ page }) => {
+    const server = await serve();
+    try {
+      await openPage(page, server);
+      await startCapturing(page);
+      await shootACell(page);
+      await untilSaved(page);
+      const kept = (await storedFiles(page)).filter(({ size }) => size > 0);
+
+      await openWith(page, server, SILENT);
+      await expect(rows(page)).toContainText('1 of');
+      await rows(page).getByRole('button', { name: 'Open' }).click();
+      await expect(page.locator('#stage')).toContainText('Reload, then try again', { timeout: 15000 });
+      await deleteRow(rows(page));
+      await expect(page.locator('#stage')).toContainText(/not deleted.*Reload, then try again/, { timeout: 15000 });
+      await expect(rows(page)).toContainText('1 of');
+
+      // A new one is as good here as in a browser with no files: in memory, and deleted at a word.
+      await page.locator('#enable').click();
+      await page.locator('#ask-go').click();
+      await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
+      await shootACell(page);
+      await untilSaved(page);
+      expect(await photosReadBack(page)).toEqual(Array(5).fill('ok'));
+      await page.locator('#panel-toggle').click();
+      await deleteRow(rows(page).nth(0));
+      await expect(rows(page)).toHaveCount(1);
+
+      expect((await storedFiles(page)).filter(({ size }) => size > 0)).toEqual(kept);
+      await page.unrouteAll();
+      await reload(page);
+      await page.locator('#resume').click();
+      await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+      expect(await photosReadBack(page)).toEqual(Array(5).fill('ok'));
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('because it has none lists what was captured in it as gone, and deletes it', async ({ page }) => {
+    const server = await serve();
+    try {
+      await openWith(page, server, REFUSED);
+      await page.locator('#enable').click();
+      await page.locator('#ask-go').click();
+      await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
+      await shootACell(page);
+      await untilSaved(page);
+      await reload(page);
+      await expect(rows(page)).toContainText('its photos are not on this phone');
+      await deleteRow(rows(page));
+      await expect(page.locator('#library')).toBeHidden();
+    } finally {
+      await server.close();
+    }
+  });
 });

@@ -28,6 +28,7 @@
 #include "support/rendered_dataset.h"
 #include "support/synthetic_dataset.h"
 #include "support/turned_frame.h"
+#include "support/whole_preview.h"
 #include "utilities/camera_model.h"
 #include "utilities/quaternion.h"
 #include "utilities/session_document.h"
@@ -105,11 +106,8 @@ class PanoramaBuildAccuracy : public ::testing::TestWithParam<FeatureDetector> {
   // With `unshot`, cells the plan held that no frame was taken for.
   void WriteCapture(const std::vector<Quat>& poses, const std::vector<Quat>& unshot = {}) {
     ASSERT_TRUE(projects_.WriteDocument(kProject, "title", "a hangar").ok());
-    auto generation = store_.TierGeneration();
-    ASSERT_TRUE(generation.ok());
     SessionDocument document;
     document.session = 1;
-    document.generation = generation.value;
     document.spec.horizontalFovDeg = HorizontalFovDeg(lens_);
     document.spec.verticalFovDeg = VerticalFovDeg(lens_);
     for (size_t i = 0; i < frames_.size(); ++i) {
@@ -213,7 +211,7 @@ TEST_P(PanoramaBuildAccuracy, ABuiltCaptureDrawsThePhotograph) {
     posed.frames.push_back(frames_[i].id);
     posed.rotations.push_back(poses[i]);
   }
-  Result<FrameRef> unregistered = composition_.RenderPreview(posed, frames_, kPreviewWidth);
+  Result<FrameRef> unregistered = WholePreview(composition_, store_, posed, frames_, kPreviewWidth);
   ASSERT_TRUE(unregistered.ok()) << unregistered.status.detail;
   owned_.push_back(unregistered.value);
   const Comparison asPosed = Compare(unregistered.value);
@@ -233,8 +231,9 @@ TEST_P(PanoramaBuildAccuracy, ABuiltCaptureDrawsThePhotograph) {
     ASSERT_LT(++polls, 100);
   }
   ASSERT_EQ(progress.stage, BuildStage::Complete) << progress.failure.detail;
-  // Twelve extractions, the ring's twelve pairs, a solve, its gaps and a preview.
-  EXPECT_EQ(polls, 27);
+  // Twelve extractions, the ring's twelve pairs, a solve, its gaps, and the picture in eight pieces and
+  // one for each frame.
+  EXPECT_EQ(polls, 46);
 
   // The ring was planned as one band of the cells its frames were taken for, which the poses'
   // three-degree tilts make a band about three degrees either side of the horizon, and the frames
@@ -293,7 +292,7 @@ TEST_P(PanoramaBuildAccuracy, ACaptureWithThePhoneTurnedPartwayThroughDrawsThePh
     ASSERT_LT(++polls, 100);
   }
   ASSERT_EQ(progress.stage, BuildStage::Complete) << progress.failure.detail;
-  EXPECT_EQ(polls, 27) << "every pair, the turned ones too";
+  EXPECT_EQ(polls, 46) << "every pair, the turned ones too";
 
   auto gaps = manager.Gaps(build.value);
   ASSERT_TRUE(gaps.ok()) << gaps.status.detail;

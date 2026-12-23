@@ -1,6 +1,6 @@
 # ADR 0028 — Markers are drawn in the box the video is painted in
 
-Status: accepted
+Status: accepted; extended by [0105](0105-the-arrow-leads-on-from-a-finished-cell.md)
 Date: 2026-09-04
 
 ## Context

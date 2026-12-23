@@ -12,7 +12,6 @@
  * Requests that expect an answer carry a `seq`. Pushes do not, because the core reads them from
  * resident state whenever it next looks and there is nothing to wait for (ADR 0014).
  */
-import type { ResidentAccess } from '../access/spill-host';
 import type { RuntimeCapabilities } from './core';
 
 export interface CameraOpening {
@@ -34,12 +33,8 @@ export interface LockReport {
 }
 
 export type ToWorker =
-  /**
-   * The core module is fetched at runtime, so the page passes the URL it resolved. `access` is what
-   * the page decided this worker may do with the resident spill pair: the right to it is a Web Lock
-   * the page holds for its whole life (ADR 0063).
-   */
-  | { kind: 'boot'; seq: number; coreUrl: string; access: ResidentAccess }
+  /** The core module is fetched at runtime, so the page passes the URL it resolved. */
+  | { kind: 'boot'; seq: number; coreUrl: string }
   | { kind: 'call'; seq: number; method: string; args: Uint8Array }
   | {
       kind: 'capabilities';
@@ -74,13 +69,12 @@ export type ToWorker =
   | { kind: 'locks'; held: LockReport };
 
 export type FromWorker =
-  // `spill` says whether the worker got an OPFS handle. It is not a capability the core reads —
+  // `spill` says whether the browser gives the worker files. It is not a capability the core reads —
   // the composition root inside the module decides that from the same fact — but a page that
   // cannot spill will hit a ceiling early, and the client has to be able to say so rather than
   // present it as a mysterious refusal (ADR 0020).
-  /** `resident` says whether the tier is the resident pair: a page whose worker did not get it gives up the right. */
   | {
-    kind: 'booted'; seq: number; methods: string[]; spill: boolean; resident: boolean;
+    kind: 'booted'; seq: number; methods: string[]; spill: boolean;
     /** Absent from a worker from before it was sent, which is a page from before it too. */
     motionSampleLayout?: number | null;
     /** Whether the core and this page were generated from the same contracts. */

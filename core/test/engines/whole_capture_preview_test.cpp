@@ -13,6 +13,7 @@
 #include "engines/composition_engine/nearest_centre_composition_engine.h"
 #include "resource_access/frame_store_access/memory_frame_store_access.h"
 #include "support/scene.h"
+#include "support/whole_preview.h"
 #include "utilities/camera_model.h"
 
 namespace sphanorama {
@@ -33,7 +34,7 @@ TEST(WholeCapturePreview, StripesFinerThanItsPixels) {
   solution.rotations = {shot.orientation};
 
   const std::vector<FrameRef> frames{frame.value};
-  const Result<FrameRef> preview = engine.RenderPreview(solution, frames, kPreviewWidth);
+  const Result<FrameRef> preview = WholePreview(engine, store, solution, frames, kPreviewWidth);
   ASSERT_TRUE(preview.ok()) << preview.status.detail;
   const Result<std::span<uint8_t>> pixels = store.Pin(preview.value);
   ASSERT_TRUE(pixels.ok()) << pixels.status.detail;

@@ -10,6 +10,7 @@ import {
 } from './guidance';
 import { planOverlay } from './overlay';
 import { createOverlayPainter } from './painter';
+import { whenNew } from './when-new';
 
 export interface GuidanceElements {
   line: Element;
@@ -29,6 +30,8 @@ export interface Sighted {
   targetNode: NodeId;
   /** How much of the dwell the core says has been served (ADR 0043). */
   holding: number;
+  /** The cells that were asked for again and are not captured yet. */
+  asked: readonly NodeId[];
 }
 
 export interface GuidanceView {
@@ -39,7 +42,7 @@ export interface GuidanceView {
   /** Replaces whatever the line says, now. */
   write(line: string): void;
   guide(guidance: CaptureGuidance, coneDeg: number,
-        done: Pick<CoverageState, 'nodesSatisfied' | 'nodesTotal'>): void;
+        done: Pick<CoverageState, 'nodesSatisfied' | 'nodesTotal'>, asked: readonly NodeId[]): void;
   markers(sighted: Sighted): void;
   /** Takes down everything drawn relative to a pose, for when there is none. */
   clear(): void;
@@ -57,17 +60,23 @@ export function createGuidanceView(ui: GuidanceElements, now: () => number): Gui
   let heldUntilMs = 0;
   // Accumulated, so that rolling past the ±180 seam turns the horizon by what the hand moved.
   let horizonDeg = 0;
+  /** The cell the arrow points at, and the one guidance named when it was chosen. */
+  let led: { from: NodeId; to: NodeId } | null = null;
 
-  const tilt = (deg: string) => ui.horizon.setAttribute('transform', `rotate(${deg} 50 50)`);
+  const tilt = whenNew((deg: string) => ui.horizon.setAttribute('transform', `rotate(${deg} 50 50)`));
+  const drawRadius = whenNew((radius: string) => ui.reticle.setAttribute('r', radius));
+  const drawLocked = whenNew((locked: boolean) => { ui.reticle.classList.toggle('locked', locked); });
   const ring = (radius: number, locked: boolean) => {
-    ui.reticle.setAttribute('r', radius.toFixed(1));
-    ui.reticle.classList.toggle('locked', locked);
+    drawRadius(radius.toFixed(1));
+    drawLocked(locked);
   };
-  // A line that has not changed is not written again: it is a live region, and a screen reader may
-  // read out any write to it. The angle changes on every tick, so it has an element of its own.
+  // A screen reader may read out any write to the line, also of what it says already. The angle
+  // changes on every tick, so it has an element of its own.
+  const writeLine = whenNew((line: string) => { ui.line.textContent = line; });
+  const writeAimOff = whenNew((aimOff: string) => { ui.aimOff.textContent = aimOff; });
   const write = (line: string, aimOff = '') => {
-    if (ui.line.textContent !== line) ui.line.textContent = line;
-    ui.aimOff.textContent = aimOff;
+    writeLine(line);
+    writeAimOff(aimOff);
   };
   const hold = (line: string, aimOff = '') => {
     write(line, aimOff);
@@ -78,11 +87,12 @@ export function createGuidanceView(ui: GuidanceElements, now: () => number): Gui
     begin() {
       heldUntilMs = 0;
       horizonDeg = 0;
+      led = null;
     },
     say: (line) => hold(line),
     write: (line) => write(line),
 
-    guide(guidance, coneDeg, done) {
+    guide(guidance, coneDeg, done, asked) {
       // Without an aim the angles are measured from a pose nobody estimated: the ring would close on
       // whichever cell is straight ahead of it.
       const radius = guidance.aimKnown
@@ -92,21 +102,24 @@ export function createGuidanceView(ui: GuidanceElements, now: () => number): Gui
       horizonDeg = unwrapDegrees(horizonDeg, guidance.aimKnown ? -guidance.rollErrorDeg : 0);
       tilt(horizonDeg.toFixed(1));
 
-      const { line, aimOff } = describeGuidance(guidance, done);
+      const { line, aimOff } = describeGuidance(guidance, done, asked);
       if (!STEADY.has(guidance.action) || guidance.cameraStillLocked) hold(line, aimOff);
       else if (now() >= heldUntilMs) write(line, aimOff);
     },
 
     markers({ holding, ...sighted }) {
-      overlay.show(planOverlay({
-        ...sighted, holding,
+      const from = sighted.targetNode;
+      const plan = planOverlay({
+        ...sighted, holding, pointedAt: led?.from === from ? led.to : undefined,
         // Measured on every paint: the video has no size until its first frame, and the box changes
         // shape when the phone is turned.
         fit: {
           frameWidth: ui.picture.videoWidth, frameHeight: ui.picture.videoHeight,
           boxWidth: ui.cells.clientWidth, boxHeight: ui.cells.clientHeight,
         },
-      }));
+      });
+      led = plan.arrow === null ? null : { from, to: plan.arrow.node };
+      overlay.show(plan);
     },
 
     clear() {

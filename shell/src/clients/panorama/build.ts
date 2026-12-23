@@ -81,20 +81,27 @@ export function describePlacement(
 }
 
 /**
- * The gaps as a sentence: how much of the sphere is open, and how many frames would complete the
- * capture's plan. Each entry is a fill frame's target, not a hole — one hole wider than a frame is
- * several (ADR 0084) — so the count is of frames. The share is of the whole sphere, as
- * `solidAngleFraction` is; only the plan's directions are judged, which for a band without caps is
- * not the whole sphere, so the frames and an empty answer are said of the plan. Where they are is
- * for the capture to lead the user to.
+ * What a build's gaps mean to whoever took the photos: how much of the sphere is open, and what to do.
+ * `wasWhole` is whether every planned cell was shot when the build read the capture, and `canFill`
+ * whether the capture could take more cells now. One gap is one cell to shoot, not one hole (ADR 0084).
  */
-export function describeGaps(gaps: readonly CoverageGap[]): string {
+export function describeGaps(
+  gaps: readonly CoverageGap[], wasWhole: boolean, canFill: boolean,
+): string {
   if (gaps.length === 0) return 'Nothing the capture planned is missing.';
+  if (!wasWhole && canFill) {
+    return 'It has none of the cells you captured since it started. Build again to add them.';
+  }
   const percent = 100 * gaps.reduce((sum, g) => sum + g.solidAngleFraction, 0);
   // A seam a few directions wide is open all the same, and "0%" would read as nothing.
-  const share = percent < 0.05 ? 'Under 0.1%' : `About ${percent.toFixed(1)}%`;
-  const frames = gaps.length === 1 ? '1 more frame' : `${gaps.length} more frames`;
-  return `${share} of the sphere is open; ${frames} would complete the capture's plan.`;
+  const share = percent < 0.05 ? 'under 0.1%' : `about ${percent.toFixed(1)}%`;
+  if (!wasWhole) {
+    return `${share[0].toUpperCase()}${share.slice(1)} of the sphere is still open.`
+      + ' Capture the cells that are left, then build again.';
+  }
+  const open = `Your photos leave ${share} of the sphere open.`;
+  const cells = gaps.length === 1 ? '1 cell' : `${gaps.length} cells`;
+  return canFill ? `${open} The button below adds ${cells} to capture there.` : open;
 }
 
 /**
@@ -170,8 +177,8 @@ export function createBuildClient(
   filled: (plan: CapturePlan) => void = () => {},
   // Whether the capture could act on a fill now: the core still answers, so a fill starts a capture
   // again that had stopped, and every planned cell is shot, so a gap is not a cell the guide already
-  // leads to (ADR 0086). Asked as a build starts, when its offer is made, when it is pressed and
-  // when the fill has answered.
+  // leads to (ADR 0086). Asked as a build starts, when its offer is made and when the fill has
+  // answered. Between those a retake can open a cell again.
   canFill: () => boolean = () => true,
 ): { build(): Promise<void>; fill(): Promise<void> } {
   // One of the two at a time, and either holds both buttons: a build started under a fill judges
@@ -185,6 +192,11 @@ export function createBuildClient(
   };
   showPicture(false);
   ui.fill.hidden = true;
+
+  const withdraw = () => {
+    found = null;
+    ui.fill.hidden = true;
+  };
 
   const hold = (held: boolean) => {
     ui.button.disabled = held;
@@ -204,6 +216,7 @@ export function createBuildClient(
       return;
     }
     let placement = '';
+    let matched = true;
     for (;;) {
       await yieldToPage();
       const polled = await core.poll(started.value);
@@ -219,6 +232,7 @@ export function createBuildClient(
       }
       if (stage === 'Complete') {
         placement = describePlacement(polled.value);
+        matched = polled.value.framesPlacedBySensor < polled.value.framesTotal;
         break;
       }
       ui.status.textContent = `Building a preview: ${doing[stage] ?? stage}.`;
@@ -253,11 +267,15 @@ export function createBuildClient(
         `${built} Whether the sphere has gaps could not be judged: ${why(gaps.status)}.`;
       return;
     }
+    const open = gaps.value.gaps;
+    // The plan closes the sphere with every photo on its cell, which is where the sensor put them all.
+    if (couldFill && !matched) return;
+    const fillable = canFill();
     // A sphere closed by frames that are degrees out has not been seen to be closed.
-    if (gaps.value.gaps.length > 0 || placement === '') {
-      ui.status.textContent = `${built} ${describeGaps(gaps.value.gaps)}`;
+    if (open.length > 0 || placement === '') {
+      ui.status.textContent = `${built} ${describeGaps(open, couldFill, fillable)}`;
     }
-    if (gaps.value.gaps.length > 0 && couldFill && canFill()) {
+    if (open.length > 0 && couldFill && fillable) {
       found = gaps.value;
       ui.fill.hidden = false;
     }
@@ -266,6 +284,13 @@ export function createBuildClient(
   async function fillFound(offered: FoundGaps): Promise<void> {
     await yieldToPage();
     const answer = await core.fill(offered);
+    if (!answer.ok && !canFill()) {
+      // Withdrawn for good, because the photos of the retake will be newer than these gaps.
+      withdraw();
+      ui.status.textContent = 'The cell you are retaking has to be captured first. Then press '
+        + '"Build a preview" again.';
+      return;
+    }
     if (!answer.ok) {
       ui.status.textContent = `The gaps could not be added to the plan: ${why(answer.status)}.`;
       return;
@@ -277,8 +302,7 @@ export function createBuildClient(
     // `filled`, which hands the loop a plan whose new cells are unshot, so asked after it this
     // would answer for a capture that can take no fill rather than for one with no guide.
     const toThem = canFill() ? 'follow the guide to them' : 'reload to be guided to them';
-    found = null;
-    ui.fill.hidden = true;
+    withdraw();
     filled(answer.value);
     ui.status.textContent = `Added ${cells} to the capture's plan: ${toThem}, then build again.`;
   }
@@ -294,8 +318,7 @@ export function createBuildClient(
       // with them, which this build may no longer find.
       showPicture(false);
       delete ui.canvas.dataset.preview;
-      found = null;
-      ui.fill.hidden = true;
+      withdraw();
       try {
         await run();
       } catch (reason: unknown) {
@@ -310,11 +333,6 @@ export function createBuildClient(
     },
     async fill() {
       if (running || found === null) return;
-      if (!canFill()) {
-        found = null;
-        ui.fill.hidden = true;
-        return;
-      }
       running = true;
       hold(true);
       try {

@@ -20,13 +20,10 @@ Result<SessionDocument> ReadCapture(ProjectId project, const Result<std::string>
   SessionDocument capture;
   if (!DecodeSessionDocument(document.value, capture)) {
     return Err<SessionDocument>(StatusCode::Unsupported, component,
-                                "this project's capture was written by a build that cannot be read here");
+                                "another version of this app saved this capture, and this build cannot "
+                                "read it");
   }
   return Ok(std::move(capture));
-}
-
-bool TierHolds(uint64_t tier, const SessionDocument& capture) {
-  return capture.generation == tier && (tier != 0 || capture.candidates.empty());
 }
 
 }  // namespace sphanorama

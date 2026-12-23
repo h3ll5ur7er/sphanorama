@@ -33,6 +33,7 @@ constexpr int32_t kHeight = 48;
 constexpr double kHorizontalFovDeg = 66.0;
 constexpr double kVerticalFovDeg = 50.0;
 constexpr ProjectId kProject{7};
+constexpr ProjectId kAnother{8};   // whose capture the store is opened for under a build
 
 // Answers as told, and writes down what it was asked.
 //
@@ -71,8 +72,8 @@ class ScriptedRegistrationEngine final : public IRegistrationEngine {
   Result<PairwiseResult> EstimatePairwise(const FeatureSet& a, const FeatureSet& b,
                                           const Quat& prior, const Intrinsics& lens) override {
     asked.push_back({a.frame, b.frame, prior, lens});
-    // The real engine's `BorrowedFrame` discards a refused `Release`, which leaves the set's frame
-    // pinned behind a call that answered.
+    // The real engine drops a refused `Release`, which leaves the set's frame pinned behind a call
+    // that answered.
     if (leaveFeaturesPinned) (void)store_.Pin(a.descriptors);
     if (auto found = pairFailures.find({a.frame.value, b.frame.value});
         found != pairFailures.end()) {
@@ -168,44 +169,49 @@ class ScriptedCompositionEngine final : public ICompositionEngine {
  public:
   explicit ScriptedCompositionEngine(IFrameStoreAccess& store) : store_(store) {}
 
-  Result<FrameRef> RenderPreview(const GlobalSolution& solution, std::span<const FrameRef> frames,
-                                 int32_t maxWidth) override {
+  Status PaintPreview(const GlobalSolution& solution, std::span<const FrameRef> frames,
+                      int32_t maxWidth, int32_t rows, PreviewDraft& draft) override {
     ++renders;
     renderedSolution = solution;
     renderedFrames.assign(frames.begin(), frames.end());
     renderedWidth = maxWidth;
-    // The contract's other hard refusal: a frame handed in that the store would not release is left
+    renderedRows = rows;
+    // The contract's hardest refusal: a frame handed in that the store would not release is left
     // pinned by the call, and out of its tier.
     if (leaveInputsPinned) {
       for (const FrameRef& frame : frames) (void)store_.Pin(frame);
       return failure;
     }
-    auto answer = store_.Allocate(maxWidth + paddedBy, maxWidth / 2, PixelFormat::RGBA8);
-    if (!answer.ok()) return answer.status;
-    answer.value.width = maxWidth;
+    if (!draft.preview.id.valid()) {
+      SPH_TRY(draft.preview, store_.Allocate(maxWidth + paddedBy, maxWidth / 2, PixelFormat::RGBA8));
+      draft.preview.width = maxWidth;
+      draft.preview.height += claimedRows;
+      piecesDone = 0;
+    }
     if (!failure.ok()) {
-      // The contract's hardest refusal: the answer could not be taken back, so it comes back in
-      // the value, pinned, for the caller to release and forget.
-      if (handBackPinned) {
-        (void)store_.Pin(answer.value);
-        return Result<FrameRef>{failure, answer.value};
-      }
-      (void)store_.Forget(answer.value);
+      if (leavePicturePinned) (void)store_.Pin(draft.preview);
       return failure;
     }
-    return answer;
+    draft.finished = ++piecesDone == pieces;
+    return Status::Ok();
   }
 
+  // How many calls the picture takes, and how many the one begun last has had.
+  int pieces = 1;
+  int piecesDone = 0;
   int renders = 0;
   GlobalSolution renderedSolution;
   std::vector<FrameRef> renderedFrames;
   int32_t renderedWidth = 0;
+  int32_t renderedRows = 0;
   Status failure;
-  bool handBackPinned = false;
+  bool leavePicturePinned = false;
   bool leaveInputsPinned = false;
   // Pixels past the end of each row: a `FrameRef` says where its rows start, and nothing promises a
   // store will lay them end to end.
   int32_t paddedBy = 0;
+  // Rows the picture's handle claims and its bytes do not have.
+  int32_t claimedRows = 0;
 
  private:
   IFrameStoreAccess& store_;
@@ -252,8 +258,8 @@ class ScriptedCoveragePlannerEngine final : public ICoveragePlannerEngine {
 };
 
 // The store as the manager sees it, refusing `Release` as many times as it is told to. No real
-// store refuses a release of a frame it holds pinned, and `RenderPreview` hands its answer back in
-// exactly the case where one did — so the manager's retry is reachable only through this.
+// store refuses a release of a frame it holds pinned, so the manager's retry is reachable only
+// through this.
 class ReluctantFrameStore final : public IFrameStoreAccess {
  public:
   explicit ReluctantFrameStore(IFrameStoreAccess& real) : real_(real) {}
@@ -300,8 +306,9 @@ class ReluctantFrameStore final : public IFrameStoreAccess {
     }
     return real_.Forget(frame);
   }
-  Status Clear() override { return real_.Clear(); }
-  Result<uint64_t> TierGeneration() override { return real_.TierGeneration(); }
+  Status Open(ProjectId project) override { return real_.Open(project); }
+  Status Remove(ProjectId project) override { return real_.Remove(project); }
+  Result<bool> HasPhotosOf(ProjectId project) override { return real_.HasPhotosOf(project); }
 
   int pinRefusals = 0;
   int releaseRefusals = 0;
@@ -341,6 +348,7 @@ class PanoramaBuildManagerTest : public ::testing::Test {
  protected:
   void SetUp() override {
     ASSERT_TRUE(projects_.WriteDocument(kProject, "title", "a hangar").ok());
+    ASSERT_TRUE(store_.Open(kProject).ok());
   }
 
   // A ring of `count` cells thirty degrees apart about the vertical, one candidate each, written
@@ -368,11 +376,8 @@ class PanoramaBuildManagerTest : public ::testing::Test {
   }
 
   void WriteDocument() {
-    auto generation = store_.TierGeneration();
-    ASSERT_TRUE(generation.ok());
     document_.session = 1;
     document_.nextCandidate = next_candidate_;
-    document_.generation = generation.value;
     document_.spec.horizontalFovDeg = kHorizontalFovDeg;
     document_.spec.verticalFovDeg = kVerticalFovDeg;
     LayCells(document_);
@@ -456,29 +461,20 @@ TEST_F(PanoramaBuildManagerTest, StartRefusesACaptureInAProjectNobodyCreated) {
   EXPECT_EQ(started.status.detail, "project 99 does not exist");
 }
 
-// With no spill tier, frame identities restart with every tab and a stale document matches a live
-// capture's frames by id alone.
-TEST_F(PanoramaBuildManagerTest, StartRefusesAStoreWithNoSpillTier) {
+// A browser that gives the page no files still builds what the page captured.
+TEST_F(PanoramaBuildManagerTest, ACaptureHeldOnlyInMemoryIsBuilt) {
   MemoryFrameStoreAccess tierless{1 << 26};
-  PanoramaBuildManager manager{registration_, composition_, planner_, tierless, projects_};
-  auto frame = tierless.Allocate(kWidth, kHeight, PixelFormat::RGBA8);
-  ASSERT_TRUE(frame.ok());
-  Candidate candidate;
-  candidate.id = CandidateId{1};
-  candidate.node = NodeId{1};
-  candidate.frame = frame.value;
-  candidate.pose.confidence = 1.0;
-  document_.candidates.push_back(candidate);
-  document_.generation = 0;
-  document_.spec.horizontalFovDeg = kHorizontalFovDeg;
-  document_.spec.verticalFovDeg = kVerticalFovDeg;
-  document_.session = 1;
-  document_.nextCandidate = 2;
-  LayCells(document_);
-  ASSERT_TRUE(projects_.WriteDocument(kProject, kSessionDocumentKey,
-                                      EncodeSessionDocument(document_)).ok());
-  EXPECT_EQ(manager.Start(kProject, BuildSpec{}).status.code, StatusCode::FailedPrecondition);
-  EXPECT_TRUE(tierless.Forget(frame.value).ok());
+  ScriptedRegistrationEngine registration{tierless};
+  ScriptedCompositionEngine composition{tierless};
+  PanoramaBuildManager manager{registration, composition, planner_, tierless, projects_};
+  CaptureRing(2);
+  for (Candidate& candidate : document_.candidates) {
+    candidate.frame = tierless.Allocate(kWidth, kHeight, PixelFormat::RGBA8).value;
+  }
+  WriteDocument();
+  const auto build = manager.Start(kProject, BuildSpec{});
+  ASSERT_TRUE(build.ok()) << build.status.detail;
+  EXPECT_EQ(RunToEnd(manager, build.value).back().stage, BuildStage::Complete);
 }
 
 // It would reach the solve as two priors for one frame, and be refused there once every extraction
@@ -514,7 +510,7 @@ TEST_F(PanoramaBuildManagerTest, StartRefusesADocumentItCannotRead) {
 
 TEST_F(PanoramaBuildManagerTest, StartRefusesACaptureWithNothingInIt) {
   WriteDocument();
-  EXPECT_EQ(manager_.Start(kProject, BuildSpec{}).status.code, StatusCode::FailedPrecondition);
+  EXPECT_EQ(manager_.Start(kProject, BuildSpec{}).status.code, StatusCode::InsufficientCoverage);
 }
 
 TEST_F(PanoramaBuildManagerTest, StartRefusesACaptureWhoseFramesTheStoreNoLongerHolds) {
@@ -525,31 +521,14 @@ TEST_F(PanoramaBuildManagerTest, StartRefusesACaptureWhoseFramesTheStoreNoLonger
   EXPECT_TRUE(registration_.extracted.empty());
 }
 
-// Frame identities restart with every process and the tier outlives it, so a document whose tier
-// is not the store's names frames that may be somebody else's (ADR 0035).
-TEST_F(PanoramaBuildManagerTest, StartRefusesACaptureFromAnotherTier) {
+// Its photos are on the disk, and this page has to open the capture to build from them.
+TEST_F(PanoramaBuildManagerTest, StartRefusesACaptureThatIsNotOpen) {
   CaptureRing(3);
-  document_.generation += 1;
-  ASSERT_TRUE(projects_.WriteDocument(kProject, kSessionDocumentKey,
-                                      EncodeSessionDocument(document_)).ok());
-  EXPECT_EQ(manager_.Start(kProject, BuildSpec{}).status.code, StatusCode::FailedPrecondition);
-}
-
-// Nor one it cannot place: the tier's own answer, whole, and no build behind it.
-TEST_F(PanoramaBuildManagerTest, StartRefusesWhereTheTierCannotSayWhoseFramesItHolds) {
-  CaptureRing(3);
-  // Two codes, so an answer of the manager's own choosing cannot pass for the tier's.
-  for (const StatusCode code : {StatusCode::Unsupported, StatusCode::Internal}) {
-    sink_.FailGenerations(true, code);
-    const auto tier = store_.TierGeneration();
-    const auto started = manager_.Start(kProject, BuildSpec{});
-    EXPECT_EQ(started.status.code, code);
-    EXPECT_EQ(started.status.component, tier.status.component);
-    EXPECT_EQ(started.status.detail, tier.status.detail);
-    EXPECT_EQ(manager_.Poll(BuildId{1}).status.code, StatusCode::NotFound);
+  for (const Candidate& candidate : document_.candidates) {
+    ASSERT_TRUE(store_.Demote(candidate.frame, Residency::Spilled).ok());
   }
-  sink_.FailGenerations(false);
-  EXPECT_TRUE(manager_.Start(kProject, BuildSpec{}).ok());
+  ASSERT_TRUE(store_.Open(kAnother).ok());
+  EXPECT_EQ(manager_.Start(kProject, BuildSpec{}).status.code, StatusCode::FailedPrecondition);
 }
 
 TEST_F(PanoramaBuildManagerTest, StartRefusesFramesOfMoreThanOneSizeEitherWayRound) {
@@ -824,16 +803,18 @@ TEST_F(PanoramaBuildManagerTest, StartReadsNoPixels) {
   EXPECT_EQ(composition_.renders, 0);
 }
 
-// Twelve extractions, twelve pairs, one solve, its gaps and one preview, one a call, in that
-// order — and a fraction that climbs every step and is one only at the end.
+// Twelve extractions, twelve pairs, one solve, its gaps, and the picture in eight pieces and one for
+// each frame, one a call, in that order — and a fraction that climbs every step and is one only at the
+// end.
 TEST_F(PanoramaBuildManagerTest, EachPollDoesOneStep) {
   CaptureRing(12);
+  composition_.pieces = 20;
   auto build = manager_.Start(kProject, BuildSpec{});
   ASSERT_TRUE(build.ok()) << build.status.detail;
 
   std::vector<BuildStage> stages;
   double last = 0.0;
-  for (int step = 0; step < 27; ++step) {
+  for (int step = 0; step < 46; ++step) {
     const size_t extractedBefore = registration_.extracted.size();
     const size_t askedBefore = registration_.asked.size();
     const int work = registration_.refines + composition_.renders + planner_.judged;
@@ -847,7 +828,7 @@ TEST_F(PanoramaBuildManagerTest, EachPollDoesOneStep) {
     EXPECT_GT(progress.value.fraction, last) << "step " << step;
     last = progress.value.fraction;
     stages.push_back(progress.value.stage);
-    if (step < 26) {
+    if (step < 45) {
       EXPECT_LT(progress.value.fraction, 1.0) << "step " << step;
     }
   }
@@ -856,7 +837,7 @@ TEST_F(PanoramaBuildManagerTest, EachPollDoesOneStep) {
   expected.insert(expected.end(), 12, BuildStage::PairwiseMatching);
   expected.push_back(BuildStage::GlobalSolve);
   expected.push_back(BuildStage::CoverageCheck);
-  expected.push_back(BuildStage::Projecting);
+  expected.insert(expected.end(), 20, BuildStage::Projecting);
   expected.push_back(BuildStage::Complete);
   EXPECT_EQ(stages, expected);
   EXPECT_EQ(last, 1.0);
@@ -864,7 +845,89 @@ TEST_F(PanoramaBuildManagerTest, EachPollDoesOneStep) {
   EXPECT_EQ(registration_.asked.size(), 12u);
   EXPECT_EQ(registration_.refines, 1);
   EXPECT_EQ(planner_.judged, 1);
-  EXPECT_EQ(composition_.renders, 1);
+  EXPECT_EQ(composition_.renders, 20);
+  EXPECT_EQ(composition_.renderedRows, 1024 / 8) << "eight pieces settle every row";
+}
+
+// A frame the solve dropped, or that colours nothing, is a piece the picture does not take, and no
+// `Poll` is spent on it.
+TEST_F(PanoramaBuildManagerTest, APictureDoneInFewerPiecesEndsTheBuild) {
+  CaptureRing(5);
+  composition_.pieces = 9;
+  auto build = manager_.Start(kProject, BuildSpec{});
+  ASSERT_TRUE(build.ok());
+  const std::vector<BuildProgress> seen = RunToEnd(build.value);
+  EXPECT_EQ(seen.back().stage, BuildStage::Complete);
+  EXPECT_EQ(seen.back().fraction, 1.0);
+  EXPECT_EQ(composition_.renders, 9);
+  EXPECT_LT(seen[seen.size() - 2].fraction, 1.0);
+}
+
+// More pieces than the contract allows are a picture that would never be finished.
+TEST_F(PanoramaBuildManagerTest, APictureNotFinishedInItsPiecesFailsTheBuild) {
+  CaptureRing(3);
+  composition_.pieces = 12;
+  const int64_t before = HeapUsed();
+  auto build = manager_.Start(kProject, BuildSpec{});
+  ASSERT_TRUE(build.ok());
+  const BuildProgress last = RunToEnd(build.value).back();
+  EXPECT_EQ(last.stage, BuildStage::Failed);
+  EXPECT_EQ(last.failure.code, StatusCode::Internal);
+  EXPECT_EQ(composition_.renders, 11);
+  EXPECT_EQ(HeapUsed(), before);
+}
+
+// A build with its picture begun and not finished, which the build holds from one `Poll` to the next.
+class PartWayThroughThePicture : public PanoramaBuildManagerTest {
+ protected:
+  void SetUp() override {
+    PanoramaBuildManagerTest::SetUp();
+    CaptureRing(3);
+    composition_.pieces = 11;
+    captured_ = HeapUsed();
+    auto build = manager_.Start(kProject, BuildSpec{});
+    ASSERT_TRUE(build.ok()) << build.status.detail;
+    build_ = build.value;
+    while (composition_.renders < 5) ASSERT_TRUE(manager_.Poll(build_).ok());
+    ASSERT_GT(HeapUsed(), captured_);
+  }
+  int64_t captured_ = 0;
+  BuildId build_;
+};
+
+TEST_F(PartWayThroughThePicture, ACancelGivesItBack) {
+  EXPECT_TRUE(manager_.Cancel(build_).ok());
+  EXPECT_EQ(HeapUsed(), captured_);
+  EXPECT_EQ(manager_.Poll(build_).status.code, StatusCode::NotFound);
+  EXPECT_TRUE(manager_.Start(kProject, BuildSpec{}).ok());
+}
+
+TEST_F(PartWayThroughThePicture, ItIsNotHandedOut) {
+  EXPECT_EQ(manager_.Panorama(build_).status.code, StatusCode::FailedPrecondition);
+  EXPECT_EQ(manager_.PanoramaPreview(build_).status.code, StatusCode::FailedPrecondition);
+}
+
+// A cell retaken: the burst that fills it again forgets the photo the build was reading.
+TEST_F(PartWayThroughThePicture, APhotoGoneInTheMeantimeFailsTheBuildAndGivesThePictureBack) {
+  const FrameRef gone = document_.candidates[2].frame;
+  ASSERT_TRUE(store_.Forget(gone).ok());
+  const int64_t left = captured_ - int64_t{kWidth} * kHeight * 4;
+  const BuildProgress next = manager_.Poll(build_).value;
+  EXPECT_EQ(next.stage, BuildStage::Failed);
+  EXPECT_EQ(next.failure.code, StatusCode::NotFound);
+  EXPECT_EQ(HeapUsed(), left);
+  EXPECT_TRUE(manager_.Cancel(build_).ok());
+}
+
+// Nothing is pinned between two polls, so the store opens for the next capture, and what it then forgets
+// is no fault of the build's.
+TEST_F(PartWayThroughThePicture, AnotherCaptureOpenedInTheMeantimeFailsTheBuildAndStrandsNothing) {
+  ASSERT_TRUE(store_.Open(kAnother).ok());
+  const BuildProgress next = manager_.Poll(build_).value;
+  EXPECT_EQ(next.stage, BuildStage::Failed);
+  EXPECT_EQ(next.failure.code, StatusCode::NotFound);
+  EXPECT_TRUE(manager_.Cancel(build_).ok());
+  EXPECT_EQ(HeapUsed(), 0);
 }
 
 // How much of the picture the photos themselves placed. Of every frame the build read, so one the
@@ -1140,8 +1203,8 @@ TEST_F(PanoramaBuildManagerTest, APanoramaIsThePreviewAtTheSpecsWidthOrTwoThousa
 
 TEST_F(PanoramaBuildManagerTest, APreviewThatCouldNotBeMadeIsGivenBack) {
   CaptureRing(3);
-  composition_.failure = Fail(StatusCode::Internal, "test", "would not take it back");
-  composition_.handBackPinned = true;
+  composition_.failure = Fail(StatusCode::Internal, "test", "would not let go of it");
+  composition_.leavePicturePinned = true;
   const int64_t before = HeapUsed();
   auto build = manager_.Start(kProject, BuildSpec{});
   ASSERT_TRUE(build.ok());
@@ -1152,8 +1215,8 @@ TEST_F(PanoramaBuildManagerTest, APreviewThatCouldNotBeMadeIsGivenBack) {
 }
 
 // A refusal can leave the frames it was handed pinned and faulted in, and they are the capture's:
-// the build puts them back as it does after an extraction (`RenderPreview`), since a frame left
-// pinned is one the next capture's `Clear` refuses to empty the store around.
+// the build puts them back as it does after an extraction (`PaintPreview`), since no other capture opens
+// while a frame is pinned.
 TEST_F(PanoramaBuildManagerTest, ARefusedPreviewPutsTheCaptureBack) {
   CaptureRing(3);
   const FrameRef cold = document_.candidates[1].frame;
@@ -1169,7 +1232,7 @@ TEST_F(PanoramaBuildManagerTest, ARefusedPreviewPutsTheCaptureBack) {
     EXPECT_NE(residency.value, Residency::HeapPinned) << "frame " << candidate.frame.id.value;
   }
   EXPECT_EQ(store_.ResidencyOf(cold).value, Residency::Spilled);
-  EXPECT_TRUE(store_.Clear().ok()) << "a frame left pinned keeps the next capture from starting";
+  EXPECT_TRUE(store_.Open(kAnother).ok()) << "a frame left pinned keeps the next capture from starting";
 }
 
 TEST_F(PanoramaBuildManagerTest, ACaptureFrameTheStoreWouldNotPutBackIsTriedAgainOnCancel) {
@@ -1200,7 +1263,7 @@ TEST_F(PanoramaBuildManagerTest, ACaptureFrameTheStoreWouldNotPutBackIsTriedAgai
   EXPECT_TRUE(manager.Cancel(build.value).ok());
   EXPECT_EQ(store_.ResidencyOf(first).value, Residency::HeapEncoded);
   EXPECT_EQ(store_.ResidencyOf(cold).value, Residency::Spilled);
-  EXPECT_TRUE(store_.Clear().ok());
+  EXPECT_TRUE(store_.Open(kAnother).ok());
 }
 
 // Asked before the call, because it is the only way to put right what a refusal leaves out of place
@@ -1220,7 +1283,7 @@ TEST_F(PanoramaBuildManagerTest, ATierThatCannotBeReadRefusesThePreviewBeforeItI
   EXPECT_EQ(failed.value.failure.detail, "cannot say where it is");
   EXPECT_EQ(composition_.renders, 0);
   EXPECT_TRUE(manager.Cancel(build.value).ok());
-  EXPECT_TRUE(store_.Clear().ok());
+  EXPECT_TRUE(store_.Open(kAnother).ok());
 }
 
 // After the call, a frame whose tier cannot be read is one the build cannot say it put back, so it
@@ -1245,7 +1308,7 @@ TEST_F(PanoramaBuildManagerTest, AFrameWhoseTierCannotBeReadAfterThePreviewIsTri
   EXPECT_EQ(store_.ResidencyOf(first).value, Residency::HeapPinned);
   EXPECT_TRUE(manager.Cancel(build.value).ok());
   EXPECT_EQ(store_.ResidencyOf(first).value, Residency::HeapEncoded);
-  EXPECT_TRUE(store_.Clear().ok());
+  EXPECT_TRUE(store_.Open(kAnother).ok());
 }
 
 // A retry comes later, and by then a pin on the frame may be somebody else's — `Pin` promises its
@@ -1429,7 +1492,7 @@ TEST_F(PanoramaBuildManagerTest, AFeatureFrameEveryPairLeftPinnedIsStillGivenBac
 }
 
 // A feature set's frames are the build's alone, so a pin on one is an engine's that could not
-// release it — the real engine's `BorrowedFrame` discards a refused `Release` — and nothing but
+// release it — the real engine drops a refused `Release` — and nothing but
 // the build can name the frame to release it.
 TEST_F(PanoramaBuildManagerTest, AFeatureFrameAnEngineLeftPinnedIsStillGivenBack) {
   CaptureRing(3);
@@ -1441,7 +1504,7 @@ TEST_F(PanoramaBuildManagerTest, AFeatureFrameAnEngineLeftPinnedIsStillGivenBack
   EXPECT_EQ(last.stage, BuildStage::Complete) << last.failure.detail;
   EXPECT_TRUE(manager_.Cancel(build.value).ok());
   EXPECT_EQ(HeapUsed(), before);
-  EXPECT_TRUE(store_.Clear().ok());
+  EXPECT_TRUE(store_.Open(kAnother).ok());
 }
 
 TEST_F(PanoramaBuildManagerTest, CancelGivesBackEverythingAndForgetsTheBuild) {
@@ -1482,7 +1545,7 @@ TEST_F(PanoramaBuildManagerTest, StartingAgainReleasesTheFinishedBuild) {
   EXPECT_EQ(manager_.Panorama(first.value).status.code, StatusCode::NotFound);
 }
 
-// The capture manager empties the store when a new capture begins (ADR 0034), and a build holds no
+// The store is opened for another capture when that one begins (ADR 0097), and a build holds no
 // pin between two `Poll`s to stop it. What the build held is gone then, not refused: a `Forget`
 // answering `NotFound` has nothing left to retry, and a build that kept retrying it could never be
 // cancelled or replaced.
@@ -1491,7 +1554,7 @@ TEST_F(PanoramaBuildManagerTest, AStoreEmptiedUnderAFinishedBuildDoesNotStrandIt
   auto first = manager_.Start(kProject, BuildSpec{});
   ASSERT_TRUE(first.ok());
   ASSERT_EQ(RunToEnd(first.value).back().stage, BuildStage::Complete);
-  ASSERT_TRUE(store_.Clear().ok());
+  ASSERT_TRUE(store_.Open(kAnother).ok());
   // And its panorama is not handed out as though the store still held it.
   EXPECT_EQ(manager_.Panorama(first.value).status.code, StatusCode::FailedPrecondition);
 
@@ -1507,7 +1570,7 @@ TEST_F(PanoramaBuildManagerTest, AStoreEmptiedUnderARunningBuildDoesNotStrandIt)
   auto first = manager_.Start(kProject, BuildSpec{});
   ASSERT_TRUE(first.ok());
   for (int step = 0; step < 2; ++step) ASSERT_TRUE(manager_.Poll(first.value).ok());
-  ASSERT_TRUE(store_.Clear().ok());
+  ASSERT_TRUE(store_.Open(kAnother).ok());
   auto failed = manager_.Poll(first.value);
   ASSERT_TRUE(failed.ok());
   EXPECT_EQ(failed.value.stage, BuildStage::Failed);
@@ -1606,6 +1669,18 @@ TEST_F(PanoramaBuildManagerTest, APreviewsRowsAreReadWhereTheFrameSaysTheyStart)
   }
 }
 
+// Refused as every reader of a frame refuses it (`frame_readers_test.cpp`), and let go of.
+TEST_F(PanoramaBuildManagerTest, APictureWithFewerRowsThanItClaimsIsNotReadPastItsEnd) {
+  composition_.claimedRows = 1;
+  CaptureRing(3);
+  auto build = manager_.Start(kProject, BuildSpec{});
+  ASSERT_TRUE(build.ok());
+  ASSERT_EQ(RunToEnd(build.value).back().stage, BuildStage::Complete);
+  EXPECT_EQ(manager_.PanoramaPreview(build.value).status.code, StatusCode::InvalidArgument);
+  EXPECT_EQ(store_.ResidencyOf(manager_.Panorama(build.value).value.preview).value,
+            Residency::HeapEncoded);
+}
+
 // The same refusals `Panorama` gives, for the same reasons.
 TEST_F(PanoramaBuildManagerTest, OnlyACompleteBuildsPixelsAreHanded) {
   EXPECT_EQ(manager_.PanoramaPreview(BuildId{7}).status.code, StatusCode::NotFound);
@@ -1615,7 +1690,7 @@ TEST_F(PanoramaBuildManagerTest, OnlyACompleteBuildsPixelsAreHanded) {
   EXPECT_EQ(manager_.PanoramaPreview(build.value).status.code, StatusCode::FailedPrecondition);
   ASSERT_EQ(RunToEnd(build.value).back().stage, BuildStage::Complete);
   ASSERT_TRUE(manager_.PanoramaPreview(build.value).ok());
-  ASSERT_TRUE(store_.Clear().ok());
+  ASSERT_TRUE(store_.Open(kAnother).ok());
   EXPECT_EQ(manager_.PanoramaPreview(build.value).status.code, StatusCode::FailedPrecondition);
 }
 
@@ -1644,15 +1719,15 @@ TEST_F(PanoramaBuildManagerTest, APanoramaTheStoreWillNotReadOrReleaseIsAnswered
   EXPECT_EQ(HeapUsed(), captured);
 }
 
-// `RenderPreview` hands its answer back pinned when the store would not release it, and the build
-// then releases and forgets it — on every retry, not once: a pin nothing retries is 8 MB that
-// `Cancel` can never give back, however willing the store becomes.
-TEST_F(PanoramaBuildManagerTest, AHandedBackPreviewIsReleasedWhenTheStoreWillAgain) {
+// A picture is left pinned when the store would not release it, and the build then releases and
+// forgets it — on every retry, not once: a pin nothing retries is 8 MB that `Cancel` can never give
+// back, however willing the store becomes.
+TEST_F(PanoramaBuildManagerTest, APictureLeftPinnedIsReleasedWhenTheStoreWillAgain) {
   ReluctantFrameStore reluctant{store_};
   PanoramaBuildManager manager{registration_, composition_, planner_, reluctant, projects_};
   CaptureRing(3);
-  composition_.failure = Fail(StatusCode::Internal, "test", "would not take it back");
-  composition_.handBackPinned = true;
+  composition_.failure = Fail(StatusCode::Internal, "test", "would not let go of it");
+  composition_.leavePicturePinned = true;
   const int64_t before = HeapUsed();
   auto build = manager.Start(kProject, BuildSpec{});
   ASSERT_TRUE(build.ok());
@@ -1674,8 +1749,8 @@ TEST_F(PanoramaBuildManagerTest, AFailedBuildsLeftoverPreviewIsNotHandedToThePag
   ReluctantFrameStore reluctant{store_};
   PanoramaBuildManager manager{registration_, composition_, planner_, reluctant, projects_};
   CaptureRing(3);
-  composition_.failure = Fail(StatusCode::Internal, "test", "would not take it back");
-  composition_.handBackPinned = true;
+  composition_.failure = Fail(StatusCode::Internal, "test", "would not let go of it");
+  composition_.leavePicturePinned = true;
   const int64_t before = HeapUsed();
   auto build = manager.Start(kProject, BuildSpec{});
   ASSERT_TRUE(build.ok());
@@ -1726,7 +1801,8 @@ TEST_F(PanoramaBuildManagerTest, AFrameThatCannotGoBackToItsTierFailsTheBuild) {
   EXPECT_EQ(store_.ResidencyOf(document_.candidates[0].frame).value, Residency::Spilled);
 }
 
-// A new capture empties the store, and a frame it no longer holds has nowhere to be put back to.
+// Opening another capture empties the store, and a frame it no longer holds has nowhere to be put back
+// to.
 TEST_F(PanoramaBuildManagerTest, AFrameLeftOutOfItsTierInAStoreSinceEmptiedDoesNotStrandTheBuild) {
   ReluctantFrameStore reluctant{store_};
   PanoramaBuildManager manager{registration_, composition_, planner_, reluctant, projects_};
@@ -1736,7 +1812,7 @@ TEST_F(PanoramaBuildManagerTest, AFrameLeftOutOfItsTierInAStoreSinceEmptiedDoesN
   auto build = manager.Start(kProject, BuildSpec{});
   ASSERT_TRUE(build.ok());
   ASSERT_EQ(manager.Poll(build.value).value.stage, BuildStage::Failed);
-  ASSERT_TRUE(store_.Clear().ok());
+  ASSERT_TRUE(store_.Open(kAnother).ok());
   EXPECT_TRUE(manager.Cancel(build.value).ok());
 }
 
@@ -1765,7 +1841,7 @@ TEST_F(PanoramaBuildManagerTest, ASolveThatPlacesAFrameTheBuildNeverReadFailsIt)
   EXPECT_EQ(composition_.renders, 0);
 }
 
-TEST_F(PanoramaBuildManagerTest, APreviewRefusedWithNothingHandedBackLeavesNothingHeld) {
+TEST_F(PanoramaBuildManagerTest, APreviewRefusedLeavesNothingHeld) {
   CaptureRing(3);
   composition_.failure = Fail(StatusCode::Unsupported, "test", "not a format it draws");
   const int64_t before = HeapUsed();

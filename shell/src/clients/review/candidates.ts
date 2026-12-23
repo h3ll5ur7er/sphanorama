@@ -17,7 +17,6 @@ export type Recorded = CandidateId | 'unreadable';
 
 export interface StripEntry {
   candidate: CandidateId;
-  quality: Candidate['quality'];
   /** What the build uses unless somebody says otherwise: see `automaticPick`. */
   isAutomaticPick: boolean;
   /** What the build will actually use: the manual choice, or the automatic pick. */
@@ -57,7 +56,6 @@ export function candidateStrip(
 
   return ranked.map((candidate) => ({
     candidate: candidate.id,
-    quality: candidate.quality,
     isAutomaticPick: candidate === automatic,
     isInForce: candidate.id === honoured,
   }));

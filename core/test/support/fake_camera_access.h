@@ -73,10 +73,19 @@ class FakeCameraAccess final : public ICameraAccess {
   void SlowToOnLock(double fps) { fps_on_lock_ = fps; }
   /** The locks this camera will not take. A burst that asks for one is refused, and takes none. */
   void RefuseLocks(const Locks& refused) { refused_ = refused; }
-  /** Makes releasing the locks fail, which leaves them as they were. */
+  /**
+   * Makes releasing the locks fail, which leaves them as they were. The browser's port answers so only
+   * for a camera that is gone: a release there is asked for and not waited for.
+   */
   void FailUnlock(bool fail) { fail_unlock_ = fail; }
   /** Makes the next `peeks` find no frame grabbed yet, as a page that has fallen behind does. */
   void BeLateFor(int peeks) { late_ = peeks; }
+  /** The camera goes without being closed, as when a phone call takes it. */
+  void EndStream() {
+    open_ = false;
+    previewing_ = false;
+    held_ = Locks{};
+  }
   /** Makes closing fail, which leaves the camera open and as locked as it was. */
   void FailClose(bool fail) { fail_close_ = fail; }
 
@@ -106,8 +115,24 @@ class FakeCameraAccess final : public ICameraAccess {
   uint8_t next_fill_ = 1;
 };
 
+// What the contract suite asks of any camera, answered for this one.
 struct FakeCameraAccessFactory {
   static std::unique_ptr<ICameraAccess> Create() { return std::make_unique<FakeCameraAccess>(); }
+  static IFrameStoreAccess& Frames(ICameraAccess& camera) { return *Fake(camera).store(); }
+  static void HoldsOnly(ICameraAccess& camera, bool exposure, bool whiteBalance, bool focus) {
+    Fake(camera).RefuseLocks({!exposure, !whiteBalance, !focus});
+  }
+  static void HasNoPicture(ICameraAccess& camera) { Fake(camera).BeLateFor(1); }
+  static void EndStream(ICameraAccess& camera) { Fake(camera).EndStream(); }
+  static bool IsOn(ICameraAccess& camera) { return Fake(camera).IsOpen(); }
+  static bool IsLocked(ICameraAccess& camera) {
+    return Fake(camera).Held() != FakeCameraAccess::Locks{};
+  }
+
+ private:
+  static FakeCameraAccess& Fake(ICameraAccess& camera) {
+    return static_cast<FakeCameraAccess&>(camera);
+  }
 };
 
 }  // namespace sphanorama

@@ -25,11 +25,10 @@ describe('wire primitives', () => {
     expect(reader.ok).toBe(true);
   });
 
-  it('preserves every bit of a 64-bit hash', () => {
-    // The build graph is keyed on content hashes; a double would drop the low bits, and a stale
-    // stage would be reused with nothing failing.
-    const hash = 0x0123456789abcdefn;
-    expect(roundTrip((w) => w.u64(hash)).u64()).toBe(hash);
+  it('preserves every bit of a 64-bit number', () => {
+    // A double would drop the low bits, and two captures that differ would pass for the same one.
+    const counter = 0x0123456789abcdefn;
+    expect(roundTrip((w) => w.u64(counter)).u64()).toBe(counter);
   });
 
   it('round-trips non-ASCII text', () => {

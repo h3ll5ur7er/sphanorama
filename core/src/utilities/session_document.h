@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -25,9 +26,6 @@ inline constexpr const char* kSessionDocumentKey = "session";
 struct SessionDocument {
   uint64_t session = 0;
   uint64_t nextCandidate = 1;
-  // The tier the frames below are in, which a frame's own identity does not say, since those start
-  // again at 1 with every page (ADR 0035). Zero is a store with no tier, not "unset".
-  uint64_t generation = 0;
   CapturePlanSpec spec;
   // The plan the candidates below were captured against. Taken as it stands, since a cell's
   // identity means nothing in the plan a later build would lay (ADR 0077). Empty only in a
@@ -36,6 +34,9 @@ struct SessionDocument {
   // Each cell's candidates best first. A build takes the first whose pose was measured, where
   // nobody picked one (ADR 0070).
   std::vector<Candidate> candidates;
+  // The frames of these that the disk had not taken when this was written. They are named all the same,
+  // so that a build in this tab has them, and a tab that comes later does not find them.
+  std::set<uint64_t> unsaved;
 };
 
 // Two bounds, a gap apart, because a counter stepped past the last identity one admits must not

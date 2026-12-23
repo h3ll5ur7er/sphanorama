@@ -131,7 +131,6 @@ inline void Encode(Writer& out, const FrameRef& value) {
   out.PutF64(static_cast<double>(value.height));
   out.PutF64(static_cast<double>(value.stride));
   out.PutF64(static_cast<double>(value.timestampNs));
-  out.PutU64(value.contentHash);
 }
 
 inline bool Decode(Reader& in, FrameRef& value) {
@@ -142,7 +141,6 @@ inline bool Decode(Reader& in, FrameRef& value) {
   value.height = in.GetInteger<int32_t>();
   value.stride = in.GetInteger<int32_t>();
   value.timestampNs = in.GetInt64();
-  value.contentHash = in.GetU64();
   return in.ok();
 }
 
@@ -257,21 +255,11 @@ inline bool Decode(Reader& in, FoundGaps& value) {
 
 inline void Encode(Writer& out, const QualityScore& value) {
   out.PutF64(static_cast<double>(value.sharpness));
-  out.PutF64(static_cast<double>(value.motionBlur));
-  out.PutF64(static_cast<double>(value.exposureAgreement));
-  out.PutF64(static_cast<double>(value.alignmentResidual));
-  out.PutF64(static_cast<double>(value.moverPenalty));
-  out.PutF64(static_cast<double>(value.aggregate));
   out.PutF64(static_cast<double>(value.meanLuma));
 }
 
 inline bool Decode(Reader& in, QualityScore& value) {
   value.sharpness = static_cast<decltype(value.sharpness)>(in.GetF64());
-  value.motionBlur = static_cast<decltype(value.motionBlur)>(in.GetF64());
-  value.exposureAgreement = static_cast<decltype(value.exposureAgreement)>(in.GetF64());
-  value.alignmentResidual = static_cast<decltype(value.alignmentResidual)>(in.GetF64());
-  value.moverPenalty = static_cast<decltype(value.moverPenalty)>(in.GetF64());
-  value.aggregate = static_cast<decltype(value.aggregate)>(in.GetF64());
   value.meanLuma = static_cast<decltype(value.meanLuma)>(in.GetF64());
   return in.ok();
 }
@@ -438,7 +426,7 @@ inline bool Decode(Reader& in, PanoramaRef& value) {
   value.width = in.GetInteger<int32_t>();
   value.height = in.GetInteger<int32_t>();
   value.tileSize = in.GetInteger<int32_t>();
-  { const size_t count = in.GetCount(60);
+  { const size_t count = in.GetCount(52);
     if (!in.ok()) return false;
     value.tiles.clear();
     value.tiles.resize(count);
@@ -476,7 +464,7 @@ inline void Encode(Writer& out, const ProjectSummary& value) {
   out.PutF64(static_cast<double>(value.nodesTotal));
   out.PutF64(static_cast<double>(value.nodesSatisfied));
   out.PutBool(value.hasSession);
-  out.PutBool(value.sessionInAnotherTier);
+  out.PutBool(value.photosMissing);
   out.PutBool(value.sessionUnreadable);
 }
 
@@ -486,7 +474,7 @@ inline bool Decode(Reader& in, ProjectSummary& value) {
   value.nodesTotal = in.GetInteger<int32_t>();
   value.nodesSatisfied = in.GetInteger<int32_t>();
   value.hasSession = in.GetBool();
-  value.sessionInAnotherTier = in.GetBool();
+  value.photosMissing = in.GetBool();
   value.sessionUnreadable = in.GetBool();
   return in.ok();
 }

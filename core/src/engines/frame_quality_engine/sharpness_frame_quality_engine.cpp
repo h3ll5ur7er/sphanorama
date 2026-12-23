@@ -6,6 +6,7 @@
 #include <tuple>
 #include <utility>
 
+#include "resource_access/frame_store_access/pinned_frame.h"
 #include "utilities/pixel_format.h"
 
 namespace sphanorama {
@@ -27,77 +28,21 @@ constexpr int32_t kMeasureEdge = 256;
 // level, because in a dim room every frame is dark and the smeared one is still the bright one.
 constexpr double kDarkestShare = 0.5;
 
-// The turn that slides the picture by one of `Measure`'s pixels, a 256th of a phone's 66 degrees,
+// The turn that slides the picture by one of `Score`'s pixels, a 256th of a phone's 66 degrees,
 // while a shutter is open for 1/60 s. The exposure time is a guess, because the camera port does not
 // report one. What ADR 0066 takes for hand shake, 3 to 10 degrees a second, is below this.
 constexpr double kSmearingTurnRadPerS = 0.27;
 
-/** How a format carries its luma. The one list of formats, so that no two readers can disagree. */
-enum class LumaKind { None, Planar, FourChannel };
-
-LumaKind LumaKindOf(PixelFormat format) {
-  switch (format) {
-    case PixelFormat::Gray8:
-    case PixelFormat::NV12:
-    case PixelFormat::I420:
-      return LumaKind::Planar;
-    case PixelFormat::RGBA8:
-    case PixelFormat::BGRA8:
-      return LumaKind::FourChannel;
-    default:
-      return LumaKind::None;
-  }
+/** Luma of the pixel `x` along a row: the pixel itself where the format leads with a luma plane. */
+double LumaAt(const uint8_t* row, PixelFormat format, int64_t x) {
+  if (BytesPerPixel(format) != 4) return row[x];
+  // Rec. 601 luma, in the frame's own channel order. Red and blue carry very different weights — 0.299
+  // against 0.114 — so reading BGRA as RGBA makes a blue frame look two and a half times brighter than
+  // it is.
+  const uint8_t* pixel = row + x * 4;
+  const bool bgra = format == PixelFormat::BGRA8;
+  return 0.299 * pixel[bgra ? 2 : 0] + 0.587 * pixel[1] + 0.114 * pixel[bgra ? 0 : 2];
 }
-
-/**
- * Bytes one pixel occupies in the row this engine reads. From `LumaKindOf` rather than from
- * `BytesPerPixel`, which answers 0 for a planar format, so that the bounds are worked out from the
- * step the read takes.
- */
-int64_t LumaRowBytesPerPixel(PixelFormat format) {
-  switch (LumaKindOf(format)) {
-    case LumaKind::FourChannel:
-      return 4;
-    case LumaKind::Planar:
-      return 1;
-    case LumaKind::None:
-      break;
-  }
-  return 0;
-}
-
-/** Luma at (x, y) for the formats a camera port can currently produce. */
-double LumaAt(std::span<const uint8_t> bytes, PixelFormat format, int64_t stride, int64_t x,
-              int64_t y) {
-  // int64 arithmetic, then one conversion to the span's index type. A 4K frame's last row is
-  // past 2^31 bytes in at four bytes a pixel, so the multiply has to be wide even though the
-  // result always fits a size_t on the platforms this runs on.
-  const int64_t row = y * stride;
-  switch (LumaKindOf(format)) {
-    case LumaKind::FourChannel: {
-      const size_t at = static_cast<size_t>(row + x * 4);
-      // Rec. 601 luma, in the frame's own channel order. Red and blue carry very different
-      // weights — 0.299 against 0.114 — so reading BGRA as RGBA makes a blue frame look two and a
-      // half times brighter than it is.
-      const bool bgra = format == PixelFormat::BGRA8;
-      const double red = bytes[at + (bgra ? 2 : 0)];
-      const double blue = bytes[at + (bgra ? 0 : 2)];
-      return 0.299 * red + 0.587 * bytes[at + 1] + 0.114 * blue;
-    }
-    case LumaKind::Planar:
-      // The luma plane comes first in both planar layouts and is the whole of Gray8, so the
-      // chroma that follows is simply never read.
-      return bytes[static_cast<size_t>(row + x)];
-    case LumaKind::None:
-      // `Measure` refuses this format before pinning, so this arm is how the switch stays total
-      // rather than a state anything reaches. It answers a number rather than a refusal, which is
-      // why it must stay unreachable: a `0.0` here would be indistinguishable from a flat frame.
-      break;
-  }
-  return 0.0;
-}
-
-bool HasReadableLuma(PixelFormat format) { return LumaKindOf(format) != LumaKind::None; }
 
 /**
  * 1 for a frame as bright as the `others` it was compared with, falling by its mean difference from
@@ -162,71 +107,8 @@ std::vector<double> Readings(std::span<const Candidate> candidates,
 
 }  // namespace
 
-Result<SharpnessFrameQualityEngine::Measured> SharpnessFrameQualityEngine::Measure(
-    const FrameRef& frame) {
-  if (!HasReadableLuma(frame.format)) {
-    return Err<Measured>(StatusCode::Unsupported, kComponent,
-                         "this frame has no luma plane to read; an encoded frame needs decoding "
-                         "before it can be scored");
-  }
-  if (frame.width <= 0 || frame.height <= 0) {
-    return Err<Measured>(StatusCode::InvalidArgument, kComponent, "a frame with no pixels");
-  }
-
-  auto pinned = frames_.Pin(frame);
-  if (!pinned.ok()) return pinned.status;
-
-  // Undone on every path out, including the failures below: Pin promises the mapping until
-  // Release, and an engine that kept one would pin a frame per burst until the session ended.
-  struct Unpin {
-    IFrameStoreAccess& frames;
-    const FrameRef& frame;
-    ~Unpin() { (void)frames.Release(frame); }
-  } unpin{frames_, frame};
-
-  // In int64: a width near the top of an int32 times four bytes a pixel overflows one.
-  const int64_t bytesPerPixel = LumaRowBytesPerPixel(frame.format);
-  const int64_t rowBytes = static_cast<int64_t>(frame.width) * bytesPerPixel;
-  const int64_t stride = frame.stride > 0 ? frame.stride : rowBytes;
-
-  // A `FrameRef` is the caller's account of a frame, and one from a resumed session is only what its
-  // document says, so it is held to the bytes the store has. Rows that overlap read inside those, and
-  // are refused because what they would score is a shear of the picture.
-  if (stride < rowBytes) {
-    return Err<Measured>(StatusCode::InvalidArgument, kComponent,
-                         "this frame's stride is narrower than one row of it");
-  }
-  // `rows * stride + rowBytes <= held`, asked by division: the product wraps negative for the largest
-  // claims, and a negative is smaller than any size.
-  const int64_t held = static_cast<int64_t>(pinned.value.size());
-  const int64_t claimedRows = static_cast<int64_t>(frame.height) - 1;
-  if (claimedRows > 0) {
-    if (stride > (held - rowBytes) / claimedRows) {
-      return Err<Measured>(StatusCode::InvalidArgument, kComponent,
-                           "this frame claims more pixels than the store is holding for it");
-    }
-  } else if (rowBytes > held) {
-    // Unreachable while a frame of fewer than three rows is refused below. Kept so that no read
-    // depends on a rule about grid sizes.
-    return Err<Measured>(StatusCode::InvalidArgument, kComponent,
-                         "this frame claims more pixels than the store is holding for it");
-  }
-
-  // A planar buffer holds chroma after the luma, so a claim of more rows is in bounds and scores
-  // chroma as picture. The rows have to be packed as well, or a narrower width buys room for more.
-  if (BytesPerPixel(frame.format) <= 0) {
-    if (stride != rowBytes) {
-      return Err<Measured>(StatusCode::InvalidArgument, kComponent,
-                           "a planar frame's rows must be packed; this one claims a stride wider "
-                           "than its width, which would hide chroma behind the claim");
-    }
-    const int64_t whole = FrameByteSize(frame.width, frame.height, frame.format);
-    if (whole <= 0 || whole > held) {
-      return Err<Measured>(StatusCode::InvalidArgument, kComponent,
-                           "this frame claims more rows of picture than the store is holding for "
-                           "it; the bytes past the luma plane are chroma");
-    }
-  }
+Result<QualityScore> SharpnessFrameQualityEngine::Score(const FrameRef& frame) {
+  SPH_TRY(const PinnedFrame pixels, PinnedFrame::Open(frames_, frame));
 
   // Box-averaged into a grid no larger than kMeasureEdge on its long side. Integer block sizes
   // rather than interpolation: this is a noise filter that happens to shrink the image, and a
@@ -238,8 +120,8 @@ Result<SharpnessFrameQualityEngine::Measured> SharpnessFrameQualityEngine::Measu
   if (cols < 3 || rows < 3) {
     // A Laplacian needs a neighbour on every side. A frame this small is not a photograph, and
     // reporting a sharpness for it would be reporting the value of an empty sum.
-    return Err<Measured>(StatusCode::InvalidArgument, kComponent,
-                         "frame is too small to measure sharpness");
+    return Err<QualityScore>(StatusCode::InvalidArgument, kComponent,
+                             "frame is too small to measure sharpness");
   }
 
   const size_t width = static_cast<size_t>(cols);
@@ -249,9 +131,8 @@ Result<SharpnessFrameQualityEngine::Measured> SharpnessFrameQualityEngine::Measu
     for (int64_t col = 0; col < cols; ++col) {
       double sum = 0.0;
       for (int64_t dy = 0; dy < block; ++dy) {
-        for (int64_t dx = 0; dx < block; ++dx) {
-          sum += LumaAt(pinned.value, frame.format, stride, col * block + dx, row * block + dy);
-        }
+        const uint8_t* from = pixels.Row(static_cast<int32_t>(row * block + dy));
+        for (int64_t dx = 0; dx < block; ++dx) sum += LumaAt(from, frame.format, col * block + dx);
       }
       const double mean = sum / (static_cast<double>(block) * static_cast<double>(block));
       small[static_cast<size_t>(row) * width + static_cast<size_t>(col)] = mean;
@@ -277,33 +158,13 @@ Result<SharpnessFrameQualityEngine::Measured> SharpnessFrameQualityEngine::Measu
     }
   }
 
-  Measured measured;
+  QualityScore score;
   const double mean = sum / static_cast<double>(count);
   // Clamped at zero: the algebraic form can go a hair negative on a perfectly flat frame through
   // floating-point cancellation alone, and a negative sharpness would sort below every real one
   // while meaning nothing.
-  measured.sharpness = std::max(0.0, sumSquares / static_cast<double>(count) - mean * mean);
-  measured.meanLuma = total / (static_cast<double>(cols) * static_cast<double>(rows));
-  return Ok(measured);
-}
-
-Result<QualityScore> SharpnessFrameQualityEngine::Score(const FrameRef& frame, const PoseSample&,
-                                                        const NodeContext& context) {
-  auto measured = Measure(frame);
-  if (!measured.ok()) return measured.status;
-
-  QualityScore score;
-  score.sharpness = measured.value.sharpness;
-  score.meanLuma = measured.value.meanLuma;
-
-  double difference = 0.0;
-  size_t compared = 0;
-  for (const Candidate& sibling : context.siblings) {
-    if (sibling.frame.id.value == frame.id.value || sibling.quality.meanLuma <= 0) continue;
-    difference += std::abs(score.meanLuma - sibling.quality.meanLuma);
-    ++compared;
-  }
-  score.exposureAgreement = ExposureAgreement(difference, compared);
+  score.sharpness = std::max(0.0, sumSquares / static_cast<double>(count) - mean * mean);
+  score.meanLuma = total / (static_cast<double>(cols) * static_cast<double>(rows));
   return Ok(score);
 }
 

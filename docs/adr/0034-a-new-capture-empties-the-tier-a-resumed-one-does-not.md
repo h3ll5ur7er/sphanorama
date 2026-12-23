@@ -1,5 +1,7 @@
 # ADR 0034 — A new capture empties the spill tier; a resumed one does not
 
+**Status:** superseded by [0097](0097-each-capture-has-its-own-files.md)
+
 ## Context
 
 ADR 0029 gave a session a document that outlives its tab, and ADR 0030 gave the spill tier the same

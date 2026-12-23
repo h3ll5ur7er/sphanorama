@@ -7,6 +7,7 @@
 import type {
   CaptureGuidance, CapturePlan, CoverageState, NodeId, Quat, Result,
 } from '../../../../contracts/ts/contracts';
+import { withCaptured } from '../coverage';
 import type { BurstArmer } from './burst-armer';
 import { createCoverageRefresh, type CoverageRefresh } from './coverage-refresh';
 import type { GuidanceView } from './guidance-view';
@@ -40,6 +41,8 @@ export interface LoopPorts<Sample extends { orientation: Quat }> {
   showCoverage(plan: CapturePlan, coverage: CoverageState): void;
   /** Says whether the photos taken so far are reaching the disk. */
   showPhotosKept(kept: boolean): void;
+  /** Keeps the phone from locking itself, or lets it again. */
+  keepScreenOn(on: boolean): void;
   /** Notes for Diagnostics what the core answered to a tick that failed. */
   failed(reason: string): void;
   /** The loop has stopped by itself. */
@@ -64,6 +67,8 @@ export interface CaptureLoop {
   coreGone(): boolean;
   /** Takes the plan a fill grew. It appends cells and moves none (ADR 0086). */
   replan(plan: CapturePlan): void;
+  /** Leads to this cell before the other open ones until it is captured, as the core does (ADR 0106). */
+  leadTo(node: NodeId): void;
   /** Whether every planned cell is shot, and a core is there to add more. */
   canFill(): boolean;
   /** Arms a burst at the cell guidance last pointed at. */
@@ -82,13 +87,15 @@ const UNSAVED_RETRY_MS = 1000;
 interface Run {
   plan: CapturePlan;
   readonly coverage: CoverageRefresh;
-  /** The coverage the map was last drawn from, which the markers share. */
+  /** The coverage the core last answered with, and the cells finished since. */
   covered: CoverageState | null;
   /** How many cells are done, which outlives `covered` while a grown plan waits for its own. */
   done: number;
   /** The last attitude the sensor gave. A tick without samples has nothing newer. */
   attitude: Quat | null;
   target: NodeId | null;
+  /** The cells that were asked for again, also those captured since. */
+  asked: Set<NodeId>;
   holding: number;
   /** Whether the last tick produced a pose. The markers are drawn relative to one. */
   aimed: boolean;
@@ -111,16 +118,23 @@ export function createCaptureLoop<Sample extends { orientation: Quat }>(
   // two loops would drain one sensor between them.
   let ticket = 0;
 
+  /** Those not captured since. All of them before the coverage is known, which says so. */
+  const stillAsked = ({ asked, covered }: Run) =>
+    [...asked].filter((node) => covered === null || covered.holes.includes(node));
+
   const markers = (run: Run) => {
     const { plan, covered, attitude, target } = run;
     if (!run.aimed || covered === null || attitude === null || target === null) return;
-    view.markers({ plan, coverage: covered, attitude, targetNode: target, holding: run.holding });
+    view.markers({
+      plan, coverage: covered, attitude, targetNode: target, holding: run.holding, asked: stillAsked(run),
+    });
   };
 
   const goOn = (run: Run) => {
     running = true;
     ticket += 1;
     const mine = ticket;
+    ports.keepScreenOn(true);
     view.begin();
     // Before anything is captured too: that is when the map tells you where to point.
     void run.coverage.refresh();
@@ -155,6 +169,7 @@ export function createCaptureLoop<Sample extends { orientation: Quat }>(
     if (!running) return;
     running = false;
     ticket += 1;
+    ports.keepScreenOn(false);
     // No tick is coming that would finish a burst.
     armer.over();
     view.clear();
@@ -188,21 +203,29 @@ export function createCaptureLoop<Sample extends { orientation: Quat }>(
       const guidance = guided.value;
       run.aimed = true;
       run.unreached = 0;
-      run.holding = guidance.heldFraction;
+      // A burst follows a dwell that was served, and a ring that emptied under it would say it was lost.
+      run.holding = guidance.action === 'Firing' ? 1 : guidance.heldFraction;
       run.target = guidance.targetNode;
       run.saving = guidance.saveState === 'Saving';
       ports.showPhotosKept(guidance.saveState !== 'NotSaving');
       armer.heard(guidance);
+      if (guidance.action === 'CellDone') {
+        // Counted now, or the line that says so would leave it out: the core's answer comes later.
+        if (run.covered !== null) {
+          run.covered = withCaptured(run.covered, run.target);
+          run.done = run.covered.nodesSatisfied;
+        }
+        void run.coverage.refresh();
+      }
       const cells = run.plan.nodes;
       const cone = cells.find((cell) => cell.id === run.target)?.acceptanceConeDeg ?? 0;
-      view.guide(guidance, cone, { nodesSatisfied: run.done, nodesTotal: cells.length });
-      // Not before the map agrees: the answer that says so for the last cell can still be on its way.
+      view.guide(guidance, cone, { nodesSatisfied: run.done, nodesTotal: cells.length }, stillAsked(run));
+      // Not before the count agrees: a plan that a fill has grown can still wait for its coverage.
       if (guidance.action === 'SphereDone' && run.covered !== null && run.done >= cells.length) {
         end('done');
         return;
       }
       markers(run);
-      if (guidance.action === 'CellDone') void run.coverage.refresh();
       // The dwell is the core's to count, so this tick is what presses the shutter (ADR 0043).
       if (guidance.action === 'Fire') void armer.arm(run.target);
       return;
@@ -277,7 +300,7 @@ export function createCaptureLoop<Sample extends { orientation: Quat }>(
   return {
     start(plan) {
       const run: Run = {
-        plan, covered: null, done: 0, attitude: null, target: null, holding: 0,
+        plan, covered: null, done: 0, attitude: null, target: null, asked: new Set(), holding: 0,
         aimed: false, saving: false, askedAtMs: null, unreached: 0,
         coverage: createCoverageRefresh<CoverageState>({
           read: async () => {
@@ -317,6 +340,10 @@ export function createCaptureLoop<Sample extends { orientation: Quat }>(
       // The old coverage has the new cells in no hole, so they would read as captured.
       current.covered = null;
       void current.coverage.refresh();
+    },
+
+    leadTo(node) {
+      current?.asked.add(node);
     },
 
     canFill: () => !coreGone && current !== null && current.covered !== null

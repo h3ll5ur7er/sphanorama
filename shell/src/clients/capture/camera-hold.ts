@@ -13,6 +13,7 @@ import { describeLocks, type LockModes } from './status';
 export interface CameraDevice {
   open(): Promise<Result<CameraOpening>>;
   stream(): MediaStream | null;
+  muted(): boolean;
   capabilities(): CameraOpening;
   offeredModes(): LockModes;
   setLocks(wanted: LockReport): Promise<Result<LockReport>>;
@@ -43,6 +44,8 @@ export interface CameraHold {
   held(): boolean;
   /** Whether it went away without the core asking, which an orderly close is not. */
   takenAway(): boolean;
+  /** Whether it is in hand and sends no pictures, as during a phone call. The screen keeps the last one. */
+  muted(): boolean;
   /** Which opening this is, so that whoever waited can tell whether the camera is still the same one. */
   current(): MediaStream | null;
   /** Switches the camera off, for the core or for the page. */
@@ -131,6 +134,7 @@ export function createCameraHold(
 
     held: () => stream !== null && stream.getTracks().some((track) => track.readyState === 'live'),
     takenAway: () => taken,
+    muted: () => stream !== null && device.muted(),
     current: () => stream,
 
     close() {

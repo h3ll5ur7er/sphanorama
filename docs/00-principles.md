@@ -169,7 +169,7 @@ bridge/               the WebAssembly boundary: a C ABI, and the only tree that 
                       holds the ports backed by the browser. runtime.* chooses every
                       implementation and is exempt from the layer rules by name (ADR 0014)
 shell/                the page, in TypeScript
-  src/clients/        the screens: capture, review, panorama
+  src/clients/        the screens: capture, review, panorama, library
   src/access/         camera, sensors and storage, over the browser's APIs
   src/bridge/         the worker the core runs in, and the generated calls into it
   e2e/                Playwright, against the built app in dist/

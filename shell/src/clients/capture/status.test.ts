@@ -5,44 +5,69 @@ import { describe, expect, it } from 'vitest';
 
 import type { Result, Status, StatusCode } from '../../../../contracts/ts/contracts';
 import {
-  CORE_FROM_ANOTHER_UPDATE, describeFailure, describeGuidanceFailure, describeLocks, describeStatus,
-  formatCapabilities, panelToggleLabel,
+  CORE_FROM_ANOTHER_UPDATE, describeCameraRefusal, describeDeleteRefusal, describeFailure,
+  describeGuidanceFailure, describeLocks, describeMotionRefusal, describeStatus, formatCapabilities, NO_MOTION_SENSOR,
+  panelToggleLabel,
 } from './status';
 
 const ok = <T>(value: T): Result<T> => ({ ok: true, value });
 const err = <T>(code: StatusCode, component: string, detail = ''): Result<T> =>
   ({ ok: false, status: { code, component, detail } });
 
+const refusal = (code: StatusCode, detail = 'the raw detail'): Status =>
+  ({ code, component: 'X', detail });
+
 describe('describeFailure', () => {
-  it('advises only what someone holding this app can do', () => {
-    // Nothing in the page deletes a capture or changes how big one is.
+  it('asks for room where there is none, and never for a reload, which loses unsaved photos', () => {
     for (const code of ['StorageQuotaExceeded', 'FrameStoreExhausted'] as const) {
-      const message = describeFailure({ code, component: 'X', detail: 'the raw detail' });
-      expect(message).not.toMatch(/delete|smaller|sphere|raw detail/i);
-      expect(message).toMatch(/free some space|close other tabs/i);
+      const message = describeFailure(refusal(code));
+      expect(message).toMatch(/free some space/i);
+      expect(message).not.toMatch(/reload|raw detail/i);
     }
   });
 
-  it('tells a user who declined the camera what to do about it', () => {
-    const message = describeFailure({ code: 'SensorPermissionDenied', component: 'CameraAccess', detail: '' });
-    expect(message).toMatch(/permission.*settings.*try again/i);
-    expect(message).not.toMatch(/SensorPermissionDenied/);
+  it('gives the core\'s own reason for what no press can mend', () => {
+    expect(describeFailure(refusal('Internal', 'boom'))).toBe('Something in the app failed: boom.');
+    expect(describeFailure(refusal('Internal', ''))).toBe('Something in the app failed: X (Internal).');
   });
 
-  it('distinguishes a missing camera from a declined one', () => {
-    const declined = describeFailure({ code: 'SensorPermissionDenied', component: 'CameraAccess', detail: '' });
-    const missing = describeFailure({ code: 'CameraUnavailable', component: 'CameraAccess', detail: '' });
-    expect(declined).not.toEqual(missing);
+  it('reads the code and not who sent it', () => {
+    // A name is not a contract: a component that is renamed would change what the page says.
+    for (const code of ['Unsupported', 'FailedPrecondition', 'SensorUnavailable'] as const) {
+      expect(describeFailure({ code, component: 'CameraAccess', detail: 'why' }))
+        .toBe(describeFailure({ code, component: 'PanoramaBuildManager', detail: 'why' }));
+    }
   });
+});
 
-  it('names the https requirement for an insecure origin, which is ours to fix not the user\'s', () => {
-    const message = describeFailure({ code: 'Unsupported', component: 'CameraAccess', detail: 'needs https' });
-    expect(message).toMatch(/https/i);
+describe('describeCameraRefusal', () => {
+  it('says what to do about each refusal a person can mend', () => {
+    expect(describeCameraRefusal(refusal('SensorPermissionDenied')))
+      .toMatch(/permission.*settings.*try again/i);
+    expect(describeCameraRefusal(refusal('CameraUnavailable'))).toMatch(/no camera facing that way/i);
+    expect(describeCameraRefusal(refusal('CameraUnavailable'))).not.toMatch(/another/i);
+    expect(describeCameraRefusal(refusal('Busy'))).toMatch(/is using the camera.*try again/i);
+    expect(describeCameraRefusal(refusal('Unsupported'))).toMatch(/https/i);
+    expect(describeCameraRefusal(refusal('Internal'))).toBe(describeFailure(refusal('Internal')));
   });
+});
 
-  it('falls back to something honest for a code it has no words for', () => {
-    const message = describeFailure({ code: 'Internal', component: 'X', detail: 'boom' });
-    expect(message).toContain('boom');
+describe('describeDeleteRefusal', () => {
+  it('says that the capture is still there, and which tab to close where that is why', () => {
+    expect(describeDeleteRefusal(refusal('Busy'))).toMatch(/not deleted.*another tab.*try again/i);
+    expect(describeDeleteRefusal(refusal('Internal')))
+      .toBe(`That capture was not deleted. ${describeFailure(refusal('Internal'))}`);
+  });
+});
+
+describe('describeMotionRefusal', () => {
+  it('tells a sensor that was refused from one that is slow and from none at all', () => {
+    const declined = describeMotionRefusal(refusal('SensorPermissionDenied'));
+    expect(declined).toMatch(/declined.*this site's settings.*reload/i);
+    expect(declined).not.toMatch(/try again|none/i);
+    expect(describeMotionRefusal(refusal('SensorUnavailable'))).toMatch(/answered.*try again/i);
+    expect(describeMotionRefusal(refusal('Internal'))).toBe(describeFailure(refusal('Internal')));
+    expect(NO_MOTION_SENSOR).not.toMatch(/declined|try again/i);
   });
 });
 
@@ -61,21 +86,21 @@ describe('a page and a core from different updates', () => {
 describe('formatCapabilities', () => {
   it('says plainly when the core is running single-threaded', () => {
     const text = formatCapabilities({
-      simd: true, threads: false, sharedMemory: false, hardwareConcurrency: 0,
+      simd: true, threads: false, sharedMemory: false, hardwareConcurrency: 0, photoBytesPerMegapixel: 0,
     }, true, true);
     expect(text).toMatch(/single-threaded/i);
   });
 
   it('reports the thread count when there is one', () => {
     const text = formatCapabilities({
-      simd: true, threads: true, sharedMemory: true, hardwareConcurrency: 8,
+      simd: true, threads: true, sharedMemory: true, hardwareConcurrency: 8, photoBytesPerMegapixel: 0,
     }, true, true);
     expect(text).toMatch(/8/);
   });
 
   it('calls out missing SIMD, which is a build mistake rather than a device limit', () => {
     const text = formatCapabilities({
-      simd: false, threads: false, sharedMemory: false, hardwareConcurrency: 0,
+      simd: false, threads: false, sharedMemory: false, hardwareConcurrency: 0, photoBytesPerMegapixel: 0,
     }, true, true);
     expect(text).toMatch(/no simd/i);
   });
@@ -84,7 +109,9 @@ describe('formatCapabilities', () => {
     // A store that would not load keeps the app running from memory (ADR 0078). The stage line says
     // so once, and the next stage write replaces it, so a capture started anyway would run to the
     // end looking kept. This line is not rewritten during a capture.
-    const caps = { simd: true, threads: false, sharedMemory: false, hardwareConcurrency: 0 };
+    const caps = {
+      simd: true, threads: false, sharedMemory: false, hardwareConcurrency: 0, photoBytesPerMegapixel: 0,
+    };
     expect(formatCapabilities(caps, true, false)).toMatch(/not saving/i);
     expect(formatCapabilities(caps, true, true)).not.toMatch(/sav/i);
   });
@@ -94,32 +121,10 @@ describe('formatCapabilities', () => {
     // arbitrary refusal partway through a sphere unless the reason is on screen before it
     // happens — and it is a fact about the browser, so a bug report can carry it.
     const capabilities = {
-      simd: true, threads: false, sharedMemory: false, hardwareConcurrency: 0,
+      simd: true, threads: false, sharedMemory: false, hardwareConcurrency: 0, photoBytesPerMegapixel: 0,
     };
     expect(formatCapabilities(capabilities, false, true)).toMatch(/no spill/i);
     expect(formatCapabilities(capabilities, true, true)).not.toMatch(/spill/i);
-  });
-});
-
-describe('Unsupported is not always about the camera', () => {
-  it('explains the secure-origin case when the camera adapter raises it', () => {
-    expect(describeFailure({
-      code: 'Unsupported', component: 'CameraAccess', detail: 'no media devices',
-    })).toMatch(/https/);
-  });
-
-  it('keeps the reason any other component gave', () => {
-    // The burst path, the build pipeline and resume all report Unsupported with a reason worth
-    // reading. Mapping the code alone replaced every one of them with an https message about a
-    // camera that was not the problem.
-    const detail = 'a burst takes time and cannot be made resident in advance; see ADR 0014';
-    expect(describeFailure({
-      code: 'Unsupported', component: 'BrowserCameraAccess', detail,
-    })).toBe(detail);
-    expect(describeFailure({
-      code: 'Unsupported', component: 'PanoramaBuildManager',
-      detail: 'nothing detects movers yet',
-    })).toBe('nothing detects movers yet');
   });
 });
 

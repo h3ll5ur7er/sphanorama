@@ -1,7 +1,8 @@
 # ADR 0021 — Pixels cross by transfer, and the camera port is what puts them in the store
 
 **Status:** accepted; amended by [0089](0089-contracts-declare-only-what-is-called.md), which leaves
-the frame store as the one resource access an engine may touch
+the frame store as the one resource access an engine may touch, and by
+[0103](0103-a-photo-is-stored-at-three-eighths-of-its-size.md), which stores a frame smaller than it is in memory
 
 ## Context
 [ADR 0018](0018-the-burst-is-paced-by-the-manager-over-a-resident-frame.md) made

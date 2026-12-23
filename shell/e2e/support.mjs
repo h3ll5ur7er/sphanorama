@@ -46,6 +46,12 @@ export async function reload(page) {
   await untilReady(page);
 }
 
+/** What a tab hears when somebody comes back to it. A headless one is never out of sight. */
+export async function lookAt(page) {
+  await page.bringToFront();
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+}
+
 /** Starts a new capture on a page that is ready. */
 export async function startCapturing(page) {
   await page.locator('#enable').click();
@@ -86,6 +92,13 @@ export async function untilSaved(page) {
   await page.evaluate(() => window.sphanoramaHost.flush());
 }
 
+/** Takes the camera away, as another app does. */
+export const loseTheCamera = (page) => page.evaluate(() => {
+  for (const track of document.querySelector('video').srcObject.getTracks()) {
+    track.dispatchEvent(new Event('ended'));
+  }
+});
+
 /** Every candidate the session holds, over all cells: whether a capture kept anything at all. */
 export async function countCandidates(page) {
   return page.evaluate(async () => {
@@ -98,6 +111,32 @@ export async function countCandidates(page) {
     return total;
   });
 }
+
+/** Every file the app keeps on the device, with its size. */
+export async function storedFiles(page) {
+  return page.evaluate(async () => {
+    const found = [];
+    for await (const [name, handle] of (await navigator.storage.getDirectory()).entries()) {
+      // One that is deleted meanwhile is not kept.
+      const file = await handle.getFile().catch(() => null);
+      if (file !== null) found.push({ name, size: file.size });
+    }
+    return found;
+  });
+}
+
+/** What reading each photo of the capture answers: 'ok', or why it cannot be read. */
+export const photosReadBack = (page) => page.evaluate(async () => {
+  const { captureSession } = window.sphanoramaCore;
+  const said = [];
+  for (const node of (await captureSession.getPlan()).value.nodes) {
+    for (const candidate of (await captureSession.candidates(node.id)).value) {
+      const drawn = await captureSession.candidatePreview(node.id, candidate.id, 64);
+      said.push(drawn.ok ? 'ok' : drawn.status.detail);
+    }
+  }
+  return said;
+});
 
 export const RAD_TO_DEG = 180 / Math.PI;
 

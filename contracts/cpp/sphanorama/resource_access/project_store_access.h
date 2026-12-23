@@ -30,6 +30,13 @@ class IProjectStoreAccess {
   virtual Result<std::string> ReadDocument(ProjectId project, std::string_view key) = 0;
   // A document is UTF-8 text, and anything else is `InvalidArgument`: the browser keeps it as a
   // JavaScript string, which cannot hold other bytes (ADR 0091).
+  //
+  // `Ok` says that the document was accepted, and every read here answers it from now on. It does
+  // not say that it was saved: the browser saves behind the call, so a full disk, or a tab killed
+  // first, loses an accepted write and nothing here ever answers for it (ADR 0014). The page hears
+  // of it and tells the user (ADR 0079). So a manager may rely on what this page reads back, and
+  // has to make do with an earlier version of any document, or none, on the next. A removal is
+  // accepted the same way.
   virtual Status WriteDocument(ProjectId project, std::string_view key, std::string_view value) = 0;
   virtual Status DeleteProject(ProjectId project) = 0;
 };

@@ -50,9 +50,7 @@ TEST(WholeCaptureBurst, OneSharpFrameAmongTheOthers) {
     candidate.frame = frame.value;
     candidate.pose.angularVelocity = Vec3{0, taken.turningRadPerS, 0};
     candidate.pose.confidence = 1.0;
-    NodeContext context;
-    context.siblings = burst;
-    const Result<QualityScore> score = engine.Score(candidate.frame, candidate.pose, context);
+    const Result<QualityScore> score = engine.Score(candidate.frame);
     ASSERT_TRUE(score.ok()) << score.status.detail;
     candidate.quality = score.value;
     std::printf("[burst] %s: sharpness %.0f, mean brightness %.0f\n", taken.what,

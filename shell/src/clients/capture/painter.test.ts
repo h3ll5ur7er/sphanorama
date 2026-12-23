@@ -1,9 +1,3 @@
-// The half of the overlay that reaches the DOM.
-//
-// `overlay.test.ts` decides which rings should exist, where, and with what fill; nothing asserted
-// that any of it became elements. That gap had a measurable size: a one-letter typo in
-// `host.dataset.captured` passed the whole gate, because `data-captured` appeared in exactly two
-// files — the painter that writes it and the stylesheet that reads it — and in no test.
 import { describe, expect, it } from 'vitest';
 
 import { createOverlayPainter } from './painter';
@@ -46,24 +40,16 @@ describe('the painter', () => {
   });
 
   it('gives a cell the same element every frame, however the visible set changes', () => {
-    // The finding this test exists for: a pool indexed by array position hands one frame's element
-    // to a different cell the next frame. The element carries its CSS state with it, and
-    // `.ring-fill` has a transition — so the new cell's ring is drawn part-way through the
-    // previous cell's arc. Measured in Chromium as a captured cell showing a 72%-drawn ring.
+    // `.ring-fill` has a transition, so an element handed to another cell draws that one's ring
+    // part-way through the last one's arc.
     const { layer, show } = paint();
     show({ rings: [ring({ node: 1 as NodeId }), ring({ node: 2 as NodeId, x: 0.7 })], arrow: null });
     const forCellTwo = layer.querySelector<HTMLElement>('.cell-ring[data-node="2"]');
     expect(forCellTwo).not.toBeNull();
 
-    // Cell 1 leaves the view, so cell 2 is now first in the list — the moment an index-keyed pool
-    // hands it the element that was drawing cell 1.
+    // Cell 1 leaves the view, so cell 2 is now first in the list.
     show({ rings: [ring({ node: 2 as NodeId, x: 0.7, captured: true })], arrow: null });
 
-    // Asserted as object identity for *this cell*, not as "some element changed". An earlier
-    // version of this test checked that the visible element was not cell 1's, which a pool that
-    // painted the wrong element and then hid it satisfied by accident — it left cell 2's stale
-    // element on screen and passed. Predicting the sabotage's failure set before running it is
-    // what caught that.
     expect(visible(layer)).toHaveLength(1);
     expect(visible(layer)[0]).toBe(forCellTwo);
     expect(visible(layer)[0].dataset.captured).toBe('true');
@@ -81,14 +67,15 @@ describe('the painter', () => {
   });
 
   it('hides the arrow when there is nothing to point at, and raises it when there is', () => {
-    // The property, not the appearance: whether `hidden` actually removes it from the picture is a
-    // cascade question the stylesheet answers, and the browser suite asserts that half.
+    // Whether `hidden` takes it off the screen is the stylesheet's half, in `guidance.spec.mjs`.
     const { arrow, show } = paint();
     show({ rings: [ring()], arrow: null });
     expect(arrow.hidden).toBe(true);
 
-    show({ rings: [ring()], arrow: { x: 0.9, y: 0.5, bearingDeg: 42, awayDeg: 73 } });
+    show({ rings: [ring()], arrow: { node: 2 as NodeId, x: 0.9, y: 0.5, bearingDeg: 42, awayDeg: 73 } });
     expect(arrow.hidden).toBe(false);
+    expect([arrow.style.getPropertyValue('--x'), arrow.style.getPropertyValue('--y')])
+      .toEqual(['90.000%', '50.000%']);
     expect(arrow.querySelector('svg')?.style.transform).toBe('rotate(42.0deg)');
     expect(arrow.querySelector('.arrow-away')?.textContent).toBe('73°');
   });

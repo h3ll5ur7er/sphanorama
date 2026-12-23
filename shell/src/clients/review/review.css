@@ -1,9 +1,10 @@
 /*
  * The review panel. Deliberately plain: what is worth looking at is the shape of the coverage and
- * the numbers behind a choice.
+ * the photos of a cell.
  */
 #review { display: none; margin-top: 1rem; }
 #review[data-active='true'] { display: block; }
+#review h2 { margin: 1rem 0 0.5rem; font-size: 1rem; }
 
 #coverage-map {
   position: relative;
@@ -94,4 +95,3 @@
  * so using it as the background here would paint the text on itself.
  */
 #strip button[aria-pressed='true'] { background: var(--accent); color: var(--bg); }
-.strip-note { opacity: 0.7; }

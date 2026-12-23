@@ -1,6 +1,7 @@
 # 0096 — A burst is ranked as a whole
 
-**Status:** accepted.
+**Status:** accepted; a score no longer has an `exposureAgreement`, since nothing showed it, and a contract
+declares only what is read ([0089](0089-contracts-declare-only-what-is-called.md))
 
 ## Context
 
