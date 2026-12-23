@@ -266,6 +266,16 @@ export function createCaptureHost(options: CaptureHostOptions = {}): CaptureHost
   // unit the reason for it is expressed in.
   let buffered: number[] = [];
 
+  /**
+   * The camera, and what was true only of it. A lock or a frame that outlived it would have the next
+   * burst believe an exposure is fixed, or keep a picture of where the phone used to point.
+   */
+  function forgetCamera() {
+    camera = null;
+    preview = null;
+    locks = NO_LOCKS;
+  }
+
   return {
     cameraOpen: () => camera !== null,
 
@@ -299,15 +309,11 @@ export function createCaptureHost(options: CaptureHostOptions = {}): CaptureHost
     },
 
     setCamera(opened) {
+      forgetCamera();
       camera = {
         ...opened,
         ...deriveFieldOfView(opened.maxWidth, opened.maxHeight, ASSUMED_LONG_EDGE_FOV_DEG),
       };
-      // A new camera holds no locks, and this was the odd one out: `clearCamera` and `closeCamera`
-      // both reset them and this did not, so a lock claim could outlive the camera that made it
-      // and be read against its replacement. `locks` is a fact *about* a camera (see the note on
-      // the member), so a camera arriving is a lock state arriving with it.
-      locks = NO_LOCKS;
     },
 
     refreshCamera(opened) {
@@ -321,19 +327,10 @@ export function createCaptureHost(options: CaptureHostOptions = {}): CaptureHost
       };
     },
 
-    clearCamera() {
-      // A stale capability set would let the core plan a capture against a camera that is gone,
-      // and a stale frame would let a burst capture the last thing the old stream saw — a
-      // picture of somewhere the phone is no longer pointing.
-      camera = null;
-      preview = null;
-      locks = NO_LOCKS;
-    },
+    clearCamera: forgetCamera,
 
     closeCamera() {
-      camera = null;
-      preview = null;
-      locks = NO_LOCKS;
+      forgetCamera();
       options.onCloseCamera?.();
     },
 

@@ -369,6 +369,20 @@ describe('the resident preview frame', () => {
     expect(host.previewFrame()).toBeNull();
   });
 
+  it('forgets the frame when another camera takes over without a close between', () => {
+    // A burst can be armed before the new camera's first frame, and would file the old one's.
+    const opened = {
+      maxWidth: 1280, maxHeight: 960, maxBurstFps: 30, supportsTorch: false,
+      supportsExposureLock: false, supportsWhiteBalanceLock: false, supportsFocusLock: false,
+    };
+    const host = createCaptureHost();
+    host.setCamera(opened);
+    host.setPreviewFrame(frame(4, 3));
+    host.setCamera(opened);
+
+    expect(host.previewFrame()).toBeNull();
+  });
+
   it('refuses a frame whose bytes do not match its dimensions', () => {
     // The length is what the core sizes its copy from. A short buffer would have it read past
     // the end of the transferred memory, which is the one failure here that is not a bad picture.
