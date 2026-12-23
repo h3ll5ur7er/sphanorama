@@ -4,7 +4,8 @@
 #   rules    layer rules, generated files, the tools' own tests, types, shell unit tests
 #   native   the native build and its tests, the accuracy suites among them
 #   asan     the same under the address and undefined behaviour sanitizers
-#   web      the WebAssembly build, its size, ports and accuracy, the bundle, browser tests against it
+#   web      the WebAssembly build, its size, ports, accuracy and what a sphere costs it, the bundle,
+#            browser tests against it
 #
 # Usage: tools/gate.sh [part...]      with no part, all four
 set -uo pipefail
@@ -75,6 +76,7 @@ web() {
     --profile wasm-release --build-dir build/wasm-release/bridge
   step "browser ports" node bridge/test/ports.mjs build/wasm-release --gtest_brief=1
   show=1 step "wasm accuracy" tools/wasm_accuracy.sh
+  show=1 step "cost of a sphere" node tools/sphere_cost.mjs build/wasm-release/bridge
   step "bundle" npm run build && step "browser tests" npx playwright test
 }
 
