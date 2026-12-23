@@ -32,8 +32,9 @@ class FramePreviewEngine : public ::testing::Test {
     for (int32_t y = 0; y < height; ++y) {
       for (int32_t x = 0; x < width; ++x) {
         const auto rgb = paint(x, y);
-        const size_t at = (static_cast<size_t>(y) * static_cast<size_t>(width) +
-                           static_cast<size_t>(x)) * static_cast<size_t>(channels);
+        const size_t at =
+            (static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)) *
+            static_cast<size_t>(channels);
         if (format == PixelFormat::Gray8) {
           pinned.value[at] = rgb[0];
         } else if (format == PixelFormat::BGRA8) {
@@ -69,8 +70,8 @@ class FramePreviewEngine : public ::testing::Test {
   }
 
   static Rgb PixelAt(const FramePreview& preview, int32_t x, int32_t y) {
-    const size_t at = (static_cast<size_t>(y) * static_cast<size_t>(preview.width) +
-                       static_cast<size_t>(x)) * 4;
+    const size_t at =
+        (static_cast<size_t>(y) * static_cast<size_t>(preview.width) + static_cast<size_t>(x)) * 4;
     return {preview.pixels[at], preview.pixels[at + 1], preview.pixels[at + 2]};
   }
 };
@@ -96,8 +97,8 @@ TEST_F(FramePreviewEngine, KeepsTheShapeItWasGiven) {
   ASSERT_TRUE(reduced.ok()) << reduced.status.detail;
   EXPECT_LE(std::max(reduced.value.width, reduced.value.height), 64);
   const double source = 480.0 / 640.0;
-  const double result = static_cast<double>(reduced.value.width) /
-                        static_cast<double>(reduced.value.height);
+  const double result =
+      static_cast<double>(reduced.value.width) / static_cast<double>(reduced.value.height);
   EXPECT_NEAR(result, source, 0.02);
 }
 

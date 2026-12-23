@@ -12,7 +12,7 @@ namespace {
 
 constexpr const char* kComponent = "BrowserProjectStoreAccess";
 
-
+// clang-format off: JavaScript, in which `===` would come out as `== =`
 EM_JS(int32_t, host_project_count, (), {
   return Module.sphHost ? Module.sphHost.projectIds().length : 0;
 });
@@ -59,6 +59,7 @@ EM_JS(int32_t, host_write_document,
 EM_JS(int32_t, host_delete_project, (double project), {
   return Module.sphHost && Module.sphHost.remove(project) ? 1 : 0;
 });
+// clang-format on
 
 }  // namespace
 

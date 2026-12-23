@@ -74,10 +74,10 @@ inline bool IsRepresentableId(double raw) {
 template <typename T>
 inline bool IsRepresentableInteger(double raw) {
   static_assert(std::is_integral_v<T>, "this is for integers");
-  static_assert(sizeof(T) <= 4, "a wider integer needs GetId's treatment: its bounds are not "
-                                "exactly representable as doubles");
-  return raw == std::trunc(raw) &&
-         raw >= static_cast<double>(std::numeric_limits<T>::lowest()) &&
+  static_assert(sizeof(T) <= 4,
+                "a wider integer needs GetId's treatment: its bounds are not "
+                "exactly representable as doubles");
+  return raw == std::trunc(raw) && raw >= static_cast<double>(std::numeric_limits<T>::lowest()) &&
          raw <= static_cast<double>(std::numeric_limits<T>::max());
 }
 

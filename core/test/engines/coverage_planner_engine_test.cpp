@@ -104,7 +104,9 @@ CapturePlanSpec UprightSpec(double longEdgeDeg, double aspect, bool sideways = f
 }
 
 // The page assumes 66 degrees, here on a 4:3 frame.
-CapturePlanSpec ThePagesSpec() { return UprightSpec(66.0, 4.0 / 3.0); }
+CapturePlanSpec ThePagesSpec() {
+  return UprightSpec(66.0, 4.0 / 3.0);
+}
 
 // Every lens a phone's main camera could plausibly have: long edges from 45 to 85 degrees on the
 // three shapes a browser hands back. A plan can be complete for one lens and not for one a tenth of
@@ -195,13 +197,13 @@ TEST(CoveragePlanner, TheCapsCloseForAPoleFrameAtAnyHeadingWithNoOverlap) {
   // With no overlap a pole frame's short edge is where the cap opens. For these lenses the gap
   // would be at 66 degrees, between the directions the sweeps above ask, so this asks 20,000 of
   // them and every five degrees of heading.
-  for (const auto& [longEdge, aspect] : {std::pair{70.0, 4.0 / 3.0}, std::pair{76.0, 3.0 / 2.0},
-                                         std::pair{76.5, 3.0 / 2.0}}) {
+  for (const auto& [longEdge, aspect] :
+       {std::pair{70.0, 4.0 / 3.0}, std::pair{76.0, 3.0 / 2.0}, std::pair{76.5, 3.0 / 2.0}}) {
     CapturePlanSpec lens = UprightSpec(longEdge, aspect, true);
     lens.overlapTarget = 0.0;
     const CapturePlan plan = Plan(lens);
-    EXPECT_EQ(
-        UncoveredInTheWorstCase(plan, AimsInTheCone(plan.spec.acceptanceConeDeg), 20000, 5), 0)
+    EXPECT_EQ(UncoveredInTheWorstCase(plan, AimsInTheCone(plan.spec.acceptanceConeDeg), 20000, 5),
+              0)
         << longEdge << " degrees at " << aspect << ", " << plan.nodes.size() << " cells";
   }
 }
@@ -441,9 +443,10 @@ TEST(CoveragePlanner, RingsHoldFewerCellsNearThePoles) {
   for (const auto& node : plan.nodes) ++perRing[node.ringIndex];
   ASSERT_GE(perRing.size(), 3u);
 
-  const int equatorial = std::max_element(
-      perRing.begin(), perRing.end(),
-      [](const auto& a, const auto& b) { return a.second < b.second; })->second;
+  const int equatorial =
+      std::max_element(perRing.begin(), perRing.end(), [](const auto& a, const auto& b) {
+        return a.second < b.second;
+      })->second;
   EXPECT_GT(equatorial, perRing.begin()->second);
   EXPECT_GT(equatorial, perRing.rbegin()->second);
 }
@@ -462,7 +465,8 @@ TEST(CoveragePlanner, NoTwoCellsPointAtTheSameDirection) {
   for (size_t i = 0; i < plan.nodes.size(); ++i) {
     for (size_t j = i + 1; j < plan.nodes.size(); ++j) {
       EXPECT_GT(AngleBetween(plan.nodes[i].targetOrientation, plan.nodes[j].targetOrientation),
-                1e-6) << "cells " << i << " and " << j;
+                1e-6)
+          << "cells " << i << " and " << j;
     }
   }
 }
@@ -501,7 +505,7 @@ TEST(CoveragePlanner, RefusesALensItWasNotToldAbout) {
 TEST(CoveragePlanner, RefusesNonsenseOverlap) {
   RingsCoveragePlannerEngine planner;
   CapturePlanSpec spec = Spec();
-  spec.overlapTarget = 1.0;   // a step of zero degrees: infinitely many cells
+  spec.overlapTarget = 1.0;  // a step of zero degrees: infinitely many cells
   EXPECT_EQ(planner.Plan(spec).status.code, StatusCode::InvalidArgument);
   spec.overlapTarget = -0.5;
   EXPECT_EQ(planner.Plan(spec).status.code, StatusCode::InvalidArgument);
@@ -557,8 +561,8 @@ TEST(CoveragePlanner, ACellWhoseConeIsNotAMeasurementIsNeverTheOneBeingHeld) {
       auto guidance = engine.Locate(Aiming(aim), plan, CoverageState{});
       ASSERT_TRUE(guidance.ok()) << guidance.status.detail;
       EXPECT_NE(guidance.value.action, GuidanceAction::HoldStill)
-          << "a cell was reported as held on a cone of " << cone
-          << ", aimed " << (AngleBetween(aim, cell) < 1e-9 ? "straight at it" : "90 degrees off");
+          << "a cell was reported as held on a cone of " << cone << ", aimed "
+          << (AngleBetween(aim, cell) < 1e-9 ? "straight at it" : "90 degrees off");
     }
   }
 }
@@ -568,8 +572,8 @@ TEST(CoveragePlanner, ACellPointingNowhereIsNeverTheOneBeingHeld) {
   // ordinary cone from every direction.
   const double nan = std::numeric_limits<double>::quiet_NaN();
   const double inf = std::numeric_limits<double>::infinity();
-  for (const Quat broken : {Quat{0, 0, 0, 0}, Quat{nan, 0, 0, 0}, Quat{inf, 0, 0, 0},
-                            Quat{1, 0, nan, 0}}) {
+  for (const Quat broken :
+       {Quat{0, 0, 0, 0}, Quat{nan, 0, 0, 0}, Quat{inf, 0, 0, 0}, Quat{1, 0, nan, 0}}) {
     CapturePlan plan;
     plan.spec = Spec();
     CoverageNode node;
@@ -604,7 +608,8 @@ TEST(CoveragePlanner, NoDirectionIsFurtherFromACellThanAFieldOfView) {
   for (const Vec3& direction : SphereSamples(500)) {
     const double azimuth = std::atan2(direction.x, -direction.z) * kRadToDeg;
     const double elevation = std::asin(std::clamp(direction.y, -1.0, 1.0)) * kRadToDeg;
-    auto guidance = planner.Locate(Aiming(FromAzimuthElevation(azimuth, elevation)), plan, CoverageState{});
+    auto guidance =
+        planner.Locate(Aiming(FromAzimuthElevation(azimuth, elevation)), plan, CoverageState{});
     ASSERT_TRUE(guidance.ok());
     EXPECT_LT(guidance.value.angularErrorDeg, plan.spec.horizontalFovDeg);
   }
@@ -630,8 +635,10 @@ CoverageState AllDoneBut(const CapturePlan& plan, std::vector<uint64_t> missing)
   state.nodesTotal = static_cast<int32_t>(plan.nodes.size());
   for (const auto& node : plan.nodes) {
     const bool hole = std::find(missing.begin(), missing.end(), node.id.value) != missing.end();
-    if (hole) state.holes.push_back(node.id);
-    else ++state.nodesSatisfied;
+    if (hole)
+      state.holes.push_back(node.id);
+    else
+      ++state.nodesSatisfied;
   }
   return state;
 }
@@ -645,8 +652,8 @@ TEST(CoveragePlanner, LocateNamesTheCellTheCameraIsInsideEvenWhenItIsCaptured) {
   const CoverageNode& aimedAt = plan.nodes.front();
   const CoverageNode& missing = plan.nodes.back();
 
-  auto guidance = planner.Locate(Aiming(aimedAt.targetOrientation), plan,
-                                 AllDoneBut(plan, {missing.id.value}));
+  auto guidance =
+      planner.Locate(Aiming(aimedAt.targetOrientation), plan, AllDoneBut(plan, {missing.id.value}));
   ASSERT_TRUE(guidance.ok());
   EXPECT_EQ(guidance.value.targetNode.value, aimedAt.id.value);
   EXPECT_EQ(guidance.value.action, GuidanceAction::AlreadyCaptured);
@@ -666,10 +673,10 @@ TEST(CoveragePlanner, LocateSendsYouOnWhenYouAreAimedAtNoCellAtAll) {
   EXPECT_EQ(guidance.value.targetNode.value, missing.id.value);
   EXPECT_EQ(guidance.value.action, GuidanceAction::Seek);
   // To the cell that was named. The reticle's radius is drawn from this number.
-  EXPECT_NEAR(guidance.value.angularErrorDeg,
-              AngleBetweenDirections(Direction(between), Direction(missing.targetOrientation)) *
-                  kRadToDeg,
-              1e-9);
+  EXPECT_NEAR(
+      guidance.value.angularErrorDeg,
+      AngleBetweenDirections(Direction(between), Direction(missing.targetOrientation)) * kRadToDeg,
+      1e-9);
 }
 
 TEST(CoveragePlanner, LocateSaysHoldStillOnACellThatStillNeedsShooting) {
@@ -679,8 +686,8 @@ TEST(CoveragePlanner, LocateSaysHoldStillOnACellThatStillNeedsShooting) {
   const CapturePlan plan = Plan(Spec());
   const CoverageNode& aimedAt = plan.nodes.front();
 
-  auto guidance = planner.Locate(Aiming(aimedAt.targetOrientation), plan,
-                                 AllDoneBut(plan, {aimedAt.id.value}));
+  auto guidance =
+      planner.Locate(Aiming(aimedAt.targetOrientation), plan, AllDoneBut(plan, {aimedAt.id.value}));
   ASSERT_TRUE(guidance.ok());
   EXPECT_EQ(guidance.value.targetNode.value, aimedAt.id.value);
   EXPECT_EQ(guidance.value.action, GuidanceAction::HoldStill);
@@ -689,9 +696,9 @@ TEST(CoveragePlanner, LocateSaysHoldStillOnACellThatStillNeedsShooting) {
 TEST(CoveragePlanner, AConeNobodyCouldMeasureAgainstIsRefusedRatherThanPlanned) {
   // `<= 0.0` admits NaN and `!(x > 0.0)` admits infinity, and a cone of infinity makes every cell
   // armable from anywhere.
-  for (const double cone : {std::numeric_limits<double>::quiet_NaN(),
-                            std::numeric_limits<double>::infinity(),
-                            -std::numeric_limits<double>::infinity()}) {
+  for (const double cone :
+       {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(),
+        -std::numeric_limits<double>::infinity()}) {
     CapturePlanSpec spec;
     spec.horizontalFovDeg = 66.0;
     spec.verticalFovDeg = 50.0;
@@ -716,8 +723,8 @@ TEST(CoveragePlanner, WithNoAimTheTargetIsTheNearestMissingCellRatherThanWhateve
   ASSERT_NE(atIdentity.id.value, missing.id.value);
 
   PoseSample unmeasured;
-  unmeasured.orientation = atIdentity.targetOrientation;   // where the aim rule would name this
-                                                           // cell
+  unmeasured.orientation = atIdentity.targetOrientation;  // where the aim rule would name this
+                                                          // cell
   unmeasured.confidence = 0.0;
 
   auto guidance = planner.Locate(unmeasured, plan, AllDoneBut(plan, {missing.id.value}));
@@ -766,8 +773,8 @@ TEST(CoveragePlanner, LocateStillPicksTheNearestOfTheCellsThatAreMissing) {
   const CoverageNode& near = plan.nodes[nearIdx];
   const CoverageNode& far = plan.nodes[farIdx];
 
-  auto guidance = planner.Locate(Aiming(looking), plan,
-                                 AllDoneBut(plan, {near.id.value, far.id.value}));
+  auto guidance =
+      planner.Locate(Aiming(looking), plan, AllDoneBut(plan, {near.id.value, far.id.value}));
   ASSERT_TRUE(guidance.ok());
   ASSERT_LT(angleTo(near), angleTo(far));
   ASSERT_LT(farIdx, nearIdx);
@@ -778,7 +785,8 @@ TEST(CoveragePlanner, LocateSaysTheSphereIsDoneWhenNothingIsMissing) {
   // Or a finished sphere would go on asking for the cell nearest the phone.
   RingsCoveragePlannerEngine planner;
   const CapturePlan plan = Plan(Spec());
-  auto guidance = planner.Locate(Aiming(plan.nodes.front().targetOrientation), plan, AllDoneBut(plan, {}));
+  auto guidance =
+      planner.Locate(Aiming(plan.nodes.front().targetOrientation), plan, AllDoneBut(plan, {}));
   ASSERT_TRUE(guidance.ok());
   EXPECT_EQ(guidance.value.action, GuidanceAction::SphereDone);
 }
@@ -862,13 +870,12 @@ TEST(RingsCoveragePlanner, ABandStillClosesAroundTheHorizon) {
   EXPECT_GE(onHorizon, 8);
 }
 
-
 TEST(RingsCoveragePlanner, RefusesAFieldOfViewThatIsNotAFiniteAngle) {
   // The spec comes from the page as doubles. NaN and infinity pass a "> 0" check and reach `ceil(90
   // / step)`, whose conversion to int is undefined outside int's range.
   RingsCoveragePlannerEngine engine;
-  for (const double bad : {std::numeric_limits<double>::quiet_NaN(),
-                           std::numeric_limits<double>::infinity()}) {
+  for (const double bad :
+       {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
     CapturePlanSpec spec = Spec();
     spec.verticalFovDeg = bad;
     EXPECT_EQ(engine.Plan(spec).status.code, StatusCode::InvalidArgument);
@@ -896,7 +903,6 @@ TEST(RingsCoveragePlanner, RefusesALensSoNarrowThePlanCouldNotBeHeld) {
   EXPECT_EQ(plan.status.code, StatusCode::InvalidArgument);
   EXPECT_NE(plan.status.detail.find("more cells"), std::string::npos) << plan.status.detail;
 }
-
 
 TEST(RingsCoveragePlanner, RefusesAStrategyItDoesNotImplement) {
   // The plan echoes the spec, so rings in place of a geodesic tessellation would claim a layout it
@@ -996,9 +1002,9 @@ TEST(CoveragePlanner, TheRollIsHowFarThePhoneIsFromLevelWhereverTheCellIs) {
   const CapturePlan plan = OneCellAt(0.0, 60.0);
   const Quat target = plan.nodes.front().targetOrientation;
   ASSERT_GT(std::abs(RollBetween(FromAzimuthElevation(8.0, 60.0), target) * kRadToDeg), 3.0);
-  for (const auto& [az, el] : {std::pair{0.0, 60.0}, std::pair{8.0, 60.0}, std::pair{0.0, 56.0},
-                               std::pair{180.0, -30.0}, std::pair{170.0, 10.0},
-                               std::pair{90.0, 60.0}}) {
+  for (const auto& [az, el] :
+       {std::pair{0.0, 60.0}, std::pair{8.0, 60.0}, std::pair{0.0, 56.0}, std::pair{180.0, -30.0},
+        std::pair{170.0, 10.0}, std::pair{90.0, 60.0}}) {
     const Quat level = FromAzimuthElevation(az, el);
     EXPECT_NEAR(RollDeg(engine, level, plan), 0.0, 1e-9) << az << "," << el;
     EXPECT_NEAR(RollDeg(engine, Rolled(level, 25.0), plan), 25.0, 1e-6) << az << "," << el;
@@ -1047,8 +1053,7 @@ TEST(CoveragePlanner, TheRollIsSteadyWhereTheTargetChangesCell) {
       ASSERT_TRUE(guidance.ok());
       targets.insert(guidance.value.targetNode.value);
       if (step == 0) first = guidance.value.rollErrorDeg;
-      largestDeparture =
-          std::max(largestDeparture, std::abs(guidance.value.rollErrorDeg - first));
+      largestDeparture = std::max(largestDeparture, std::abs(guidance.value.rollErrorDeg - first));
     }
     EXPECT_GT(targets.size(), 3u) << el;
     EXPECT_GT(std::abs(first), 25.0) << el;
@@ -1112,7 +1117,9 @@ TEST(CoveragePlanner, TheRollDoesNotJumpAsThePhoneTipsOverStraightUpOrDown) {
 // the only place a wrong lens or a drifting pose shows (ADR 0084). The invariant is what a user acts
 // on: aim a frame at every gap reported, anywhere inside its cone, and the sphere closes.
 
-Intrinsics LensOf(double h, double v) { return LensFromFieldOfView(h, v, 640, 480); }
+Intrinsics LensOf(double h, double v) {
+  return LensFromFieldOfView(h, v, 640, 480);
+}
 
 std::vector<PlacedFrame> AtEveryCell(const CapturePlan& plan, const Intrinsics& lens) {
   std::vector<PlacedFrame> frames;
@@ -1132,8 +1139,8 @@ std::vector<PlacedFrame> Filled(std::vector<PlacedFrame> frames,
                                 double coneDeg) {
   for (size_t g = 0; g < gaps.size(); ++g) {
     const double around = 2.0 * std::numbers::pi * static_cast<double>(g % 8) / 8.0;
-    const Quat off = FromAxisAngle(Vec3{std::cos(around), std::sin(around), 0.0},
-                                   coneDeg / kRadToDeg);
+    const Quat off =
+        FromAxisAngle(Vec3{std::cos(around), std::sin(around), 0.0}, coneDeg / kRadToDeg);
     frames.push_back(PlacedFrame{Multiply(gaps[g].target, off), lens});
   }
   return frames;
@@ -1191,8 +1198,8 @@ int OpenBetweenTheSamples(const CapturePlan& plan, const std::vector<PlacedFrame
     const bool seen = std::any_of(frames.begin(), frames.end(), [&](const PlacedFrame& frame) {
       if (Dot(Direction(frame.rotation), direction) < 0.3) return false;
       const ProjectedPixel at = Project(frame.lens, Rotate(Conjugate(frame.rotation), direction));
-      return at.valid && at.pixel.x >= 0.0 && at.pixel.x <= frame.lens.width &&
-             at.pixel.y >= 0.0 && at.pixel.y <= frame.lens.height;
+      return at.valid && at.pixel.x >= 0.0 && at.pixel.x <= frame.lens.width && at.pixel.y >= 0.0 &&
+             at.pixel.y <= frame.lens.height;
     });
     if (!seen) ++open;
   }
@@ -1237,8 +1244,9 @@ TEST(CoverageGaps, AMissingFrameLeavesAGapWhereItWouldHaveLookedAndFillingItClos
   // Nothing else is gone.
   for (const CoverageGap& gap : gaps.value) {
     const Vec3 at = Direction(gap.target);
-    const double degrees = std::acos(std::clamp(at.x * there.x + at.y * there.y + at.z * there.z,
-                                                -1.0, 1.0)) * kRadToDeg;
+    const double degrees =
+        std::acos(std::clamp(at.x * there.x + at.y * there.y + at.z * there.z, -1.0, 1.0)) *
+        kRadToDeg;
     EXPECT_LT(degrees, 42.0);
   }
   EXPECT_GT(Fraction(gaps.value), 0.0);
@@ -1375,8 +1383,7 @@ TEST(CoverageGaps, AFillLensTooNarrowToResolveIsRefusedRatherThanAnsweredDirecti
   RingsCoveragePlannerEngine engine;
   // Half the field, less the 5 degree cone and the 1.25 degrees between directions, against a floor
   // of 1.5: 15.4 degrees across reaches 1.45, and 15.6 reaches 1.55.
-  EXPECT_EQ(engine.FindGaps(plan, {}, LensOf(15.4, 15.4)).status.code,
-            StatusCode::InvalidArgument);
+  EXPECT_EQ(engine.FindGaps(plan, {}, LensOf(15.4, 15.4)).status.code, StatusCode::InvalidArgument);
   auto resolved = engine.FindGaps(plan, {}, LensOf(15.6, 15.6));
   EXPECT_TRUE(resolved.ok()) << resolved.status.detail;
 }
@@ -1483,10 +1490,10 @@ bool Imaged(const std::vector<PlacedFrame>& frames, const Vec3& direction) {
 std::vector<PlacedFrame> AHoleAt(const CapturePlan& plan, const Quat& at, double epsDeg) {
   const Intrinsics square = LensOf(60.0, 60.0);
   std::vector<PlacedFrame> frames;
-  for (const Vec3& axis : {Vec3{1.0, 0.0, 0.0}, Vec3{-1.0, 0.0, 0.0}, Vec3{0.0, 1.0, 0.0},
-                           Vec3{0.0, -1.0, 0.0}}) {
-    frames.push_back(PlacedFrame{Multiply(at, FromAxisAngle(axis, (30.0 + epsDeg) / kRadToDeg)),
-                                 square});
+  for (const Vec3& axis :
+       {Vec3{1.0, 0.0, 0.0}, Vec3{-1.0, 0.0, 0.0}, Vec3{0.0, 1.0, 0.0}, Vec3{0.0, -1.0, 0.0}}) {
+    frames.push_back(
+        PlacedFrame{Multiply(at, FromAxisAngle(axis, (30.0 + epsDeg) / kRadToDeg)), square});
   }
   const Vec3 there = Direction(at);
   for (const CoverageNode& node : plan.nodes) {
@@ -1586,8 +1593,7 @@ TEST(CoverageGaps, RefusesWhatCannotBeJudged) {
   folding.k1 = -0.3;
   ASSERT_TRUE(IsUsableLens(folding));
   EXPECT_EQ(engine.FindGaps(plan, {}, folding).status.code, StatusCode::InvalidArgument);
-  EXPECT_EQ(engine.FindGaps(plan, {}, LensOf(12.0, 12.0)).status.code,
-            StatusCode::InvalidArgument);
+  EXPECT_EQ(engine.FindGaps(plan, {}, LensOf(12.0, 12.0)).status.code, StatusCode::InvalidArgument);
   // Each way a cone can fail to be a measurement.
   for (const double cone : {0.0, -5.0, std::numeric_limits<double>::quiet_NaN(),
                             std::numeric_limits<double>::infinity()}) {

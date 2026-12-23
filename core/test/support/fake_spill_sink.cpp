@@ -56,7 +56,8 @@ Status FakeSpillSink::Open(ProjectId project) {
 
 Status FakeSpillSink::Remove(ProjectId project) {
   asked_.push_back("remove " + std::to_string(project.value));
-  if (fail_removes_) return Fail(remove_refusal_, kComponent, "this capture is open in another tab");
+  if (fail_removes_)
+    return Fail(remove_refusal_, kComponent, "this capture is open in another tab");
   projects_.erase(project.value);
   if (open_ == project.value) open_ = 0;
   return Status::Ok();

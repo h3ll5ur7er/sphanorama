@@ -85,8 +85,9 @@ TEST(AngleBetween, MeasuresATurnFarBelowAMillionthOfADegree) {
   for (const double radians : {1e-3, 1e-6, 1e-8, 1e-10, 1e-12}) {
     const Quat to = Normalize(Multiply(from, FromAxisAngle(Vec3{0.2, -1, 0.5}, radians)));
     EXPECT_NEAR(AngleBetween(from, to), radians, 1e-15) << radians;
-    EXPECT_NEAR(AngleBetween(Yaw(0), Yaw(180.0 - radians * kDegPerRad)),
-                std::numbers::pi - radians, 1e-15) << "and as near a half turn, " << radians;
+    EXPECT_NEAR(AngleBetween(Yaw(0), Yaw(180.0 - radians * kDegPerRad)), std::numbers::pi - radians,
+                1e-15)
+        << "and as near a half turn, " << radians;
   }
   EXPECT_LT(AngleBetween(from, from), 1e-15);
 }
@@ -314,13 +315,16 @@ TEST(FromAzimuthElevation, MeetsTheDatasetGeneratorAtNumbersNeitherDerived) {
     Vec3 forward, right;
   };
   const Case cases[] = {
-      {37.0, -12.0,
+      {37.0,
+       -12.0,
        {-0.5886639210, -0.2079116908, -0.7811834080},
        {0.7986355100, 0.0000000000, -0.6018150232}},
-      {120.0, 40.0,
+      {120.0,
+       40.0,
        {-0.6634139482, 0.6427876097, 0.3830222216},
        {-0.5000000000, 0.0000000000, -0.8660254038}},
-      {250.0, -63.0,
+      {250.0,
+       -63.0,
        {0.4266115225, -0.8910065242, 0.1552738958},
        {-0.3420201433, 0.0000000000, 0.9396926208}},
   };
@@ -340,10 +344,8 @@ TEST(FromAzimuthElevation, MeetsTheDatasetGeneratorAtNumbersNeitherDerived) {
 }
 
 TEST(FromAzimuthElevation, IsPeriodicInAzimuth) {
-  EXPECT_NEAR(AngleBetween(FromAzimuthElevation(10, 20), FromAzimuthElevation(370, 20)),
-              0.0, 1e-9);
+  EXPECT_NEAR(AngleBetween(FromAzimuthElevation(10, 20), FromAzimuthElevation(370, 20)), 0.0, 1e-9);
 }
-
 
 TEST(Vec3Maths, DotAndCrossFollowTheRightHandRule) {
   const Vec3 x{1, 0, 0};
@@ -387,8 +389,8 @@ TEST(AngleBetweenDirections, ADegenerateDirectionIsNotAnAngleEvenWhenItIsInfinit
   // would read as inside the cone, and `angle <= cone` as outside it.
   const double inf = std::numeric_limits<double>::infinity();
   const double nan = std::numeric_limits<double>::quiet_NaN();
-  for (const Vec3 degenerate : {Vec3{inf, 0, 0}, Vec3{-inf, 0, 0}, Vec3{nan, 0, 0}, Vec3{0, 0, 0},
-                                Vec3{inf, inf, inf}}) {
+  for (const Vec3 degenerate :
+       {Vec3{inf, 0, 0}, Vec3{-inf, 0, 0}, Vec3{nan, 0, 0}, Vec3{0, 0, 0}, Vec3{inf, inf, inf}}) {
     EXPECT_DOUBLE_EQ(AngleBetweenDirections(degenerate, Vec3{1, 0, 0}), 0.0);
     EXPECT_DOUBLE_EQ(AngleBetweenDirections(Vec3{1, 0, 0}, degenerate), 0.0);
   }
@@ -489,17 +491,19 @@ TEST(RollBetween, ReadsTheSameRollFromEitherSignOfTheSameRotation) {
 // azimuth times the sine of the elevation. The figure the declaration quotes, and the horizon,
 // where it is zero.
 TEST(RollBetween, TwoLevelOrientationsAwayFromTheHorizonAreRolledApart) {
-  EXPECT_NEAR(RollBetween(FromAzimuthElevation(15.0, 30.0), FromAzimuthElevation(0.0, 30.0)) *
-                  kDegPerRad,
-              7.532, 1e-3);
+  EXPECT_NEAR(
+      RollBetween(FromAzimuthElevation(15.0, 30.0), FromAzimuthElevation(0.0, 30.0)) * kDegPerRad,
+      7.532, 1e-3);
   EXPECT_NEAR(RollBetween(FromAzimuthElevation(15.0, 0.0), FromAzimuthElevation(0.0, 0.0)), 0.0,
               1e-12);
 }
 
 // Asking the other way round is the inverse turn.
 TEST(RollBetween, IsAntisymmetric) {
-  const Quat a = Multiply(FromAxisAngle(Vec3{0.3, -0.8, 0.5}, 0.7), FromAzimuthElevation(37.0, -12.0));
-  const Quat b = Multiply(FromAxisAngle(Vec3{-0.2, 0.4, 0.9}, -1.9), FromAzimuthElevation(-81.0, 48.0));
+  const Quat a =
+      Multiply(FromAxisAngle(Vec3{0.3, -0.8, 0.5}, 0.7), FromAzimuthElevation(37.0, -12.0));
+  const Quat b =
+      Multiply(FromAxisAngle(Vec3{-0.2, 0.4, 0.9}, -1.9), FromAzimuthElevation(-81.0, 48.0));
   const double forward = RollBetween(a, b);
   ASSERT_GT(std::abs(forward), 0.1) << "a pair with no roll between them cannot show a sign";
   EXPECT_NEAR(RollBetween(b, a), -forward, 1e-12);

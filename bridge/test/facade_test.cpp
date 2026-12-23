@@ -40,7 +40,7 @@ Response Call(const std::string& wireName, const std::vector<uint8_t>& args = {}
 Status ReadStatus(wire::Reader& in) {
   Status status;
   status.code = static_cast<StatusCode>(in.GetI32());
-  in.GetString();                     // component, not asserted on here
+  in.GetString();  // component, not asserted on here
   status.detail = in.GetString();
   return status;
 }
@@ -145,9 +145,9 @@ TEST(Facade, ASelectionCrossesTheBoundaryBothWays) {
   // The candidate arrives as the number that was sent. The bound on it is checked before the document is
   // read, so the two answers on either side of it differ, and a candidate that changed places with the cell
   // answers the other way.
-  for (const auto& [value, expected] : {std::pair{4503599627370496.0, StatusCode::InvalidArgument},
-                                        std::pair{4503599627370495.0,
-                                                  StatusCode::FailedPrecondition}}) {
+  for (const auto& [value, expected] :
+       {std::pair{4503599627370496.0, StatusCode::InvalidArgument},
+        std::pair{4503599627370495.0, StatusCode::FailedPrecondition}}) {
     wire::Writer edge;
     edge.PutF64(project);
     edge.PutF64(3.0);
@@ -174,7 +174,7 @@ TEST(Facade, ASelectionCrossesTheBoundaryBothWays) {
 
 TEST(Facade, ADomainFailureCrossesAsAStatusNotAsATrap) {
   wire::Writer args;
-  args.PutString("");                 // an untitled project is refused by the manager
+  args.PutString("");  // an untitled project is refused by the manager
   Response response = Call("ProjectManager.create", args.bytes());
   wire::Reader in = response.reader();
   EXPECT_EQ(ReadStatus(in).code, StatusCode::InvalidArgument);
@@ -221,8 +221,8 @@ TEST(Facade, StartingACaptureSessionFailsHonestlyWithoutASensor) {
 TEST(Facade, ATruncatedStructArgumentIsReportedAsAStatusNotAnEmptyBuffer) {
   // Whatever sent this, the answer is a status. An empty buffer would be reported as a malformed response.
   wire::Writer args;
-  args.PutF64(1.0);          // node id
-  args.PutF64(5.0);          // frameCount, then the BurstSpec simply stops
+  args.PutF64(1.0);  // node id
+  args.PutF64(5.0);  // frameCount, then the BurstSpec simply stops
   Response response = Call("CaptureSessionManager.armBurst", args.bytes());
   ASSERT_FALSE(response.bytes.empty()) << "the facade returned nothing at all";
   wire::Reader in = response.reader();
@@ -234,9 +234,9 @@ TEST(Facade, APreviewRequestReachesTheManagerRatherThanStoppingAtTheArguments) {
   // manager's answer, for want of a session. Read in the wrong order, they would end in the facade's own
   // `InvalidArgument`.
   wire::Writer args;
-  args.PutF64(1.0);          // node
-  args.PutF64(1.0);          // candidate
-  args.PutF64(128.0);        // maxEdge
+  args.PutF64(1.0);    // node
+  args.PutF64(1.0);    // candidate
+  args.PutF64(128.0);  // maxEdge
   Response response = Call("CaptureSessionManager.candidatePreview", args.bytes());
   ASSERT_FALSE(response.bytes.empty()) << "the facade returned nothing at all";
   wire::Reader in = response.reader();
@@ -245,7 +245,7 @@ TEST(Facade, APreviewRequestReachesTheManagerRatherThanStoppingAtTheArguments) {
 
 TEST(Facade, ATruncatedPreviewRequestIsReportedAsAStatus) {
   wire::Writer args;
-  args.PutF64(1.0);          // a node, and then the request simply stops
+  args.PutF64(1.0);  // a node, and then the request simply stops
   Response response = Call("CaptureSessionManager.candidatePreview", args.bytes());
   ASSERT_FALSE(response.bytes.empty());
   wire::Reader in = response.reader();
@@ -255,13 +255,13 @@ TEST(Facade, ATruncatedPreviewRequestIsReportedAsAStatus) {
 TEST(Facade, AnIntegerArgumentThatIsNotOneIsRefusedRatherThanCast) {
   // Every number crosses as a double, and to cast a NaN, or one outside the range, to an integer is
   // undefined. So the reader refuses the message.
-  for (const double raw : {std::numeric_limits<double>::quiet_NaN(),
-                           std::numeric_limits<double>::infinity(),
-                           1e300, -1e300, 2147483648.0, -2147483649.0, 12.5}) {
+  for (const double raw :
+       {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(), 1e300,
+        -1e300, 2147483648.0, -2147483649.0, 12.5}) {
     wire::Writer args;
-    args.PutF64(1.0);          // node
-    args.PutF64(1.0);          // candidate
-    args.PutF64(raw);          // maxEdge, which is an int32_t on the other side
+    args.PutF64(1.0);  // node
+    args.PutF64(1.0);  // candidate
+    args.PutF64(raw);  // maxEdge, which is an int32_t on the other side
     Response response = Call("CaptureSessionManager.candidatePreview", args.bytes());
     ASSERT_FALSE(response.bytes.empty()) << "the facade returned nothing at all for " << raw;
     wire::Reader in = response.reader();
@@ -291,7 +291,7 @@ TEST(Facade, AListCountIsRefusedWhenThePayloadCouldNotPossiblyHoldThatMany) {
   wire::Writer args;
   args.PutCount(kClaimed);
   std::vector<uint8_t> payload = args.bytes();
-  payload.resize(payload.size() + kClaimed, 0);   // one byte per element promised
+  payload.resize(payload.size() + kClaimed, 0);  // one byte per element promised
 
   Response response = Call("CaptureSessionManager.fillGaps", payload);
   ASSERT_FALSE(response.bytes.empty());
@@ -303,7 +303,7 @@ TEST(Facade, AListCountIsRefusedWhenThePayloadCouldNotPossiblyHoldThatMany) {
 
 TEST(Facade, ATruncatedListArgumentIsReportedAsAStatus) {
   wire::Writer args;
-  args.PutCount(4);          // four gaps promised, none supplied
+  args.PutCount(4);  // four gaps promised, none supplied
   Response response = Call("CaptureSessionManager.fillGaps", args.bytes());
   ASSERT_FALSE(response.bytes.empty());
   wire::Reader in = response.reader();
@@ -314,8 +314,7 @@ TEST(Facade, ATruncatedListArgumentIsReportedAsAStatus) {
 
 TEST(Facade, AnIdThatIsNotAWholeNumberIsRefused) {
   // Ids cross as doubles, and a client can send any. To convert one of these to `uint64_t` is undefined.
-  for (const double bad : {std::numeric_limits<double>::quiet_NaN(),
-                           -1.0, 0.5, 1e300}) {
+  for (const double bad : {std::numeric_limits<double>::quiet_NaN(), -1.0, 0.5, 1e300}) {
     wire::Writer args;
     args.PutF64(bad);
     Response response = Call("ProjectManager.delete", args.bytes());
@@ -362,8 +361,8 @@ TEST(Facade, ABuildIsStartedForTheProjectItNames) {
   const double id = created.GetF64();
   const Status empty = start(id);
   EXPECT_EQ(empty.code, StatusCode::NotFound);
-  EXPECT_EQ(empty.detail, "project " + std::to_string(static_cast<uint64_t>(id))
-                              + " holds no capture");
+  EXPECT_EQ(empty.detail,
+            "project " + std::to_string(static_cast<uint64_t>(id)) + " holds no capture");
 }
 
 TEST(Facade, TheResultBufferSurvivesUntilTheNextCall) {

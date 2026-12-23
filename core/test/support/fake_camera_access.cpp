@@ -24,8 +24,7 @@ Result<CameraCapabilities> FakeCameraAccess::Open(const CameraOpenSpec&) {
   // Counted before the refusal, because a refused open has already raised the prompt.
   ++opens_;
   if (fail_open_) {
-    return Err<CameraCapabilities>(StatusCode::CameraUnavailable, kComponent,
-                                   "no usable camera");
+    return Err<CameraCapabilities>(StatusCode::CameraUnavailable, kComponent, "no usable camera");
   }
   open_ = true;
   return Ok(capabilities_);

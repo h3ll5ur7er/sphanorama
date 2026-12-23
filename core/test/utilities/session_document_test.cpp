@@ -74,8 +74,10 @@ constexpr const char* kText =
     "tier 0\n"
     "lens 0 0\n"
     "spec 2 65.5 51.25 0.375 7.5 0 3\n"
-    "cell 11 2 0.90909090909090906 0.090909090909090912 0.18181818181818182 0.36363636363636365 6.25\n"
-    "cell 12 3 0.36363636363636365 -0.90909090909090906 0.090909090909090912 -0.18181818181818182 5.5\n"
+    "cell 11 2 0.90909090909090906 0.090909090909090912 0.18181818181818182 0.36363636363636365 "
+    "6.25\n"
+    "cell 12 3 0.36363636363636365 -0.90909090909090906 0.090909090909090912 -0.18181818181818182 "
+    "5.5\n"
     "candidate 31 12 101 202 4 1280 960 5120 -7000000001 0 9000000002"
     " 0.18181818181818182 0.36363636363636365 -0.090909090909090912 0.90909090909090906"
     " -0.5 0.25 0.125 0.75 0 1145.5 117.25 1 0 0 0\n"
@@ -144,7 +146,9 @@ bool Reads(const std::string& text) {
   return DecodeSessionDocument(text, document);
 }
 
-TEST(SessionDocument, IsWrittenAsThisText) { EXPECT_EQ(EncodeSessionDocument(Full()), kText); }
+TEST(SessionDocument, IsWrittenAsThisText) {
+  EXPECT_EQ(EncodeSessionDocument(Full()), kText);
+}
 
 TEST(SessionDocument, GivesBackEveryFieldItKeeps) {
   SessionDocument read;
@@ -168,7 +172,8 @@ TEST(SessionDocument, GivesADoubleBackBitForBit) {
 TEST(SessionDocument, ReadsAnEarlierBuildsDocument) {
   std::string older = Replaced(kText, "lens 0 0\n", "lens 4000 3000\n");
   older = Replaced(older, " -7000000001 0 ", " -7000000001 18446744073709551615 ");
-  older = Replaced(older, " 0.75 0 1145.5 117.25 1 0 0 0\n", " 0.75 0 1145.5 0 0.625 4.5 5.5 6.5\n");
+  older =
+      Replaced(older, " 0.75 0 1145.5 117.25 1 0 0 0\n", " 0.75 0 1145.5 0 0.625 4.5 5.5 6.5\n");
   older = Replaced(older, " 0 1 1145.5 117.25 1 0 0 0\n", " 0 0 1145.5 0 -nan nan inf -inf\n");
   SessionDocument read;
   ASSERT_TRUE(DecodeSessionDocument(older, read));
@@ -269,8 +274,8 @@ TEST(SessionDocument, RefusesAShapeItDoesNotKnow) {
 }
 
 TEST(SessionDocument, RefusesADocumentMissingALine) {
-  for (const char* line : {"session 41 53\n", "tier 0\n", "lens 0 0\n",
-                           "spec 2 65.5 51.25 0.375 7.5 0 3\n"}) {
+  for (const char* line :
+       {"session 41 53\n", "tier 0\n", "lens 0 0\n", "spec 2 65.5 51.25 0.375 7.5 0 3\n"}) {
     EXPECT_FALSE(Reads(Replaced(kText, line, ""))) << line;
   }
   std::string noCells = kText;
@@ -286,7 +291,8 @@ TEST(SessionDocument, RefusesALineTooLongOrTooShort) {
     const size_t end = text.find('\n', begin);
     const std::string line = text.substr(begin, end - begin);
     EXPECT_FALSE(Reads(Replaced(text, line + "\n", line + " 1\n"))) << line;
-    EXPECT_FALSE(Reads(Replaced(text, line + "\n", line.substr(0, line.rfind(' ')) + "\n"))) << line;
+    EXPECT_FALSE(Reads(Replaced(text, line + "\n", line.substr(0, line.rfind(' ')) + "\n")))
+        << line;
     begin = end + 1;
   }
   EXPECT_FALSE(Reads(Replaced(kText, "1145.5", "1145.5x")));

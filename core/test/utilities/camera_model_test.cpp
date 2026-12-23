@@ -22,7 +22,9 @@ constexpr double kInf = std::numeric_limits<double>::infinity();
 // 66 degrees across the short edge of a 960x1280 portrait frame, so fx and fy differ (739 and 1372)
 // and a test that confuses the axes fails. The app puts the angle on the long edge: see
 // `deriveFieldOfView` in `shell/src/access/capture-host.ts`.
-Intrinsics Phone() { return LensFromFieldOfView(66.0, 50.0, 960, 1280); }
+Intrinsics Phone() {
+  return LensFromFieldOfView(66.0, 50.0, 960, 1280);
+}
 
 // A direction `degrees` off the forward axis, toward +X (right) when `axis` is 0 and toward +Y (up)
 // when it is 1. Not built from a quaternion, so a bug in the rotation utilities cannot make this
@@ -568,9 +570,9 @@ TEST(Project, MeetsTheDatasetGeneratorAcrossLensFamilies) {
     lens.k3 = c.k3;
     lens.p1 = c.p1;
     lens.p2 = c.p2;
-    SCOPED_TRACE(::testing::Message() << "k=(" << c.k1 << ", " << c.k2 << ", " << c.k3 << ") p=("
-                                      << c.p1 << ", " << c.p2 << ") at (" << c.xn << ", " << c.yn
-                                      << ")");
+    SCOPED_TRACE(::testing::Message()
+                 << "k=(" << c.k1 << ", " << c.k2 << ", " << c.k3 << ") p=(" << c.p1 << ", " << c.p2
+                 << ") at (" << c.xn << ", " << c.yn << ")");
     const ProjectedPixel pixel = Project(lens, Vec3{c.xn, -c.yn, -1.0});
     ASSERT_TRUE(pixel.valid);
     EXPECT_NEAR((pixel.pixel.x - lens.cx) / lens.fx, c.xd, 1e-9);
@@ -610,8 +612,8 @@ TEST(Project, TheDistortionTermsAreOpenCVsInOpenCVsOrder) {
 TEST(Project, AnyOneCoefficientAloneBendsTheImage) {
   const Vec3 off{0.3, -0.2, -1.0};
   const Pixel straight = Project(Phone(), off).pixel;
-  for (double Intrinsics::*coefficient : {&Intrinsics::k1, &Intrinsics::k2, &Intrinsics::k3,
-                                          &Intrinsics::p1, &Intrinsics::p2}) {
+  for (double Intrinsics::* coefficient :
+       {&Intrinsics::k1, &Intrinsics::k2, &Intrinsics::k3, &Intrinsics::p1, &Intrinsics::p2}) {
     Intrinsics lens = Phone();
     lens.*coefficient = 0.05;
     const ProjectedPixel bent = Project(lens, off);
@@ -859,8 +861,7 @@ TEST(Unproject, OnATangentialLensTheLastAnswerOnEveryRayIsHeldToTheTolerance) {
     ASSERT_TRUE(there.valid) << degrees << " degrees";
     const double miss =
         std::hypot((there.pixel.x - pixel.x) / lens.fx, (there.pixel.y - pixel.y) / lens.fy);
-    EXPECT_LE(miss, 1e-9 * (1.0 + 1e-6))
-        << degrees << " degrees, at " << pixel.x << "," << pixel.y;
+    EXPECT_LE(miss, 1e-9 * (1.0 + 1e-6)) << degrees << " degrees, at " << pixel.x << "," << pixel.y;
   }
   // Or the frame holds no fold on most rays and the loop above asserted nothing. 18 of 24 have one.
   EXPECT_GE(raysWithAnEdge, 12);
@@ -1010,8 +1011,8 @@ TEST(LensForFrame, ADirectionLandsWhereTheTurnedFrameHoldsThePixelItLandedOnBefo
 
 TEST(LensForFrame, TurningTwiceIsTheLensItself) {
   const Intrinsics lens = RadialPhone();
-  const Intrinsics back = LensForFrame(LensForFrame(lens, lens.height, lens.width), lens.width,
-                                       lens.height);
+  const Intrinsics back =
+      LensForFrame(LensForFrame(lens, lens.height, lens.width), lens.width, lens.height);
   EXPECT_EQ(back.fx, lens.fx);
   EXPECT_EQ(back.fy, lens.fy);
   EXPECT_EQ(back.cx, lens.cx);

@@ -26,7 +26,9 @@ namespace {
 
 constexpr double kDegPerRad = 180.0 / std::numbers::pi;
 
-Intrinsics Phone() { return LensFromFieldOfView(66.0, 50.0, 960, 1280); }
+Intrinsics Phone() {
+  return LensFromFieldOfView(66.0, 50.0, 960, 1280);
+}
 
 Intrinsics Distorted() {
   Intrinsics lens = Phone();
@@ -48,7 +50,9 @@ cv::Mat DistCoeffs(const Intrinsics& lens) {
 }
 
 // Camera space here is -Z forward and +Y up, and OpenCV's is +Z forward and +Y down.
-cv::Point3d ToOpenCV(const Vec3& d) { return cv::Point3d(d.x, -d.y, -d.z); }
+cv::Point3d ToOpenCV(const Vec3& d) {
+  return cv::Point3d(d.x, -d.y, -d.z);
+}
 
 std::vector<cv::Point2d> ProjectWithOpenCV(const Intrinsics& lens,
                                            const std::vector<cv::Point3d>& points) {
@@ -127,7 +131,6 @@ TEST(CameraModelAgainstOpenCV, TheWideLensOpenCVsOwnInverseCannotSolveIsSolvedHe
   EXPECT_LT(AngleBetweenDirections(back.direction, edge) * kDegPerRad, 1e-6);
 }
 
-
 // The rotation that best carries `from` onto `to`, both unit directions, by Kabsch. With no guard
 // against a degenerate set or a reflection, because a frame's worth of correspondences is neither.
 //
@@ -136,9 +139,10 @@ TEST(CameraModelAgainstOpenCV, TheWideLensOpenCVsOwnInverseCannotSolveIsSolvedHe
 cv::Matx33d BestRotation(const std::vector<cv::Vec3d>& from, const std::vector<cv::Vec3d>& to) {
   cv::Matx33d covariance = cv::Matx33d::zeros();
   for (size_t at = 0; at < from.size(); ++at) {
-    covariance += cv::Matx33d(to[at][0] * from[at][0], to[at][0] * from[at][1], to[at][0] * from[at][2],
-                              to[at][1] * from[at][0], to[at][1] * from[at][1], to[at][1] * from[at][2],
-                              to[at][2] * from[at][0], to[at][2] * from[at][1], to[at][2] * from[at][2]);
+    covariance +=
+        cv::Matx33d(to[at][0] * from[at][0], to[at][0] * from[at][1], to[at][0] * from[at][2],
+                    to[at][1] * from[at][0], to[at][1] * from[at][1], to[at][1] * from[at][2],
+                    to[at][2] * from[at][0], to[at][2] * from[at][1], to[at][2] * from[at][2]);
   }
   cv::Matx33d u, vt;
   cv::Matx31d w;
@@ -162,12 +166,14 @@ cv::Matx33d TurnAbout(const cv::Vec3d& axis, double degrees) {
   const cv::Vec3d n = cv::normalize(axis);
   const double t = degrees / kDegPerRad;
   const double c = std::cos(t), s = std::sin(t), k = 1.0 - c;
-  return cv::Matx33d(c + n[0] * n[0] * k,        n[0] * n[1] * k - n[2] * s, n[0] * n[2] * k + n[1] * s,
-                     n[1] * n[0] * k + n[2] * s, c + n[1] * n[1] * k,        n[1] * n[2] * k - n[0] * s,
+  return cv::Matx33d(c + n[0] * n[0] * k, n[0] * n[1] * k - n[2] * s, n[0] * n[2] * k + n[1] * s,
+                     n[1] * n[0] * k + n[2] * s, c + n[1] * n[1] * k, n[1] * n[2] * k - n[0] * s,
                      n[2] * n[0] * k - n[1] * s, n[2] * n[1] * k + n[0] * s, c + n[2] * n[2] * k);
 }
 
-cv::Vec3d ToCv(const Vec3& v) { return cv::Vec3d(v.x, v.y, v.z); }
+cv::Vec3d ToCv(const Vec3& v) {
+  return cv::Vec3d(v.x, v.y, v.z);
+}
 
 // The correspondences in the model's own corner convention: every pixel centre of `lens` whose
 // image after `about` lands inside the frame. Built once for each turn, so every row of a table is
@@ -231,11 +237,14 @@ TEST(CameraModelAgainstOpenCV, TheHalfPixelShiftCostsTheAngleADR0061Publishes) {
   // move with `fy`. That is why `fy` is checked above.
   ASSERT_EQ(inA.size(), 160000u) << "the overlap is not the one the ADR's figures were measured on";
 
-  struct Row { double shift; double expectedDeg; };
+  struct Row {
+    double shift;
+    double expectedDeg;
+  };
   // ADR 0061's figures. What a wrong lens or a reversed turn moves grows with the distance from
   // `+0.50`, so the upper rows are the sensitive ones.
-  const Row rows[] = {{-0.50, 0.021008}, {-0.25, 0.015752}, {0.00, 0.010498},
-                      {0.25, 0.005248},  {0.50, 0.000000}};
+  const Row rows[] = {
+      {-0.50, 0.021008}, {-0.25, 0.015752}, {0.00, 0.010498}, {0.25, 0.005248}, {0.50, 0.000000}};
 
   for (const Row& row : rows) {
     // `b` holds `turn.t() * a`, so the rotation that carries b onto a is `turn` itself. The other
@@ -304,7 +313,10 @@ TEST(CameraModelAgainstOpenCV, TheHalfPixelShiftCostsTheCommittedLensTheAngleADR
   Correspond(lens, turn, &inA, &inB);
   ASSERT_EQ(inA.size(), 1488u) << "the overlap is not the one the ADR's figures were measured on";
 
-  struct Row { double shift; double expectedDeg; };
+  struct Row {
+    double shift;
+    double expectedDeg;
+  };
   // `-0.5` is 2.0037 times `+0.0` and not twice it, because the tangent of a growing offset is not
   // quite linear in it. `+0.5` is exact by construction, so it checks the fit and not the lens.
   const Row rows[] = {{-0.50, 0.108482}, {0.00, 0.054141}, {0.50, 0.000000}};

@@ -31,7 +31,7 @@ constexpr int32_t kHeight = 48;
 constexpr double kHorizontalFovDeg = 66.0;
 constexpr double kVerticalFovDeg = 50.0;
 constexpr ProjectId kProject{7};
-constexpr ProjectId kAnother{8};   // whose capture the store is opened for under a build
+constexpr ProjectId kAnother{8};  // whose capture the store is opened for under a build
 
 // Extraction pins and releases the frame it is handed, as the real engine does, so a spilled frame
 // comes back resident and the manager has to put it back. Each feature set is two real frames in
@@ -177,7 +177,8 @@ class ScriptedCompositionEngine final : public ICompositionEngine {
       return failure;
     }
     if (!draft.preview.id.valid()) {
-      SPH_TRY(draft.preview, store_.Allocate(maxWidth + paddedBy, maxWidth / 2, PixelFormat::RGBA8));
+      SPH_TRY(draft.preview,
+              store_.Allocate(maxWidth + paddedBy, maxWidth / 2, PixelFormat::RGBA8));
       draft.preview.width = maxWidth;
       draft.preview.height += claimedRows;
       piecesDone = 0;
@@ -262,7 +263,8 @@ class ReluctantFrameStore final : public IFrameStoreAccess {
   Result<std::span<uint8_t>> Pin(const FrameRef& frame) override {
     if (pinRefusals > 0) {
       --pinRefusals;
-      return Err<std::span<uint8_t>>(StatusCode::Internal, "test", "will not fault it in this time");
+      return Err<std::span<uint8_t>>(StatusCode::Internal, "test",
+                                     "will not fault it in this time");
     }
     return real_.Pin(frame);
   }
@@ -322,7 +324,8 @@ class UnreadableDocumentStore final : public IProjectStoreAccess {
   Result<std::vector<ProjectId>> ListProjects() override { return real_.ListProjects(); }
   Result<ProjectId> IssueProjectId() override { return real_.IssueProjectId(); }
   Result<std::string> ReadDocument(ProjectId project, std::string_view key) override {
-    if (key == key_) return Err<std::string>(StatusCode::StorageQuotaExceeded, "test", "unreadable");
+    if (key == key_)
+      return Err<std::string>(StatusCode::StorageQuotaExceeded, "test", "unreadable");
     return real_.ReadDocument(project, key);
   }
   Status WriteDocument(ProjectId project, std::string_view key, std::string_view value) override {
@@ -346,8 +349,7 @@ class PanoramaBuildManagerTest : public ::testing::Test {
   // capture would have written it down.
   void CaptureRing(int count) {
     for (int i = 0; i < count; ++i) {
-      AddCandidate(NodeId{static_cast<uint64_t>(i + 1)},
-                   FromAzimuthElevation(30.0 * i, 0.0));
+      AddCandidate(NodeId{static_cast<uint64_t>(i + 1)}, FromAzimuthElevation(30.0 * i, 0.0));
     }
     WriteDocument();
   }
@@ -372,8 +374,9 @@ class PanoramaBuildManagerTest : public ::testing::Test {
     document_.spec.horizontalFovDeg = kHorizontalFovDeg;
     document_.spec.verticalFovDeg = kVerticalFovDeg;
     LayCells(document_);
-    ASSERT_TRUE(projects_.WriteDocument(kProject, kSessionDocumentKey,
-                                        EncodeSessionDocument(document_)).ok());
+    ASSERT_TRUE(
+        projects_.WriteDocument(kProject, kSessionDocumentKey, EncodeSessionDocument(document_))
+            .ok());
   }
 
   // The plan a capture writes down beside its candidates (ADR 0077): a cell for every id a
@@ -415,8 +418,8 @@ class PanoramaBuildManagerTest : public ::testing::Test {
         break;
       }
       seen.push_back(progress.value);
-      if (progress.value.stage == BuildStage::Complete
-          || progress.value.stage == BuildStage::Failed) {
+      if (progress.value.stage == BuildStage::Complete ||
+          progress.value.stage == BuildStage::Failed) {
         break;
       }
     }
@@ -443,8 +446,9 @@ TEST_F(PanoramaBuildManagerTest, StartRefusesAProjectThatDoesNotExist) {
 // The title is what makes a project one, as it is for `Begin`.
 TEST_F(PanoramaBuildManagerTest, StartRefusesACaptureInAProjectNobodyCreated) {
   CaptureRing(2);
-  ASSERT_TRUE(projects_.WriteDocument(ProjectId{99}, kSessionDocumentKey,
-                                      EncodeSessionDocument(document_)).ok());
+  ASSERT_TRUE(
+      projects_.WriteDocument(ProjectId{99}, kSessionDocumentKey, EncodeSessionDocument(document_))
+          .ok());
   const auto started = manager_.Start(ProjectId{99}, BuildSpec{});
   EXPECT_EQ(started.status.code, StatusCode::NotFound);
   EXPECT_EQ(started.status.detail, "project 99 does not exist");
@@ -544,8 +548,9 @@ TEST_F(PanoramaBuildManagerTest, StartRefusesAFieldOfViewThatIsNotALens) {
         std::pair{-5.0, kVerticalFovDeg}, std::pair{kHorizontalFovDeg, -5.0}}) {
     document_.spec.horizontalFovDeg = horizontal;
     document_.spec.verticalFovDeg = vertical;
-    ASSERT_TRUE(projects_.WriteDocument(kProject, kSessionDocumentKey,
-                                        EncodeSessionDocument(document_)).ok());
+    ASSERT_TRUE(
+        projects_.WriteDocument(kProject, kSessionDocumentKey, EncodeSessionDocument(document_))
+            .ok());
     // The detail too, because the size check reads every frame through this lens and would refuse
     // with the same code.
     const Result<BuildId> started = manager_.Start(kProject, BuildSpec{});
@@ -563,8 +568,9 @@ TEST_F(PanoramaBuildManagerTest, TheWiderAngleIsTheLongerEdgesWhicheverWayTheCap
   CaptureRing(12);
   document_.spec.horizontalFovDeg = kVerticalFovDeg;
   document_.spec.verticalFovDeg = kHorizontalFovDeg;
-  ASSERT_TRUE(projects_.WriteDocument(kProject, kSessionDocumentKey,
-                                      EncodeSessionDocument(document_)).ok());
+  ASSERT_TRUE(
+      projects_.WriteDocument(kProject, kSessionDocumentKey, EncodeSessionDocument(document_))
+          .ok());
   auto build = manager_.Start(kProject, BuildSpec{});
   ASSERT_TRUE(build.ok()) << build.status.detail;
   RunToEnd(build.value);
@@ -580,10 +586,10 @@ TEST_F(PanoramaBuildManagerTest, ACaptureWithThePhoneTurnedPartwayThroughBuilds)
   for (int i = 0; i < 12; ++i) {
     const bool turned = i >= 5;
     const Quat looking = FromAzimuthElevation(30.0 * i, 0.0);
-    AddCandidate(NodeId{static_cast<uint64_t>(i + 1)},
-                 turned ? Multiply(looking, FromAxisAngle(Vec3{0, 0, 1}, std::numbers::pi / 2))
-                        : looking,
-                 turned ? kHeight : kWidth, turned ? kWidth : kHeight);
+    AddCandidate(
+        NodeId{static_cast<uint64_t>(i + 1)},
+        turned ? Multiply(looking, FromAxisAngle(Vec3{0, 0, 1}, std::numbers::pi / 2)) : looking,
+        turned ? kHeight : kWidth, turned ? kWidth : kHeight);
   }
   WriteDocument();
   auto build = manager_.Start(kProject, BuildSpec{});
@@ -606,10 +612,10 @@ TEST_F(PanoramaBuildManagerTest, TheLensIsLongEdgeAcrossWhicheverWayTheFirstFram
   for (int i = 0; i < 12; ++i) {
     const bool turned = i < 5;
     const Quat looking = FromAzimuthElevation(30.0 * i, 0.0);
-    AddCandidate(NodeId{static_cast<uint64_t>(i + 1)},
-                 turned ? Multiply(looking, FromAxisAngle(Vec3{0, 0, 1}, std::numbers::pi / 2))
-                        : looking,
-                 turned ? kHeight : kWidth, turned ? kWidth : kHeight);
+    AddCandidate(
+        NodeId{static_cast<uint64_t>(i + 1)},
+        turned ? Multiply(looking, FromAxisAngle(Vec3{0, 0, 1}, std::numbers::pi / 2)) : looking,
+        turned ? kHeight : kWidth, turned ? kWidth : kHeight);
   }
   WriteDocument();
   auto build = manager_.Start(kProject, BuildSpec{});
@@ -680,8 +686,10 @@ TEST_F(PanoramaBuildManagerTest, ACellGivesTheCandidateSomebodyChose) {
   const Candidate chosen = AddCandidate(NodeId{1}, FromAzimuthElevation(0.5, 0.0));
   const Candidate other = AddCandidate(NodeId{2}, FromAzimuthElevation(30.0, 0.0));
   WriteDocument();
-  ASSERT_TRUE(projects_.WriteDocument(kProject, SelectionDocumentKey(NodeId{1}),
-                                      std::to_string(chosen.id.value)).ok());
+  ASSERT_TRUE(
+      projects_
+          .WriteDocument(kProject, SelectionDocumentKey(NodeId{1}), std::to_string(chosen.id.value))
+          .ok());
   auto build = manager_.Start(kProject, BuildSpec{});
   ASSERT_TRUE(build.ok()) << build.status.detail;
   RunToEnd(build.value);
@@ -695,8 +703,10 @@ TEST_F(PanoramaBuildManagerTest, APickTheCellNoLongerHoldsGivesWayToTheRanking) 
   const Candidate best = AddCandidate(NodeId{1}, FromAzimuthElevation(0.0, 0.0));
   const Candidate elsewhere = AddCandidate(NodeId{2}, FromAzimuthElevation(30.0, 0.0));
   WriteDocument();
-  ASSERT_TRUE(projects_.WriteDocument(kProject, SelectionDocumentKey(NodeId{1}),
-                                      std::to_string(elsewhere.id.value)).ok());
+  ASSERT_TRUE(projects_
+                  .WriteDocument(kProject, SelectionDocumentKey(NodeId{1}),
+                                 std::to_string(elsewhere.id.value))
+                  .ok());
   auto build = manager_.Start(kProject, BuildSpec{});
   ASSERT_TRUE(build.ok()) << build.status.detail;
   RunToEnd(build.value);
@@ -758,8 +768,10 @@ TEST_F(PanoramaBuildManagerTest, ACaptureThatCannotBeReadIsNotAProjectWithNoCapt
 // ranking, the cell would use a frame the strip shows as not picked.
 TEST_F(PanoramaBuildManagerTest, APickNewerThanTheDocumentRefusesTheBuild) {
   CaptureRing(2);
-  ASSERT_TRUE(projects_.WriteDocument(kProject, SelectionDocumentKey(NodeId{1}),
-                                      std::to_string(document_.nextCandidate)).ok());
+  ASSERT_TRUE(projects_
+                  .WriteDocument(kProject, SelectionDocumentKey(NodeId{1}),
+                                 std::to_string(document_.nextCandidate))
+                  .ok());
   EXPECT_EQ(manager_.Start(kProject, BuildSpec{}).status.code, StatusCode::FailedPrecondition);
   EXPECT_TRUE(registration_.extracted.empty());
 }
@@ -805,10 +817,10 @@ TEST_F(PanoramaBuildManagerTest, EachPollDoesOneStep) {
     const int work = registration_.refines + composition_.renders + planner_.judged;
     auto progress = manager_.Poll(build.value);
     ASSERT_TRUE(progress.ok()) << progress.status.detail;
-    const size_t did = (registration_.extracted.size() - extractedBefore)
-                       + (registration_.asked.size() - askedBefore)
-                       + static_cast<size_t>(registration_.refines + composition_.renders
-                                             + planner_.judged - work);
+    const size_t did =
+        (registration_.extracted.size() - extractedBefore) +
+        (registration_.asked.size() - askedBefore) +
+        static_cast<size_t>(registration_.refines + composition_.renders + planner_.judged - work);
     EXPECT_EQ(did, 1u) << "step " << step;
     EXPECT_GT(progress.value.fraction, last) << "step " << step;
     last = progress.value.fraction;
@@ -928,9 +940,9 @@ TEST_F(PanoramaBuildManagerTest, ProgressSaysHowTheSolvePlacedTheFrames) {
   const std::vector<BuildProgress> seen = RunToEnd(build.value);
   ASSERT_EQ(seen.back().stage, BuildStage::Complete);
   for (const BuildProgress& progress : seen) {
-    const bool known = progress.stage == BuildStage::CoverageCheck
-                       || progress.stage == BuildStage::Projecting
-                       || progress.stage == BuildStage::Complete;
+    const bool known = progress.stage == BuildStage::CoverageCheck ||
+                       progress.stage == BuildStage::Projecting ||
+                       progress.stage == BuildStage::Complete;
     EXPECT_EQ(progress.framesTotal, known ? 5 : 0);
     EXPECT_EQ(progress.framesPlacedBySensor, known ? 2 : 0);
     EXPECT_EQ(progress.pieces, known ? 3 : 0);
@@ -986,8 +998,7 @@ TEST_F(PanoramaBuildManagerTest, APairsPriorIsWhatThePosesSay) {
     poseOf[candidate.frame.id.value] = candidate.pose.orientation;
   }
   for (const auto& asked : registration_.asked) {
-    const Quat expected =
-        Multiply(Conjugate(poseOf.at(asked.b.value)), poseOf.at(asked.a.value));
+    const Quat expected = Multiply(Conjugate(poseOf.at(asked.b.value)), poseOf.at(asked.a.value));
     EXPECT_LT(AngleBetween(asked.prior, expected), 1e-9);
     // Thirty degrees apart, so a prior the other way round is far out.
     EXPECT_GT(AngleBetween(asked.prior, Conjugate(expected)), 0.5);
@@ -1027,7 +1038,8 @@ TEST_F(PanoramaBuildManagerTest, EveryFrameIsPriorToTheSolveWithThePoseItWasTake
     EXPECT_EQ(registration_.refinedPriors[i].pose.confidence,
               document_.candidates[i].pose.confidence);
     EXPECT_EQ(AngleBetween(registration_.refinedPriors[i].pose.orientation,
-                           document_.candidates[i].pose.orientation), 0.0);
+                           document_.candidates[i].pose.orientation),
+              0.0);
   }
 }
 
@@ -1215,7 +1227,8 @@ TEST_F(PanoramaBuildManagerTest, ARefusedPreviewPutsTheCaptureBack) {
     EXPECT_NE(residency.value, Residency::HeapPinned) << "frame " << candidate.frame.id.value;
   }
   EXPECT_EQ(store_.ResidencyOf(cold).value, Residency::Spilled);
-  EXPECT_TRUE(store_.Open(kAnother).ok()) << "a frame left pinned keeps the next capture from starting";
+  EXPECT_TRUE(store_.Open(kAnother).ok())
+      << "a frame left pinned keeps the next capture from starting";
 }
 
 TEST_F(PanoramaBuildManagerTest, ACaptureFrameTheStoreWouldNotPutBackIsTriedAgainOnCancel) {
@@ -1575,7 +1588,9 @@ TEST_F(PanoramaBuildManagerTest, APanoramaWhoseTierCannotBeReadIsNotAGonePanoram
   EXPECT_TRUE(manager.Panorama(build.value).ok());
 }
 
-uint8_t Patterned(size_t i) { return static_cast<uint8_t>(i * 7 + (i >> 8) * 13 + 3); }
+uint8_t Patterned(size_t i) {
+  return static_cast<uint8_t>(i * 7 + (i >> 8) * 13 + 3);
+}
 
 // The preview's own pixels, row by row, copied out of the store, because the page has none to read
 // a handle from (ADR 0071).
@@ -1939,8 +1954,9 @@ TEST_F(PanoramaBuildManagerTest, TheNarrowerFieldOfViewDecidesWhichCellsPair) {
   for (const bool portrait : {false, true}) {
     document_.spec.horizontalFovDeg = portrait ? kVerticalFovDeg : kHorizontalFovDeg;
     document_.spec.verticalFovDeg = portrait ? kHorizontalFovDeg : kVerticalFovDeg;
-    ASSERT_TRUE(projects_.WriteDocument(kProject, kSessionDocumentKey,
-                                        EncodeSessionDocument(document_)).ok());
+    ASSERT_TRUE(
+        projects_.WriteDocument(kProject, kSessionDocumentKey, EncodeSessionDocument(document_))
+            .ok());
     registration_.asked.clear();
     auto build = manager_.Start(kProject, BuildSpec{});
     ASSERT_TRUE(build.ok()) << build.status.detail;
@@ -1983,14 +1999,16 @@ TEST_F(PanoramaBuildManagerTest, GapsAnswerTheCaptureTheDocumentStartReadSaid) {
   document_.session = 5;
   document_.nextCandidate += 7;
   const uint64_t read = document_.nextCandidate;
-  ASSERT_TRUE(projects_.WriteDocument(kProject, kSessionDocumentKey,
-                                      EncodeSessionDocument(document_)).ok());
+  ASSERT_TRUE(
+      projects_.WriteDocument(kProject, kSessionDocumentKey, EncodeSessionDocument(document_))
+          .ok());
   auto build = manager_.Start(kProject, BuildSpec{});
   ASSERT_TRUE(build.ok()) << build.status.detail;
   document_.session = 6;
   document_.nextCandidate += 100;
-  ASSERT_TRUE(projects_.WriteDocument(kProject, kSessionDocumentKey,
-                                      EncodeSessionDocument(document_)).ok());
+  ASSERT_TRUE(
+      projects_.WriteDocument(kProject, kSessionDocumentKey, EncodeSessionDocument(document_))
+          .ok());
   ASSERT_EQ(RunToEnd(build.value).back().stage, BuildStage::Complete);
   auto gaps = manager_.Gaps(build.value);
   ASSERT_TRUE(gaps.ok()) << gaps.status.detail;
@@ -2088,10 +2106,10 @@ TEST_F(PanoramaBuildManagerTest, GapsAreJudgedInAStepOfTheirOwn) {
   }
   // Three extractions, the two pairs of neighbours, the solve, the gaps and the preview. Each
   // progress names the step the next `Poll` does.
-  const std::vector<BuildStage> expected{
-      BuildStage::Features,    BuildStage::Features,      BuildStage::PairwiseMatching,
-      BuildStage::PairwiseMatching, BuildStage::GlobalSolve, BuildStage::CoverageCheck,
-      BuildStage::Projecting,  BuildStage::Complete};
+  const std::vector<BuildStage> expected{BuildStage::Features,         BuildStage::Features,
+                                         BuildStage::PairwiseMatching, BuildStage::PairwiseMatching,
+                                         BuildStage::GlobalSolve,      BuildStage::CoverageCheck,
+                                         BuildStage::Projecting,       BuildStage::Complete};
   EXPECT_EQ(stages, expected);
   EXPECT_EQ(planner_.judged, 1);
 }
@@ -2251,8 +2269,9 @@ TEST_F(PanoramaBuildManagerTest, APlanNoResumeCouldTakeIsNotJudged) {
   CaptureRing(3);
   AddCandidate(NodeId{99}, FromAzimuthElevation(90.0, 0.0));
   document_.nextCandidate = next_candidate_;
-  ASSERT_TRUE(projects_.WriteDocument(kProject, kSessionDocumentKey,
-                                      EncodeSessionDocument(document_)).ok());
+  ASSERT_TRUE(
+      projects_.WriteDocument(kProject, kSessionDocumentKey, EncodeSessionDocument(document_))
+          .ok());
   SessionDocument read;
   ASSERT_TRUE(DecodeSessionDocument(EncodeSessionDocument(document_), read));
   ASSERT_EQ(read.nodes.size(), 3u) << "the premise: no cell 99";
@@ -2311,7 +2330,8 @@ TEST_F(PanoramaBuildManagerTest, AReplanNoResumeCouldTakeIsNotJudged) {
   auto twice = manager_.Gaps(build.value);
   EXPECT_EQ(twice.status.code, StatusCode::Unsupported);
   EXPECT_EQ(twice.status.detail.rfind("this build's planner laid a plan no resume could read: ", 0),
-            0u) << twice.status.detail;
+            0u)
+      << twice.status.detail;
 
   // A spec no plan could have been laid from is not replanned at all.
   planner_.replanned.nodes.pop_back();

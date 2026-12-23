@@ -444,8 +444,10 @@ TEST_F(Projects, AnUnsetIdIsNotASelection) {
   EXPECT_EQ(manager->SetSelection(created.value, NodeId{0}, CandidateId{7}).code,
             StatusCode::InvalidArgument);
   // Nor the largest identity, which no counter can step past.
-  EXPECT_EQ(manager->SetSelection(created.value, NodeId{3},
-                                  CandidateId{std::numeric_limits<uint64_t>::max()}).code,
+  EXPECT_EQ(manager
+                ->SetSelection(created.value, NodeId{3},
+                               CandidateId{std::numeric_limits<uint64_t>::max()})
+                .code,
             StatusCode::InvalidArgument);
 
   // And nothing was written.
@@ -550,9 +552,9 @@ TEST_F(Projects, APickNamesACandidateACaptureIssued) {
   EXPECT_TRUE(manager->SetSelection(created.value, NodeId{3}, CandidateId{7}).ok());
   EXPECT_EQ(manager->SetSelection(created.value, NodeId{4}, CandidateId{8}).code,
             StatusCode::InvalidArgument);
-  EXPECT_EQ(manager->SetSelection(created.value, NodeId{4},
-                                  CandidateId{(uint64_t{1} << 51) - 1}).code,
-            StatusCode::InvalidArgument);
+  EXPECT_EQ(
+      manager->SetSelection(created.value, NodeId{4}, CandidateId{(uint64_t{1} << 51) - 1}).code,
+      StatusCode::InvalidArgument);
   EXPECT_EQ(manager->GetSelection(created.value, NodeId{3}).value.value, 7u);
   EXPECT_EQ(manager->GetSelection(created.value, NodeId{4}).value.value, 0u);
 
@@ -561,8 +563,8 @@ TEST_F(Projects, APickNamesACandidateACaptureIssued) {
   auto edited = Captured("garden", (uint64_t{1} << 52) + 5);
   EXPECT_EQ(manager->SetSelection(edited.value, NodeId{3}, CandidateId{uint64_t{1} << 52}).code,
             StatusCode::InvalidArgument);
-  EXPECT_TRUE(manager->SetSelection(edited.value, NodeId{3},
-                                    CandidateId{(uint64_t{1} << 52) - 1}).ok());
+  EXPECT_TRUE(
+      manager->SetSelection(edited.value, NodeId{3}, CandidateId{(uint64_t{1} << 52) - 1}).ok());
 }
 
 TEST_F(Projects, APickInAProjectNothingWasCapturedInIsRefused) {
@@ -581,7 +583,8 @@ TEST_F(Projects, APickAgainstACaptureThatCannotBeReadIsRefused) {
             StatusCode::Internal);
 
   // The answer `Start` gives a document this build cannot read.
-  ASSERT_TRUE(store.WriteDocument(created.value, kSessionDocumentKey, "sphanorama-session 999").ok());
+  ASSERT_TRUE(
+      store.WriteDocument(created.value, kSessionDocumentKey, "sphanorama-session 999").ok());
   EXPECT_EQ(manager->SetSelection(created.value, NodeId{3}, CandidateId{7}).code,
             StatusCode::Unsupported);
   EXPECT_EQ(manager->GetSelection(created.value, NodeId{3}).value.value, 0u);
@@ -638,8 +641,8 @@ TEST_F(Projects, ExportingSharesWhereItCanAndSavesWhereItCannot) {
 
 // The type a file is handed over as is the format it was written in.
 TEST_F(Projects, AnExportIsHandedOverAsTheFormatItWasWrittenIn) {
-  for (const auto& [format, mime] : {std::pair{EncodeFormat::Png, "image/png"},
-                                     std::pair{EncodeFormat::Avif, "image/avif"}}) {
+  for (const auto& [format, mime] :
+       {std::pair{EncodeFormat::Png, "image/png"}, std::pair{EncodeFormat::Avif, "image/avif"}}) {
     const char* extension = format == EncodeFormat::Png ? "png" : "avif";
     ExportSpec spec = Spec(std::string("kitchen.") + extension);
     spec.encode.format = format;
@@ -690,11 +693,10 @@ TEST_F(Projects, ANameThatSaysAnotherFormatIsRefused) {
   }
   // A base name, with no directory, and with nothing in it that a C string would stop at or a
   // terminal would act on.
-  for (const std::string& name : {std::string("photos/.jpg"), std::string("photos\\x.jpg"),
-                                 std::string("../../x.jpg"), std::string("sphere\0.jpg", 11),
-                                 std::string("sphere\t.jpg"), std::string("sphere\x7f.jpg"),
-                                 std::string("\x1b[2Jsphere.jpg"),
-                                 std::string("sphere\x1f.jpg")}) {
+  for (const std::string& name :
+       {std::string("photos/.jpg"), std::string("photos\\x.jpg"), std::string("../../x.jpg"),
+        std::string("sphere\0.jpg", 11), std::string("sphere\t.jpg"), std::string("sphere\x7f.jpg"),
+        std::string("\x1b[2Jsphere.jpg"), std::string("sphere\x1f.jpg")}) {
     const Status refused = manager->Export(Panorama(), Spec(name));
     EXPECT_EQ(refused.code, StatusCode::InvalidArgument) << name.size();
     EXPECT_EQ(refused.component, "ProjectManager") << name.size();
@@ -704,15 +706,13 @@ TEST_F(Projects, ANameThatSaysAnotherFormatIsRefused) {
                                      std::pair{EncodeFormat::Avif, "kitchen.png"}}) {
     ExportSpec spec = Spec(name);
     spec.encode.format = format;
-    EXPECT_EQ(manager->Export(Panorama(), spec).code, StatusCode::InvalidArgument)
-        << name;
+    EXPECT_EQ(manager->Export(Panorama(), spec).code, StatusCode::InvalidArgument) << name;
   }
   EXPECT_EQ(codec.EncodeCalls(), 0);
   EXPECT_TRUE(exporter.artifacts().empty());
   // Either spelling of JPEG's extension, in either case.
-  for (const std::string name :
-       {"sphere.jpg", "sphere.jpeg", "SPHERE.JPG", "the.sphere.Jpeg", "sph\xc3\xa8re.jpg",
-        "the sphere.jpg"}) {
+  for (const std::string name : {"sphere.jpg", "sphere.jpeg", "SPHERE.JPG", "the.sphere.Jpeg",
+                                 "sph\xc3\xa8re.jpg", "the sphere.jpg"}) {
     EXPECT_TRUE(manager->Export(Panorama(), Spec(name)).ok()) << name;
   }
   EXPECT_EQ(exporter.artifacts().size(), 6u) << "a name in any script, or with a space, is a name";
@@ -732,8 +732,7 @@ TEST_F(Projects, APanoramaTheStoreNoLongerHoldsIsToBeBuiltAgain) {
   // Asked after what the caller got wrong, which building again would not mend, and before the
   // codec.
   EXPECT_EQ(manager->Export(panorama, Spec("")).code, StatusCode::InvalidArgument);
-  EXPECT_EQ(manager->Export(panorama, Spec("kitchen.png")).code,
-            StatusCode::InvalidArgument);
+  EXPECT_EQ(manager->Export(panorama, Spec("kitchen.png")).code, StatusCode::InvalidArgument);
   PanoramaRef cubed = panorama;
   cubed.projection = Projection::Cubemap;
   EXPECT_EQ(manager->Export(cubed, Spec()).code, StatusCode::Unsupported);

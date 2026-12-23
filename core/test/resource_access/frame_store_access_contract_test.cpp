@@ -268,7 +268,8 @@ TYPED_TEST(FrameStoreAccessContract, AdoptingAFrameThatCouldNeverBePinnedIsRefus
   EXPECT_EQ(adopting(256, rows + 1), StatusCode::FrameStoreExhausted) << "more than the whole heap";
   EXPECT_EQ(this->store->Budget().value.spilledBytes, 0) << "a refused frame was counted";
 
-  EXPECT_EQ(adopting(256, rows), StatusCode::Ok) << "exactly the heap can be pinned in an empty one";
+  EXPECT_EQ(adopting(256, rows), StatusCode::Ok)
+      << "exactly the heap can be pinned in an empty one";
 }
 
 TYPED_TEST(FrameStoreAccessContract, AdoptingAnIdentityTheCounterCannotStepPastIsRefused) {
@@ -440,7 +441,8 @@ TYPED_TEST(FrameStoreAccessContract, RemoveDeletesTheProjectsPhotosAndNoOthers) 
   ASSERT_TRUE(reloaded->Remove(kGarden).ok());
   EXPECT_EQ(this->sink.HeldCount(kGarden), 0u);
   EXPECT_EQ(this->sink.HeldCount(kKitchen), 1u);
-  EXPECT_TRUE(reloaded->Remove(kGarden).ok()) << "there is nothing left of it, which is what was asked";
+  EXPECT_TRUE(reloaded->Remove(kGarden).ok())
+      << "there is nothing left of it, which is what was asked";
 
   // The open one's frames go with its photos, and there is nowhere to spill until the next `Open`.
   const FrameRef heap = this->Allocate();

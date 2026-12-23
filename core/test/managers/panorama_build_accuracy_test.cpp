@@ -54,8 +54,8 @@ struct Comparison {
 class PanoramaBuildAccuracy : public ::testing::TestWithParam<FeatureDetector> {
  protected:
   static void SetUpTestSuite() {
-    rendered_ = std::make_unique<Rendered>(kFrames, 640, 480, World::Photograph,
-                                           kPreviewWidth * kFiner);
+    rendered_ =
+        std::make_unique<Rendered>(kFrames, 640, 480, World::Photograph, kPreviewWidth * kFiner);
   }
   static void TearDownTestSuite() { rendered_.reset(); }
 
@@ -70,9 +70,8 @@ class PanoramaBuildAccuracy : public ::testing::TestWithParam<FeatureDetector> {
       frames_.push_back(frame.frame);
       truth_.push_back(frame.trueRotation);
     }
-    Result<FrameRef> reference =
-        LoadSyntheticReference(store_, rendered_->path(), kPreviewWidth * kFiner,
-                               kPreviewWidth / 2 * kFiner);
+    Result<FrameRef> reference = LoadSyntheticReference(
+        store_, rendered_->path(), kPreviewWidth * kFiner, kPreviewWidth / 2 * kFiner);
     ASSERT_TRUE(reference.ok()) << reference.status.detail;
     owned_.push_back(reference.value);
     reference_ = reference.value;
@@ -130,8 +129,9 @@ class PanoramaBuildAccuracy : public ::testing::TestWithParam<FeatureDetector> {
       document.nodes.push_back(cell);
     }
     document.nextCandidate = frames_.size() + 1;
-    ASSERT_TRUE(projects_.WriteDocument(kProject, kSessionDocumentKey,
-                                        EncodeSessionDocument(document)).ok());
+    ASSERT_TRUE(
+        projects_.WriteDocument(kProject, kSessionDocumentKey, EncodeSessionDocument(document))
+            .ok());
   }
 
   Comparison Compare(const FrameRef& drawn) {

@@ -102,8 +102,10 @@ TEST_F(UnsavedDocuments, ACellTrimmedMeanwhileKeepsThePhotosThatAreLeft) {
   ReversedQualityEngine keepsTheLast;
   projects->FailSaves(false);
   ASSERT_TRUE(capture->End().ok());
-  capture.reset(new CaptureSessionManager(Manager({.planner = &rings, .quality = &keepsTheLast,
-                                                   .camera = lens.get(), .frames = tiered.get()})));
+  capture.reset(new CaptureSessionManager(Manager({.planner = &rings,
+                                                   .quality = &keepsTheLast,
+                                                   .camera = lens.get(),
+                                                   .frames = tiered.get()})));
   ASSERT_TRUE(capture->Begin(kProject, Spec()).ok());
   Shoot(cells[0]);
   projects->FailSaves(true);

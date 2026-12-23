@@ -32,7 +32,7 @@ struct ExportSpec {
   // `encode.format`, which for JPEG is `.jpg` or `.jpeg` in either case. What else a platform
   // reserves in a name is the export port's to clean, since only it knows the platform.
   std::string filename;
-  bool share = false;   // share sheet if available, otherwise download
+  bool share = false;  // share sheet if available, otherwise download
 };
 
 }  // namespace sphanorama

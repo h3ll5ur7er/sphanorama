@@ -19,9 +19,10 @@ Result<SessionDocument> ReadCapture(ProjectId project, const Result<std::string>
   if (!document.ok()) return document.status;
   SessionDocument capture;
   if (!DecodeSessionDocument(document.value, capture)) {
-    return Err<SessionDocument>(StatusCode::Unsupported, component,
-                                "another version of this app saved this capture, and this build cannot "
-                                "read it");
+    return Err<SessionDocument>(
+        StatusCode::Unsupported, component,
+        "another version of this app saved this capture, and this build cannot "
+        "read it");
   }
   return Ok(std::move(capture));
 }

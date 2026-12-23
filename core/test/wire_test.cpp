@@ -83,7 +83,7 @@ TEST(Wire, ReadingPastTheEndFailsRatherThanReadingGarbage) {
 TEST(Wire, ATruncatedStringIsRejected) {
   // A length prefix that outruns the payload is what a truncated postMessage looks like.
   Writer w;
-  w.PutI32(64);          // claims 64 bytes
+  w.PutI32(64);  // claims 64 bytes
   Reader r(w.bytes().data(), w.bytes().size());
   EXPECT_TRUE(r.GetString().empty());
   EXPECT_FALSE(r.ok());
@@ -121,7 +121,6 @@ TEST(Wire, AnEmptyPayloadIsSafeToRead) {
   EXPECT_FALSE(r.GetBool());
   EXPECT_FALSE(r.ok());
 }
-
 
 TEST(Wire, CountIsCheckedWithoutMultiplyingSoItCannotWrap) {
   // A bound of `count * minimumBytesPerElement` would overflow. Where size_t is 32 bits, as on
@@ -163,13 +162,12 @@ TEST(Wire, CountIsRefusedWhenOneMoreByteWouldBeNeeded) {
   EXPECT_FALSE(r.ok());
 }
 
-
 TEST(Wire, AnIdIsOnlyValidWhenItIsAWholeNonNegativeNumberInRange) {
   // Every id from JavaScript is a double, whether the facade decodes it or the project-store port
   // lists what IndexedDB holds. Both ask this.
   EXPECT_TRUE(IsRepresentableId(0.0));
   EXPECT_TRUE(IsRepresentableId(1.0));
-  EXPECT_TRUE(IsRepresentableId(9007199254740992.0));   // 2^53, still exact as a double
+  EXPECT_TRUE(IsRepresentableId(9007199254740992.0));  // 2^53, still exact as a double
 
   EXPECT_FALSE(IsRepresentableId(std::numeric_limits<double>::quiet_NaN()));
   EXPECT_FALSE(IsRepresentableId(std::numeric_limits<double>::infinity()));
@@ -186,14 +184,14 @@ TEST(Wire, ASignedTimestampIsOnlyValidWhenItIsAWholeNumberInsideInt64) {
   EXPECT_TRUE(IsRepresentableInt64(0.0));
   EXPECT_TRUE(IsRepresentableInt64(-1.0));
   EXPECT_TRUE(IsRepresentableInt64(1e18));
-  EXPECT_TRUE(IsRepresentableInt64(-9223372036854775808.0));   // -2^63, exactly INT64_MIN
+  EXPECT_TRUE(IsRepresentableInt64(-9223372036854775808.0));  // -2^63, exactly INT64_MIN
 
   EXPECT_FALSE(IsRepresentableInt64(std::numeric_limits<double>::quiet_NaN()));
   EXPECT_FALSE(IsRepresentableInt64(std::numeric_limits<double>::infinity()));
   EXPECT_FALSE(IsRepresentableInt64(-std::numeric_limits<double>::infinity()));
   EXPECT_FALSE(IsRepresentableInt64(0.5));
   EXPECT_FALSE(IsRepresentableInt64(1e300));
-  EXPECT_FALSE(IsRepresentableInt64(9223372036854775808.0));   // 2^63, one past INT64_MAX
+  EXPECT_FALSE(IsRepresentableInt64(9223372036854775808.0));  // 2^63, one past INT64_MAX
 }
 
 TEST(Wire, AnUnrepresentableTimestampFailsTheReaderRatherThanBeingCast) {
@@ -215,4 +213,4 @@ TEST(Wire, AnUnrepresentableTimestampFailsTheReaderRatherThanBeingCast) {
 }
 
 }  // namespace
-}  // namespace sphanorama
+}  // namespace sphanorama::wire

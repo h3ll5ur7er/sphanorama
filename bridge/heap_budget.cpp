@@ -5,8 +5,8 @@
 namespace sphanorama::bridge {
 
 int64_t ChooseHeapCeiling(int64_t deviceMemoryBytes, int64_t linkedMaxBytes) {
-  const int64_t fromDevice = deviceMemoryBytes > 0 ? deviceMemoryBytes / kDeviceMemoryShare
-                                                   : kStatedCeilingBytes;
+  const int64_t fromDevice =
+      deviceMemoryBytes > 0 ? deviceMemoryBytes / kDeviceMemoryShare : kStatedCeilingBytes;
 
   // Before the clamp below: that a burst fits is a wish, and what the module can address is a fact.
   const int64_t wanted = std::max(fromDevice, kFloorCeilingBytes);

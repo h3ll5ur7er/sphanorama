@@ -2,8 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
-#include <numbers>
 #include <iterator>
+#include <numbers>
 #include <optional>
 #include <span>
 #include <utility>
@@ -34,8 +34,8 @@ constexpr double kMaxCells = static_cast<double>(kMostCellsAPlanHolds);
 constexpr double kMarginDeg = 1.0;
 
 // Rings at these steps, or nothing if they would need more cells than a session can hold.
-std::optional<std::vector<CoverageNode>> LayRings(const CapturePlanSpec& spec,
-                                                  double verticalStep, double horizontalStep) {
+std::optional<std::vector<CoverageNode>> LayRings(const CapturePlanSpec& spec, double verticalStep,
+                                                  double horizontalStep) {
   // Symmetric about the horizon and up to the poles, with one ring on the horizon itself, where the
   // user starts.
   //
@@ -189,10 +189,9 @@ bool CompleteInTheWorstCase(const std::vector<CoverageNode>& nodes, const Captur
     auto below = above;
     bool safe = false;
     while (!safe && (below != rings.begin() || above != rings.end())) {
-      const bool takeAbove =
-          below == rings.begin() ||
-          (above != rings.end() &&
-           above->elevation - elevation <= elevation - std::prev(below)->elevation);
+      const bool takeAbove = below == rings.begin() ||
+                             (above != rings.end() && above->elevation - elevation <=
+                                                          elevation - std::prev(below)->elevation);
       safe = coveredInRing(takeAbove ? *above++ : *--below, direction);
     }
     if (!safe) return false;
@@ -253,8 +252,7 @@ Result<CapturePlan> RingsCoveragePlannerEngine::Plan(const CapturePlanSpec& spec
   CapturePlan plan;
   plan.spec = spec;
   for (;;) {
-    std::optional<std::vector<CoverageNode>> nodes =
-        LayRings(spec, verticalStep, horizontalStep);
+    std::optional<std::vector<CoverageNode>> nodes = LayRings(spec, verticalStep, horizontalStep);
     if (!nodes) {
       return Err<CapturePlan>(StatusCode::InvalidArgument, kComponent,
                               "this lens, overlap and cone would need more cells than a capture "
@@ -272,8 +270,8 @@ Result<CapturePlan> RingsCoveragePlannerEngine::Plan(const CapturePlanSpec& spec
 }
 
 Result<CaptureGuidance> RingsCoveragePlannerEngine::Locate(const PoseSample& current,
-                                                            const CapturePlan& plan,
-                                                            const CoverageState& coverage) {
+                                                           const CapturePlan& plan,
+                                                           const CoverageState& coverage) {
   if (plan.nodes.empty()) {
     return Err<CaptureGuidance>(StatusCode::FailedPrecondition, kComponent, "plan has no cells");
   }
@@ -313,8 +311,8 @@ Result<CaptureGuidance> RingsCoveragePlannerEngine::Locate(const PoseSample& cur
   // that neighbour with this cell's pixels (ADR 0041). Not asking for it again is the action's job.
   const CoverageNode* inside = nullptr;
   double insideAngle = 0.0;
-  for (const auto& node : aimed ? std::span<const CoverageNode>(plan.nodes)
-                                : std::span<const CoverageNode>()) {
+  for (const auto& node :
+       aimed ? std::span<const CoverageNode>(plan.nodes) : std::span<const CoverageNode>()) {
     const double angle = AngleBetweenDirections(looking, Direction(node.targetOrientation));
     // The capture session keeps no plan with such a cone or target (ADR 0077); this is for a plan
     // handed in. Every direction is inside an infinite cone, and `AngleBetweenDirections` answers
@@ -342,23 +340,22 @@ Result<CaptureGuidance> RingsCoveragePlannerEngine::Locate(const PoseSample& cur
       AngleBetweenDirections(looking, Direction(nearest->targetOrientation)) * kRadToDeg;
   guidance.rollErrorDeg = GuidanceRollDeg(current.orientation);
   // A client may offer to capture an `AlreadyCaptured` cell again, and nothing tells the user to.
-  guidance.action =
-      nothingMissing ? GuidanceAction::SphereDone
-      : inside == nullptr ? GuidanceAction::Seek
-      : (!informed || missing(inside->id)) ? GuidanceAction::HoldStill
-                                           : GuidanceAction::AlreadyCaptured;
+  guidance.action = nothingMissing                       ? GuidanceAction::SphereDone
+                    : inside == nullptr                  ? GuidanceAction::Seek
+                    : (!informed || missing(inside->id)) ? GuidanceAction::HoldStill
+                                                         : GuidanceAction::AlreadyCaptured;
   return Ok(guidance);
 }
 
 Result<CoverageState> RingsCoveragePlannerEngine::Evaluate(const CapturePlan& plan,
-                                                            std::span<const Candidate> candidates) {
+                                                           std::span<const Candidate> candidates) {
   CoverageState state;
   state.nodesTotal = static_cast<int32_t>(plan.nodes.size());
 
   for (const auto& node : plan.nodes) {
-    const bool covered =
-        std::any_of(candidates.begin(), candidates.end(),
-                    [&](const Candidate& c) { return c.node.value == node.id.value; });
+    const bool covered = std::any_of(candidates.begin(), candidates.end(), [&](const Candidate& c) {
+      return c.node.value == node.id.value;
+    });
     if (covered) {
       ++state.nodesSatisfied;
     } else {
@@ -366,8 +363,7 @@ Result<CoverageState> RingsCoveragePlannerEngine::Evaluate(const CapturePlan& pl
     }
   }
   state.coveredSolidAngleFraction =
-      state.nodesTotal == 0 ? 0.0
-                            : static_cast<double>(state.nodesSatisfied) / state.nodesTotal;
+      state.nodesTotal == 0 ? 0.0 : static_cast<double>(state.nodesSatisfied) / state.nodesTotal;
   return Ok(std::move(state));
 }
 
@@ -398,8 +394,8 @@ Result<std::vector<CoverageGap>> RingsCoveragePlannerEngine::FindGaps(
   const double h = fillLens.height * 1.0;
   for (int i = 0; i < kAlongAnEdge; ++i) {
     const double t = (i + 0.5) / kAlongAnEdge;
-    for (const Pixel& edge : {Pixel{0.0, t * h}, Pixel{w, t * h}, Pixel{t * w, 0.0},
-                              Pixel{t * w, h}}) {
+    for (const Pixel& edge :
+         {Pixel{0.0, t * h}, Pixel{w, t * h}, Pixel{t * w, 0.0}, Pixel{t * w, h}}) {
       const UnprojectedDirection ray = Unproject(fillLens, edge);
       if (!ray.valid) {
         return Err<std::vector<CoverageGap>>(StatusCode::InvalidArgument, kComponent,
@@ -446,8 +442,8 @@ Result<std::vector<CoverageGap>> RingsCoveragePlannerEngine::FindGaps(
   };
   const double between = kBetweenDeg * kDegToRad;
   const auto covered = [&](const Vec3& direction) {
-    const Vec3 side = Normalize(Cross(direction, std::abs(direction.y) < 0.9 ? Vec3{0.0, 1.0, 0.0}
-                                                                            : Vec3{1.0, 0.0, 0.0}));
+    const Vec3 side = Normalize(
+        Cross(direction, std::abs(direction.y) < 0.9 ? Vec3{0.0, 1.0, 0.0} : Vec3{1.0, 0.0, 0.0}));
     const Vec3 other = Cross(direction, side);
     Vec3 ring[8];
     for (int k = 0; k < 8; ++k) {
@@ -514,9 +510,8 @@ Result<std::vector<CoverageGap>> RingsCoveragePlannerEngine::FindGaps(
   // Highest first, so that what is within reach of a direction lies in a run either side of it,
   // since a reach of r radians moves the height by at most r. Asking every open direction instead
   // costs seconds for a narrow lens.
-  std::stable_sort(open.begin(), open.end(), [](const Open& a, const Open& b) {
-    return a.direction.y > b.direction.y;
-  });
+  std::stable_sort(open.begin(), open.end(),
+                   [](const Open& a, const Open& b) { return a.direction.y > b.direction.y; });
 
   // Gathered into targets that a fill frame each covers: from the first direction still open, aimed
   // at the middle of what is open within reach of it, taking what is within reach of that. Filling

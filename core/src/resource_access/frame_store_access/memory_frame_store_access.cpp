@@ -40,7 +40,9 @@ uint64_t HashBytes(std::span<const uint8_t> bytes) {
   return hash >> 11;
 }
 
-bool IsHeapTier(Residency residency) { return residency != Residency::Spilled; }
+bool IsHeapTier(Residency residency) {
+  return residency != Residency::Spilled;
+}
 
 struct Layout {
   int64_t size = 0;
@@ -58,8 +60,8 @@ Result<Layout> LayoutOf(int32_t width, int32_t height, PixelFormat format) {
   // In int64, because a row of the widest frame does not fit an int32. A planar format's stride is its
   // luma row, and `BytesPerPixel` answers 0 for those.
   const int32_t perPixel = BytesPerPixel(format);
-  const int64_t stride = perPixel > 0 ? static_cast<int64_t>(width) * perPixel
-                                      : static_cast<int64_t>(width);
+  const int64_t stride =
+      perPixel > 0 ? static_cast<int64_t>(width) * perPixel : static_cast<int64_t>(width);
   if (stride > std::numeric_limits<int32_t>::max()) {
     return Err<Layout>(StatusCode::InvalidArgument, kComponent,
                        "a row of this frame does not fit a representable stride");
@@ -159,8 +161,8 @@ Status MemoryFrameStoreAccess::FaultIn(Entry& entry, uint64_t id) {
   // Into a buffer of its own, so that a read that fails halfway leaves the entry holding nothing
   // that the store does not count.
   SPH_TRY(const bool packed, IsStoredPacked(entry, id));
-  std::vector<uint8_t> stored(static_cast<size_t>(
-      packed ? PackedPhotoBytes(entry.width, entry.height) : entry.size));
+  std::vector<uint8_t> stored(
+      static_cast<size_t>(packed ? PackedPhotoBytes(entry.width, entry.height) : entry.size));
   SPH_TRY(const uint64_t written, spill_->Read(id, std::span<uint8_t>(stored)));
   if (written != 0 && written != HashBytes(stored)) {
     // Given up, or every resume would offer this photo again and every build would fail on it.
@@ -263,8 +265,9 @@ Status MemoryFrameStoreAccess::Adopt(const FrameRef& frame) {
   // The identity is the caller's here, out of a document, and `next_id_` is about to be stepped past
   // it: far enough up, the counter would wrap and issue this capture's own frames again.
   if (!IdentityWithHeadroom(frame.id.value) || !frame.buffer.valid()) {
-    return Fail(StatusCode::InvalidArgument, kComponent,
-                "a frame cannot be adopted without an identity, or under one too high to count past");
+    return Fail(
+        StatusCode::InvalidArgument, kComponent,
+        "a frame cannot be adopted without an identity, or under one too high to count past");
   }
 
   const Result<Layout> layout = LayoutOf(frame.width, frame.height, frame.format);

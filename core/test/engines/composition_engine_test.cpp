@@ -120,9 +120,7 @@ class PinCountingStore final : public IFrameStoreAccess {
     return real_.Demote(f, t);
   }
   Status Adopt(const FrameRef& f) override { return real_.Adopt(f); }
-  Status Forget(const FrameRef& f) override {
-    return real_.Forget(f);
-  }
+  Status Forget(const FrameRef& f) override { return real_.Forget(f); }
   Status Open(ProjectId project) override { return real_.Open(project); }
   Status Remove(ProjectId project) override { return real_.Remove(project); }
   Result<bool> HasPhotosOf(ProjectId project) override { return real_.HasPhotosOf(project); }
@@ -193,8 +191,8 @@ class NearestCentreComposition : public ::testing::Test {
                       << " preview";
         return {};
       }
-      const size_t at = (static_cast<size_t>(y) * static_cast<size_t>(width) +
-                         static_cast<size_t>(x)) * 4;
+      const size_t at =
+          (static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)) * 4;
       return {bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]};
     }
   };
@@ -210,8 +208,8 @@ class NearestCentreComposition : public ::testing::Test {
     EXPECT_TRUE(pinned.ok());
     Preview preview{answer.value.width, answer.value.height, {}};
     for (int32_t y = 0; y < preview.height; ++y) {
-      const uint8_t* row = pinned.value.data() + static_cast<size_t>(y) *
-                                                     static_cast<size_t>(answer.value.stride);
+      const uint8_t* row =
+          pinned.value.data() + static_cast<size_t>(y) * static_cast<size_t>(answer.value.stride);
       preview.bytes.insert(preview.bytes.end(), row, row + static_cast<size_t>(preview.width) * 4);
     }
     EXPECT_TRUE(real.Release(answer.value).ok());
@@ -234,8 +232,8 @@ class NearestCentreComposition : public ::testing::Test {
         status.detail.find(phrase) != std::string::npos) {
       return ::testing::AssertionSuccess();
     }
-    return ::testing::AssertionFailure() << "refused with " << static_cast<int>(status.code)
-                                         << ": " << status.detail;
+    return ::testing::AssertionFailure()
+           << "refused with " << static_cast<int>(status.code) << ": " << status.detail;
   }
 };
 
@@ -299,8 +297,8 @@ TEST_F(NearestCentreComposition, AFrameCoversUpToItsEdgeAndNoFurther) {
     uint8_t alpha;
   };
   const std::vector<Case> cases = {
-      {-0.5, false, 0},  {0.5, false, 255},  {kWidth - 0.5, false, 255},  {kWidth + 0.5, false, 0},
-      {-0.5, true, 0},   {0.5, true, 255},   {kHeight - 0.5, true, 255},  {kHeight + 0.5, true, 0}};
+      {-0.5, false, 0}, {0.5, false, 255}, {kWidth - 0.5, false, 255}, {kWidth + 0.5, false, 0},
+      {-0.5, true, 0},  {0.5, true, 255},  {kHeight - 0.5, true, 255}, {kHeight + 0.5, true, 0}};
   for (const Case& c : cases) {
     frames.clear();
     solution.frames.clear();
@@ -321,8 +319,8 @@ TEST_F(NearestCentreComposition, AFrameCoversEverythingItsLensSeesAndNothingElse
   Intrinsics tangential = lens;
   tangential.p1 = 0.05;
   tangential.p2 = -0.05;
-  const Quat turned = Multiply(FromAzimuthElevation(-30.0, 35.0),
-                               FromAxisAngle(Vec3{0.0, 0.0, 1.0}, 0.4));
+  const Quat turned =
+      Multiply(FromAzimuthElevation(-30.0, 35.0), FromAxisAngle(Vec3{0.0, 0.0, 1.0}, 0.4));
   Look(turned, Rgb{10, 20, 30});
   for (const Intrinsics& through : {lens, barrel, pincushion, tangential}) {
     solution.intrinsics = through;
@@ -445,9 +443,9 @@ TEST_F(NearestCentreComposition, AFrameOfOneColourIsThatColourToItsEdge) {
       frames.clear();
       solution.frames.clear();
       solution.rotations.clear();
-      Look(Multiply(FromAzimuthElevation(13.0, elevation),
-                    FromAxisAngle(Vec3{0.0, 0.0, 1.0}, roll)),
-           Rgb{210, 120, 30});
+      Look(
+          Multiply(FromAzimuthElevation(13.0, elevation), FromAxisAngle(Vec3{0.0, 0.0, 1.0}, roll)),
+          Rgb{210, 120, 30});
       for (const int32_t width : {24, 64, 100, 128, 200, 256}) {
         const Preview preview = Render(width);
         for (int32_t y = 0; y < preview.height; ++y) {
@@ -565,9 +563,9 @@ TEST_F(NearestCentreComposition, AFrameTurnedAQuarterColoursWhatItColouredUnturn
 
   // The picture turned clockwise: the new pixel (i, j) is the old (j, height - 1 - i), and the new
   // right is the old up. That is a roll of a quarter turn about -Z, the camera's forward axis.
-  frames[0] = Paint(PixelFormat::RGBA8,
-                    [&](int32_t i, int32_t j) { return pattern(j, kHeight - 1 - i); }, kHeight,
-                    kWidth);
+  frames[0] = Paint(
+      PixelFormat::RGBA8, [&](int32_t i, int32_t j) { return pattern(j, kHeight - 1 - i); },
+      kHeight, kWidth);
   solution.frames[0] = frames[0].id;
   solution.rotations[0] =
       Multiply(facing, FromAxisAngle(Vec3{0.0, 0.0, 1.0}, std::numbers::pi / 2.0));
@@ -742,7 +740,8 @@ TEST_F(InPieces, ADraftOfAnotherPictureIsRefused) {
   ASSERT_TRUE(Piece(draft).ok());
   const std::vector<uint8_t> before = Bytes(draft);
   EXPECT_EQ(engine.PaintPreview(solution, frames, kAcross + 2, 5, draft).code,
-            StatusCode::InvalidArgument) << "another width";
+            StatusCode::InvalidArgument)
+      << "another width";
   frames.pop_back();
   solution.frames.pop_back();
   solution.rotations.pop_back();
@@ -806,8 +805,8 @@ TEST_F(InPieces, AfterARefusalPutRightItGoesOnToTheSamePicture) {
       for (calls = 0; !draft.finished; ++calls) {
         ASSERT_LT(calls, 100);
         store.releaseRefusals = 1;
-        store.refuseRelease = calls == refused ? PinCountingStore::Whose::Allocated
-                                               : PinCountingStore::Whose::Nobody;
+        store.refuseRelease =
+            calls == refused ? PinCountingStore::Whose::Allocated : PinCountingStore::Whose::Nobody;
         const Status piece = Piece(draft);
         if (calls != refused) {
           ASSERT_TRUE(piece.ok()) << piece.detail;
@@ -905,10 +904,13 @@ TEST_F(NearestCentreComposition, TheAnswerIsWrittenThroughItsOwnStride) {
 
 // A handle naming the left half of a wider allocation is read as that half.
 TEST_F(NearestCentreComposition, AFrameIsReadThroughItsOwnStride) {
-  FrameRef wide = Paint(PixelFormat::RGBA8, [](int32_t x, int32_t y) {
-    return x < kWidth ? Rgb{static_cast<uint8_t>(x * 3), static_cast<uint8_t>(y * 4), 7}
-                      : Rgb{250, 250, 250};
-  }, kWidth * 2);
+  FrameRef wide = Paint(
+      PixelFormat::RGBA8,
+      [](int32_t x, int32_t y) {
+        return x < kWidth ? Rgb{static_cast<uint8_t>(x * 3), static_cast<uint8_t>(y * 4), 7}
+                          : Rgb{250, 250, 250};
+      },
+      kWidth * 2);
   wide.width = kWidth;
   frames.push_back(wide);
   solution.frames.push_back(wide.id);
@@ -1040,7 +1042,8 @@ struct SpilledForward {
 TEST(NearestCentrePreview, AFrameRefusedAfterItWasPinnedIsStillPutBackWhereItWas) {
   SpilledForward spilled;
   spilled.frames[0].stride = kWidth * 4 * 2;
-  Result<FrameRef> answer = WholePreview(spilled.engine, spilled.store, spilled.solution, spilled.frames, 64);
+  Result<FrameRef> answer =
+      WholePreview(spilled.engine, spilled.store, spilled.solution, spilled.frames, 64);
   EXPECT_EQ(answer.status.code, StatusCode::InvalidArgument);
   EXPECT_EQ(spilled.store.ResidencyOf(spilled.frames[0]).value, Residency::Spilled);
   EXPECT_EQ(spilled.HeapUsed(), 0) << "neither the frame nor the answer is left in the heap";
@@ -1103,7 +1106,8 @@ TEST(NearestCentrePreview, AFrameThatCannotBePinnedIsTheStoresOwnRefusal) {
 // In a store that could have spilled it.
 TEST(NearestCentrePreview, AFrameFoundInTheHeapIsLeftInTheHeap) {
   SpilledForward resident(false);
-  Result<FrameRef> answer = WholePreview(resident.engine, resident.store, resident.solution, resident.frames, 64);
+  Result<FrameRef> answer =
+      WholePreview(resident.engine, resident.store, resident.solution, resident.frames, 64);
   ASSERT_TRUE(answer.ok()) << answer.status.detail;
   EXPECT_EQ(resident.store.ResidencyOf(resident.frames[0]).value, Residency::HeapUnpinned);
   EXPECT_TRUE(resident.store.Forget(answer.value).ok());

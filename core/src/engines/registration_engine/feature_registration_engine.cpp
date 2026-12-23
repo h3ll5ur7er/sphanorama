@@ -7,15 +7,15 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <exception>
-#include <cstdint>
 #include <limits>
 #include <map>
-#include <set>
 #include <numbers>
 #include <numeric>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -36,12 +36,14 @@ constexpr int32_t ExtractorIdentity(FeatureDetector detector) {
 }
 
 // Zero means unstamped, and nothing where the enumerators are declared says they start at zero.
-static_assert([] {
-  for (const FeatureDetector detector : kAllFeatureDetectors) {
-    if (ExtractorIdentity(detector) == 0) return false;
-  }
-  return true;
-}(), "a detector's identity came out zero, which types.h reserves for a set nobody stamped");
+static_assert(
+    [] {
+      for (const FeatureDetector detector : kAllFeatureDetectors) {
+        if (ExtractorIdentity(detector) == 0) return false;
+      }
+      return true;
+    }(),
+    "a detector's identity came out zero, which types.h reserves for a set nobody stamped");
 
 constexpr const char* kComponent = "FeatureRegistrationEngine";
 
@@ -311,9 +313,9 @@ cv::Matx33d RotationMatrix(const Quat& q) {
   // A second norm, spelled differently, disagrees with it just below the ceiling.
   const Quat unit = Normalize(q);
   const double w = unit.w, x = unit.x, y = unit.y, z = unit.z;
-  return cv::Matx33d(1 - 2 * (y * y + z * z), 2 * (x * y - z * w),     2 * (x * z + y * w),
-                     2 * (x * y + z * w),     1 - 2 * (x * x + z * z), 2 * (y * z - x * w),
-                     2 * (x * z - y * w),     2 * (y * z + x * w),     1 - 2 * (x * x + y * y));
+  return cv::Matx33d(1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w),
+                     2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w),
+                     2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y));
 }
 
 Quat FromMatrix(const cv::Matx33d& r) {
@@ -362,8 +364,7 @@ bool KabschRotation(const std::vector<Vec3>& from, const std::vector<Vec3>& to, 
   for (size_t at = 0; at < from.size(); ++at) {
     const Vec3& f = from[at];
     const Vec3& t = to[at];
-    covariance += cv::Matx33d(t.x * f.x, t.x * f.y, t.x * f.z,
-                              t.y * f.x, t.y * f.y, t.y * f.z,
+    covariance += cv::Matx33d(t.x * f.x, t.x * f.y, t.x * f.z, t.y * f.x, t.y * f.y, t.y * f.z,
                               t.z * f.x, t.z * f.y, t.z * f.z);
   }
   cv::Matx33d u, vt;
@@ -429,7 +430,8 @@ constexpr double kPriorBoundDeg = 15.0;
 // What of the rows a set counts its frames do not have, or null: a set is a value its caller fills in.
 const char* RowsMissing(const FeatureSet& set) {
   if (set.keypoints.width < kKeypointBytes) return "a keypoint frame's rows are too short for one";
-  if (set.keypoints.height < set.count) return "a keypoint frame has fewer rows than its set counts";
+  if (set.keypoints.height < set.count)
+    return "a keypoint frame has fewer rows than its set counts";
   if (set.descriptors.height < set.count) {
     return "a descriptor frame has fewer rows than its set counts";
   }
@@ -451,8 +453,7 @@ Result<std::vector<Bearing>> ReadBearings(const FeatureSet& set, const PinnedFra
                                        "a keypoint lies outside the frame its set names");
     }
     const UnprojectedDirection unprojected = Unproject(lens, pixel);
-    bearings[static_cast<size_t>(row)] =
-        Bearing{unprojected.direction, pixel, unprojected.valid};
+    bearings[static_cast<size_t>(row)] = Bearing{unprojected.direction, pixel, unprojected.valid};
   }
   return Ok(std::move(bearings));
 }
@@ -476,9 +477,10 @@ int DescriptorType(FeatureDetector detector) {
 Result<cv::Mat> ReadDescriptors(const FeatureSet& set, const PinnedFrame& rows, int type) {
   const int32_t element = CV_ELEM_SIZE(type);
   if (set.descriptors.width % element != 0 || set.descriptors.stride % element != 0) {
-    return Err<cv::Mat>(StatusCode::InvalidArgument, kComponent,
-                        "the descriptor rows are not a whole number of elements wide, or apart, for "
-                        "the detector that wrote them");
+    return Err<cv::Mat>(
+        StatusCode::InvalidArgument, kComponent,
+        "the descriptor rows are not a whole number of elements wide, or apart, for "
+        "the detector that wrote them");
   }
   return Ok(cv::Mat(set.count, set.descriptors.width / element, type, rows.Row(0),
                     static_cast<size_t>(set.descriptors.stride)));
@@ -545,14 +547,15 @@ Result<PairwiseResult> FitRotation(const std::vector<Vec3>& from, const std::vec
       best = sampled;
       bestInliers = candidate;
       budget = std::min(budget, RansacSampleBudget(static_cast<double>(bestInliers.size()) /
-                                             static_cast<double>(from.size())));
+                                                   static_cast<double>(from.size())));
     }
   }
 
   if (bestInliers.size() < kMinimumCorrespondences) {
-    return Err<PairwiseResult>(StatusCode::RegistrationFailed, kComponent,
-                               "no rotation was agreed on by enough correspondences: the best had " +
-                                   std::to_string(bestInliers.size()));
+    return Err<PairwiseResult>(
+        StatusCode::RegistrationFailed, kComponent,
+        "no rotation was agreed on by enough correspondences: the best had " +
+            std::to_string(bestInliers.size()));
   }
 
   // The least-squares fit to everything that agrees, made again until the same matches agree with it.
@@ -594,7 +597,8 @@ Result<PairwiseResult> FitRotation(const std::vector<Vec3>& from, const std::vec
   answer.correspondences = static_cast<int32_t>(from.size());
   answer.medianResidualPx = median;
   const double agreeing =
-      from.empty() ? 0.0 : static_cast<double>(bestInliers.size()) / static_cast<double>(from.size());
+      from.empty() ? 0.0
+                   : static_cast<double>(bestInliers.size()) / static_cast<double>(from.size());
   // The share and not the count, which the refusals above have already seen to (ADR 0056).
   answer.accepted = agreeing >= kInlierFraction;
   // The same rows `inliers` counts, so the two cannot disagree on an engine's answer (ADR 0066).
@@ -632,9 +636,9 @@ int RansacSampleBudget(double agreeing) {
 }
 
 Result<PairwiseResult> FeatureRegistrationEngine::EstimatePairwise(const FeatureSet& a,
-                                                                  const FeatureSet& b,
-                                                                  const Quat& prior,
-                                                                  const Intrinsics& lens) {
+                                                                   const FeatureSet& b,
+                                                                   const Quat& prior,
+                                                                   const Intrinsics& lens) {
   if (a.count <= 0 || b.count <= 0) {
     return Err<PairwiseResult>(StatusCode::InvalidArgument, kComponent,
                                "a feature set with no rows cannot be matched against anything");
@@ -720,7 +724,8 @@ Result<PairwiseResult> FeatureRegistrationEngine::EstimatePairwise(const Feature
     if (fromAll.size() < kMinimumCorrespondences) {
       return Err<PairwiseResult>(StatusCode::RegistrationFailed, kComponent,
                                  "too few correspondences survived the ratio test to fit a "
-                                 "rotation: " + std::to_string(fromAll.size()));
+                                 "rotation: " +
+                                     std::to_string(fromAll.size()));
     }
 
     const Result<PairwiseResult> fitted =
@@ -870,8 +875,7 @@ struct ScoredEdge {
 // another, and a search over it stalls on the steps. On the same pairs and matches at every scale, so
 // that no scale is cheap for having lost some.
 FocalTrial TryFocalScale(double scale, const Intrinsics& initial,
-                         std::vector<RelativeRotation> edges,
-                         const std::vector<ScoredEdge>& scored,
+                         std::vector<RelativeRotation> edges, const std::vector<ScoredEdge>& scored,
                          const std::vector<Quat>& anchors) {
   const Intrinsics lens = ScaledLens(initial, scale);
   FocalTrial trial;
@@ -888,7 +892,8 @@ FocalTrial TryFocalScale(double scale, const Intrinsics& initial,
     for (size_t i = 0; i < from.size(); ++i) {
       const cv::Vec3d seen(to[i].x, to[i].y, to[i].z);
       const cv::Vec3d moved = fitted * cv::Vec3d(from[i].x, from[i].y, from[i].z);
-      const double deg = std::acos(std::clamp(moved.dot(seen), -1.0, 1.0)) * 180.0 / std::numbers::pi;
+      const double deg =
+          std::acos(std::clamp(moved.dot(seen), -1.0, 1.0)) * 180.0 / std::numbers::pi;
       own += deg * deg;
       information += cv::Matx33d::eye() - seen * seen.t();
     }
@@ -915,7 +920,8 @@ FocalTrial TryFocalScale(double scale, const Intrinsics& initial,
     if (off.w < 0.0) off = Quat{-off.w, -off.x, -off.y, -off.z};
     const double half = std::sqrt(off.x * off.x + off.y * off.y + off.z * off.z);
     const double perUnit = half > 0.0 ? 2.0 * std::atan2(half, off.w) / half : 2.0;
-    trial.errorsDeg.push_back(cv::Vec3d(off.x, off.y, off.z) * (perUnit * 180.0 / std::numbers::pi));
+    trial.errorsDeg.push_back(cv::Vec3d(off.x, off.y, off.z) *
+                              (perUnit * 180.0 / std::numbers::pi));
   }
   trial.costDeg2 = sum / weights;
   return trial;
@@ -927,8 +933,8 @@ FocalTrial TryFocalScale(double scale, const Intrinsics& initial,
 // Each pair's own noise, because the solve pushes a loop's misfit onto its lightest pair and a pool
 // would hide that pair's. Never below the pool, because three matches can agree by luck. A pair
 // measured twice counts once: the two share their matches, so their noise is one noise.
-double FocalScaleSpread(const FocalTrial& best, const FocalTrial& shorter,
-                        const FocalTrial& longer, const std::vector<RelativeRotation>& edges,
+double FocalScaleSpread(const FocalTrial& best, const FocalTrial& shorter, const FocalTrial& longer,
+                        const std::vector<RelativeRotation>& edges,
                         const std::vector<ScoredEdge>& scored) {
   std::map<std::pair<int32_t, int32_t>, int> measured;
   for (const ScoredEdge& at : scored) {
@@ -939,9 +945,8 @@ double FocalScaleSpread(const FocalTrial& best, const FocalTrial& shorter,
   for (size_t e = 0; e < scored.size(); ++e) {
     const RelativeRotation& edge = edges[scored[e].edge];
     const double weight = edge.weight;
-    const double variance =
-        std::max(best.residualsDeg2.at(e), best.residualDeg2) *
-        static_cast<double>(measured[std::minmax(edge.from, edge.to)]);
+    const double variance = std::max(best.residualsDeg2.at(e), best.residualDeg2) *
+                            static_cast<double>(measured[std::minmax(edge.from, edge.to)]);
     // Checked access: a trial that was not scored stopped before it had an error for every edge,
     // and is refused before this is reached; reaching it anyway is `Internal`, not a stray read.
     const cv::Vec3d moves =
@@ -1130,7 +1135,8 @@ std::optional<Contradicted> MostContradicted(const std::vector<RelativeRotation>
 std::optional<double> FitFocalScale(const Intrinsics& initial,
                                     const std::vector<RelativeRotation>& edges,
                                     const std::vector<const PairwiseResult*>& sources,
-                                    const std::vector<Shape>& shapes, const std::vector<Quat>& anchors,
+                                    const std::vector<Shape>& shapes,
+                                    const std::vector<Quat>& anchors,
                                     const AveragedRotations& averaged) {
   std::vector<bool> unplaced(anchors.size(), false);
   for (const int32_t i : averaged.unplaced) unplaced[static_cast<size_t>(i)] = true;
@@ -1142,10 +1148,13 @@ std::optional<double> FitFocalScale(const Intrinsics& initial,
   std::vector<ScoredEdge> scored;
   std::vector<RelativeRotation> scoredEdges;
   for (size_t e = 0; e < edges.size(); ++e) {
-    if (unplaced[static_cast<size_t>(edges[e].from)] || unplaced[static_cast<size_t>(edges[e].to)]) {
+    if (unplaced[static_cast<size_t>(edges[e].from)] ||
+        unplaced[static_cast<size_t>(edges[e].to)]) {
       continue;
     }
-    ScoredEdge at{e, {}, shapes[static_cast<size_t>(edges[e].from)],
+    ScoredEdge at{e,
+                  {},
+                  shapes[static_cast<size_t>(edges[e].from)],
                   shapes[static_cast<size_t>(edges[e].to)]};
     for (const PixelMatch& match : sources[e]->inlierMatches) {
       if (directed(at.a, match.ax, match.ay) && directed(at.b, match.bx, match.by)) {
@@ -1202,7 +1211,8 @@ std::optional<double> FitFocalScale(const Intrinsics& initial,
     for (const double y : {0.0, static_cast<double>(found.height)}) {
       const UnprojectedDirection at = Unproject(found, Pixel{x, y});
       // Camera space looks down -Z.
-      if (at.valid) corner = std::max(corner, std::hypot(at.direction.x, at.direction.y) / -at.direction.z);
+      if (at.valid)
+        corner = std::max(corner, std::hypot(at.direction.x, at.direction.y) / -at.direction.z);
     }
   }
   if (corner == 0.0) return std::nullopt;
@@ -1233,7 +1243,8 @@ Result<PriorFrames> ReadPriors(std::span<const FramePrior> priors, const Intrins
       return Err<PriorFrames>(StatusCode::InvalidArgument, kComponent, "a prior names no frame");
     }
     const std::string frame = "frame " + std::to_string(prior.frame.value);
-    if (!read.indexOf.emplace(prior.frame.value, static_cast<int32_t>(read.anchors.size())).second) {
+    if (!read.indexOf.emplace(prior.frame.value, static_cast<int32_t>(read.anchors.size()))
+             .second) {
       return Err<PriorFrames>(StatusCode::InvalidArgument, kComponent, frame + " has two priors");
     }
     // A confidence of zero is the one way to say there is no prior. Anything else that is not a
@@ -1262,7 +1273,8 @@ std::optional<std::string_view> AcceptedPairDefect(const PairwiseResult& pair, c
                                                    const Shape& b) {
   if (!IsUsableRotation(pair.relativeRotation)) return "carries no rotation";
   // Being accepted is having a share of its correspondences behind it (ADR 0056).
-  if (pair.inliers < 1 || pair.correspondences < pair.inliers) return "has counts no engine fills in";
+  if (pair.inliers < 1 || pair.correspondences < pair.inliers)
+    return "has counts no engine fills in";
   // The matches are the inliers counted, and where the two differ nothing here can say which is wrong.
   // None at all is a pair made without them, which is allowed.
   if (pair.inlierMatches.empty()) return std::nullopt;
@@ -1331,12 +1343,13 @@ Result<BelievedPairs> ReadPairs(std::span<const PairwiseResult> pairs, const Pri
 }
 
 // The pairs as a lens reads their matches. One whose matches fix no turn keeps the one it came with.
-BelievedPairs PairsUnder(const Intrinsics& lens, BelievedPairs pairs, const std::vector<Shape>& shapes) {
+BelievedPairs PairsUnder(const Intrinsics& lens, BelievedPairs pairs,
+                         const std::vector<Shape>& shapes) {
   for (size_t e = 0; e < pairs.edges.size(); ++e) {
     RelativeRotation& edge = pairs.edges[e];
-    const MatchedDirections read =
-        DirectionsUnder(lens, pairs.sources[e]->inlierMatches, shapes[static_cast<size_t>(edge.from)],
-                        shapes[static_cast<size_t>(edge.to)]);
+    const MatchedDirections read = DirectionsUnder(lens, pairs.sources[e]->inlierMatches,
+                                                   shapes[static_cast<size_t>(edge.from)],
+                                                   shapes[static_cast<size_t>(edge.to)]);
     if (read.turned) edge.rotation = FromMatrix(read.turn);
   }
   return pairs;
@@ -1399,14 +1412,15 @@ GlobalSolution NameFrames(const AveragedRotations& averaged, std::span<const Fra
 }  // namespace
 
 Result<GlobalSolution> FeatureRegistrationEngine::Refine(std::span<const PairwiseResult> pairs,
-                                                        std::span<const FramePrior> priors,
-                                                        const Intrinsics& initial) {
+                                                         std::span<const FramePrior> priors,
+                                                         const Intrinsics& initial) {
   // As in `ExtractFeatures`: the focal search's Kabsch is `cv::SVD`.
   try {
     return Solve(pairs, priors, initial);
   } catch (const cv::Exception& thrown) {
-    return Err<GlobalSolution>(StatusCode::Internal, kComponent,
-                               std::string("OpenCV refused during the focal fit: ") + thrown.what());
+    return Err<GlobalSolution>(
+        StatusCode::Internal, kComponent,
+        std::string("OpenCV refused during the focal fit: ") + thrown.what());
   } catch (const std::exception& thrown) {
     return Err<GlobalSolution>(StatusCode::Internal, kComponent,
                                std::string("refinement failed: ") + thrown.what());
@@ -1414,8 +1428,8 @@ Result<GlobalSolution> FeatureRegistrationEngine::Refine(std::span<const Pairwis
 }
 
 Result<GlobalSolution> FeatureRegistrationEngine::Solve(std::span<const PairwiseResult> pairs,
-                                                       std::span<const FramePrior> priors,
-                                                       const Intrinsics& initial) {
+                                                        std::span<const FramePrior> priors,
+                                                        const Intrinsics& initial) {
   if (priors.empty()) {
     return Err<GlobalSolution>(StatusCode::InvalidArgument, kComponent,
                                "no priors, so no frames to solve for");

@@ -6,8 +6,8 @@ namespace sphanorama {
 // each to between 0 and 1 before it weighs them, so the weights compare.
 struct SelectionPolicy {
   double weightSharpness = 1.0;
-  double weightExposure = 0.5;     // for being as bright as the other candidates
-  double weightStillness = 0.5;    // for how slowly the phone was turning
+  double weightExposure = 0.5;   // for being as bright as the other candidates
+  double weightStillness = 0.5;  // for how slowly the phone was turning
 };
 
 }  // namespace sphanorama

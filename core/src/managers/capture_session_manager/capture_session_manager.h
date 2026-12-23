@@ -37,7 +37,7 @@ class CaptureSessionManager final : public ICaptureSessionManager {
   Result<CoverageState> Coverage() const override;
   Result<std::vector<Candidate>> Candidates(NodeId node) const override;
   Result<FramePreview> CandidatePreview(NodeId node, CandidateId candidate,
-                                       int32_t maxEdge) const override;
+                                        int32_t maxEdge) const override;
   Status RequestRetake(NodeId node, bool replace) override;
   Result<CapturePlan> FillGaps(const FoundGaps& found) override;
   Status End() override;

@@ -42,8 +42,9 @@ TEST_F(ResumedSession, NeverMintsACandidateIdentityTheDocumentAlreadyUsed) {
 
   auto written = projects->ReadDocument(kProject, "session");
   ASSERT_TRUE(written.ok());
-  ASSERT_TRUE(projects->WriteDocument(
-      kProject, "session", SetField(written.value, "session", 2, "1")).ok());
+  ASSERT_TRUE(
+      projects->WriteDocument(kProject, "session", SetField(written.value, "session", 2, "1"))
+          .ok());
 
   auto second_store = NewStore();
   FakeCameraAccess second_camera(second_store);
@@ -76,8 +77,8 @@ TEST_F(ResumedSession, NeverMintsACandidateIdentityAPickAlreadyNames) {
   SessionDocument document;
   ASSERT_TRUE(DecodeSessionDocument(written.value, document));
   const uint64_t unseen = document.nextCandidate;
-  ASSERT_TRUE(projects->WriteDocument(kProject, SelectionDocumentKey(node),
-                                      std::to_string(unseen)).ok());
+  ASSERT_TRUE(
+      projects->WriteDocument(kProject, SelectionDocumentKey(node), std::to_string(unseen)).ok());
 
   auto second_store = NewStore();
   FakeCameraAccess second_camera(second_store);
@@ -142,8 +143,8 @@ TEST_F(ResumedSession, RefusesADocumentCarryingTheLargestIdentity) {
   ASSERT_TRUE(first.End().ok());
   auto written = projects->ReadDocument(kProject, kSessionDocumentKey);
   ASSERT_TRUE(written.ok());
-  const std::string tampered = SetField(written.value, "candidate", 1,
-                                        std::to_string(std::numeric_limits<uint64_t>::max()));
+  const std::string tampered =
+      SetField(written.value, "candidate", 1, std::to_string(std::numeric_limits<uint64_t>::max()));
   ASSERT_NE(tampered, written.value);
   SessionDocument document;
   EXPECT_FALSE(DecodeSessionDocument(tampered, document));
@@ -182,12 +183,15 @@ TEST_F(ResumedSession, APickAtTheTopOfTheRangeLeavesTheCaptureAbleToTakeFrames) 
   // picks that leave fewer identities than a burst takes.
   const uint64_t top = uint64_t{1} << 53;
   // The one short of the bound is last, because the counter it moves is the tab's.
-  struct Pick { uint64_t value; bool resumes; };
-  for (const auto& [pick, resumes] : {Pick{uint64_t{1} << 51, true}, Pick{uint64_t{1} << 52, true},
-                                      Pick{top - 5, true}, Pick{top - 2, true},
-                                      Pick{top - 1, true}, Pick{(uint64_t{1} << 52) - 1, false}}) {
-    ASSERT_TRUE(projects->WriteDocument(kProject, SelectionDocumentKey(node),
-                                        std::to_string(pick)).ok());
+  struct Pick {
+    uint64_t value;
+    bool resumes;
+  };
+  for (const auto& [pick, resumes] :
+       {Pick{uint64_t{1} << 51, true}, Pick{uint64_t{1} << 52, true}, Pick{top - 5, true},
+        Pick{top - 2, true}, Pick{top - 1, true}, Pick{(uint64_t{1} << 52) - 1, false}}) {
+    ASSERT_TRUE(
+        projects->WriteDocument(kProject, SelectionDocumentKey(node), std::to_string(pick)).ok());
     ASSERT_TRUE(manager.Begin(kProject, Spec()).ok());
     EXPECT_TRUE(FireBurstOn(manager, clock, node, BurstSpec{}).ok()) << "pick " << pick;
     EXPECT_FALSE(manager.Candidates(node).value.empty()) << "pick " << pick;
@@ -206,7 +210,9 @@ TEST_F(ResumedSession, APickAtTheTopOfTheRangeLeavesTheCaptureAbleToTakeFrames) 
     CaptureSessionManager fresh = Manager({.camera = &fresh_camera, .frames = store.get()});
     auto resumed = fresh.Resume(kProject);
     EXPECT_TRUE(resumed.ok()) << "pick " << pick << ": " << resumed.status.detail;
-    if (resumed.ok()) { EXPECT_TRUE(fresh.End().ok()); }
+    if (resumed.ok()) {
+      EXPECT_TRUE(fresh.End().ok());
+    }
   }
 }
 
@@ -223,7 +229,8 @@ TEST_F(ResumedSession, EveryCandidateACaptureIssuedCanBePickedAndNoUnissuedOneCa
   const NodeId node = manager.GetPlan().value.nodes.front().id;
   for (const uint64_t unissued : {(uint64_t{1} << 51) - 1, (uint64_t{1} << 52) - 1}) {
     EXPECT_EQ(picker.SetSelection(kProject, node, CandidateId{unissued}).code,
-              StatusCode::InvalidArgument) << unissued;
+              StatusCode::InvalidArgument)
+        << unissued;
   }
   ASSERT_TRUE(FireBurstOn(manager, clock, node, BurstSpec{}).ok());
   ASSERT_FALSE(manager.Candidates(node).value.empty());
@@ -267,7 +274,8 @@ TEST_F(ResumedSession, ASecondCaptureInOneTabIssuesNoIdentityTheFirstDid) {
   const NodeId node = manager.GetPlan().value.nodes.front().id;
   ASSERT_TRUE(FireBurstOn(manager, clock, node, BurstSpec{}).ok());
   std::set<uint64_t> earlier;
-  for (const Candidate& candidate : manager.Candidates(node).value) earlier.insert(candidate.id.value);
+  for (const Candidate& candidate : manager.Candidates(node).value)
+    earlier.insert(candidate.id.value);
   ASSERT_FALSE(earlier.empty());
   ASSERT_TRUE(manager.End().ok());
 
@@ -292,17 +300,23 @@ TEST_F(ResumedSession, AResumeStepsPastNoIdentityThatLeavesNoHeadroom) {
   // The session, a candidate and a frame, each one short of the bound and at it, and at the
   // reader's own bound. The candidate counter may stand one past the largest identity it would have
   // issued. Last, a counter and a candidate well inside the bound.
-  struct Case { std::string tag; size_t field; uint64_t value; bool headroom; bool resumesAgain; };
+  struct Case {
+    std::string tag;
+    size_t field;
+    uint64_t value;
+    bool headroom;
+    bool resumesAgain;
+  };
   const uint64_t bound = uint64_t{1} << 52;
   const uint64_t picked = uint64_t{1} << 51;
   const uint64_t top = (uint64_t{1} << 53) - 1;
   const std::vector<Case> cases = {
-      {"session", 1, bound - 1, true, false},   {"session", 1, bound, false, false},
-      {"session", 1, top, false, false},        {"candidate", 1, bound - 1, true, false},
-      {"candidate", 1, bound, false, false},    {"candidate", 3, bound - 1, true, false},
-      {"candidate", 3, bound, false, false},    {"candidate", 3, top, false, false},
-      {"session", 2, bound, true, false},       {"session", 2, bound + 1, false, false},
-      {"session", 2, picked, true, true},       {"candidate", 1, picked, true, true},
+      {"session", 1, bound - 1, true, false}, {"session", 1, bound, false, false},
+      {"session", 1, top, false, false},      {"candidate", 1, bound - 1, true, false},
+      {"candidate", 1, bound, false, false},  {"candidate", 3, bound - 1, true, false},
+      {"candidate", 3, bound, false, false},  {"candidate", 3, top, false, false},
+      {"session", 2, bound, true, false},     {"session", 2, bound + 1, false, false},
+      {"session", 2, picked, true, true},     {"candidate", 1, picked, true, true},
   };
   for (const auto& [tag, field, value, headroom, resumesAgain] : cases) {
     SCOPED_TRACE(tag + " field " + std::to_string(field) + " = " + std::to_string(value));
@@ -316,8 +330,9 @@ TEST_F(ResumedSession, AResumeStepsPastNoIdentityThatLeavesNoHeadroom) {
     ASSERT_TRUE(first.End().ok());
     auto written = projects->ReadDocument(kProject, kSessionDocumentKey);
     ASSERT_TRUE(written.ok());
-    ASSERT_TRUE(projects->WriteDocument(kProject, kSessionDocumentKey,
-                                        SetField(written.value, tag, field, std::to_string(value)))
+    ASSERT_TRUE(projects
+                    ->WriteDocument(kProject, kSessionDocumentKey,
+                                    SetField(written.value, tag, field, std::to_string(value)))
                     .ok());
 
     auto store = NewStore();
@@ -340,7 +355,9 @@ TEST_F(ResumedSession, AResumeStepsPastNoIdentityThatLeavesNoHeadroom) {
       CaptureSessionManager other = Manager({.camera = &other_camera, .frames = other_store.get()});
       auto reloaded = other.Resume(kOther);
       EXPECT_TRUE(reloaded.ok()) << reloaded.status.detail;
-      if (reloaded.ok()) { EXPECT_TRUE(other.End().ok()); }
+      if (reloaded.ok()) {
+        EXPECT_TRUE(other.End().ok());
+      }
       continue;
     }
     ASSERT_TRUE(resumed.ok()) << resumed.status.detail;
@@ -360,7 +377,9 @@ TEST_F(ResumedSession, AResumeStepsPastNoIdentityThatLeavesNoHeadroom) {
     CaptureSessionManager again = Manager({.camera = &again_camera, .frames = again_store.get()});
     auto reloaded = again.Resume(kProject);
     EXPECT_TRUE(reloaded.ok()) << reloaded.status.detail;
-    if (reloaded.ok()) { EXPECT_TRUE(again.End().ok()); }
+    if (reloaded.ok()) {
+      EXPECT_TRUE(again.End().ok());
+    }
   }
 }
 
@@ -380,8 +399,8 @@ TEST_F(ResumedSession, AResumeWritesDownACounterAPickMoved) {
   SessionDocument before;
   ASSERT_TRUE(DecodeSessionDocument(written.value, before));
   const uint64_t unseen = before.nextCandidate;
-  ASSERT_TRUE(projects->WriteDocument(kProject, SelectionDocumentKey(node),
-                                      std::to_string(unseen)).ok());
+  ASSERT_TRUE(
+      projects->WriteDocument(kProject, SelectionDocumentKey(node), std::to_string(unseen)).ok());
 
   auto second_store = NewStore();
   FakeCameraAccess second_camera(second_store);

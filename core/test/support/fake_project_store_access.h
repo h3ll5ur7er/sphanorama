@@ -30,8 +30,10 @@ class FakeProjectStoreAccess final : public IProjectStoreAccess {
   // The disk takes nothing more, while every write and removal goes on being accepted: how a full
   // one looks to the browser's port. Lifted, all of it is saved after all, as the page's host does.
   void FailSaves(bool fail) {
-    if (!fail) saved_.reset();
-    else if (!saved_) saved_ = projects_;
+    if (!fail)
+      saved_.reset();
+    else if (!saved_)
+      saved_ = projects_;
   }
   // The next page over the same disk: what was accepted and not saved is gone.
   void Reopen() {

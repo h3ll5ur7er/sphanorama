@@ -17,9 +17,12 @@ constexpr const char* kComponent = "ProjectManager";
 
 std::string_view MimeTypeOf(EncodeFormat format) {
   switch (format) {
-    case EncodeFormat::Jpeg: return "image/jpeg";
-    case EncodeFormat::Avif: return "image/avif";
-    case EncodeFormat::Png: return "image/png";
+    case EncodeFormat::Jpeg:
+      return "image/jpeg";
+    case EncodeFormat::Avif:
+      return "image/avif";
+    case EncodeFormat::Png:
+      return "image/png";
   }
   return "application/octet-stream";
 }
@@ -45,9 +48,12 @@ bool NameSays(std::string_view filename, EncodeFormat format) {
   std::string extension(filename.substr(dot + 1));
   for (char& c : extension) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
   switch (format) {
-    case EncodeFormat::Jpeg: return extension == "jpg" || extension == "jpeg";
-    case EncodeFormat::Avif: return extension == "avif";
-    case EncodeFormat::Png: return extension == "png";
+    case EncodeFormat::Jpeg:
+      return extension == "jpg" || extension == "jpeg";
+    case EncodeFormat::Avif:
+      return extension == "avif";
+    case EncodeFormat::Png:
+      return extension == "png";
   }
   return false;
 }
@@ -85,7 +91,8 @@ Result<std::vector<ProjectSummary>> ProjectManager::List() {
     if (capture.ok()) {
       std::set<uint64_t> filled;
       for (const Candidate& candidate : capture.value.candidates) {
-        if (!capture.value.unsaved.contains(candidate.frame.id.value)) filled.insert(candidate.node.value);
+        if (!capture.value.unsaved.contains(candidate.frame.id.value))
+          filled.insert(candidate.node.value);
       }
       summary.nodesTotal = static_cast<int32_t>(capture.value.nodes.size());
       summary.nodesSatisfied = static_cast<int32_t>(filled.size());
@@ -108,7 +115,8 @@ Result<ProjectId> ProjectManager::Create(std::string_view title) {
   }
   // The browser's store keeps text, so a title it would change is refused by every build alike.
   if (!IsUtf8(title) || HoldsControlCharacter(title)) {
-    return Err<ProjectId>(StatusCode::InvalidArgument, kComponent, "a project's title is plain text");
+    return Err<ProjectId>(StatusCode::InvalidArgument, kComponent,
+                          "a project's title is plain text");
   }
   // By the store and not counted here: another tab may have written the next id since this page
   // loaded its listing, and the title would land on that tab's project (ADR 0081).

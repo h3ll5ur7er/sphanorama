@@ -4,12 +4,12 @@
 // removed (ADR 0049).
 #include <gtest/gtest.h>
 
+#include <sys/wait.h>
+#include <unistd.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <sys/wait.h>
-#include <unistd.h>
 #include <filesystem>
 #include <fstream>
 #include <numbers>
@@ -160,9 +160,8 @@ TEST_P(Accuracy, ConsecutiveFramesOfARingRegisterToWithinTheStatedBound) {
 
   // An engine that answered with its prior would fail here: three degrees out, it agrees with no
   // match.
-  EXPECT_EQ(steps - unregistered, steps)
-      << "only " << (steps - unregistered) << " of " << steps
-      << " consecutive pairs produced an accepted rotation";
+  EXPECT_EQ(steps - unregistered, steps) << "only " << (steps - unregistered) << " of " << steps
+                                         << " consecutive pairs produced an accepted rotation";
 
   // Bounds on this engine, about one and a half times ORB's figures, and not what a panorama needs,
   // which is half a degree.
@@ -176,8 +175,8 @@ TEST_P(Accuracy, ConsecutiveFramesOfARingRegisterToWithinTheStatedBound) {
   EXPECT_LT(score.medianDeg, 0.15)
       << "median " << score.medianDeg << " degrees over " << kFrames << " chained frames";
 
-  EXPECT_LT(score.maxDeg, 0.25)
-      << "one frame is " << score.maxDeg << " degrees out, which a median cannot see";
+  EXPECT_LT(score.maxDeg, 0.25) << "one frame is " << score.maxDeg
+                                << " degrees out, which a median cannot see";
 }
 
 // The same ring with its closing pair, solved by `Refine` against priors that are wrong each in its
@@ -217,8 +216,8 @@ TEST_P(Accuracy, TheRingSolvedWithItsClosingPairIsWithinTheStatedBound) {
   const test::RotationScore score = test::ScoreRotations(solved.value.rotations, truth);
   ASSERT_TRUE(score.valid && score.alignmentIsUnique);
   std::fprintf(stderr, "[solved] detector=%d edges=%d median=%.4f deg mean=%.4f max=%.4f\n",
-               static_cast<int>(GetParam()), solved.value.edgesUsed, score.medianDeg,
-               score.meanDeg, score.maxDeg);
+               static_cast<int>(GetParam()), solved.value.edgesUsed, score.medianDeg, score.meanDeg,
+               score.maxDeg);
 
   // Facing where the priors agree, which is what they are there to decide.
   EXPECT_LT(test::FacingAwayFromThePriorsDeg(dataset.value.frames, score),
@@ -281,10 +280,10 @@ void SolveTurnedRing(FeatureDetector detector, size_t first, size_t step, const 
 
   const test::RotationScore score = test::ScoreRotations(solved.value.rotations, truth);
   ASSERT_TRUE(score.valid && score.alignmentIsUnique);
-  std::fprintf(stderr,
-               "[%s] detector=%d edges=%d median=%.4f deg mean=%.4f max=%.4f fx=%+.4f%%\n", label,
-               static_cast<int>(detector), solved.value.edgesUsed, score.medianDeg, score.meanDeg,
-               score.maxDeg, 100.0 * (solved.value.intrinsics.fx / dataset.value.lens.fx - 1.0));
+  std::fprintf(stderr, "[%s] detector=%d edges=%d median=%.4f deg mean=%.4f max=%.4f fx=%+.4f%%\n",
+               label, static_cast<int>(detector), solved.value.edgesUsed, score.medianDeg,
+               score.meanDeg, score.maxDeg,
+               100.0 * (solved.value.intrinsics.fx / dataset.value.lens.fx - 1.0));
   EXPECT_LT(test::FacingAwayFromThePriorsDeg(held, score), test::kSolvedRingFacingBoundDeg);
   const TurnedBound& bound = bounds[static_cast<size_t>(detector)];
   EXPECT_LT(score.medianDeg, bound.median);
@@ -365,9 +364,9 @@ TEST_P(Accuracy, AFocalLengthOutIsFittedFromTheRing) {
     struct Bound {
       double focal, median, max, edge;
     };
-    constexpr Bound kBounds[] = {{0.0010, 0.12, 0.30, 0.055},    // ORB
-                                 {0.0002, 0.05, 0.12, 0.012},    // AKAZE
-                                 {0.0002, 0.03, 0.06, 0.008}};   // SIFT
+    constexpr Bound kBounds[] = {{0.0010, 0.12, 0.30, 0.055},   // ORB
+                                 {0.0002, 0.05, 0.12, 0.012},   // AKAZE
+                                 {0.0002, 0.03, 0.06, 0.008}};  // SIFT
     static_assert(std::size(kBounds) == static_cast<size_t>(FeatureDetector::Count));
     const Bound& bound = kBounds[static_cast<size_t>(GetParam())];
     EXPECT_LT(std::abs(fxOut), bound.focal) << scale;
@@ -392,8 +391,7 @@ TEST_P(Accuracy, AFocalLengthOutIsFittedFromTheRing) {
   }
 }
 
-INSTANTIATE_TEST_SUITE_P(EveryDetector, Accuracy,
-                         ::testing::ValuesIn(kAllFeatureDetectors));
+INSTANTIATE_TEST_SUITE_P(EveryDetector, Accuracy, ::testing::ValuesIn(kAllFeatureDetectors));
 
 }  // namespace
 }  // namespace sphanorama

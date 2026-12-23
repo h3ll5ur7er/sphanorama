@@ -21,7 +21,7 @@ TEST_F(CaptureSession, ARetakeOfTheCellBeingFiredAtAbandonsThatBurst) {
   burst.frameCount = 4;
   const NodeId node = FirstNode();
   ASSERT_TRUE(manager->ArmBurst(node, burst).ok());
-  clock.AdvanceMs(burst.settleMs);   // past the settle, so the tick below takes a frame
+  clock.AdvanceMs(burst.settleMs);  // past the settle, so the tick below takes a frame
   ASSERT_TRUE(manager->OnMotion().ok());
   const int64_t held = store->Budget().value.heapUsedBytes;
   ASSERT_GT(held, 0);
@@ -128,18 +128,15 @@ TEST_F(CaptureSession, DiscardedFramesAreReleasedFromTheStore) {
 // moves with every burst.
 class NewestFirstQualityEngine final : public IFrameQualityEngine {
  public:
-  Result<QualityScore> Score(const FrameRef&) override {
-    return Ok(QualityScore{});
-  }
+  Result<QualityScore> Score(const FrameRef&) override { return Ok(QualityScore{}); }
 
   Result<std::vector<CandidateId>> Rank(std::span<const Candidate> candidates,
                                         const SelectionPolicy&) override {
     std::vector<CandidateId> ranked;
     ranked.reserve(candidates.size());
     for (const Candidate& candidate : candidates) ranked.push_back(candidate.id);
-    std::sort(ranked.begin(), ranked.end(), [](CandidateId a, CandidateId b) {
-      return a.value > b.value;
-    });
+    std::sort(ranked.begin(), ranked.end(),
+              [](CandidateId a, CandidateId b) { return a.value > b.value; });
     return Ok(std::move(ranked));
   }
 };
@@ -151,22 +148,21 @@ class ForgetfulQualityEngine final : public IFrameQualityEngine {
  public:
   static constexpr size_t kUnnamed = 3;
 
-  Result<QualityScore> Score(const FrameRef&) override {
-    return Ok(QualityScore{});
-  }
+  Result<QualityScore> Score(const FrameRef&) override { return Ok(QualityScore{}); }
 
   Result<std::vector<CandidateId>> Rank(std::span<const Candidate> candidates,
                                         const SelectionPolicy&) override {
     std::vector<CandidateId> ranked;
     ranked.reserve(candidates.size());
     for (const Candidate& candidate : candidates) ranked.push_back(candidate.id);
-    std::sort(ranked.begin(), ranked.end(), [](CandidateId a, CandidateId b) {
-      return a.value > b.value;
-    });
+    std::sort(ranked.begin(), ranked.end(),
+              [](CandidateId a, CandidateId b) { return a.value > b.value; });
     // The lowest identities go unnamed: the first burst's frames, which a newest-first ranking puts
     // where a trim reaches.
-    if (ranked.size() > kUnnamed) ranked.resize(ranked.size() - kUnnamed);
-    else ranked.clear();
+    if (ranked.size() > kUnnamed)
+      ranked.resize(ranked.size() - kUnnamed);
+    else
+      ranked.clear();
     return Ok(std::move(ranked));
   }
 };
@@ -280,8 +276,9 @@ TEST_F(CaptureSessionRetakes, ThePhotoTheUserPickedStaysHoweverItRanks) {
   burst.frameCount = 5;
   ASSERT_TRUE(FireBurstOn(*manager, clock, node, burst).ok());
   const Candidate picked = manager->Candidates(node).value.back();
-  ASSERT_TRUE(projects->WriteDocument(kProject, SelectionDocumentKey(node),
-                                      std::to_string(picked.id.value)).ok());
+  ASSERT_TRUE(
+      projects->WriteDocument(kProject, SelectionDocumentKey(node), std::to_string(picked.id.value))
+          .ok());
 
   for (int retake = 0; retake < 3; ++retake) {
     ASSERT_TRUE(manager->RequestRetake(node, false).ok());
@@ -330,10 +327,9 @@ TEST_F(CaptureSessionRetakes, WhatACellStopsKeepingItAlsoStopsHolding) {
 
   int forgotten = 0;
   for (const Candidate& was : first) {
-    const bool still = std::any_of(kept.value.begin(), kept.value.end(),
-                                   [&was](const Candidate& now) {
-                                     return now.id.value == was.id.value;
-                                   });
+    const bool still =
+        std::any_of(kept.value.begin(), kept.value.end(),
+                    [&was](const Candidate& now) { return now.id.value == was.id.value; });
     if (still) continue;
     ++forgotten;
     EXPECT_EQ(store->ResidencyOf(was.frame).status.code, StatusCode::NotFound)
@@ -372,9 +368,8 @@ TEST_F(CaptureSessionRetakes, WhatTheRankingDidNotNameIsNotWhatItCalledWorst) {
   // The first burst's lowest identities, which this engine never names again.
   std::vector<Candidate> unnamed = manager->Candidates(node).value;
   ASSERT_EQ(unnamed.size(), 5u);
-  std::sort(unnamed.begin(), unnamed.end(), [](const Candidate& a, const Candidate& b) {
-    return a.id.value < b.id.value;
-  });
+  std::sort(unnamed.begin(), unnamed.end(),
+            [](const Candidate& a, const Candidate& b) { return a.id.value < b.id.value; });
   unnamed.resize(ForgetfulQualityEngine::kUnnamed);
 
   for (int retake = 0; retake < 3; ++retake) {
@@ -384,10 +379,9 @@ TEST_F(CaptureSessionRetakes, WhatTheRankingDidNotNameIsNotWhatItCalledWorst) {
   auto kept = manager->Candidates(node);
   ASSERT_TRUE(kept.ok()) << kept.status.detail;
   for (const Candidate& missed : unnamed) {
-    EXPECT_TRUE(std::any_of(kept.value.begin(), kept.value.end(),
-                            [&missed](const Candidate& now) {
-                              return now.id.value == missed.id.value;
-                            }))
+    EXPECT_TRUE(
+        std::any_of(kept.value.begin(), kept.value.end(),
+                    [&missed](const Candidate& now) { return now.id.value == missed.id.value; }))
         << "candidate " << missed.id.value << " was trimmed and the engine never ranked it";
     EXPECT_TRUE(store->ResidencyOf(missed.frame).ok())
         << "candidate " << missed.id.value << "'s frame was forgotten without being judged";
@@ -396,10 +390,9 @@ TEST_F(CaptureSessionRetakes, WhatTheRankingDidNotNameIsNotWhatItCalledWorst) {
   // They are at the end of the cell, so keeping them costs a judged candidate nothing.
   const size_t named = kept.value.size() - ForgetfulQualityEngine::kUnnamed;
   for (size_t position = 0; position < kept.value.size(); ++position) {
-    const bool isUnnamed = std::any_of(unnamed.begin(), unnamed.end(),
-                                       [&](const Candidate& missed) {
-                                         return missed.id.value == kept.value[position].id.value;
-                                       });
+    const bool isUnnamed = std::any_of(
+        unnamed.begin(), unnamed.end(),
+        [&](const Candidate& missed) { return missed.id.value == kept.value[position].id.value; });
     EXPECT_EQ(isUnnamed, position >= named)
         << "candidate " << kept.value[position].id.value << " is at position " << position
         << ", which is the wrong side of the ranked prefix";
@@ -558,7 +551,8 @@ TEST_F(CaptureSession, GuidanceLeadsToACellAskedForAgainBeforeAnyOtherOpenOne) {
   const std::vector<CoverageNode> cells = capture.GetPlan().value.nodes;
   const std::vector<NodeId> shot{cells.front().id, cells[cells.size() / 2].id, cells.back().id};
   const auto cell = [&](NodeId id) {
-    return *std::find_if(cells.begin(), cells.end(), [&](const CoverageNode& one) { return one.id == id; });
+    return *std::find_if(cells.begin(), cells.end(),
+                         [&](const CoverageNode& one) { return one.id == id; });
   };
   const auto shoot = [&](NodeId id) {
     TurnTo(capture, *sensor, pose, cell(id).targetOrientation);
@@ -586,11 +580,13 @@ TEST_F(CaptureSession, GuidanceLeadsToACellAskedForAgainBeforeAnyOtherOpenOne) {
           continue;
         }
         ++seeking;
-        EXPECT_TRUE(std::find(wanted.begin(), wanted.end(), named) != wanted.end()) << "cell " << named.value;
-        EXPECT_NEAR(away(named), away(*std::min_element(wanted.begin(), wanted.end(), nearer)), 1e-12);
+        EXPECT_TRUE(std::find(wanted.begin(), wanted.end(), named) != wanted.end())
+            << "cell " << named.value;
+        EXPECT_NEAR(away(named), away(*std::min_element(wanted.begin(), wanted.end(), nearer)),
+                    1e-12);
         for (const CoverageNode& one : cells) {
-          EXPECT_GT(AngleBetweenDirections(Direction(looking), Direction(one.targetOrientation)) * 180.0
-                        / std::numbers::pi,
+          EXPECT_GT(AngleBetweenDirections(Direction(looking), Direction(one.targetOrientation)) *
+                        180.0 / std::numbers::pi,
                     one.acceptanceConeDeg);
         }
       }

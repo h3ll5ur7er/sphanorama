@@ -74,10 +74,10 @@ double RadialSlope(const Intrinsics& lens, double r2) {
 // into `Radial(r2) * RadialSlope(r2)`, which is why that case is settled in closed form below; `p1`
 // and `p2` are not radial and nothing about the polynomial constrains them.
 struct Distorted {
-  double x = 0, y = 0;          // the distorted point
-  double dxdx = 0, dydy = 0;    // the Jacobian's diagonal
-  double cross = 0;             // both off-diagonal terms — the map is a gradient field, so they
-                                // are equal, which is why there is one of them
+  double x = 0, y = 0;        // the distorted point
+  double dxdx = 0, dydy = 0;  // the Jacobian's diagonal
+  double cross = 0;           // both off-diagonal terms — the map is a gradient field, so they
+                              // are equal, which is why there is one of them
   double radial = 0;
   double determinant = 0;
 };
@@ -88,7 +88,7 @@ Distorted DistortAt(const Intrinsics& lens, double xn, double yn) {
   at.radial = Radial(lens, r2);
   at.x = xn * at.radial + 2.0 * lens.p1 * xn * yn + lens.p2 * (r2 + 2.0 * xn * xn);
   at.y = yn * at.radial + lens.p1 * (r2 + 2.0 * yn * yn) + 2.0 * lens.p2 * xn * yn;
-  const double dRadial = lens.k1 + r2 * (2.0 * lens.k2 + r2 * 3.0 * lens.k3);   // d(radial)/d(r2)
+  const double dRadial = lens.k1 + r2 * (2.0 * lens.k2 + r2 * 3.0 * lens.k3);  // d(radial)/d(r2)
   at.dxdx = at.radial + 2.0 * xn * xn * dRadial + 2.0 * lens.p1 * yn + 6.0 * lens.p2 * xn;
   at.dydy = at.radial + 2.0 * yn * yn * dRadial + 6.0 * lens.p1 * yn + 2.0 * lens.p2 * xn;
   at.cross = 2.0 * xn * yn * dRadial + 2.0 * lens.p1 * xn + 2.0 * lens.p2 * yn;
@@ -101,7 +101,9 @@ double DistortionJacobian(const Intrinsics& lens, double xn, double yn) {
 }
 
 // Whether the model is defined at a point at all — somewhere a Newton step may stand.
-bool DefinedAt(const Distorted& at) { return at.radial > 0.0 && at.determinant > 0.0; }
+bool DefinedAt(const Distorted& at) {
+  return at.radial > 0.0 && at.determinant > 0.0;
+}
 
 // Whether the radial map increases over the *whole* way out to this radius, rather than merely at it.
 // `RadialSlope` is a cubic in r^2 and can dip below zero and come back: with k1 = -1 and k2 = 0.3 it is
@@ -134,7 +136,7 @@ bool RadialMapIncreasesUpTo(const Intrinsics& lens, double r2) {
   // `b*b` and `4ac` can each overflow, and `inf - inf` is NaN: "could not tell", not "no real roots",
   // which would skip both checks below.
   if (!std::isfinite(discriminant)) return false;
-  if (discriminant < 0.0) return true;   // never turns, so the endpoint settled it
+  if (discriminant < 0.0) return true;  // never turns, so the endpoint settled it
   const double root = std::sqrt(discriminant);
   return climbsAt((-b + root) / (2.0 * a)) && climbsAt((-b - root) / (2.0 * a));
 }
@@ -148,7 +150,7 @@ bool RadialMapIncreasesUpTo(const Intrinsics& lens, double r2) {
 // preimage, only the wrong one of two, and a lens has answered 86 degrees out that way.
 bool DistortionInvertsAlongTheRay(const Intrinsics& lens, double xn, double yn) {
   if (!RadialMapIncreasesUpTo(lens, xn * xn + yn * yn)) return false;
-  if (lens.p1 == 0.0 && lens.p2 == 0.0) return true;   // radial only, and that was exact
+  if (lens.p1 == 0.0 && lens.p2 == 0.0) return true;  // radial only, and that was exact
 
   constexpr int kRaySamples = 64;
   for (int i = 1; i <= kRaySamples; ++i) {
@@ -204,9 +206,8 @@ Intrinsics LensForFrame(const Intrinsics& lens, int32_t width, int32_t height) {
   // either way; the frame has rotated a quarter, so its axes, and their focal lengths, swap. The
   // middle to a millionth of a pixel, since a lens rescaled to its frames can land a rounding off.
   constexpr double kMiddlePx = 1e-6;
-  const bool centred =
-      std::abs(lens.cx - static_cast<double>(lens.width) / 2.0) <= kMiddlePx &&
-      std::abs(lens.cy - static_cast<double>(lens.height) / 2.0) <= kMiddlePx;
+  const bool centred = std::abs(lens.cx - static_cast<double>(lens.width) / 2.0) <= kMiddlePx &&
+                       std::abs(lens.cy - static_cast<double>(lens.height) / 2.0) <= kMiddlePx;
   if (!centred || lens.p1 != 0.0 || lens.p2 != 0.0 || lens.rollingShutterLineTimeNs != 0.0) {
     return Intrinsics{};
   }
@@ -265,7 +266,7 @@ ProjectedPixel Project(const Intrinsics& lens, const Vec3& cameraSpace) {
   if (!(depth > 0.0)) return out;
 
   const double xn = cameraSpace.x / depth;
-  const double yn = -cameraSpace.y / depth;   // the world's up is the image's down
+  const double yn = -cameraSpace.y / depth;  // the world's up is the image's down
   if (!std::isfinite(xn) || !std::isfinite(yn)) return out;
 
   double xd = xn;

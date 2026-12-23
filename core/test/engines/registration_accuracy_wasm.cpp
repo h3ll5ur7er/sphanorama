@@ -78,10 +78,11 @@ bool Measure(MemoryFrameStoreAccess& store, const SyntheticDataset& dataset,
       std::vector<Quat> truth;
       for (const SyntheticFrame& frame : dataset.frames) truth.push_back(frame.trueRotation);
       const test::RotationScore score = test::ScoreRotations(solved.value.rotations, truth);
-      std::printf("[wasm-solved] detector=%d edges=%d median=%.4f deg mean=%.4f max=%.4f "
-                  "fx=%.3f\n",
-                  index, solved.value.edgesUsed, score.medianDeg, score.meanDeg, score.maxDeg,
-                  solved.value.intrinsics.fx);
+      std::printf(
+          "[wasm-solved] detector=%d edges=%d median=%.4f deg mean=%.4f max=%.4f "
+          "fx=%.3f\n",
+          index, solved.value.edgesUsed, score.medianDeg, score.meanDeg, score.maxDeg,
+          solved.value.intrinsics.fx);
       const struct {
         bool ok;
         const char* what;

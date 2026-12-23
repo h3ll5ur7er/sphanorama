@@ -40,8 +40,7 @@ TEST(SavedCapture, AProjectIsThereWhenItsTitleIs) {
 }
 
 TEST(SavedCapture, AStoreThatCouldNotSayHasNotSaidNo) {
-  const Status title =
-      ProjectExists(kProject, Refused(StatusCode::StorageQuotaExceeded), "Asker");
+  const Status title = ProjectExists(kProject, Refused(StatusCode::StorageQuotaExceeded), "Asker");
   EXPECT_EQ(title.code, StatusCode::StorageQuotaExceeded);
   EXPECT_EQ(title.component, "a store");
   EXPECT_EQ(title.detail, "why");

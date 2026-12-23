@@ -8,9 +8,9 @@
 #include <set>
 #include <vector>
 
+#include "resource_access/camera_access/null_camera_access.h"
 #include "sphanorama/resource_access/camera_access.h"
 #include "support/fake_camera_access.h"
-#include "resource_access/camera_access/null_camera_access.h"
 #if defined(PLATFORM_PORTS)
 #include PLATFORM_PORTS
 #endif
@@ -36,8 +36,7 @@ class CameraAccessContract : public ::testing::Test {
 // A build for one platform adds that platform's port (`bridge/test/browser_ports.h`), which
 // compiles nowhere else. `NullCameraAccess` has a test of its own below.
 #if defined(PLATFORM_PORTS)
-using Implementations =
-    ::testing::Types<FakeCameraAccessFactory, platform::CameraAccessFactory>;
+using Implementations = ::testing::Types<FakeCameraAccessFactory, platform::CameraAccessFactory>;
 #else
 using Implementations = ::testing::Types<FakeCameraAccessFactory>;
 #endif
@@ -99,9 +98,9 @@ TYPED_TEST(CameraAccessContract, PeekPutsThePictureInTheStoreOncePreviewIsRunnin
   auto pixels = frames.Pin(frame.value);
   ASSERT_TRUE(pixels.ok()) << pixels.status.detail;
   EXPECT_EQ(pixels.value.size(), static_cast<size_t>(frame.value.width * frame.value.height * 4));
-  EXPECT_TRUE(std::all_of(pixels.value.begin(), pixels.value.end(),
-                          [&](uint8_t byte) { return byte != 0; }))
-      << "the frame was handed over before the picture was in it";
+  EXPECT_TRUE(std::all_of(pixels.value.begin(), pixels.value.end(), [&](uint8_t byte) {
+    return byte != 0;
+  })) << "the frame was handed over before the picture was in it";
   EXPECT_TRUE(frames.Release(frame.value).ok());
 }
 

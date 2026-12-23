@@ -8,8 +8,8 @@ namespace sphanorama {
 
 struct ImuSample {
   int64_t timestampNs = 0;
-  Vec3 angularVelocity;    // rad/s
-  Vec3 acceleration;       // m/s^2
+  Vec3 angularVelocity;  // rad/s
+  Vec3 acceleration;     // m/s^2
   bool hasMagnetometer = false;
   Vec3 magneticField;
 

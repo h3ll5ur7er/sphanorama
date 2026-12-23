@@ -27,15 +27,25 @@ using test::kSameRotationDeg;
 constexpr double kDegPerRad = 180.0 / std::numbers::pi;
 constexpr int kFrames = 12;
 
-Quat AboutY(double degrees) { return FromAxisAngle(Vec3{0, 1, 0}, degrees / kDegPerRad); }
-Quat AboutX(double degrees) { return FromAxisAngle(Vec3{1, 0, 0}, degrees / kDegPerRad); }
+Quat AboutY(double degrees) {
+  return FromAxisAngle(Vec3{0, 1, 0}, degrees / kDegPerRad);
+}
+Quat AboutX(double degrees) {
+  return FromAxisAngle(Vec3{1, 0, 0}, degrees / kDegPerRad);
+}
 
 // Whether `Refine` found a focal scale. The least a search finds is never one exactly.
-bool Fitted(const GlobalSolution& solution) { return solution.focalScale != 1.0; }
+bool Fitted(const GlobalSolution& solution) {
+  return solution.focalScale != 1.0;
+}
 
-double SeparationDeg(const Quat& a, const Quat& b) { return AngleBetween(a, b) * kDegPerRad; }
+double SeparationDeg(const Quat& a, const Quat& b) {
+  return AngleBetween(a, b) * kDegPerRad;
+}
 
-FrameId Frame(int i) { return FrameId{static_cast<uint64_t>(100 + i)}; }
+FrameId Frame(int i) {
+  return FrameId{static_cast<uint64_t>(100 + i)};
+}
 
 // Frame `i` at `30 i` degrees about `y`, as the accuracy datasets are.
 std::vector<Quat> Ring(int frames = kFrames) {
@@ -71,8 +81,8 @@ PairwiseResult Pair(int a, int b, const std::vector<Quat>& truth, int32_t inlier
   PairwiseResult pair;
   pair.a = Frame(a);
   pair.b = Frame(b);
-  pair.relativeRotation = Normalize(Multiply(Conjugate(truth[static_cast<size_t>(b)]),
-                                             truth[static_cast<size_t>(a)]));
+  pair.relativeRotation =
+      Normalize(Multiply(Conjugate(truth[static_cast<size_t>(b)]), truth[static_cast<size_t>(a)]));
   pair.inliers = inliers;
   pair.correspondences = correspondences;
   pair.accepted = true;
@@ -123,8 +133,9 @@ std::vector<FramePrior> PriorsOut(const std::vector<Quat>& truth, double degrees
   for (size_t i = 0; i < truth.size(); ++i) {
     const double at = static_cast<double>(i);
     const Vec3 axis{std::sin(at), std::cos(at), std::sin(2.0 * at)};
-    priors.push_back(Prior(static_cast<int>(i),
-                           Normalize(Multiply(truth[i], FromAxisAngle(axis, degrees / kDegPerRad)))));
+    priors.push_back(
+        Prior(static_cast<int>(i),
+              Normalize(Multiply(truth[i], FromAxisAngle(axis, degrees / kDegPerRad)))));
   }
   return priors;
 }
@@ -283,10 +294,11 @@ TEST_F(Refine, APairWhoseMatchesAreAllInOnePlaceHardlyCounts) {
       const PixelMatch match{static_cast<float>(place.x), static_cast<float>(place.y),
                              static_cast<float>(place.x), static_cast<float>(place.y)};
       crowded.inlierMatches.assign(static_cast<size_t>(count), match);
-      const Result<GlobalSolution> solved = engine_.Refine(
-          std::vector{Pair(0, 1, {AboutY(0), AboutY(30)}), crowded}, priors, lens);
+      const Result<GlobalSolution> solved =
+          engine_.Refine(std::vector{Pair(0, 1, {AboutY(0), AboutY(30)}), crowded}, priors, lens);
       ASSERT_TRUE(solved.ok()) << solved.status.detail << " at " << place.x << ", " << place.y;
-      EXPECT_NEAR(SeparationDeg(solved.value.rotations.at(0), solved.value.rotations.at(1)), 30, 0.01)
+      EXPECT_NEAR(SeparationDeg(solved.value.rotations.at(0), solved.value.rotations.at(1)), 30,
+                  0.01)
           << count << " at " << place.x << ", " << place.y;
     }
   }
@@ -425,8 +437,8 @@ TEST_F(Refine, OfTwoLightPairsAcrossOneJoinTheHeavierDecides) {
     const Result<GlobalSolution> solved = engine_.Refine(pairs, PriorsOut(truth), Lens());
     ASSERT_TRUE(solved.ok()) << solved.status.detail;
     EXPECT_EQ(solved.value.pairsLeftOut, 0) << heavierOff;
-    const Quat across = Normalize(Multiply(Conjugate(solved.value.rotations.at(kFrames)),
-                                           solved.value.rotations.at(0)));
+    const Quat across = Normalize(
+        Multiply(Conjugate(solved.value.rotations.at(kFrames)), solved.value.rotations.at(0)));
     EXPECT_LT(SeparationDeg(across, heavier.relativeRotation), 1) << heavierOff;
   }
 }
@@ -622,7 +634,8 @@ TEST_F(Refine, APriorNothingAnchoredIsNotAPrior) {
   anchored.erase(anchored.begin() + 4);
   std::vector<Quat> anchoredTruth = truth;
   anchoredTruth.erase(anchoredTruth.begin() + 4);
-  const test::GaugeAlignment agreed = test::BestGaugeAlignment(Orientations(anchored), anchoredTruth);
+  const test::GaugeAlignment agreed =
+      test::BestGaugeAlignment(Orientations(anchored), anchoredTruth);
   const test::RotationScore score = test::ScoreRotations(solved.value.rotations, truth);
   ASSERT_TRUE(agreed.valid && score.valid);
   EXPECT_NEAR(SeparationDeg(score.alignment, agreed.rotation), 0.0, 1e-3);
@@ -648,8 +661,9 @@ TEST_F(Refine, DroppedAndPriorOnlyFramesAreNamed) {
   ASSERT_EQ(solution.rotations.size(), 4u);
   for (int i = 0; i < 4; ++i) {
     EXPECT_EQ(solution.frames[static_cast<size_t>(i)], Frame(i));
-    EXPECT_NEAR(SeparationDeg(solution.rotations[static_cast<size_t>(i)], truth[static_cast<size_t>(i)]),
-                0.0, kSameRotationDeg);
+    EXPECT_NEAR(
+        SeparationDeg(solution.rotations[static_cast<size_t>(i)], truth[static_cast<size_t>(i)]),
+        0.0, kSameRotationDeg);
   }
   ASSERT_EQ(solution.droppedFrames.size(), 2u);
   EXPECT_EQ(solution.droppedFrames[0], Frame(4));
@@ -667,8 +681,8 @@ TEST_F(Refine, DroppedAndPriorOnlyFramesAreNamed) {
 // other fixture here.
 TEST_F(Refine, ASolveThatRunsOutOfSweepsSaysSo) {
   constexpr int kLong = 150;
-  const Result<GlobalSolution> solved = engine_.Refine(RingPairs(std::vector<Quat>(kLong, Quat{})),
-                                                       PriorsOut(Ring(kLong)), Lens());
+  const Result<GlobalSolution> solved =
+      engine_.Refine(RingPairs(std::vector<Quat>(kLong, Quat{})), PriorsOut(Ring(kLong)), Lens());
   ASSERT_TRUE(solved.ok()) << solved.status.detail;
   EXPECT_FALSE(solved.value.converged);
 }
@@ -754,7 +768,8 @@ TEST_F(Refine, MalformedInputIsRefused) {
   // The other end is looked up separately.
   std::vector<PairwiseResult> strangerFirst = pairs;
   strangerFirst[3].a = Frame(99);
-  refused(strangerFirst, priors, Lens(), StatusCode::InvalidArgument, "names a frame with no prior");
+  refused(strangerFirst, priors, Lens(), StatusCode::InvalidArgument,
+          "names a frame with no prior");
 
   std::vector<PairwiseResult> self = pairs;
   self[3].b = self[3].a;
@@ -805,7 +820,8 @@ TEST_F(Refine, MalformedInputIsRefused) {
   for (const Quat& orientation : {Quat{0, 0, 0, 0}, Quat{std::nan(""), 0, 0, 0}}) {
     std::vector<FramePrior> broken = priors;
     broken[5].pose.orientation = orientation;
-    refused(pairs, broken, Lens(), StatusCode::InvalidArgument, "an orientation that is not a rotation");
+    refused(pairs, broken, Lens(), StatusCode::InvalidArgument,
+            "an orientation that is not a rotation");
   }
   // At zero confidence the orientation is not read.
   std::vector<FramePrior> unread = priors;
@@ -871,7 +887,8 @@ PairwiseResult Matched(int a, int b, const std::vector<Quat>& truth, const Intri
   }
   pair.inliers = static_cast<int32_t>(pair.inlierMatches.size());
   pair.correspondences = pair.inliers + 20;
-  pair.relativeRotation = Normalize(Multiply(exact, FromAxisAngle(Vec3{1, 0, 0}, 0.5 / kDegPerRad)));
+  pair.relativeRotation =
+      Normalize(Multiply(exact, FromAxisAngle(Vec3{1, 0, 0}, 0.5 / kDegPerRad)));
   return pair;
 }
 
@@ -886,7 +903,8 @@ PairwiseResult Crowded(PairwiseResult pair, const std::vector<Quat>& truth, cons
                                         truth[pair.a.value - Frame(0).value]));
   const PixelMatch spot = pair.inlierMatches[pair.inlierMatches.size() / 2];
   for (PixelMatch& match : pair.inlierMatches) {
-    const Pixel from{spot.ax + share * (match.ax - spot.ax), spot.ay + share * (match.ay - spot.ay)};
+    const Pixel from{spot.ax + share * (match.ax - spot.ax),
+                     spot.ay + share * (match.ay - spot.ay)};
     const Pixel to = Project(lens, Rotate(exact, Unproject(lens, from).direction)).pixel;
     match = PixelMatch{static_cast<float>(from.x), static_cast<float>(from.y),
                        static_cast<float>(to.x), static_cast<float>(to.y)};
@@ -907,7 +925,8 @@ PairwiseResult MeasuredUnder(PairwiseResult pair, const Intrinsics& lens) {
       off.y += a.z * b.x - a.x * b.z;
       off.z += a.x * b.y - a.y * b.x;
     }
-    const double by = std::hypot(off.x, off.y, off.z) / static_cast<double>(pair.inlierMatches.size());
+    const double by =
+        std::hypot(off.x, off.y, off.z) / static_cast<double>(pair.inlierMatches.size());
     if (by < 1e-12) break;
     pair.relativeRotation = Normalize(Multiply(FromAxisAngle(off, by), pair.relativeRotation));
   }
@@ -981,41 +1000,42 @@ TEST_F(Refine, AFocalLengthOutIsFittedFromTheRing) {
                 {distorted, truth, barrel, kFrames},
                 {three, truth, lens, kFrames}};
   for (const auto& [pairs, truth, lens, placed] : shapes)
-  for (const double scale : {0.92, 1.08}) {
-    Intrinsics initial = Scaled(lens, scale);
-    initial.rollingShutterLineTimeNs = 15000;
-    const Result<GlobalSolution> solved = engine_.Refine(pairs, PriorsOut(truth), initial);
-    ASSERT_TRUE(solved.ok()) << solved.status.detail;
-    const GlobalSolution& solution = solved.value;
-    EXPECT_NEAR(solution.focalScale * scale, 1.0, 3e-5) << scale;
-    // Every case measured is within 9.1e-6, which is the search's own resolution.
-    EXPECT_NEAR(solution.intrinsics.fx / lens.fx, 1.0, 3e-5) << scale;
-    EXPECT_NEAR(solution.intrinsics.fy / lens.fy, 1.0, 3e-5) << scale;
-    EXPECT_EQ(solution.intrinsics.k1, initial.k1) << scale;
-    EXPECT_EQ(solution.intrinsics.k2, initial.k2) << scale;
-    EXPECT_EQ(solution.intrinsics.k3, initial.k3) << scale;
-    EXPECT_EQ(solution.intrinsics.p1, initial.p1) << scale;
-    EXPECT_EQ(solution.intrinsics.p2, initial.p2) << scale;
-    EXPECT_EQ(solution.intrinsics.cx, initial.cx);
-    EXPECT_EQ(solution.intrinsics.cy, initial.cy);
-    EXPECT_EQ(solution.intrinsics.width, initial.width);
-    EXPECT_EQ(solution.intrinsics.height, initial.height);
-    EXPECT_EQ(solution.intrinsics.rollingShutterLineTimeNs, initial.rollingShutterLineTimeNs);
+    for (const double scale : {0.92, 1.08}) {
+      Intrinsics initial = Scaled(lens, scale);
+      initial.rollingShutterLineTimeNs = 15000;
+      const Result<GlobalSolution> solved = engine_.Refine(pairs, PriorsOut(truth), initial);
+      ASSERT_TRUE(solved.ok()) << solved.status.detail;
+      const GlobalSolution& solution = solved.value;
+      EXPECT_NEAR(solution.focalScale * scale, 1.0, 3e-5) << scale;
+      // Every case measured is within 9.1e-6, which is the search's own resolution.
+      EXPECT_NEAR(solution.intrinsics.fx / lens.fx, 1.0, 3e-5) << scale;
+      EXPECT_NEAR(solution.intrinsics.fy / lens.fy, 1.0, 3e-5) << scale;
+      EXPECT_EQ(solution.intrinsics.k1, initial.k1) << scale;
+      EXPECT_EQ(solution.intrinsics.k2, initial.k2) << scale;
+      EXPECT_EQ(solution.intrinsics.k3, initial.k3) << scale;
+      EXPECT_EQ(solution.intrinsics.p1, initial.p1) << scale;
+      EXPECT_EQ(solution.intrinsics.p2, initial.p2) << scale;
+      EXPECT_EQ(solution.intrinsics.cx, initial.cx);
+      EXPECT_EQ(solution.intrinsics.cy, initial.cy);
+      EXPECT_EQ(solution.intrinsics.width, initial.width);
+      EXPECT_EQ(solution.intrinsics.height, initial.height);
+      EXPECT_EQ(solution.intrinsics.rollingShutterLineTimeNs, initial.rollingShutterLineTimeNs);
 
-    // Scored over the frames the pairs place.
-    const std::vector<Quat> placedTruth(truth.begin(), truth.begin() + placed);
-    const std::vector<Quat> placedSolved(solution.rotations.begin(),
-                                         solution.rotations.begin() + placed);
-    const test::RotationScore shape = test::ScoreRotations(placedSolved, placedTruth);
-    ASSERT_TRUE(shape.valid);
-    EXPECT_LT(shape.maxDeg, 0.01) << scale;
-    EXPECT_LT(solution.maxEdgeErrorDeg, 0.01) << scale;
-  }
+      // Scored over the frames the pairs place.
+      const std::vector<Quat> placedTruth(truth.begin(), truth.begin() + placed);
+      const std::vector<Quat> placedSolved(solution.rotations.begin(),
+                                           solution.rotations.begin() + placed);
+      const test::RotationScore shape = test::ScoreRotations(placedSolved, placedTruth);
+      ASSERT_TRUE(shape.valid);
+      EXPECT_LT(shape.maxDeg, 0.01) << scale;
+      EXPECT_LT(solution.maxEdgeErrorDeg, 0.01) << scale;
+    }
 
   // Just inside each end of the bracket, 0.7 to 1.4. `ALensNothingCanSeeIsPassedThrough` has the
   // rows just past it.
   for (const double scale : {1.0 / 0.705, 1.0 / 1.39}) {
-    const Result<GlobalSolution> solved = engine_.Refine(ring, PriorsOut(truth), Scaled(lens, scale));
+    const Result<GlobalSolution> solved =
+        engine_.Refine(ring, PriorsOut(truth), Scaled(lens, scale));
     ASSERT_TRUE(solved.ok()) << solved.status.detail;
     EXPECT_TRUE(Fitted(solved.value)) << scale;
     EXPECT_NEAR(solved.value.intrinsics.fx / lens.fx, 1.0, 3e-5) << scale;
@@ -1099,7 +1119,8 @@ TEST_F(Refine, AWrongPairIsFoundUnderTheFittedLens) {
       pairs.push_back(pair);
     }
   }
-  const Result<GlobalSolution> solved = engine_.Refine(pairs, PriorsOut(truth), Scaled(TrueLens(), 0.9));
+  const Result<GlobalSolution> solved =
+      engine_.Refine(pairs, PriorsOut(truth), Scaled(TrueLens(), 0.9));
   ASSERT_TRUE(solved.ok()) << solved.status.detail;
   EXPECT_EQ(solved.value.pairsLeftOut, 1);
   // A fit made with the wrong pair is 0.04 out.
@@ -1376,7 +1397,8 @@ TEST_F(Refine, ALoopTooSmallToSeeThroughTheNoiseIsNotAFit) {
   const Intrinsics lens = TrueLens();
   for (const uint32_t seed : {1u, 2u, 3u, 4u, 5u, 6u, 101u}) {
     for (const auto& [pairs, poses, sigma, fits, why] :
-         {std::tuple{shapes.skipping, shapes.truth, 0.8, false, "a ring whose one loop skips a frame"},
+         {std::tuple{shapes.skipping, shapes.truth, 0.8, false,
+                     "a ring whose one loop skips a frame"},
           std::tuple{shapes.skipping, shapes.truth, 0.4, false, "the same, at 0.4 px"},
           std::tuple{shapes.triangle, shapes.truth, 0.8, false, "a triangle"},
           std::tuple{shapes.triangle, shapes.truth, 0.4, false, "a triangle, at 0.4 px"},
@@ -1438,7 +1460,8 @@ TEST_F(Refine, APairMeasuredBothWaysIsNotTwiceAsSure) {
   const Intrinsics lens = TrueLens();
   for (const auto& [sigma, fits] : {std::pair{1.5, false}, std::pair{1.0, true}}) {
     for (const uint32_t seed : {1u, 2u, 3u, 4u, 5u, 6u}) {
-      std::vector<PairwiseResult> pairs = test::WithNoise(shapes.gridPairs, sigma, seed, TrueLens());
+      std::vector<PairwiseResult> pairs =
+          test::WithNoise(shapes.gridPairs, sigma, seed, TrueLens());
       const Result<GlobalSolution> once = engine_.Refine(pairs, PriorsOut(shapes.grid), lens);
       ASSERT_TRUE(once.ok()) << once.status.detail;
       ASSERT_EQ(Fitted(once.value), fits) << sigma << " px, seed " << seed;
@@ -1499,7 +1522,8 @@ TEST_F(Refine, ALoopTooRoughToFitDoesNotOverrideTheLensHandedIn) {
     distorted.k1 = k1;
     std::vector<PairwiseResult> chords = MatchedRing(shapes.truth, distorted);
     chords.pop_back();
-    for (int32_t i = 0; i + 2 < 12; ++i) chords.push_back(Matched(i, i + 2, shapes.truth, distorted));
+    for (int32_t i = 0; i + 2 < 12; ++i)
+      chords.push_back(Matched(i, i + 2, shapes.truth, distorted));
     for (const uint32_t seed : {0u, 1u, 2u, 3u}) {
       const std::vector<PairwiseResult> noisy =
           seed == 0 ? chords : test::WithNoise(chords, 0.4, seed, TrueLens());
@@ -1523,7 +1547,8 @@ TEST_F(Refine, ALoopTooRoughToFitDoesNotOverrideTheLensHandedIn) {
     distorted.k1 = k1;
     std::vector<PairwiseResult> chords = MatchedRing(shapes.truth, distorted);
     chords.pop_back();
-    for (int32_t i = 0; i + 2 < 12; ++i) chords.push_back(Matched(i, i + 2, shapes.truth, distorted));
+    for (int32_t i = 0; i + 2 < 12; ++i)
+      chords.push_back(Matched(i, i + 2, shapes.truth, distorted));
     for (const uint32_t seed : {0u, 1u, 2u}) {
       const std::vector<PairwiseResult> noisy =
           seed == 0 ? chords : test::WithNoise(chords, 0.4, seed, doubled);
@@ -1603,10 +1628,10 @@ TEST_F(Refine, MatchesThatAreNotThePairsInliersAreRefused) {
   }
 
   // Each coordinate on its own.
-  for (float PixelMatch::*field : {&PixelMatch::ax, &PixelMatch::ay, &PixelMatch::bx,
-                                   &PixelMatch::by}) {
-    for (const float bad : {std::numeric_limits<float>::quiet_NaN(),
-                            std::numeric_limits<float>::infinity()}) {
+  for (float PixelMatch::* field :
+       {&PixelMatch::ax, &PixelMatch::ay, &PixelMatch::bx, &PixelMatch::by}) {
+    for (const float bad :
+         {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
       std::vector<PairwiseResult> notPixels = pairs;
       notPixels[3].inlierMatches[2].*field = bad;
       const Result<GlobalSolution> answer = engine_.Refine(notPixels, priors, TrueLens());
@@ -1621,7 +1646,8 @@ TEST_F(Refine, MatchesThatAreNotThePairsInliersAreRefused) {
   unset[3].inlierMatches[2] = PixelMatch{};
   const Result<GlobalSolution> unsetAnswer = engine_.Refine(unset, priors, TrueLens());
   EXPECT_EQ(unsetAnswer.status.code, StatusCode::InvalidArgument);
-  EXPECT_NE(unsetAnswer.status.detail.find("matches"), std::string::npos) << unsetAnswer.status.detail;
+  EXPECT_NE(unsetAnswer.status.detail.find("matches"), std::string::npos)
+      << unsetAnswer.status.detail;
 
   std::vector<PairwiseResult> unread = pairs;
   unread[3].accepted = false;
@@ -1656,7 +1682,8 @@ TEST_F(Refine, AnIslandTheSolveCannotPlaceDoesNotMoveTheFit) {
       ASSERT_TRUE(solved.ok()) << solved.status.detail;
       EXPECT_EQ(solved.value.droppedFrames.size(), 2u);
       EXPECT_TRUE(Fitted(solved.value)) << island.inliers << " at " << scale;
-      EXPECT_NEAR(solved.value.intrinsics.fx / lens.fx, 1.0, 3e-5) << island.inliers << " at " << scale;
+      EXPECT_NEAR(solved.value.intrinsics.fx / lens.fx, 1.0, 3e-5)
+          << island.inliers << " at " << scale;
     }
   }
 }
@@ -1720,7 +1747,8 @@ TEST_F(Refine, ATrialTheRiseTestAddsIsScoredLikeTheRest) {
   double outside = shortest.cx;
   for (int step = 0; step < 60; ++step) {
     const double middle = (inside + outside) / 2.0;
-    (Unproject(shortest, Pixel{shortest.cx - middle, shortest.cy}).valid ? inside : outside) = middle;
+    (Unproject(shortest, Pixel{shortest.cx - middle, shortest.cy}).valid ? inside : outside) =
+        middle;
   }
   const Pixel stray{shortest.cx - inside * 0.999, shortest.cy};
   // The premise: a direction at the short end and none half a percent below it.
@@ -1827,7 +1855,8 @@ TEST_F(Refine, ATrialTheSearchMakesFarFromTheLeastCounts) {
   const Pixel stray{196.0, 426.0};
   const auto directed = [&](double scale) { return Unproject(Scaled(handed, scale), stray).valid; };
   ASSERT_FALSE(directed(third)) << third;
-  for (const double scale : {0.7, 1.0, 1.05 * std::exp(-0.005), 1.05, 1.05 * std::exp(0.005), 1.4}) {
+  for (const double scale :
+       {0.7, 1.0, 1.05 * std::exp(-0.005), 1.05, 1.05 * std::exp(0.005), 1.4}) {
     ASSERT_TRUE(directed(scale)) << scale;
   }
   AddStray(pairs, truth, handed, stray);

@@ -48,7 +48,7 @@ TEST_F(PinnedFrameTest, RowsAreAStrideApartAndTheLastOwesNoPadding) {
 
 TEST_F(PinnedFrameTest, HoldsOnePinHoweverOftenItIsMovedAndLetsItGoOnce) {
   const FrameRef frame = Seven();
-  ASSERT_TRUE(store.Pin(frame).ok());   // Another holder's, which must be left alone.
+  ASSERT_TRUE(store.Pin(frame).ok());  // Another holder's, which must be left alone.
   {
     Result<PinnedFrame> opened = PinnedFrame::Open(store, frame);
     ASSERT_TRUE(opened.ok());
@@ -80,14 +80,14 @@ TEST_F(PinnedFrameTest, ARefusedReleaseIsReportedAndNotAskedForAgain) {
 TEST_F(PinnedFrameTest, WhatAHandleSaysOfItselfIsAskedBeforeItsFrameIsRead) {
   const FrameRef frame = Seven();
   ASSERT_TRUE(store.Demote(frame, Residency::Spilled).ok());
-  for (void (*tell)(FrameRef&) : {+[](FrameRef& f) { f.format = PixelFormat::EncodedJpeg; },
-                                  +[](FrameRef& f) { f.format = PixelFormat::Unknown; },
-                                  +[](FrameRef& f) { f.width = 0; },
-                                  +[](FrameRef& f) { f.stride = 6; },
-                                  +[](FrameRef& f) {
-                                    f.format = PixelFormat::I420;
-                                    f.stride = 8;
-                                  }}) {
+  for (void (*tell)(FrameRef&) :
+       {+[](FrameRef& f) { f.format = PixelFormat::EncodedJpeg; },
+        +[](FrameRef& f) { f.format = PixelFormat::Unknown; }, +[](FrameRef& f) { f.width = 0; },
+        +[](FrameRef& f) { f.stride = 6; },
+        +[](FrameRef& f) {
+          f.format = PixelFormat::I420;
+          f.stride = 8;
+        }}) {
     FrameRef lying = frame;
     tell(lying);
     EXPECT_FALSE(PinnedFrame::Open(store, lying).ok());

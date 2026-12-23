@@ -27,7 +27,14 @@ namespace sphanorama {
 //
 // Append only, since the wire carries the index.
 enum class GuidanceAction : uint8_t {
-  Seek, HoldStill, Firing, CellDone, SphereDone, TooFast, AlreadyCaptured, Fire,
+  Seek,
+  HoldStill,
+  Firing,
+  CellDone,
+  SphereDone,
+  TooFast,
+  AlreadyCaptured,
+  Fire,
   SensorSilent
 };
 
@@ -47,7 +54,7 @@ struct CaptureGuidance {
   // within 15 degrees of straight up or down and is zero within 5, so a cell at a pole asks for no
   // roll (ADR 0072).
   double rollErrorDeg = 0;
-  double stability = 0;          // [0,1]
+  double stability = 0;  // [0,1]
   GuidanceAction action = GuidanceAction::Seek;
   // Whether a sensor has measured the direction the rest was worked out from. Without one the errors
   // are measured from a direction nobody chose, and can read zero.

@@ -26,7 +26,8 @@ struct SyntheticDataset {
 // Reads the dataset in `directory` into `store` (ADR 0053). `NotFound` for a file that is not
 // there, `InvalidArgument` for one that does not say exactly what a measurement needs. After a
 // refusal the store may still hold frames read before it.
-Result<SyntheticDataset> LoadSyntheticDataset(IFrameStoreAccess& store, const std::string& directory);
+Result<SyntheticDataset> LoadSyntheticDataset(IFrameStoreAccess& store,
+                                              const std::string& directory);
 
 // The dataset's `reference.ppm`: its world as a `width` x `height` preview should draw it (ADR
 // 0068). Refused at any other size. The caller's to `Forget`, and in the frames' signed encoding.

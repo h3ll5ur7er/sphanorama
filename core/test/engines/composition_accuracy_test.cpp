@@ -59,8 +59,8 @@ struct Comparison {
 class CompositionAccuracy : public ::testing::Test {
  protected:
   static void SetUpTestSuite() {
-    rendered_ = std::make_unique<Rendered>(kFrames, 640, 480, World::Photograph,
-                                           kPreviewWidth * kFiner);
+    rendered_ =
+        std::make_unique<Rendered>(kFrames, 640, 480, World::Photograph, kPreviewWidth * kFiner);
   }
   static void TearDownTestSuite() { rendered_.reset(); }
 
@@ -81,8 +81,8 @@ class CompositionAccuracy : public ::testing::Test {
 
   void ReadReference() {
     constexpr int32_t kHeight = kPreviewWidth / 2;
-    Result<FrameRef> fine = LoadSyntheticReference(store_, rendered_->path(),
-                                                   kPreviewWidth * kFiner, kHeight * kFiner);
+    Result<FrameRef> fine =
+        LoadSyntheticReference(store_, rendered_->path(), kPreviewWidth * kFiner, kHeight * kFiner);
     ASSERT_TRUE(fine.ok()) << fine.status.detail;
     owned_.push_back(fine.value);
     Result<std::span<uint8_t>> bytes = store_.Pin(fine.value);
@@ -262,13 +262,12 @@ TEST_P(RegisteredComposition, ARegisteredRingComposesToThePhotographOnceItsGauge
   const Comparison guessed = Compose(underTheGuess);
 
   const test::RotationScore score = test::ScoreRotations(solved.value.rotations, truth_.rotations);
-  std::printf("[registered] detector=%d fx=%+.4f%% gauge=%.4f deg median=%.4f max=%.4f mean=%.3f "
-              "p99=%.1f unaligned=%.3f guessed=%.3f\n",
-              static_cast<int>(GetParam()),
-              100.0 * (solved.value.intrinsics.fx / truth_.intrinsics.fx - 1.0),
-              gaugeDeg, score.medianDeg,
-              score.maxDeg, drawn.meanError, drawn.p99Error, facingThePriors.meanError,
-              guessed.meanError);
+  std::printf(
+      "[registered] detector=%d fx=%+.4f%% gauge=%.4f deg median=%.4f max=%.4f mean=%.3f "
+      "p99=%.1f unaligned=%.3f guessed=%.3f\n",
+      static_cast<int>(GetParam()),
+      100.0 * (solved.value.intrinsics.fx / truth_.intrinsics.fx - 1.0), gaugeDeg, score.medianDeg,
+      score.maxDeg, drawn.meanError, drawn.p99Error, facingThePriors.meanError, guessed.meanError);
 
   // Measured for ORB, AKAZE and SIFT: mean 0.804, 0.637 and 0.376, p99 8.0, 5.0 and 2.4. With the
   // gauge left on 3.6 to 3.9, and under the guessed lens 12.4. `registration_accuracy_test.cpp`

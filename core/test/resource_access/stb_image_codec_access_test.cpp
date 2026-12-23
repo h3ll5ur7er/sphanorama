@@ -56,8 +56,8 @@ class StbImageCodec : public ::testing::Test {
   // The mean absolute difference per channel between the frame and the file, as decoded.
   double MeanError(const FrameRef& frame, const std::vector<uint8_t>& jpeg) {
     int w = 0, h = 0, comp = 0;
-    stbi_uc* decoded = stbi_load_from_memory(jpeg.data(), static_cast<int>(jpeg.size()), &w, &h,
-                                             &comp, 3);
+    stbi_uc* decoded =
+        stbi_load_from_memory(jpeg.data(), static_cast<int>(jpeg.size()), &w, &h, &comp, 3);
     EXPECT_NE(decoded, nullptr) << stbi_failure_reason();
     if (decoded == nullptr) return 1e9;
     EXPECT_EQ(w, frame.width);
@@ -265,7 +265,8 @@ TEST_F(StbImageCodec, ASideAJpegCannotHoldIsRefused) {
   tall.stride = 4;
   EXPECT_EQ(codec.Encode(tall, Jpeg()).status.code, StatusCode::InvalidArgument);
   // 65535 is written, at the size it says.
-  for (const auto& [width, height, stride] : {std::tuple{65535, 1, 65535 * 4}, std::tuple{1, 65535, 4}}) {
+  for (const auto& [width, height, stride] :
+       {std::tuple{65535, 1, 65535 * 4}, std::tuple{1, 65535, 4}}) {
     FrameRef longest = frame;
     longest.width = width;
     longest.height = height;
@@ -273,8 +274,8 @@ TEST_F(StbImageCodec, ASideAJpegCannotHoldIsRefused) {
     auto jpeg = codec.Encode(longest, Jpeg());
     ASSERT_TRUE(jpeg.ok()) << width << "x" << height << ": " << jpeg.status.detail;
     int w = 0, h = 0, comp = 0;
-    ASSERT_EQ(stbi_info_from_memory(jpeg.value.data(), static_cast<int>(jpeg.value.size()), &w,
-                                    &h, &comp),
+    ASSERT_EQ(stbi_info_from_memory(jpeg.value.data(), static_cast<int>(jpeg.value.size()), &w, &h,
+                                    &comp),
               1);
     EXPECT_EQ(w, width);
     EXPECT_EQ(h, height);
@@ -293,9 +294,9 @@ TEST(StbImageCodecLimits, APreviewAsLargeAsABuildMakesIsWritten) {
   auto jpeg = codec.Encode(frame.value, spec);
   ASSERT_TRUE(jpeg.ok()) << jpeg.status.detail;
   int w = 0, h = 0, comp = 0;
-  ASSERT_EQ(stbi_info_from_memory(jpeg.value.data(), static_cast<int>(jpeg.value.size()), &w, &h,
-                                  &comp),
-            1);
+  ASSERT_EQ(
+      stbi_info_from_memory(jpeg.value.data(), static_cast<int>(jpeg.value.size()), &w, &h, &comp),
+      1);
   EXPECT_EQ(w, 2048);
   EXPECT_EQ(h, 1024);
 }

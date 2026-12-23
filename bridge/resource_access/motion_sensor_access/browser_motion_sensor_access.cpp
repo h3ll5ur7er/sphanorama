@@ -12,6 +12,7 @@ namespace {
 
 constexpr const char* kComponent = "BrowserMotionSensorAccess";
 
+// clang-format off: JavaScript, in which `===` would come out as `== =`
 // An index into MotionCapability, in the order the contract has. `None` from a page that writes
 // another layout or names none, so that `Begin` refuses in the words a missing sensor has
 // (ADR 0044) rather than start a capture whose motion never arrives.
@@ -41,6 +42,7 @@ EM_JS(void, host_motion_reset, (), {
   const host = Module.sphHost;
   if (host && host.resetMotion) host.resetMotion();
 });
+// clang-format on
 
 }  // namespace
 

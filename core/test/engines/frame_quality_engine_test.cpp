@@ -69,7 +69,9 @@ class FrameQuality : public ::testing::Test {
     return allocated.value;
   }
 
-  FrameRef Flat(uint8_t value = 128) { return Frame([value](int32_t, int32_t) { return value; }); }
+  FrameRef Flat(uint8_t value = 128) {
+    return Frame([value](int32_t, int32_t) { return value; });
+  }
 
   // The most sharpness a frame this size can carry.
   FrameRef Checkerboard(int32_t square = 4) {
@@ -230,11 +232,13 @@ TEST_F(FrameQuality, ScoringIsDeterministic) {
 TEST_F(FrameQuality, AFrameTooSmallToHoldALaplacianIsRefused) {
   // Its Laplacian is an empty sum, and zero would read as "no detail". Long and thin both ways,
   // because a square asks about both edges at once.
-  for (const auto& [width, height] : std::vector<std::pair<int32_t, int32_t>>{
-           {2, 2}, {2, 64}, {64, 2}}) {
-    const FrameRef tiny = Frame([](int32_t x, int32_t y) -> uint8_t {
-      return static_cast<uint8_t>(((x + y) % 2) == 0 ? 0 : 255);
-    }, width, height);
+  for (const auto& [width, height] :
+       std::vector<std::pair<int32_t, int32_t>>{{2, 2}, {2, 64}, {64, 2}}) {
+    const FrameRef tiny = Frame(
+        [](int32_t x, int32_t y) -> uint8_t {
+          return static_cast<uint8_t>(((x + y) % 2) == 0 ? 0 : 255);
+        },
+        width, height);
 
     const Result<QualityScore> scored = engine.Score(tiny);
     ASSERT_FALSE(scored.ok()) << width << "x" << height
@@ -412,9 +416,9 @@ TEST_F(FrameQuality, SharpnessIsWeighedAgainstExposureRatherThanDrowningIt) {
   // Sharpness runs into the thousands and agreement is a fraction, so weighed as they come the
   // units would decide. The first is a little sharper for its brightness and stands alone in it,
   // which shows as a seam.
-  EXPECT_EQ(Ranked({Scored(1, 6250, 250), Scored(2, 1250, 50), Scored(3, 1250, 50),
-                    Scored(4, 1250, 50)}),
-            (std::vector<uint64_t>{2, 3, 4, 1}));
+  EXPECT_EQ(
+      Ranked({Scored(1, 6250, 250), Scored(2, 1250, 50), Scored(3, 1250, 50), Scored(4, 1250, 50)}),
+      (std::vector<uint64_t>{2, 3, 4, 1}));
 }
 
 TEST_F(FrameQuality, RankingNothingIsNotAFailure) {

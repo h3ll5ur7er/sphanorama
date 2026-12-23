@@ -92,8 +92,8 @@ Result<std::vector<uint8_t>> StbImageCodecAccess::Encode(const FrameRef& frame,
   }
   // Past either, the writer would answer a smaller picture, or index past its own int, under the
   // name of this one. By division, since the product is the thing that overflows.
-  if (frame.width > kLongestSide || frame.height > kLongestSide
-      || frame.height > kMostBytes / kChannels / frame.width) {
+  if (frame.width > kLongestSide || frame.height > kLongestSide ||
+      frame.height > kMostBytes / kChannels / frame.width) {
     return Err<std::vector<uint8_t>>(StatusCode::InvalidArgument, kComponent,
                                      "this frame is larger than a JPEG can be written at");
   }

@@ -26,7 +26,8 @@ std::vector<FrameRef> FramesOnDisk(FakeProjectStoreAccess& projects) {
 
 size_t UnsavedOnDisk(FakeProjectStoreAccess& projects) {
   SessionDocument document;
-  EXPECT_TRUE(DecodeSessionDocument(projects.ReadDocument(kProject, kSessionDocumentKey).value, document));
+  EXPECT_TRUE(
+      DecodeSessionDocument(projects.ReadDocument(kProject, kSessionDocumentKey).value, document));
   return document.unsaved.size();
 }
 
@@ -93,8 +94,8 @@ class SavingCapture : public ResumedSession {
     ResumedSession::SetUp();
     tiered = NewStore();
     lens = std::make_unique<FakeCameraAccess>(tiered);
-    saving.reset(new CaptureSessionManager(Manager(
-        {.planner = &rings, .camera = lens.get(), .frames = tiered.get()})));
+    saving.reset(new CaptureSessionManager(
+        Manager({.planner = &rings, .camera = lens.get(), .frames = tiered.get()})));
   }
 
   // Ticks with nothing due, as the capture loop does between bursts.
@@ -129,15 +130,17 @@ class SavingCapture : public ResumedSession {
 };
 
 TEST_F(SavingCapture, NothingOnDiskNamesAFrameThatIsNotThere) {
-  CaptureOrderQualityEngine keepsTheFirst;   // a trim ends what the burst has just taken
-  ReversedQualityEngine keepsTheLast;        // and one that ends what an earlier one did
+  CaptureOrderQualityEngine keepsTheFirst;  // a trim ends what the burst has just taken
+  ReversedQualityEngine keepsTheLast;       // and one that ends what an earlier one did
   for (IFrameQualityEngine* ranking : {static_cast<IFrameQualityEngine*>(&keepsTheFirst),
                                        static_cast<IFrameQualityEngine*>(&keepsTheLast)}) {
     WatchedStore store(*tiered, *projects);
     WatchedProjects documents(*projects, sink);
-    CaptureSessionManager capture =
-        Manager({.planner = &rings, .quality = ranking, .camera = lens.get(), .frames = &store,
-                 .projects = &documents});
+    CaptureSessionManager capture = Manager({.planner = &rings,
+                                             .quality = ranking,
+                                             .camera = lens.get(),
+                                             .frames = &store,
+                                             .projects = &documents});
     // A capture before this one, whose document must not outlive its frames either.
     ASSERT_TRUE(capture.Begin(kProject, Spec()).ok());
     const NodeId node = AimedNode(capture);
@@ -146,7 +149,7 @@ TEST_F(SavingCapture, NothingOnDiskNamesAFrameThatIsNotThere) {
       projects->RefuseWritesOf(burst == 2 ? kSessionDocumentKey : "");
       ASSERT_TRUE(FireBurstOn(capture, clock, node, BurstSpec{}).ok());
     }
-    clock.AdvanceMs(10'000);   // past the wait after a refusal
+    clock.AdvanceMs(10'000);  // past the wait after a refusal
     ASSERT_EQ(Idle(capture, 20).saveState, SaveState::Saved);
     ASSERT_EQ(capture.Candidates(node).value.size(), 8u);
     EXPECT_EQ(sink.HeldCount(), 8u) << "a trimmed frame is still on disk";
@@ -202,9 +205,8 @@ TEST_F(SavingCapture, ATabKilledBetweenAPhotoAndTheDocumentLosesOnlyThatCell) {
   const std::vector<CoverageNode> nodes = saving->GetPlan().value.nodes;
   const NodeId first = AimedNode(*saving);
   ASSERT_TRUE(FireBurstOn(*saving, clock, first, BurstSpec{}).ok());
-  const auto& second = *std::find_if(nodes.begin(), nodes.end(), [&](const CoverageNode& node) {
-    return node.id != first;
-  });
+  const auto& second = *std::find_if(nodes.begin(), nodes.end(),
+                                     [&](const CoverageNode& node) { return node.id != first; });
   TurnTo(*saving, *sensor, pose, second.targetOrientation);
   FillWithoutSaving(*saving, second.id);
   Idle(*saving, 3);
@@ -221,8 +223,7 @@ TEST_F(SavingCapture, ATabKilledBetweenAPhotoAndTheDocumentLosesOnlyThatCell) {
 
 TEST_F(SavingCapture, TheLastCellOfTheSphereIsSavedOnTheTickThatSaysSo) {
   // The page has nothing left to ask for, and the phone goes back in a pocket.
-  CaptureSessionManager capture =
-      Manager({.camera = lens.get(), .frames = tiered.get()});
+  CaptureSessionManager capture = Manager({.camera = lens.get(), .frames = tiered.get()});
   ASSERT_TRUE(capture.Begin(kProject, Spec()).ok());
   FillWithoutSaving(capture, AimedNode(capture));
   const CaptureGuidance done = Idle(capture);
@@ -310,11 +311,13 @@ TEST_F(SavingCapture, AProjectDeletedWhileItIsCapturedStaysDeleted) {
   ASSERT_TRUE(FireBurstOn(*saving, clock, node, BurstSpec{}).ok());
   EXPECT_EQ(Idle(*saving, 10).saveState, SaveState::NotSaving);
   EXPECT_EQ(saving->RequestRetake(node, /*replace=*/true).code, StatusCode::NotFound);
-  EXPECT_EQ(saving->End().code, StatusCode::NotFound) << "what was shot since is lost, and it says so";
+  EXPECT_EQ(saving->End().code, StatusCode::NotFound)
+      << "what was shot since is lost, and it says so";
   EXPECT_FALSE(lens->IsOpen());
 
   EXPECT_EQ(sink.HeldCount(kProject), 0u);
-  EXPECT_EQ(projects->ReadDocument(kProject, kSessionDocumentKey).status.code, StatusCode::NotFound);
+  EXPECT_EQ(projects->ReadDocument(kProject, kSessionDocumentKey).status.code,
+            StatusCode::NotFound);
   EXPECT_TRUE(projects->ListProjects().value.empty());
 }
 
@@ -373,8 +376,8 @@ TEST_F(SavingCapture, AnEndOffersWhatTheDiskHadRefusedOnceMore) {
 
 TEST_F(SavingCapture, APhotoIsKeptUntilTheOnesThatDisplacedItAreOnTheDisk) {
   ReversedQualityEngine newestFirst;
-  CaptureSessionManager capture = Manager({.planner = &rings, .quality = &newestFirst,
-                                           .camera = lens.get(), .frames = tiered.get()});
+  CaptureSessionManager capture = Manager(
+      {.planner = &rings, .quality = &newestFirst, .camera = lens.get(), .frames = tiered.get()});
   ASSERT_TRUE(capture.Begin(kProject, Spec()).ok());
   const NodeId first = AimedNode(capture);
   ASSERT_TRUE(FireBurstOn(capture, clock, first, BurstSpec{}).ok());
@@ -405,8 +408,8 @@ TEST_F(SavingCapture, APhotoIsKeptUntilTheOnesThatDisplacedItAreOnTheDisk) {
 TEST_F(SavingCapture, ACellRetakenAgainAndAgainOnAFullDiskHoldsNoMoreThanItsEight) {
   // A photo that never reached the disk is not kept for having been displaced.
   ReversedQualityEngine newestFirst;
-  CaptureSessionManager capture = Manager({.planner = &rings, .quality = &newestFirst,
-                                           .camera = lens.get(), .frames = tiered.get()});
+  CaptureSessionManager capture = Manager(
+      {.planner = &rings, .quality = &newestFirst, .camera = lens.get(), .frames = tiered.get()});
   ASSERT_TRUE(capture.Begin(kProject, Spec()).ok());
   sink.FailWrites(true);
   const NodeId first = AimedNode(capture);
@@ -418,8 +421,8 @@ TEST_F(SavingCapture, ACellRetakenAgainAndAgainOnAFullDiskHoldsNoMoreThanItsEigh
 
 TEST_F(SavingCapture, ACellReplacedOnAFullDiskLeavesNoneOfItsPhotosBehind) {
   ReversedQualityEngine newestFirst;
-  CaptureSessionManager capture = Manager({.planner = &rings, .quality = &newestFirst,
-                                           .camera = lens.get(), .frames = tiered.get()});
+  CaptureSessionManager capture = Manager(
+      {.planner = &rings, .quality = &newestFirst, .camera = lens.get(), .frames = tiered.get()});
   ASSERT_TRUE(capture.Begin(kProject, Spec()).ok());
   const NodeId first = AimedNode(capture);
   ASSERT_TRUE(FireBurstOn(capture, clock, first, BurstSpec{}).ok());
@@ -444,8 +447,8 @@ TEST_F(SavingCapture, ACellReplacedOnAFullDiskLeavesNoneOfItsPhotosBehind) {
 
 TEST_F(SavingCapture, AnEndThatLosesARetakeBringsBackThePhotosItDisplaced) {
   ReversedQualityEngine newestFirst;
-  CaptureSessionManager capture = Manager({.planner = &rings, .quality = &newestFirst,
-                                           .camera = lens.get(), .frames = tiered.get()});
+  CaptureSessionManager capture = Manager(
+      {.planner = &rings, .quality = &newestFirst, .camera = lens.get(), .frames = tiered.get()});
   for (const int retakes : {1, 2}) {
     SCOPED_TRACE(retakes);
     ASSERT_TRUE(capture.Begin(kProject, Spec()).ok());

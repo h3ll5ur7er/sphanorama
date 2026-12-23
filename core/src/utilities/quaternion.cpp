@@ -35,7 +35,9 @@ std::optional<double> UsableNorm(const Quat& q) {
   return norm;
 }
 
-bool IsUsableRotation(const Quat& q) { return UsableNorm(q).has_value(); }
+bool IsUsableRotation(const Quat& q) {
+  return UsableNorm(q).has_value();
+}
 
 bool IsUsableVector(const Vec3& v) {
   return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
@@ -114,7 +116,9 @@ Vec3 Direction(const Quat& q) {
   };
 }
 
-double Dot(const Vec3& a, const Vec3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+double Dot(const Vec3& a, const Vec3& b) {
+  return a.x * b.x + a.y * b.y + a.z * b.z;
+}
 
 Vec3 Cross(const Vec3& a, const Vec3& b) {
   return Vec3{a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};

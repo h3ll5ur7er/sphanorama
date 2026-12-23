@@ -123,9 +123,7 @@ class UnintegrablePoseEngine final : public IPoseEngine {
 // that refuses to plan too would let no session begin.
 class UnlocatablePlannerEngine final : public ICoveragePlannerEngine {
  public:
-  Result<CapturePlan> Plan(const CapturePlanSpec& spec) override {
-    return inner_.Plan(spec);
-  }
+  Result<CapturePlan> Plan(const CapturePlanSpec& spec) override { return inner_.Plan(spec); }
   Result<CaptureGuidance> Locate(const PoseSample&, const CapturePlan&,
                                  const CoverageState&) override {
     return Err<CaptureGuidance>(StatusCode::Unsupported, "test", "cannot locate");
@@ -147,9 +145,7 @@ class UnlocatablePlannerEngine final : public ICoveragePlannerEngine {
 // Scores and cannot rank.
 class UnrankableFrameQualityEngine final : public IFrameQualityEngine {
  public:
-  Result<QualityScore> Score(const FrameRef&) override {
-    return Ok(QualityScore{});
-  }
+  Result<QualityScore> Score(const FrameRef&) override { return Ok(QualityScore{}); }
   Result<std::vector<CandidateId>> Rank(std::span<const Candidate>,
                                         const SelectionPolicy&) override {
     return Err<std::vector<CandidateId>>(StatusCode::Cancelled, "test", "cannot rank");
@@ -236,9 +232,8 @@ TEST_F(CaptureSession, APoseTheSolveWouldRefuseIsNoAim) {
   const struct {
     Quat orientation;
     double confidence;
-  } broken[] = {{Quat{0, 0, 0, 0}, 1.0},
-                {Quat{}, 1.5},
-                {Quat{}, std::numeric_limits<double>::quiet_NaN()}};
+  } broken[] = {
+      {Quat{0, 0, 0, 0}, 1.0}, {Quat{}, 1.5}, {Quat{}, std::numeric_limits<double>::quiet_NaN()}};
   const ImuSample sample{};
   for (const auto& [orientation, confidence] : broken) {
     pose.LookAt(orientation);
@@ -304,8 +299,7 @@ TEST_F(CaptureSession, APoseTheSolveWouldRefuseNeitherArmsNorKeepsABurst) {
     pose.Claim(confidence);
     sensor->Enqueue(sample);
     const Result<CaptureGuidance> tick = manager->OnMotion();
-    EXPECT_EQ(tick.status.code, StatusCode::Internal)
-        << confidence << ": " << tick.status.detail;
+    EXPECT_EQ(tick.status.code, StatusCode::Internal) << confidence << ": " << tick.status.detail;
     EXPECT_FALSE(camera->ExposureLocked());
     EXPECT_TRUE(manager->Candidates(facing).value.empty());
     EXPECT_EQ(store->Budget().value.heapUsedBytes, before) << confidence;
@@ -379,8 +373,8 @@ TEST_F(CaptureSession, ALockTheCameraWillNotTakeRefusesTheBurst) {
   // Fired anyway, the burst would compare its frames on whatever the camera changed between them.
   using Locks = FakeCameraAccess::Locks;
   Begin();
-  for (const Locks& refused : {Locks{true, false, false}, Locks{false, true, false},
-                               Locks{false, false, true}}) {
+  for (const Locks& refused :
+       {Locks{true, false, false}, Locks{false, true, false}, Locks{false, false, true}}) {
     camera->RefuseLocks(refused);
     EXPECT_EQ(manager->ArmBurst(FirstNode(), BurstSpec{}).code, StatusCode::FailedPrecondition);
 
@@ -412,7 +406,8 @@ TEST_F(CaptureSession, ABurstWhoseSensorGoesSilentIsDropped) {
     ASSERT_TRUE(guided.ok()) << guided.status.detail;
     action = guided.value.action;
   }
-  EXPECT_EQ(action, GuidanceAction::SensorSilent) << "a phone that lay still is not told that it moved";
+  EXPECT_EQ(action, GuidanceAction::SensorSilent)
+      << "a phone that lay still is not told that it moved";
   EXPECT_TRUE(manager->Candidates(node).value.empty());
   EXPECT_EQ(store->Budget().value.heapUsedBytes, 0) << "the frames it took are still held";
   EXPECT_EQ(camera->Held(), FakeCameraAccess::Locks{});
@@ -907,7 +902,7 @@ TEST_F(CaptureSession, EndingMidBurstRollsItBackRatherThanBankingAHalfBurst) {
   const NodeId node = FirstNode();
   const int64_t before = store->Budget().value.heapUsedBytes;
   ASSERT_TRUE(manager->ArmBurst(node, burst).ok());
-  clock.AdvanceMs(burst.settleMs);   // past the settle, so the tick below takes a frame
+  clock.AdvanceMs(burst.settleMs);  // past the settle, so the tick below takes a frame
   ASSERT_TRUE(manager->OnMotion().ok());
   ASSERT_GT(store->Budget().value.heapUsedBytes, before);
 
@@ -923,7 +918,7 @@ TEST_F(CaptureSession, ACellWhoseBurstIsStillInFlightIsNotCountedAsCovered) {
   burst.frameCount = 3;
   const NodeId node = FirstNode();
   ASSERT_TRUE(manager->ArmBurst(node, burst).ok());
-  clock.AdvanceMs(burst.settleMs);   // past the settle, so the tick below takes a frame
+  clock.AdvanceMs(burst.settleMs);  // past the settle, so the tick below takes a frame
   ASSERT_TRUE(manager->OnMotion().ok());
   ASSERT_EQ(camera->FramesTaken(), 1) << "the burst did not take a frame";
 
@@ -969,7 +964,7 @@ TEST_F(CaptureSession, ATickWhosePoseFailsAlsoGivesTheLocksBack) {
   // The pose is the other way out of `OnMotion` before the burst is advanced.
   UnintegrablePoseEngine unintegrable;
   CaptureSessionManager manager = Manager({.pose = &unintegrable});
-  sensor->Stream(false);   // it fails on the first reading, which each test sends when it is due
+  sensor->Stream(false);  // it fails on the first reading, which each test sends when it is due
   ASSERT_TRUE(manager.Begin(kProject, Spec()).ok());
   const NodeId node = AimedNode(manager);
 
@@ -993,7 +988,7 @@ TEST_F(CaptureSession, ACellIsCapturedThoughTheCameraWillNotUnlock) {
   burst.frameCount = 2;
   const NodeId node = FirstNode();
   ASSERT_TRUE(manager->ArmBurst(node, burst).ok());
-  clock.AdvanceMs(burst.settleMs);   // past the settle, so the tick below takes a frame
+  clock.AdvanceMs(burst.settleMs);  // past the settle, so the tick below takes a frame
   camera->FailUnlock(true);
 
   auto filling = manager->OnMotion();
@@ -1034,7 +1029,7 @@ TEST_F(CaptureSession, ATickThatFailsWhileTheUnlockAlsoFailsReportsBothRatherTha
   // that the camera is still locked.
   UnintegrablePoseEngine unintegrable;
   CaptureSessionManager manager = Manager({.pose = &unintegrable});
-  sensor->Stream(false);   // it fails on the first reading, which each test sends when it is due
+  sensor->Stream(false);  // it fails on the first reading, which each test sends when it is due
   ASSERT_TRUE(manager.Begin(kProject, Spec()).ok());
   const NodeId node = AimedNode(manager);
 

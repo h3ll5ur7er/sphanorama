@@ -222,7 +222,7 @@ TEST_F(CaptureSessionUnderPressure, ARetakeThatIsAbandonedLeavesNothingInTheHeap
 
   ASSERT_TRUE(real.RequestRetake(node, /*replace=*/false).ok());
   ASSERT_TRUE(real.ArmBurst(node, burst).ok());
-  clock.AdvanceMs(burst.settleMs);   // past the settle, so the tick below takes a frame
+  clock.AdvanceMs(burst.settleMs);  // past the settle, so the tick below takes a frame
   ASSERT_TRUE(real.OnMotion().ok());
   clock.AdvanceMs(burst.intervalMs);
   ASSERT_TRUE(real.OnMotion().ok());

@@ -11,8 +11,8 @@ namespace sphanorama {
 // What was measured of one frame. None of it is the order a burst comes out in, which only
 // `IFrameQualityEngine::Rank` knows, because it sees the whole set.
 struct QualityScore {
-  double sharpness = 0;   // higher is better at one exposure; grows with the brightness
-  double meanLuma = 0;    // mean brightness, 0 to 255. 0 is also "not measured"
+  double sharpness = 0;  // higher is better at one exposure; grows with the brightness
+  double meanLuma = 0;   // mean brightness, 0 to 255. 0 is also "not measured"
 };
 
 struct Candidate {

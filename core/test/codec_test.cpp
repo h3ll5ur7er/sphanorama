@@ -170,7 +170,7 @@ TEST(Codec, AnIntegerFieldThatIsNotAnIntegerFailsTheDecode) {
   frame.id = FrameId{1};
   frame.buffer = BufferId{1};
   frame.format = PixelFormat::RGBA8;
-  frame.width = 24680;          // a value nothing else in this struct holds
+  frame.width = 24680;  // a value nothing else in this struct holds
   frame.height = 8;
   frame.stride = 32;
 
@@ -182,7 +182,8 @@ TEST(Codec, AnIntegerFieldThatIsNotAnIntegerFailsTheDecode) {
   std::vector<uint8_t> pattern(sizeof(double));
   std::memcpy(pattern.data(), &sentinel, sizeof(double));
   const auto at = std::search(good.begin(), good.end(), pattern.begin(), pattern.end());
-  ASSERT_NE(at, good.end()) << "the width is not in the payload, so this test found nothing to bend";
+  ASSERT_NE(at, good.end())
+      << "the width is not in the payload, so this test found nothing to bend";
 
   for (const double raw : {std::numeric_limits<double>::quiet_NaN(),
                            std::numeric_limits<double>::infinity(), 1e300, 0.5}) {

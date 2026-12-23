@@ -15,7 +15,8 @@ namespace sphanorama {
 struct FrameStoreBudget {
   int64_t heapCeilingBytes = 0;
   int64_t heapUsedBytes = 0;
-  int64_t spilledBytes = 0;   // that the spilled frames would take in memory, not what they take there
+  int64_t spilledBytes =
+      0;  // that the spilled frames would take in memory, not what they take there
 };
 
 // V11: frames live in one heap allocation each, under a ceiling the caller states, and a spilled

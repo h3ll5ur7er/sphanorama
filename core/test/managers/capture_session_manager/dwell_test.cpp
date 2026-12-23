@@ -43,7 +43,7 @@ TEST_F(CaptureSession, ARateOnlyStreamNeverMaturesADwell) {
   // timestamps go on from one tick to the next, because a stream that goes backwards is not
   // integrated.
   constexpr int64_t kStepNs = 10'000'000;
-  constexpr int kTicks = 240;          // 2.4 s, past the two-second dwell
+  constexpr int kTicks = 240;  // 2.4 s, past the two-second dwell
   int64_t stamp = 0;
   for (int tick = 0; tick < kTicks; ++tick) {
     for (int i = 0; i < 4; ++i) {
@@ -80,9 +80,7 @@ TEST_F(CaptureSession, OnMotionReturnsGuidanceForACell) {
 // A planner that gets `aimKnown` wrong.
 class BlindClaimingPlannerEngine final : public ICoveragePlannerEngine {
  public:
-  Result<CapturePlan> Plan(const CapturePlanSpec& spec) override {
-    return inner_.Plan(spec);
-  }
+  Result<CapturePlan> Plan(const CapturePlanSpec& spec) override { return inner_.Plan(spec); }
   Result<CaptureGuidance> Locate(const PoseSample& current, const CapturePlan& plan,
                                  const CoverageState& coverage) override {
     auto guidance = inner_.Locate(current, plan, coverage);
@@ -330,12 +328,12 @@ TEST_F(CaptureSession, AFireNobodyActedOnComesRoundAgainWhileTheCellIsStillHeld)
   }
   EXPECT_TRUE(firedAgain)
       << "a Fire nobody acted on was never offered again, so a refused arm strands the capture";
-  EXPECT_GE(untilAgain, 1'900)
-      << "the retry came round after " << untilAgain << "ms, inside the round trip an arm takes";
+  EXPECT_GE(untilAgain, 1'900) << "the retry came round after " << untilAgain
+                               << "ms, inside the round trip an arm takes";
   // One dwell and not several: a phone held on a cell for six seconds with nothing happening looks
   // broken.
-  EXPECT_LE(untilAgain, 2'600)
-      << "the retry took " << untilAgain << "ms, which is more dwells than the contract promises";
+  EXPECT_LE(untilAgain, 2'600) << "the retry took " << untilAgain
+                               << "ms, which is more dwells than the contract promises";
 }
 
 TEST_F(CaptureSession, OneTickCannotBankMoreThanABoundedSliceOfADwell) {
@@ -416,7 +414,10 @@ TEST_F(CaptureSession, TheDwellStartsAgainWhenTheCellChangesEvenIfTheActionDoesN
   // Inside another cell's cone, so guidance still says hold still.
   const CoverageNode* elsewhere = nullptr;
   for (const auto& node : plan.value.nodes) {
-    if (node.id.value != nearly.targetNode.value) { elsewhere = &node; break; }
+    if (node.id.value != nearly.targetNode.value) {
+      elsewhere = &node;
+      break;
+    }
   }
   ASSERT_NE(elsewhere, nullptr) << "the fixture needs more than one cell";
   clock.AdvanceMs(16);

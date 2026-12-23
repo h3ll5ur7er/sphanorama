@@ -100,10 +100,9 @@ class Runtime {
 
   SystemClock clock_;
 
-  CaptureSessionManager capture_session_{planner_, pose_, quality_, preview_, camera_,
-                                         motion_, frames_, projects_, clock_};
-  PanoramaBuildManager panorama_build_{registration_, composition_, planner_, frames_,
-                                       projects_};
+  CaptureSessionManager capture_session_{planner_, pose_,   quality_,  preview_, camera_,
+                                         motion_,  frames_, projects_, clock_};
+  PanoramaBuildManager panorama_build_{registration_, composition_, planner_, frames_, projects_};
   // Inside the core, because a browser's encoders answer too late for a call that cannot wait
   // (ADR 0087).
   StbImageCodecAccess codec_{frames_};

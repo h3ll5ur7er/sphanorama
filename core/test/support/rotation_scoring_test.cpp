@@ -1,7 +1,7 @@
 #include "support/rotation_scoring.h"
 
-#include <cmath>
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <numbers>
 #include <random>
@@ -17,9 +17,15 @@ namespace {
 
 constexpr double kDegPerRad = 180.0 / std::numbers::pi;
 
-Quat Yaw(double deg) { return FromAxisAngle(Vec3{0, 1, 0}, deg / kDegPerRad); }
-Quat Pitch(double deg) { return FromAxisAngle(Vec3{1, 0, 0}, deg / kDegPerRad); }
-Quat Roll(double deg) { return FromAxisAngle(Vec3{0, 0, 1}, deg / kDegPerRad); }
+Quat Yaw(double deg) {
+  return FromAxisAngle(Vec3{0, 1, 0}, deg / kDegPerRad);
+}
+Quat Pitch(double deg) {
+  return FromAxisAngle(Vec3{1, 0, 0}, deg / kDegPerRad);
+}
+Quat Roll(double deg) {
+  return FromAxisAngle(Vec3{0, 0, 1}, deg / kDegPerRad);
+}
 
 std::vector<Quat> ARing(int count) {
   std::vector<Quat> ring;
@@ -36,7 +42,9 @@ std::vector<Quat> TurnedBy(const Quat& gauge, const std::vector<Quat>& frames) {
   return turned;
 }
 
-double DegBetween(const Quat& a, const Quat& b) { return AngleBetween(a, b) * kDegPerRad; }
+double DegBetween(const Quat& a, const Quat& b) {
+  return AngleBetween(a, b) * kDegPerRad;
+}
 
 TEST(RotationScoring, TruthScoredAgainstItselfIsZeroEverywhere) {
   const std::vector<Quat> truth = ARing(8);
@@ -154,7 +162,8 @@ TEST(RotationScoring, NegatingHalfTheQuaternionsChangesNothing) {
   negatedTruth[0] = negate(truth[0]);
   negatedTruth[2] = negate(truth[2]);
   negatedTruth[4] = negate(truth[4]);
-  const RotationScore fromTruthSide = ScoreRotations(TurnedBy(Conjugate(gauge), truth), negatedTruth);
+  const RotationScore fromTruthSide =
+      ScoreRotations(TurnedBy(Conjugate(gauge), truth), negatedTruth);
   ASSERT_TRUE(fromTruthSide.valid);
   for (double deg : fromTruthSide.perFrameDeg) EXPECT_NEAR(deg, 0.0, kSameRotationDeg);
 }
@@ -298,7 +307,8 @@ TEST(RotationScoring, AnEstimateOnlyScaledFromTheTruthScoresZero) {
     double scale = std::sqrt(std::numeric_limits<double>::max());
     for (int step = 0; step < 256; ++step) scale = std::nextafter(scale, 0.0);
     for (int step = 0; step < 512; ++step) {
-      const std::vector<Quat> estimated{a, Quat{b.w * scale, b.x * scale, b.y * scale, b.z * scale}};
+      const std::vector<Quat> estimated{a,
+                                        Quat{b.w * scale, b.x * scale, b.y * scale, b.z * scale}};
       const RotationScore score = ScoreRotations(estimated, {a, b});
       if (score.valid) {
         ++scored;
@@ -388,7 +398,9 @@ TEST(RotationScoring, AScaledQuaternionIsTheSameRotationAndScoresTheSame) {
   const RotationScore reference = ScoreRotations(unit, truth);
   ASSERT_TRUE(reference.valid);
 
-  const auto scale = [](const Quat& q, double k) { return Quat{q.w * k, q.x * k, q.y * k, q.z * k}; };
+  const auto scale = [](const Quat& q, double k) {
+    return Quat{q.w * k, q.x * k, q.y * k, q.z * k};
+  };
   for (double k : {1e-11, 1e-3, 7.0, 1e6, 1e120}) {
     std::vector<Quat> scaled = unit;
     for (size_t i = 0; i < scaled.size(); ++i) scaled[i] = scale(scaled[i], k);
@@ -401,7 +413,11 @@ TEST(RotationScoring, AScaledQuaternionIsTheSameRotationAndScoresTheSame) {
 }
 
 TEST(RotationScoring, AnOutlierMovesTheMedianToo) {
-  struct Case { int frames; double lower; double upper; };
+  struct Case {
+    int frames;
+    double lower;
+    double upper;
+  };
   // One frame turned by 120 degrees and the rest exact.
   const Case cases[]{{9, 6.0, 7.2}, {31, 1.4, 2.0}, {61, 0.7, 1.0}};
 

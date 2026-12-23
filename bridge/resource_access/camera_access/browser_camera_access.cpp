@@ -18,6 +18,7 @@ int32_t Pixels(double raw) {
   return wire::IsRepresentableInteger<int32_t>(raw) ? static_cast<int32_t>(raw) : 0;
 }
 
+// clang-format off: JavaScript, in which `===` would come out as `== =`
 EM_JS(int32_t, host_camera_open, (), {
   return Module.sphHost && Module.sphHost.cameraOpen() ? 1 : 0;
 });
@@ -82,6 +83,7 @@ EM_JS(int32_t, host_preview_copy, (uint8_t* into, int32_t expected), {
   HEAPU8.set(frame.bytes, into);
   return 1;
 });
+// clang-format on
 
 }  // namespace
 
@@ -114,7 +116,9 @@ CameraCapabilities ReadCapabilities() {
 
 }  // namespace
 
-bool BrowserCameraAccess::IsOpen() const { return opened_ && host_camera_open() != 0; }
+bool BrowserCameraAccess::IsOpen() const {
+  return opened_ && host_camera_open() != 0;
+}
 
 Result<CameraCapabilities> BrowserCameraAccess::Open(const CameraOpenSpec&) {
   // The page opens the camera, since a permission prompt cannot be waited for here.
@@ -128,8 +132,7 @@ Result<CameraCapabilities> BrowserCameraAccess::Open(const CameraOpenSpec&) {
 
 Result<CameraCapabilities> BrowserCameraAccess::Capabilities() {
   if (!IsOpen()) {
-    return Err<CameraCapabilities>(StatusCode::FailedPrecondition, kComponent,
-                                   "no camera open");
+    return Err<CameraCapabilities>(StatusCode::FailedPrecondition, kComponent, "no camera open");
   }
   return Ok(ReadCapabilities());
 }
@@ -171,8 +174,8 @@ Result<FrameRef> BrowserCameraAccess::PeekPreviewFrame() {
     return pinned.status;
   }
 
-  const bool copied = host_preview_copy(pinned.value.data(),
-                                        static_cast<int32_t>(pinned.value.size())) != 0;
+  const bool copied =
+      host_preview_copy(pinned.value.data(), static_cast<int32_t>(pinned.value.size())) != 0;
   const Status released = frames_.Release(allocated.value);
 
   if (!copied) {
@@ -206,8 +209,7 @@ Status BrowserCameraAccess::SetLocks(bool exposure, bool whiteBalance, bool focu
   const bool haveWhiteBalance = host_camera_lock(1) != 0;
   const bool haveFocus = host_camera_lock(2) != 0;
 
-  if ((exposure && !haveExposure) || (whiteBalance && !haveWhiteBalance) ||
-      (focus && !haveFocus)) {
+  if ((exposure && !haveExposure) || (whiteBalance && !haveWhiteBalance) || (focus && !haveFocus)) {
     // By name, since the caller may drop the missing one and fire without it.
     return Fail(StatusCode::FailedPrecondition, kComponent,
                 std::string("the page has not confirmed these locks: ") +

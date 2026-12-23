@@ -35,9 +35,11 @@ bool Ended(BuildStage stage) {
 PanoramaBuildManager::PanoramaBuildManager(IRegistrationEngine& registration,
                                            ICompositionEngine& composition,
                                            ICoveragePlannerEngine& planner,
-                                           IFrameStoreAccess& frames,
-                                           IProjectStoreAccess& projects)
-    : registration_(registration), composition_(composition), planner_(planner), frames_(frames),
+                                           IFrameStoreAccess& frames, IProjectStoreAccess& projects)
+    : registration_(registration),
+      composition_(composition),
+      planner_(planner),
+      frames_(frames),
       projects_(projects) {}
 
 Result<BuildId> PanoramaBuildManager::Start(ProjectId project, const BuildSpec& spec) {
@@ -53,7 +55,8 @@ Result<BuildId> PanoramaBuildManager::Start(ProjectId project, const BuildSpec& 
                         "a panorama narrower than two pixels has no pixel to draw");
   }
   if (build_ && !Ended(build_->progress.stage)) {
-    return Err<BuildId>(StatusCode::Busy, kComponent, "a build is already running; cancel it first");
+    return Err<BuildId>(StatusCode::Busy, kComponent,
+                        "a build is already running; cancel it first");
   }
 
   if (Status exists =
@@ -87,17 +90,17 @@ Result<BuildId> PanoramaBuildManager::Start(ProjectId project, const BuildSpec& 
     if (pick.ok()) {
       const std::optional<CandidateId> named = ParseSelectionDocument(pick.value);
       if (!named) {
-        return Err<BuildId>(StatusCode::Internal, kComponent,
-                            "the pick recorded for " + Named("cell", node)
-                                + " is not a candidate identity");
+        return Err<BuildId>(
+            StatusCode::Internal, kComponent,
+            "the pick recorded for " + Named("cell", node) + " is not a candidate identity");
       }
       // A pick the cell no longer holds gives way to the ranking, since a retake took it. Not one
       // at or past the counter the document recorded: that names a frame the document never knew,
       // and the ranking would build from another than the pick names and the strip shows.
       if (named->value >= document.nextCandidate) {
         return Err<BuildId>(StatusCode::FailedPrecondition, kComponent,
-                            "the pick recorded for " + Named("cell", node)
-                                + " is newer than this capture's document");
+                            "the pick recorded for " + Named("cell", node) +
+                                " is newer than this capture's document");
       }
       const auto found = std::find_if(candidates.begin(), candidates.end(),
                                       [&](const Candidate* c) { return c->id == *named; });
@@ -140,16 +143,16 @@ Result<BuildId> PanoramaBuildManager::Start(ProjectId project, const BuildSpec& 
       // A store that cannot answer has not said the frame is gone.
       if (residency.status.code != StatusCode::NotFound) return residency.status;
       return Err<BuildId>(StatusCode::FailedPrecondition, kComponent,
-                          "the store does not hold " + Named("frame", frame.id.value)
-                              + " of this capture: " + residency.status.detail);
+                          "the store does not hold " + Named("frame", frame.id.value) +
+                              " of this capture: " + residency.status.detail);
     }
   }
 
   // Cells overlap where their frames look within the narrower field of view of each other. By the
   // direction each looked, so that a rolled frame still pairs with its neighbour, and only of
   // measured poses, since the direction `Normalize` would invent for another is straight ahead.
-  const double reach = std::min(document.spec.horizontalFovDeg, document.spec.verticalFovDeg)
-                       * std::numbers::pi / 180.0;
+  const double reach = std::min(document.spec.horizontalFovDeg, document.spec.verticalFovDeg) *
+                       std::numbers::pi / 180.0;
   for (size_t a = 0; a < build.frames.size(); ++a) {
     if (build.poses[a].confidence <= 0.0) continue;
     for (size_t b = a + 1; b < build.frames.size(); ++b) {
@@ -268,8 +271,8 @@ Status PanoramaBuildManager::EstimatePair(Build& build, size_t index) {
   const FeatureSet& second = build.features[b];
   // A frame with nothing to match is placed by its prior; asking would be refused as malformed.
   if (first.count > 0 && second.count > 0) {
-    const Quat prior = Normalize(Multiply(Conjugate(build.poses[b].orientation),
-                                          build.poses[a].orientation));
+    const Quat prior =
+        Normalize(Multiply(Conjugate(build.poses[b].orientation), build.poses[a].orientation));
     auto pair = registration_.EstimatePairwise(first, second, prior, build.lens);
     if (pair.ok()) {
       build.estimated.push_back(std::move(pair.value));
@@ -298,8 +301,7 @@ Status PanoramaBuildManager::Solve(Build& build, size_t) {
   build.solution = std::move(solved.value);
   build.estimated.clear();
   build.progress.framesTotal = static_cast<int32_t>(build.frames.size());
-  build.progress.framesPlacedBySensor =
-      static_cast<int32_t>(build.solution.priorOnlyFrames.size());
+  build.progress.framesPlacedBySensor = static_cast<int32_t>(build.solution.priorOnlyFrames.size());
   build.progress.pieces = build.solution.pieces;
   return Status::Ok();
 }
@@ -311,20 +313,19 @@ Result<std::vector<FrameRef>> PanoramaBuildManager::Placed(const Build& build) c
     const auto found = std::find_if(build.frames.begin(), build.frames.end(),
                                     [id](const FrameRef& frame) { return frame.id == id; });
     if (found == build.frames.end()) {
-      return Err<std::vector<FrameRef>>(StatusCode::Internal, kComponent,
-                                        "the solve placed " + Named("frame", id.value)
-                                            + ", which the build never read");
+      return Err<std::vector<FrameRef>>(
+          StatusCode::Internal, kComponent,
+          "the solve placed " + Named("frame", id.value) + ", which the build never read");
     }
     frames.push_back(*found);
   }
   // Read in step with `frames` by every caller, and `PaintPreview`'s refusal of a mismatch is too
   // late for the gaps, which are asked first.
   if (build.solution.rotations.size() != frames.size()) {
-    return Err<std::vector<FrameRef>>(StatusCode::Internal, kComponent,
-                                      "the solve placed " + std::to_string(frames.size())
-                                          + " frames and gave "
-                                          + std::to_string(build.solution.rotations.size())
-                                          + " rotations");
+    return Err<std::vector<FrameRef>>(
+        StatusCode::Internal, kComponent,
+        "the solve placed " + std::to_string(frames.size()) + " frames and gave " +
+            std::to_string(build.solution.rotations.size()) + " rotations");
   }
   return Ok(std::move(frames));
 }
@@ -367,9 +368,9 @@ Status PanoramaBuildManager::JudgeGaps(Build& build, size_t) {
   std::vector<PlacedFrame> placed;
   placed.reserve(frames.size());
   for (size_t i = 0; i < frames.size(); ++i) {
-    placed.push_back(PlacedFrame{
-        build.solution.rotations[i],
-        LensForFrame(build.solution.intrinsics, frames[i].width, frames[i].height)});
+    placed.push_back(
+        PlacedFrame{build.solution.rotations[i],
+                    LensForFrame(build.solution.intrinsics, frames[i].width, frames[i].height)});
   }
   build.gaps = planner_.FindGaps(build.plan, placed, build.solution.intrinsics);
   return Status::Ok();

@@ -13,9 +13,9 @@ enum class TessellationStrategy : uint8_t { Rings, Geodesic, Adaptive };
 
 struct CapturePlanSpec {
   TessellationStrategy strategy = TessellationStrategy::Rings;
-  double horizontalFovDeg = 0;      // 0 => probe the camera
+  double horizontalFovDeg = 0;  // 0 => probe the camera
   double verticalFovDeg = 0;
-  double overlapTarget = 0.30;      // fraction
+  double overlapTarget = 0.30;  // fraction
   double acceptanceConeDeg = 4.0;
   bool coverPoles = true;
   MotionCapability motion = MotionCapability::GyroAccel;
@@ -35,8 +35,8 @@ struct CapturePlan {
 
 // A frame where a solve placed it, which is what coverage is judged from after a build (ADR 0084).
 struct PlacedFrame {
-  Quat rotation;     // camera to world, as `GlobalSolution::rotations`
-  Intrinsics lens;   // as the frame was held, `LensForFrame` of the solve's lens
+  Quat rotation;    // camera to world, as `GlobalSolution::rotations`
+  Intrinsics lens;  // as the frame was held, `LensForFrame` of the solve's lens
 };
 
 // Part of the sphere that no placed frame covers with about 2.5 degrees to spare, and where to aim

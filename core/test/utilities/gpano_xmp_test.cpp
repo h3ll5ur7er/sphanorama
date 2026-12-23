@@ -33,8 +33,8 @@ std::string DescriptionTag(const std::string& packet) {
 
 void ExpectAttribute(const std::string& packet, const std::string& name, const std::string& value) {
   const std::string written = "GPano:" + name + "=\"" + value + "\"";
-  EXPECT_NE(DescriptionTag(packet).find(written), std::string::npos)
-      << written << " in\n" << packet;
+  EXPECT_NE(DescriptionTag(packet).find(written), std::string::npos) << written << " in\n"
+                                                                     << packet;
 }
 
 // The elements left open, or what a reader would trip over. Not an XML parser: nothing in this
@@ -127,9 +127,9 @@ std::vector<uint8_t> Bytes(std::initializer_list<int> values) {
 }
 
 // SOI, a JFIF APP0 of sixteen bytes, then the start of the rest.
-const std::vector<uint8_t> kJfif = Bytes({0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 'J', 'F', 'I', 'F', 0,
-                                          1, 1, 0, 0, 1, 0, 1, 0, 0, 0xFF, 0xDB, 0x00, 0x02, 0xFF,
-                                          0xD9});
+const std::vector<uint8_t> kJfif =
+    Bytes({0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 'J', 'F',  'I',  'F',  0,    1,    1,
+           0,    0,    1,    0,    1,    0,    0,   0xFF, 0xDB, 0x00, 0x02, 0xFF, 0xD9});
 
 constexpr std::string_view kXmpNamespace = "http://ns.adobe.com/xap/1.0/";
 
@@ -177,8 +177,8 @@ TEST(GPanoXmp, WhatIsNotAJpegIsRefused) {
   const std::vector<uint8_t> shortLength = Bytes({0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x01, 0xFF, 0xD9});
   EXPECT_EQ(WithXmpPacket(shortLength, "p").status.code, StatusCode::InvalidArgument);
   // A JFIF marker with no room for its length. The address sanitizer would see a read past the end.
-  for (const std::vector<uint8_t>& cut : {Bytes({0xFF, 0xD8, 0xFF, 0xE0}),
-                                          Bytes({0xFF, 0xD8, 0xFF, 0xE0, 0x00})}) {
+  for (const std::vector<uint8_t>& cut :
+       {Bytes({0xFF, 0xD8, 0xFF, 0xE0}), Bytes({0xFF, 0xD8, 0xFF, 0xE0, 0x00})}) {
     EXPECT_EQ(WithXmpPacket(cut, "p").status.code, StatusCode::InvalidArgument) << cut.size();
   }
 }

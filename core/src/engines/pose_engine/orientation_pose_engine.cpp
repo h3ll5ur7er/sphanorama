@@ -14,11 +14,17 @@ constexpr const char* kComponent = "OrientationPoseEngine";
 // Above this the device is being swung and not aimed. A starting point and not a measurement.
 constexpr double kUnusableRateRadPerSec = 2.0;
 
-double Magnitude(const Vec3& v) { return std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z); }
+double Magnitude(const Vec3& v) {
+  return std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+}
 
-Vec3 Subtract(const Vec3& a, const Vec3& b) { return Vec3{a.x - b.x, a.y - b.y, a.z - b.z}; }
+Vec3 Subtract(const Vec3& a, const Vec3& b) {
+  return Vec3{a.x - b.x, a.y - b.y, a.z - b.z};
+}
 
-Vec3 Scaled(const Vec3& v, double s) { return Vec3{v.x * s, v.y * s, v.z * s}; }
+Vec3 Scaled(const Vec3& v, double s) {
+  return Vec3{v.x * s, v.y * s, v.z * s};
+}
 
 // Whether this sample's rate, or attitude, is a measurement. Asked of the sample and not of the
 // session's capability, since a device can have the API and report nothing (ADR 0025). The flags are
@@ -72,7 +78,7 @@ Vec3 RotationBetween(const Quat& from, const Quat& to) {
     error = Quat{-error.w, -error.x, -error.y, -error.z};
   }
   const double axis = std::sqrt(error.x * error.x + error.y * error.y + error.z * error.z);
-  if (axis < 1e-12) return Vec3{0.0, 0.0, 0.0};   // no rotation, and no axis to name it about
+  if (axis < 1e-12) return Vec3{0.0, 0.0, 0.0};  // no rotation, and no axis to name it about
   const double radians = 2.0 * std::atan2(axis, error.w);
   const double scale = radians / axis;
   return Vec3{error.x * scale, error.y * scale, error.z * scale};
@@ -167,8 +173,7 @@ Result<PoseState> OrientationPoseEngine::Integrate(const PoseState& prior,
         // Exponential, so that ten samples of 1 ms correct as much as one of 10 ms.
         const double share = 1.0 - std::exp(-seconds / kCorrectionSeconds);
         const double headingShare = 1.0 - std::exp(-seconds / kHeadingCorrectionSeconds);
-        state.pose.orientation =
-            Turned(Turned(predicted, heading, headingShare), tilt, share);
+        state.pose.orientation = Turned(Turned(predicted, heading, headingShare), tilt, share);
 
         // The same disagreement, charged to the gyroscope as the rate error that must have produced
         // it. A standing disagreement is that error times the window it built up over, which is
@@ -211,8 +216,7 @@ Result<PoseState> OrientationPoseEngine::Integrate(const PoseState& prior,
   // Zero where none was measured, since a port may leave anything in the field, and one number that is
   // not finite makes the session document unreadable.
   if (!samples.empty()) {
-    state.pose.angularVelocity =
-        Measured(samples.back()) ? samples.back().angularVelocity : Vec3{};
+    state.pose.angularVelocity = Measured(samples.back()) ? samples.back().angularVelocity : Vec3{};
   }
   // Zero until an absolute reading has been folded in. A stream of rates alone turns the orientation and
   // has never been told where it started.
@@ -240,8 +244,7 @@ Result<double> OrientationPoseEngine::Stability(std::span<const ImuSample> sampl
       measured = true;
     } else if (previous != nullptr && Attitude(sample) &&
                sample.timestampNs > previous->timestampNs) {
-      const double seconds =
-          static_cast<double>(sample.timestampNs - previous->timestampNs) * 1e-9;
+      const double seconds = static_cast<double>(sample.timestampNs - previous->timestampNs) * 1e-9;
       // In one frame first: across a page turn a still phone's attitudes are a quarter-turn apart.
       const Quat before = Multiply(previous->orientation,
                                    FrameTurn(previous->screenAngleDeg, sample.screenAngleDeg));

@@ -20,6 +20,7 @@ namespace sphanorama::bridge {
 #if defined(__EMSCRIPTEN__)
 namespace {
 
+// clang-format off: JavaScript, in which `===` would come out as `== =`
 // The device's RAM in **gibibytes**, coarsely and at most 8, or 0 where the browser does not say.
 // Chromium does.
 //
@@ -30,6 +31,7 @@ EM_JS(double, host_device_memory_gib, (), {
   const reported = navigator.deviceMemory;
   return typeof reported === 'number' && Number.isFinite(reported) && reported > 0 ? reported : 0;
 });
+// clang-format on
 
 }  // namespace
 
@@ -55,7 +57,6 @@ uint64_t Runtime::FirstFrame() {
   return (seconds % (uint64_t{1} << 32)) * kDraw + std::random_device{}() % kDraw + 1;
 }
 #endif
-
 
 Runtime& Runtime::Instance() {
   static Runtime runtime;

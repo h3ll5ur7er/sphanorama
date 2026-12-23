@@ -531,7 +531,8 @@ TEST_F(FrameStoreSpill, AForgetTheSinkRefusesLeavesTheFrameAccountedFor) {
   sink.FailDrops(true);
   EXPECT_FALSE(store.Forget(frame).ok());
 
-  EXPECT_EQ(Spilled(), spilledBefore) << "the budget stopped accounting for bytes still in the file";
+  EXPECT_EQ(Spilled(), spilledBefore)
+      << "the budget stopped accounting for bytes still in the file";
   auto residency = store.ResidencyOf(frame);
   ASSERT_TRUE(residency.ok()) << "the entry was erased despite the refusal";
   EXPECT_EQ(residency.value, Residency::Spilled);

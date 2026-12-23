@@ -51,9 +51,9 @@ inline Result<GlobalSolution> SolveRingThreeDegreesOut(IRegistrationEngine& engi
     const Result<PairwiseResult> pair = engine.EstimatePairwise(
         sets[a], sets[b], PairPriorThreeDegreesOut(truth[a], truth[b]), lens);
     if (!pair.ok()) {
-      return Err<GlobalSolution>(pair.status.code, "solved_ring",
-                                 "pair " + std::to_string(a) + "-" + std::to_string(b) + ": " +
-                                     pair.status.detail);
+      return Err<GlobalSolution>(
+          pair.status.code, "solved_ring",
+          "pair " + std::to_string(a) + "-" + std::to_string(b) + ": " + pair.status.detail);
     }
     pairs.push_back(pair.value);
   }

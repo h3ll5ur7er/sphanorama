@@ -26,9 +26,13 @@ constexpr double kDegPerRad = 180.0 / std::numbers::pi;
 // What the accuracy dataset renders, and what a ring of its lens plans.
 constexpr int kFrames = 12;
 
-Quat AboutY(double degrees) { return FromAxisAngle(Vec3{0, 1, 0}, degrees / kDegPerRad); }
+Quat AboutY(double degrees) {
+  return FromAxisAngle(Vec3{0, 1, 0}, degrees / kDegPerRad);
+}
 
-double SeparationDeg(const Quat& a, const Quat& b) { return AngleBetween(a, b) * kDegPerRad; }
+double SeparationDeg(const Quat& a, const Quat& b) {
+  return AngleBetween(a, b) * kDegPerRad;
+}
 
 // As from a phone sweeping the horizon.
 std::vector<Quat> Ring(int frames) {
@@ -101,7 +105,8 @@ TEST(AverageRotations, ConsistentEdgesAndTruthfulAnchorsReproduceTheTruth) {
   EXPECT_EQ(solved.pieces, 1);
 
   for (size_t i = 0; i < truth.size(); ++i) {
-    EXPECT_NEAR(SeparationDeg(solved.rotations[i], truth[i]), 0.0, kSameRotationDeg) << "frame " << i;
+    EXPECT_NEAR(SeparationDeg(solved.rotations[i], truth[i]), 0.0, kSameRotationDeg)
+        << "frame " << i;
   }
   EXPECT_NEAR(solved.maxEdgeErrorDeg, 0.0, kSameRotationDeg);
 }
@@ -129,7 +134,8 @@ TEST(AverageRotations, ExactEdgesRecoverTheTruthFromAnchorsThatAreDegreesOut) {
 
   const test::RotationScore before = test::ScoreRotations(anchors, truth);
   ASSERT_TRUE(before.valid);
-  EXPECT_NEAR(before.medianDeg, 2.971980, 1e-5) << "the anchors are not the ones these figures come from";
+  EXPECT_NEAR(before.medianDeg, 2.971980, 1e-5)
+      << "the anchors are not the ones these figures come from";
 
   const AveragedRotations believed = AverageRotations(edges, anchors, 0.01);
   ASSERT_TRUE(believed.valid);
@@ -226,7 +232,8 @@ TEST(AverageRotations, TurningEveryAnchorTurnsTheWholeAnswer) {
 
   for (size_t i = 0; i < anchors.size(); ++i) {
     const Quat expected = Normalize(Multiply(turn, plain.rotations[i]));
-    EXPECT_NEAR(SeparationDeg(moved.rotations[i], expected), 0.0, kSameRotationDeg) << "frame " << i;
+    EXPECT_NEAR(SeparationDeg(moved.rotations[i], expected), 0.0, kSameRotationDeg)
+        << "frame " << i;
   }
 }
 
@@ -297,7 +304,8 @@ TEST(AverageRotations, EachPieceNoEdgeJoinsTakesItsGaugeFromItsOwnAnchors) {
   ASSERT_TRUE(solved.valid);
   EXPECT_TRUE(solved.converged);
   ASSERT_EQ(solved.rotations.size(), truth.size());
-  EXPECT_EQ(solved.pieces, 2) << "the anchors alone relate the two pieces, and the count has to say so";
+  EXPECT_EQ(solved.pieces, 2)
+      << "the anchors alone relate the two pieces, and the count has to say so";
 
   const auto slice = [](const std::vector<Quat>& all, size_t from, size_t to, size_t skip) {
     std::vector<Quat> part;
@@ -307,9 +315,10 @@ TEST(AverageRotations, EachPieceNoEdgeJoinsTakesItsGaugeFromItsOwnAnchors) {
     return part;
   };
   const size_t none = truth.size();
-  for (const auto& [from, to] : {std::pair{size_t{0}, first.size()}, std::pair{first.size(), truth.size()}}) {
-    const test::GaugeAlignment agreed =
-        test::BestGaugeAlignment(slice(anchors, from, to, unanchored), slice(truth, from, to, unanchored));
+  for (const auto& [from, to] :
+       {std::pair{size_t{0}, first.size()}, std::pair{first.size(), truth.size()}}) {
+    const test::GaugeAlignment agreed = test::BestGaugeAlignment(
+        slice(anchors, from, to, unanchored), slice(truth, from, to, unanchored));
     const test::GaugeAlignment gauge = test::BestGaugeAlignment(
         slice(solved.rotations, from, to, unanchored), slice(truth, from, to, unanchored));
     ASSERT_TRUE(agreed.valid && gauge.valid);
@@ -383,8 +392,7 @@ TEST(AverageRotations, AnchorsAHalfTurnApartLeaveTheWholePieceAmbiguous) {
   // is no tie.
   const auto turned = [&](double degrees) {
     return std::vector<Quat>{
-        truth[0],
-        Normalize(Multiply(FromAxisAngle(Vec3{1, 0, 0}, degrees / kDegPerRad), truth[1])),
+        truth[0], Normalize(Multiply(FromAxisAngle(Vec3{1, 0, 0}, degrees / kDegPerRad), truth[1])),
         Quat{0, 0, 0, 0}};
   };
   const AveragedRotations close = AverageRotations(edges, turned(179.95), 1e-6);
@@ -432,7 +440,8 @@ TEST(AverageRotations, AnAnchorWeightOfZeroPlacesTheFramesAndIsNotConsultedAgain
   EXPECT_TRUE(untouched.unplaced.empty());
   EXPECT_EQ(untouched.edgesUsed, 0);
   for (size_t i = 0; i < anchors.size(); ++i) {
-    EXPECT_NEAR(SeparationDeg(untouched.rotations[i], anchors[i]), 0.0, kSameRotationDeg) << "frame " << i;
+    EXPECT_NEAR(SeparationDeg(untouched.rotations[i], anchors[i]), 0.0, kSameRotationDeg)
+        << "frame " << i;
   }
 }
 
@@ -446,7 +455,8 @@ TEST(AverageRotations, AZeroWeightedEdgeIsNotConsulted) {
   const AveragedRotations solved = AverageRotations(edges, truth, 0.01);
   ASSERT_TRUE(solved.valid);
   for (size_t i = 0; i < truth.size(); ++i) {
-    EXPECT_NEAR(SeparationDeg(solved.rotations[i], truth[i]), 0.0, kSameRotationDeg) << "frame " << i;
+    EXPECT_NEAR(SeparationDeg(solved.rotations[i], truth[i]), 0.0, kSameRotationDeg)
+        << "frame " << i;
   }
 
   // At weight one it moves the answer a long way, so it is the zero that keeps it out.
@@ -471,7 +481,9 @@ TEST(AverageRotations, AnEdgeAtTheEdgeOfTheGateIsUsedRatherThanOverflowed) {
   // The same pairs on every run and every build.
   std::mt19937_64 rng(0x5eed);
   std::normal_distribution<double> gauss(0.0, 1.0);
-  const auto randomUnit = [&] { return Normalize(Quat{gauss(rng), gauss(rng), gauss(rng), gauss(rng)}); };
+  const auto randomUnit = [&] {
+    return Normalize(Quat{gauss(rng), gauss(rng), gauss(rng), gauss(rng)});
+  };
   std::vector<std::pair<Quat, Quat>> pool;
   for (int i = 0; i < 64; ++i) {
     // Two statements, because the order in which arguments are evaluated is unspecified, and GCC
@@ -498,7 +510,12 @@ TEST(AverageRotations, AnEdgeAtTheEdgeOfTheGateIsUsedRatherThanOverflowed) {
     return std::numeric_limits<double>::quiet_NaN();
   };
 
-  struct Witness { const char* what; Quat rotation; Quat anchor; double scale; };
+  struct Witness {
+    const char* what;
+    Quat rotation;
+    Quat anchor;
+    double scale;
+  };
   std::vector<Witness> witnesses;
   for (const bool top : {true, false}) {
     const double start = top ? std::sqrt(std::numeric_limits<double>::max()) : 1e-12;
@@ -510,8 +527,8 @@ TEST(AverageRotations, AnEdgeAtTheEdgeOfTheGateIsUsedRatherThanOverflowed) {
       }
     }
   }
-  ASSERT_EQ(witnesses.size(), 2u)
-      << "no (edge, anchor) pair in the pool tips on this build — the test cannot see the defect here";
+  ASSERT_EQ(witnesses.size(), 2u) << "no (edge, anchor) pair in the pool tips on this build — the "
+                                     "test cannot see the defect here";
 
   for (const Witness& w : witnesses) {
     const Quat scaled{w.rotation.w * w.scale, w.rotation.x * w.scale, w.rotation.y * w.scale,
@@ -543,20 +560,24 @@ TEST(AverageRotations, AnEdgeAtTheEdgeOfTheGateIsUsedRatherThanOverflowed) {
   // agree and this checks nothing.
   {
     const double top = std::sqrt(std::numeric_limits<double>::max());
-    const Quat A{0.43878364022034455, 0.68063647960042006, -0.3101546627047056, 0.49800299689325211};
-    const Quat r10{-0.23944522930708118, 0.12455265009765085, 0.7831054172279619, -0.56026647679827424};
-    const Quat r20{-0.28727398563401113, -0.19952800768733256, -0.1521751301939713, -0.92439437529483148};
-    const Quat r21{0.19940249302043805, 0.28420178869418866, 0.40918182963451877, -0.84382357123820939};
+    const Quat A{0.43878364022034455, 0.68063647960042006, -0.3101546627047056,
+                 0.49800299689325211};
+    const Quat r10{-0.23944522930708118, 0.12455265009765085, 0.7831054172279619,
+                   -0.56026647679827424};
+    const Quat r20{-0.28727398563401113, -0.19952800768733256, -0.1521751301939713,
+                   -0.92439437529483148};
+    const Quat r21{0.19940249302043805, 0.28420178869418866, 0.40918182963451877,
+                   -0.84382357123820939};
     const Quat r20Scaled{r20.w * top, r20.x * top, r20.y * top, r20.z * top};
     ASSERT_TRUE(IsUsableRotation(r20Scaled));
 
     const std::vector<Quat> anchors{A, Quat{0, 0, 0, 0}, Quat{0, 0, 0, 0}};
-    const std::vector<RelativeRotation> scaled{
-        RelativeRotation{1, 0, r10, 1.0}, RelativeRotation{2, 0, r20Scaled, 1.0},
-        RelativeRotation{2, 1, r21, 1.0}};
-    const std::vector<RelativeRotation> unit{
-        RelativeRotation{1, 0, r10, 1.0}, RelativeRotation{2, 0, r20, 1.0},
-        RelativeRotation{2, 1, r21, 1.0}};
+    const std::vector<RelativeRotation> scaled{RelativeRotation{1, 0, r10, 1.0},
+                                               RelativeRotation{2, 0, r20Scaled, 1.0},
+                                               RelativeRotation{2, 1, r21, 1.0}};
+    const std::vector<RelativeRotation> unit{RelativeRotation{1, 0, r10, 1.0},
+                                             RelativeRotation{2, 0, r20, 1.0},
+                                             RelativeRotation{2, 1, r21, 1.0}};
     const AveragedRotations got = AverageRotations(scaled, anchors, 1000.0);
     const AveragedRotations want = AverageRotations(unit, anchors, 1000.0);
     ASSERT_TRUE(got.valid);
@@ -575,7 +596,7 @@ TEST(AverageRotations, AFrameWithNoAnchorAndNoEdgeIsNamedUnplaced) {
   const std::vector<RelativeRotation> edges = RingEdges(truth, 0.0);
 
   std::vector<Quat> anchors = truth;
-  anchors.push_back(Quat{0, 0, 0, 0});   // a thirteenth frame the sensor never answered for
+  anchors.push_back(Quat{0, 0, 0, 0});  // a thirteenth frame the sensor never answered for
 
   const AveragedRotations solved = AverageRotations(edges, anchors, 0.01);
   ASSERT_TRUE(solved.valid);
@@ -589,7 +610,8 @@ TEST(AverageRotations, AFrameWithNoAnchorAndNoEdgeIsNamedUnplaced) {
 
   // The twelve that could be placed are unaffected.
   for (size_t i = 0; i < truth.size(); ++i) {
-    EXPECT_NEAR(SeparationDeg(solved.rotations[i], truth[i]), 0.0, kSameRotationDeg) << "frame " << i;
+    EXPECT_NEAR(SeparationDeg(solved.rotations[i], truth[i]), 0.0, kSameRotationDeg)
+        << "frame " << i;
   }
 
   // Frame zero and the last one, so that a loop which starts at 1 or runs backwards is caught.
@@ -628,7 +650,8 @@ TEST(AverageRotations, NoEdgesLeavesTheAnchorsAloneAndReportsNoEdgeError) {
   EXPECT_TRUE(solved.unplaced.empty());
   EXPECT_TRUE(solved.converged);
   for (size_t i = 0; i < truth.size(); ++i) {
-    EXPECT_NEAR(SeparationDeg(solved.rotations[i], truth[i]), 0.0, kSameRotationDeg) << "frame " << i;
+    EXPECT_NEAR(SeparationDeg(solved.rotations[i], truth[i]), 0.0, kSameRotationDeg)
+        << "frame " << i;
   }
   EXPECT_EQ(solved.medianEdgeErrorDeg, 0.0);
   EXPECT_EQ(solved.maxEdgeErrorDeg, 0.0);
@@ -692,7 +715,8 @@ TEST(AverageRotations, ASolveThatRunsOutOfSweepsSaysSoAndStillAnswers) {
 // The averages alone, each frame in turn: where a solve comes to rest, reached without the step
 // that turns all the frames at once.
 std::vector<Quat> AveragedOneByOne(const std::vector<RelativeRotation>& edges,
-                                   const std::vector<Quat>& anchors, double anchorWeight, int sweeps) {
+                                   const std::vector<Quat>& anchors, double anchorWeight,
+                                   int sweeps) {
   std::vector<Quat> at = anchors;
   for (int sweep = 0; sweep < sweeps; ++sweep) {
     for (size_t i = 0; i < at.size(); ++i) {
@@ -720,7 +744,8 @@ struct LightlyJoined {
 };
 LightlyJoined TwoTrianglesOnLightEdges() {
   std::vector<Quat> truth;
-  for (const double heading : {0.0, 30.0, 60.0, 90.0, 120.0, 150.0}) truth.push_back(AboutY(heading));
+  for (const double heading : {0.0, 30.0, 60.0, 90.0, 120.0, 150.0})
+    truth.push_back(AboutY(heading));
   LightlyJoined joined;
   const auto add = [&](int32_t from, int32_t to, double weight, double biasDeg) {
     const Quat edge = TrueEdge(truth[static_cast<size_t>(from)], truth[static_cast<size_t>(to)]);
@@ -734,7 +759,8 @@ LightlyJoined TwoTrianglesOnLightEdges() {
   add(0, 5, 1e-3, -2.0);
   joined.anchors = truth;
   for (size_t i = 3; i < 6; ++i) {
-    joined.anchors[i] = Normalize(Multiply(FromAxisAngle(Vec3{1, 2, 0}, 5.0 / kDegPerRad), truth[i]));
+    joined.anchors[i] =
+        Normalize(Multiply(FromAxisAngle(Vec3{1, 2, 0}, 5.0 / kDegPerRad), truth[i]));
   }
   return joined;
 }
@@ -750,7 +776,8 @@ TEST(AverageRotations, PartsThatLightEdgesJoinSettleInAFewSweepsWhereTheAverages
   EXPECT_LT(solved.sweeps, 12);
 
   const std::vector<Quat> settled = AveragedOneByOne(joined.edges, joined.anchors, 1e-5, 20000);
-  EXPECT_GT(SeparationDeg(settled[4], joined.anchors[4]), 2.0) << "the light edges decide nothing here";
+  EXPECT_GT(SeparationDeg(settled[4], joined.anchors[4]), 2.0)
+      << "the light edges decide nothing here";
   const test::RotationScore apart = test::ScoreRotations(solved.rotations, settled);
   ASSERT_TRUE(apart.valid);
   EXPECT_LT(apart.maxDeg, kSameRotationDeg);
@@ -800,7 +827,8 @@ TEST(AverageRotations, WeightsTooFarApartToAddUpAreStillAnswered) {
   ASSERT_TRUE(solved.valid);
   EXPECT_TRUE(solved.converged);
   for (size_t i = 0; i < truth.size(); ++i) {
-    EXPECT_NEAR(SeparationDeg(solved.rotations[i], truth[i]), 0.0, kSameRotationDeg) << "frame " << i;
+    EXPECT_NEAR(SeparationDeg(solved.rotations[i], truth[i]), 0.0, kSameRotationDeg)
+        << "frame " << i;
   }
 }
 
@@ -832,7 +860,8 @@ TEST(AverageRotations, AnUnevenRingCatchesAnInvertedEdgeConvention) {
   ASSERT_TRUE(solved.valid);
   EXPECT_TRUE(solved.converged);
   for (size_t i = 0; i < truth.size(); ++i) {
-    EXPECT_NEAR(SeparationDeg(solved.rotations[i], truth[i]), 0.0, kSameRotationDeg) << "frame " << i;
+    EXPECT_NEAR(SeparationDeg(solved.rotations[i], truth[i]), 0.0, kSameRotationDeg)
+        << "frame " << i;
   }
   EXPECT_NEAR(solved.maxEdgeErrorDeg, 0.0, kSameRotationDeg);
 }
@@ -946,7 +975,8 @@ TEST(AverageRotations, AFrameWhoseEvidenceCancelsIsNamedAmbiguousWithItsPiece) {
 
   const AveragedRotations solved = AverageRotations(opposed, anchors, 1000.0);
   ASSERT_TRUE(solved.valid);
-  EXPECT_TRUE(solved.unplaced.empty()) << "frame 1 was reachable, so it is placed and merely unsure";
+  EXPECT_TRUE(solved.unplaced.empty())
+      << "frame 1 was reachable, so it is placed and merely unsure";
   EXPECT_EQ(solved.ambiguous, (std::vector<int32_t>{0, 1, 2}));
 
   // The whole piece, however far out. A tail of four frames with no anchor reaches five hops from
@@ -1079,8 +1109,8 @@ TEST(AverageRotations, ALeafThatEchoesItsNeighbourDoesNotHideATie) {
 
   // An echo need not hang by one edge. A leaf held by two, or a triangle with no anchor, is still
   // placed from frame 1 and nothing else.
-  const std::vector<Quat> withTriangle{AboutY(0.0), Quat{0, 0, 0, 0}, AboutY(0.0),
-                                       Quat{0, 0, 0, 0}, Quat{0, 0, 0, 0}};
+  const std::vector<Quat> withTriangle{AboutY(0.0), Quat{0, 0, 0, 0}, AboutY(0.0), Quat{0, 0, 0, 0},
+                                       Quat{0, 0, 0, 0}};
   for (const bool swap : {false, true}) {
     const Quat fromZero = swap ? opposing : agreeing;
     const Quat fromTwo = swap ? agreeing : opposing;
@@ -1121,8 +1151,8 @@ TEST(AverageRotations, ALeafThatEchoesItsNeighbourDoesNotHideATie) {
 
   // The leaf still hears the frame it hangs from. The walk puts both at frame 0's prediction, and
   // the average then takes frame 1 halfway to frame 2's sixty degrees.
-  const AveragedRotations moved = AverageRotations(
-      withLeaf(agreeing, TrueEdge(AboutY(0.0), AboutY(60.0))), anchors, 1000.0);
+  const AveragedRotations moved =
+      AverageRotations(withLeaf(agreeing, TrueEdge(AboutY(0.0), AboutY(60.0))), anchors, 1000.0);
   ASSERT_TRUE(moved.valid);
   EXPECT_GT(SeparationDeg(moved.rotations[1], AboutY(0.0)), 20.0);
   EXPECT_NEAR(SeparationDeg(moved.rotations[3], moved.rotations[1]), 0.0, kSameRotationDeg);
@@ -1147,8 +1177,12 @@ TEST(AverageRotations, ATieTheSweepsOwnResidualsSplitIsStillNamed) {
   const Quat halfZ = FromAxisAngle(Vec3{0, 0, 1}, std::numbers::pi);
   const Quat halfDiagonal =
       FromAxisAngle(Vec3{std::numbers::sqrt2 / 2, std::numbers::sqrt2 / 2, 0}, std::numbers::pi);
-  const std::vector<Quat> anchors{FromAxisAngle(Vec3{0, 0, 1}, std::numbers::pi / 2), halfX,
-                                  Quat{0, 0, 0, 0}, halfY, Quat{0, 0, 0, 0}, halfDiagonal};
+  const std::vector<Quat> anchors{FromAxisAngle(Vec3{0, 0, 1}, std::numbers::pi / 2),
+                                  halfX,
+                                  Quat{0, 0, 0, 0},
+                                  halfY,
+                                  Quat{0, 0, 0, 0},
+                                  halfDiagonal};
   const std::vector<RelativeRotation> edges{
       RelativeRotation{4, 5, halfZ, 2.0}, RelativeRotation{4, 3, halfX, 1.0},
       RelativeRotation{5, 3, halfZ, 2.0}, RelativeRotation{0, 3, halfZ, 3.0},
@@ -1209,7 +1243,8 @@ TEST(AverageRotations, HowMuchOfTheAnswerRestsOnPriorsIsReadable) {
   lonely[0] = anchors[0];
   const AveragedRotations starved = AverageRotations(edges, lonely, 0.01);
   ASSERT_TRUE(starved.valid);
-  EXPECT_EQ(starved.edgesUsed, healthy.edgesUsed) << "the old fields have to agree, or this proves nothing";
+  EXPECT_EQ(starved.edgesUsed, healthy.edgesUsed)
+      << "the old fields have to agree, or this proves nothing";
   EXPECT_TRUE(starved.unplaced.empty());
   EXPECT_LT(starved.maxEdgeErrorDeg, healthy.maxEdgeErrorDeg)
       << "the starved solve should look better on the old fields, which is the point";
@@ -1219,8 +1254,8 @@ TEST(AverageRotations, HowMuchOfTheAnswerRestsOnPriorsIsReadable) {
   std::vector<RelativeRotation> lopsided;
   for (int32_t a = 0; a < 6 && lopsided.size() < 11; ++a) {
     for (int32_t b = a + 1; b < 6 && lopsided.size() < 11; ++b) {
-      lopsided.push_back(RelativeRotation{a, b, TrueEdge(truth[static_cast<size_t>(a)],
-                                                        truth[static_cast<size_t>(b)]), 1.0});
+      lopsided.push_back(RelativeRotation{
+          a, b, TrueEdge(truth[static_cast<size_t>(a)], truth[static_cast<size_t>(b)]), 1.0});
     }
   }
   ASSERT_EQ(lopsided.size(), 11u);
@@ -1333,13 +1368,15 @@ TEST(AverageRotations, AnEdgeWhoseRotationWasNeverWrittenIsARefusal) {
   assigned.from = 0;
   assigned.to = 1;
   assigned.weight = 1.0;
-  const AveragedRotations byAssignment = AverageRotations(std::vector<RelativeRotation>{assigned}, anchors, 0.01);
+  const AveragedRotations byAssignment =
+      AverageRotations(std::vector<RelativeRotation>{assigned}, anchors, 0.01);
   EXPECT_FALSE(byAssignment.valid) << "an edge nobody wrote a rotation into was answered";
   EXPECT_TRUE(byAssignment.rotations.empty());
 
   const std::vector<RelativeRotation> aggregate{RelativeRotation{0, 1}};
   const AveragedRotations byAggregate = AverageRotations(aggregate, anchors, 0.01);
-  EXPECT_FALSE(byAggregate.valid) << "the aggregate spelling compiles now, and it has to be refused too";
+  EXPECT_FALSE(byAggregate.valid)
+      << "the aggregate spelling compiles now, and it has to be refused too";
   EXPECT_TRUE(byAggregate.rotations.empty());
 }
 
@@ -1384,7 +1421,8 @@ TEST(AverageRotations, NoUsableAnchorAnywhereIsARefusal) {
   ASSERT_TRUE(solved.valid);
   EXPECT_TRUE(solved.unplaced.empty());
   for (size_t i = 0; i < truth.size(); ++i) {
-    EXPECT_NEAR(SeparationDeg(solved.rotations[i], truth[i]), 0.0, kSameRotationDeg) << "frame " << i;
+    EXPECT_NEAR(SeparationDeg(solved.rotations[i], truth[i]), 0.0, kSameRotationDeg)
+        << "frame " << i;
   }
 }
 

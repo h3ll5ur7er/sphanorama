@@ -127,7 +127,7 @@ class Extracting final : public Reader {
 
 class Matching : public Reader {
  public:
-  explicit Matching(FrameRef FeatureSet::*rows) : rows_(rows) {}
+  explicit Matching(FrameRef FeatureSet::* rows) : rows_(rows) {}
 
  private:
   FrameRef Frame() override {
@@ -145,7 +145,7 @@ class Matching : public Reader {
   }
 
   FeatureRegistrationEngine engine_{store, FeatureDetector::Orb};
-  FrameRef FeatureSet::*rows_;
+  FrameRef FeatureSet::* rows_;
   FeatureSet set_;
 };
 
@@ -155,8 +155,8 @@ class Composing final : public Reader {
     solution.frames = {handle.id};
     solution.rotations = {Quat{1, 0, 0, 0}};
     // The lens of the frame the handle describes, so that the shape is not refused as the lens's.
-    solution.intrinsics = LensFromFieldOfView(66.0, 66.0, std::max(handle.width, 1),
-                                              std::max(handle.height, 1));
+    solution.intrinsics =
+        LensFromFieldOfView(66.0, 66.0, std::max(handle.width, 1), std::max(handle.height, 1));
     NearestCentreCompositionEngine engine{store};
     const Result<FrameRef> preview = WholePreview(engine, store, solution, std::vector{handle}, 64);
     if (preview.ok()) {

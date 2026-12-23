@@ -15,7 +15,7 @@ TEST_F(CaptureSession, TakesNoMoreThanOneFramePerInterval) {
   burst.intervalMs = 80;
   const NodeId node = FirstNode();
   ASSERT_TRUE(manager->ArmBurst(node, burst).ok());
-  clock.AdvanceMs(burst.settleMs);   // the first frame waits for the camera (ADR 0032)
+  clock.AdvanceMs(burst.settleMs);  // the first frame waits for the camera (ADR 0032)
 
   // Counted at the camera, because a burst in flight does not show in `Candidates`.
   ASSERT_TRUE(manager->OnMotion().ok());
@@ -77,7 +77,7 @@ TEST_F(CaptureSession, TakesNoFrameUntilTheCameraHasHadTimeToSettle) {
   }
   EXPECT_EQ(camera->FramesTaken(), 0) << "a frame was taken before the camera had settled";
 
-  clock.AdvanceMs(16);   // 160 ms since arming
+  clock.AdvanceMs(16);  // 160 ms since arming
   ASSERT_TRUE(manager->OnMotion().ok());
   EXPECT_EQ(camera->FramesTaken(), 1) << "and none was taken once it had";
 }
@@ -89,7 +89,7 @@ TEST_F(CaptureSession, TheSettleDelaysTheFirstFrameAndNotTheOnesAfterIt) {
   Begin();
   BurstSpec burst;
   burst.frameCount = 3;
-  burst.intervalMs = 40;   // above the fake camera's 33.3 ms period, so the spec is in charge
+  burst.intervalMs = 40;  // above the fake camera's 33.3 ms period, so the spec is in charge
   burst.settleMs = 200;
   ASSERT_TRUE(manager->ArmBurst(FirstNode(), burst).ok());
 
@@ -118,7 +118,7 @@ TEST_F(CaptureSession, ASettleOfZeroStillWaitsOutOneOfTheCamerasOwnFrames) {
   ASSERT_TRUE(manager->OnMotion().ok());
   EXPECT_EQ(camera->FramesTaken(), 0) << "a frame the locks could not have reached yet";
 
-  clock.AdvanceMs(20);   // 36 ms, past the camera's 33.3 ms frame period
+  clock.AdvanceMs(20);  // 36 ms, past the camera's 33.3 ms frame period
   ASSERT_TRUE(manager->OnMotion().ok());
   EXPECT_EQ(camera->FramesTaken(), 1);
 }
@@ -202,7 +202,8 @@ TEST_F(CaptureSession, ACameraClaimingAnAbsurdlySlowRateDoesNotProduceAnUnrepres
              "burst instead of leaving the tick rate in charge";
     } else {
       EXPECT_EQ(camera->FramesTaken(), before)
-          << "a camera claiming " << fps << " fps produced a frame a minute after arming, so its "
+          << "a camera claiming " << fps
+          << " fps produced a frame a minute after arming, so its "
              "frame period was not a representable number";
     }
 
@@ -222,12 +223,12 @@ TEST_F(CaptureSession, ArmingReReadsTheCamerasRateRatherThanTrustingWhatOpenSaid
   Begin();
 
   CameraCapabilities slowed = camera->Configured();
-  slowed.maxBurstFps = 2.0;             // 500 ms a frame
+  slowed.maxBurstFps = 2.0;  // 500 ms a frame
   camera->SetCapabilities(slowed);
 
   BurstSpec burst;
   burst.frameCount = 2;
-  burst.intervalMs = 0;                 // no floor of its own, so the camera's is the only one
+  burst.intervalMs = 0;  // no floor of its own, so the camera's is the only one
   burst.settleMs = 0;
   const int before = camera->FramesTaken();
   ASSERT_TRUE(manager->ArmBurst(FirstNode(), burst).ok());
@@ -344,7 +345,7 @@ TEST_F(CaptureSession, AFieldOfViewIsKeptWithTheFrameItWasDerivedFrom) {
 
   CameraCapabilities quiet;
   quiet.maxBurstFps = 30.0;
-  quiet.horizontalFovDeg = 66.0;      // the page's answer without a frame
+  quiet.horizontalFovDeg = 66.0;  // the page's answer without a frame
   quiet.verticalFovDeg = 51.9;
   camera->SetCapabilities(quiet);
   ASSERT_TRUE(manager->ArmBurst(FirstNode(), burst).ok());
@@ -367,13 +368,14 @@ TEST_F(CaptureSession, AFrameReportedWithoutItsAnglesReplacesNeither) {
   Begin();
   auto atBegin = manager->CameraInUse();
   ASSERT_TRUE(atBegin.ok());
-  ASSERT_GT(atBegin.value.horizontalFovDeg, 0.0) << "nothing to lose, so this test is about nothing";
+  ASSERT_GT(atBegin.value.horizontalFovDeg, 0.0)
+      << "nothing to lose, so this test is about nothing";
 
   CameraCapabilities derived;
-  derived.maxWidth = 1920;            // a real frame, larger than the session had
+  derived.maxWidth = 1920;  // a real frame, larger than the session had
   derived.maxHeight = 1080;
   derived.maxBurstFps = 30.0;
-  derived.horizontalFovDeg = 0.0;     // as the port sends them when it cannot derive them
+  derived.horizontalFovDeg = 0.0;  // as the port sends them when it cannot derive them
   derived.verticalFovDeg = 0.0;
   camera->SetCapabilities(derived);
   ASSERT_TRUE(manager->ArmBurst(FirstNode(), burst).ok());

@@ -7,6 +7,7 @@ namespace {
 
 constexpr const char* kComponent = "BrowserExportAccess";
 
+// clang-format off: JavaScript, in which `===` would come out as `== =`
 EM_JS(int32_t, host_can_share, (), {
   return Module.sphHost && Module.sphHost.canShare && Module.sphHost.canShare() ? 1 : 0;
 });
@@ -29,13 +30,14 @@ EM_JS(int32_t, host_take_file, (const char* name, int32_t nameSize, const char* 
     return -1;
   }
 });
+// clang-format on
 
 Status HandOver(std::string_view filename, std::string_view mimeType,
                 std::span<const uint8_t> bytes, bool share) {
   if (filename.empty()) return Fail(StatusCode::InvalidArgument, kComponent, "filename is empty");
-  const int32_t taken = host_take_file(
-      filename.data(), static_cast<int32_t>(filename.size()), mimeType.data(),
-      static_cast<int32_t>(mimeType.size()), bytes.data(), static_cast<int32_t>(bytes.size()), share);
+  const int32_t taken = host_take_file(filename.data(), static_cast<int32_t>(filename.size()),
+                                       mimeType.data(), static_cast<int32_t>(mimeType.size()),
+                                       bytes.data(), static_cast<int32_t>(bytes.size()), share);
   if (taken == 0) return Fail(StatusCode::Unsupported, kComponent, "no page here takes a file");
   if (taken < 0) {
     return Fail(StatusCode::Internal, kComponent, "the file could not be handed to the page");
@@ -50,7 +52,9 @@ Status BrowserExportAccess::Save(std::string_view filename, std::string_view mim
   return HandOver(filename, mimeType, bytes, false);
 }
 
-Result<bool> BrowserExportAccess::CanShare() { return Ok(host_can_share() != 0); }
+Result<bool> BrowserExportAccess::CanShare() {
+  return Ok(host_can_share() != 0);
+}
 
 Status BrowserExportAccess::Share(std::string_view filename, std::string_view mimeType,
                                   std::span<const uint8_t> bytes) {

@@ -28,7 +28,8 @@ TEST(ShellQuoting, APathWithAnApostropheReachesTheCommandIntact) {
 // What `CanMeasure` does to the test that calls it, caught before it reaches this one.
 std::optional<testing::TestPartResult> Verdict(const Rendered& rendered, const char* required) {
   const char* held = std::getenv("SPHANORAMA_REQUIRE_ACCURACY");
-  const std::optional<std::string> restored = held ? std::optional<std::string>(held) : std::nullopt;
+  const std::optional<std::string> restored =
+      held ? std::optional<std::string>(held) : std::nullopt;
   if (required != nullptr) {
     ::setenv("SPHANORAMA_REQUIRE_ACCURACY", required, 1);
   } else {

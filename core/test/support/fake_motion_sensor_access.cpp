@@ -10,7 +10,9 @@ constexpr const char* kComponent = "FakeMotionSensorAccess";
 FakeMotionSensorAccess::FakeMotionSensorAccess(MotionCapability capability)
     : capability_(capability) {}
 
-Result<MotionCapability> FakeMotionSensorAccess::Capabilities() { return Ok(capability_); }
+Result<MotionCapability> FakeMotionSensorAccess::Capabilities() {
+  return Ok(capability_);
+}
 
 Status FakeMotionSensorAccess::Start(int32_t requestedHz) {
   if (requestedHz <= 0) {
@@ -32,8 +34,7 @@ Result<int32_t> FakeMotionSensorAccess::Drain(std::span<ImuSample> out) {
     return Err<int32_t>(StatusCode::FailedPrecondition, kComponent, "sensor is not running");
   }
   if (streaming_ && pending_.empty()) pending_.push_back(last_);
-  const auto count = static_cast<int32_t>(
-      std::min(out.size(), pending_.size()));
+  const auto count = static_cast<int32_t>(std::min(out.size(), pending_.size()));
   for (int32_t i = 0; i < count; ++i) {
     out[static_cast<size_t>(i)] = pending_.front();
     pending_.pop_front();

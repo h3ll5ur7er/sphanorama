@@ -18,9 +18,13 @@ using test::kSameRotationRad;
 
 constexpr double kDegPerRad = 180.0 / std::numbers::pi;
 
-Quat AboutY(double degrees) { return FromAxisAngle(Vec3{0, 1, 0}, degrees / kDegPerRad); }
+Quat AboutY(double degrees) {
+  return FromAxisAngle(Vec3{0, 1, 0}, degrees / kDegPerRad);
+}
 
-double SeparationDeg(const Quat& a, const Quat& b) { return AngleBetween(a, b) * kDegPerRad; }
+double SeparationDeg(const Quat& a, const Quat& b) {
+  return AngleBetween(a, b) * kDegPerRad;
+}
 
 // Where a weighted average of rotations about one axis lands. A turn of `a` degrees is the
 // quaternion `(cos(a/2), sin(a/2) * axis)`, and the traceless part of its outer product is built
@@ -75,7 +79,13 @@ TEST(AverageQuaternions, TwoTurnsAboutOneAxisAverageToTheAngleBetweenThem) {
 // So these say how far the eigensolver goes, in the debug and in the fused build: the first fails a
 // stop of 1e-28 or looser in place of 1e-30, and the second a budget of 4 sweeps in place of 24.
 TEST(AverageQuaternions, TwoRotationsAnyDistanceApartAverageToTheirNormalisedSum) {
-  struct Pair { Vec3 axis; double deg; Vec3 turnAxis; double turnDeg; const char* catches; };
+  struct Pair {
+    Vec3 axis;
+    double deg;
+    Vec3 turnAxis;
+    double turnDeg;
+    const char* catches;
+  };
   const Pair pairs[] = {
       {{-1, 0, 3}, 40.0, {-2, -2, 1}, 170.0, "a stop of 1e-28 or looser, 8.4e-14 out"},
       {{0, 1, 2}, 135.0, {-1, -1, 1}, 149.0, "a budget of four sweeps, 5.9e-9 out"},
@@ -164,8 +174,9 @@ TEST(AverageQuaternions, NoWeightsMeansEqualWeights) {
   EXPECT_NEAR(SeparationDeg(implicitly.rotation, explicitly.rotation), 0.0, kSameRotationDeg);
 
   // Against the closed form too, so that two identical wrong answers do not pass.
-  EXPECT_NEAR(SeparationDeg(implicitly.rotation, AboutY(ExpectedAngleDeg({10, 50, -20}, {1, 1, 1}))),
-              0.0, kSameRotationDeg);
+  EXPECT_NEAR(
+      SeparationDeg(implicitly.rotation, AboutY(ExpectedAngleDeg({10, 50, -20}, {1, 1, 1}))), 0.0,
+      kSameRotationDeg);
 }
 
 // At every weight the gate admits. The eigensolver's stop is relative to the squared trace, and the
@@ -178,17 +189,17 @@ TEST(AverageQuaternions, TheRatioStillDecidesAtWeightsNearTheEdgeOfTheRange) {
   // Either side of where the squared total overflows, far past it, and where it underflows. At
   // `DBL_MAX` the total itself overflows, so dividing by the total fails there and nowhere else in
   // the list.
-  for (const double weight : {1.0, 1e100, 6.7039039644650269e153, 6.71e153, 1e200, 1e300,
-                              std::numeric_limits<double>::max(),
-                              1e-100, 4.76837e-162, 1e-170, 1e-300}) {
+  for (const double weight :
+       {1.0, 1e100, 6.7039039644650269e153, 6.71e153, 1e200, 1e300,
+        std::numeric_limits<double>::max(), 1e-100, 4.76837e-162, 1e-170, 1e-300}) {
     const QuaternionAverage average = AverageQuaternions(pair, std::vector<double>{weight, weight});
     ASSERT_TRUE(average.valid) << "weight " << weight;
-    EXPECT_NEAR(SeparationDeg(average.rotation, AboutY(30.0)), 0.0, kSameRotationDeg) << "weight " << weight;
+    EXPECT_NEAR(SeparationDeg(average.rotation, AboutY(30.0)), 0.0, kSameRotationDeg)
+        << "weight " << weight;
   }
 
   // The ratio still decides at the top of the range, so the weights are not all clamped to one.
-  const QuaternionAverage lopsided =
-      AverageQuaternions(pair, std::vector<double>{3e300, 1e300});
+  const QuaternionAverage lopsided = AverageQuaternions(pair, std::vector<double>{3e300, 1e300});
   ASSERT_TRUE(lopsided.valid);
   EXPECT_NEAR(SeparationDeg(lopsided.rotation, AboutY(ExpectedAngleDeg({0, 60}, {3, 1}))), 0.0,
               kSameRotationDeg);
@@ -229,8 +240,7 @@ TEST(AverageQuaternions, ATenthOfADegreeShortOfAHalfTurnIsStillUnique) {
   const std::vector<Quat> nearly{AboutY(0.0), AboutY(179.9)};
   const QuaternionAverage average = AverageQuaternions(nearly, {});
   ASSERT_TRUE(average.valid);
-  EXPECT_TRUE(average.isUnique)
-      << "a relative eigenvalue gap of 1.7e-3 is being read as a tie";
+  EXPECT_TRUE(average.isUnique) << "a relative eigenvalue gap of 1.7e-3 is being read as a tie";
 
   // The exact half turn beside it.
   const std::vector<Quat> exactly{AboutY(0.0), AboutY(180.0)};
@@ -244,8 +254,7 @@ TEST(AverageQuaternions, ATenthOfADegreeShortOfAHalfTurnIsStillUnique) {
   const std::vector<Quat> almostTied{AboutY(0.0), AboutY(179.999999999999)};
   const QuaternionAverage barely = AverageQuaternions(almostTied, {});
   ASSERT_TRUE(barely.valid);
-  EXPECT_FALSE(barely.isUnique)
-      << "a tie a few ulps wide is being read as a single maximiser";
+  EXPECT_FALSE(barely.isUnique) << "a tie a few ulps wide is being read as a single maximiser";
 
   // The other side, as near to a tie as the range goes: 1.745e-9.
   const std::vector<Quat> hairsbreadth{AboutY(0.0), AboutY(179.9999999)};

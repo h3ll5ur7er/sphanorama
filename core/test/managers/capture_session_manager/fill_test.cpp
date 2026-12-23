@@ -1,7 +1,7 @@
 #include "managers/capture_session_manager/capture_rig.h"
 
-#include <cmath>
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <memory>
 #include <span>
@@ -29,9 +29,9 @@ class ScatteredCoveragePlannerEngine final : public ICoveragePlannerEngine {
     SPH_TRY(CapturePlan plan, inner_.Plan(spec));
     const CoverageNode laid = plan.nodes.front();
     plan.nodes.clear();
-    for (const auto& [id, ring, azimuth] : {std::tuple{uint64_t{4}, 0, 0.0},
-                                            std::tuple{kHighestId, kHighestRing, 120.0},
-                                            std::tuple{uint64_t{2}, 1, 240.0}}) {
+    for (const auto& [id, ring, azimuth] :
+         {std::tuple{uint64_t{4}, 0, 0.0}, std::tuple{kHighestId, kHighestRing, 120.0},
+          std::tuple{uint64_t{2}, 1, 240.0}}) {
       CoverageNode cell = laid;
       cell.id = NodeId{id};
       cell.ringIndex = ring;
@@ -80,8 +80,8 @@ TEST_F(CaptureSession, FillingGapsAppendsACellAtEachTarget) {
   ScatteredCoveragePlannerEngine scattered;
   auto frames = std::make_shared<MemoryFrameStoreAccess>(1 << 22);
   FakeCameraAccess filling_camera(frames);
-  CaptureSessionManager filling = Manager({.planner = &scattered, .camera = &filling_camera,
-                                           .frames = frames.get()});
+  CaptureSessionManager filling =
+      Manager({.planner = &scattered, .camera = &filling_camera, .frames = frames.get()});
   ASSERT_TRUE(filling.Begin(kProject, Spec()).ok());
   ShootEveryCell(filling, *sensor, pose, clock);
   const CapturePlan before = filling.GetPlan().value;
@@ -128,8 +128,8 @@ TEST_F(CaptureSession, GapsFromADocumentBehindTheCaptureAreRefusedAndTheDocument
   ScatteredCoveragePlannerEngine scattered;
   auto frames = std::make_shared<MemoryFrameStoreAccess>(1 << 22);
   FakeCameraAccess filling_camera(frames);
-  CaptureSessionManager filling = Manager({.planner = &scattered, .camera = &filling_camera,
-                                           .frames = frames.get()});
+  CaptureSessionManager filling =
+      Manager({.planner = &scattered, .camera = &filling_camera, .frames = frames.get()});
   ASSERT_TRUE(filling.Begin(kProject, Spec()).ok());
   const std::vector<CoverageNode> cells = filling.GetPlan().value.nodes;
   ShootCell(filling, *sensor, pose, clock, cells[0]);
@@ -165,8 +165,8 @@ TEST_F(CaptureSession, GapsFromABuildStartedBeforeTheLastFrameAreRefused) {
   ScatteredCoveragePlannerEngine scattered;
   auto frames = std::make_shared<MemoryFrameStoreAccess>(1 << 22);
   FakeCameraAccess filling_camera(frames);
-  CaptureSessionManager filling = Manager({.planner = &scattered, .camera = &filling_camera,
-                                           .frames = frames.get()});
+  CaptureSessionManager filling =
+      Manager({.planner = &scattered, .camera = &filling_camera, .frames = frames.get()});
   ASSERT_TRUE(filling.Begin(kProject, Spec()).ok());
   const std::vector<CoverageNode> cells = filling.GetPlan().value.nodes;
   ShootCell(filling, *sensor, pose, clock, cells[0]);
@@ -264,8 +264,8 @@ TEST_F(CaptureSession, FillingStepsTheCandidateCounterPastAPickOnAFillCell) {
   for (const CoverageNode& node : manager->GetPlan().value.nodes) {
     highest = std::max(highest, node.id.value);
   }
-  ASSERT_TRUE(projects->WriteDocument(kProject, SelectionDocumentKey(NodeId{highest + 1}), "50")
-                  .ok());
+  ASSERT_TRUE(
+      projects->WriteDocument(kProject, SelectionDocumentKey(NodeId{highest + 1}), "50").ok());
   auto filled = manager->FillGaps(Found({GapAt(90.0, 0.0)}));
   ASSERT_TRUE(filled.ok()) << filled.status.detail;
   const CoverageNode cell = filled.value.nodes.back();

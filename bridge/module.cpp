@@ -29,7 +29,9 @@ static_assert(sizeof(kProbeFieldNames) / sizeof(kProbeFieldNames[0]) == kProbeFi
 
 extern "C" {
 
-SPH_EXPORT int32_t sph_probe_field_count() { return kProbeFieldCount; }
+SPH_EXPORT int32_t sph_probe_field_count() {
+  return kProbeFieldCount;
+}
 
 SPH_EXPORT const char* sph_probe_field_name(int32_t index) {
   if (index < 0 || index >= kProbeFieldCount) return nullptr;

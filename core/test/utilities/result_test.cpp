@@ -6,8 +6,12 @@
 namespace sphanorama {
 namespace {
 
-Result<int> Succeeds() { return Ok(7); }
-Result<int> Fails() { return Err<int>(StatusCode::NotFound, "test", "no such thing"); }
+Result<int> Succeeds() {
+  return Ok(7);
+}
+Result<int> Fails() {
+  return Err<int>(StatusCode::NotFound, "test", "no such thing");
+}
 
 TEST(Result, OkCarriesTheValueAndAnOkStatus) {
   auto r = Succeeds();

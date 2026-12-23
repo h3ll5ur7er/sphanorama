@@ -34,12 +34,12 @@ inline constexpr double kFineStripesMean = 128.0;
 
 // One press of the shutter.
 struct Shot {
-  Quat orientation;            // device to world, as `PoseSample` reports it
-  Vec3 position;               // metres from the room's centre
-  double noise = 1.5;          // standard deviation of the sensor's noise, in levels
-  double exposure = 1.0;       // multiplies the brightness before the noise
-  int32_t smearPx = 1;         // how far the picture slid sideways while the shutter was open
-  uint32_t seed = 1;           // of the noise
+  Quat orientation;       // device to world, as `PoseSample` reports it
+  Vec3 position;          // metres from the room's centre
+  double noise = 1.5;     // standard deviation of the sensor's noise, in levels
+  double exposure = 1.0;  // multiplies the brightness before the noise
+  int32_t smearPx = 1;    // how far the picture slid sideways while the shutter was open
+  uint32_t seed = 1;      // of the noise
 };
 
 // What `shot` records through `lens`, as an `RGBA8` frame that belongs to the caller. The lens is a

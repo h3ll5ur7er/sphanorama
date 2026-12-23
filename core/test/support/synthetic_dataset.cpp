@@ -35,7 +35,7 @@ Result<FrameRef> ReadFrame(IFrameStoreAccess& store, const fs::path& path, int32
   std::string magic;
   int64_t across = 0, down = 0, brightest = 0;
   in >> magic >> across >> down >> brightest;
-  in.get();   // the one byte of white space the pixels start after
+  in.get();  // the one byte of white space the pixels start after
   if (!in || magic != "P6" || brightest != 255) return Refuse<FrameRef>(name + " is not 8-bit P6");
   if (across != width || down != height) {
     return Refuse<FrameRef>(name + " is " + std::to_string(across) + "x" + std::to_string(down) +
@@ -124,8 +124,8 @@ Result<SyntheticDataset> Load(IFrameStoreAccess& store, const fs::path& director
     turn.y = Number(rotation, "y", &missing);
     turn.z = Number(rotation, "z", &missing);
     if (!missing.empty()) return Refuse<SyntheticDataset>(named + ": no number for " + missing);
-    const double norm = std::sqrt(turn.w * turn.w + turn.x * turn.x + turn.y * turn.y +
-                                  turn.z * turn.z);
+    const double norm =
+        std::sqrt(turn.w * turn.w + turn.x * turn.x + turn.y * turn.y + turn.z * turn.z);
     if (std::abs(norm - 1.0) > 1e-6) {
       return Refuse<SyntheticDataset>(named + ": a rotation of norm " + std::to_string(norm));
     }

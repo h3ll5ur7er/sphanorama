@@ -86,8 +86,8 @@ TEST_F(SyntheticDatasetLoader, ReadsBackWhatTheRendererWrote) {
 
   // A quarter turn about +y a frame. The last is written with a negative scalar part, and stays so.
   const double half = 0.7071067811865476;
-  const std::vector<Quat> expected = {{1, 0, 0, 0}, {half, 0, half, 0}, {0, 0, 1, 0},
-                                      {-half, 0, half, 0}};
+  const std::vector<Quat> expected = {
+      {1, 0, 0, 0}, {half, 0, half, 0}, {0, 0, 1, 0}, {-half, 0, half, 0}};
   ASSERT_EQ(loaded.value.frames.size(), expected.size());
   for (size_t i = 0; i < expected.size(); ++i) {
     const auto& [frame, turn] = loaded.value.frames[i];

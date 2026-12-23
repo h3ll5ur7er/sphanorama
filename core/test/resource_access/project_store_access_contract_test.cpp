@@ -4,8 +4,8 @@
 #include <memory>
 #include <string>
 
-#include "sphanorama/resource_access/project_store_access.h"
 #include "resource_access/project_store_access/memory_project_store_access.h"
+#include "sphanorama/resource_access/project_store_access.h"
 #include "support/fake_project_store_access.h"
 #if defined(PLATFORM_PORTS)
 #include PLATFORM_PORTS
@@ -38,8 +38,8 @@ using Implementations =
     ::testing::Types<FakeProjectStoreAccessFactory, MemoryProjectStoreAccessFactory,
                      platform::ProjectStoreAccessFactory>;
 #else
-using Implementations = ::testing::Types<FakeProjectStoreAccessFactory,
-                                         MemoryProjectStoreAccessFactory>;
+using Implementations =
+    ::testing::Types<FakeProjectStoreAccessFactory, MemoryProjectStoreAccessFactory>;
 #endif
 TYPED_TEST_SUITE(ProjectStoreAccessContract, Implementations);
 
@@ -132,8 +132,7 @@ TYPED_TEST(ProjectStoreAccessContract, DeletingAnUnknownProjectIsNotFound) {
 }
 
 TYPED_TEST(ProjectStoreAccessContract, RejectsAnUnsetProjectOrEmptyKey) {
-  EXPECT_EQ(this->store->WriteDocument(ProjectId{}, "plan", "x").code,
-            StatusCode::InvalidArgument);
+  EXPECT_EQ(this->store->WriteDocument(ProjectId{}, "plan", "x").code, StatusCode::InvalidArgument);
   EXPECT_EQ(this->store->WriteDocument(kProject, "", "x").code, StatusCode::InvalidArgument);
 }
 

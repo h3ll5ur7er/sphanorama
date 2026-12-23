@@ -1,8 +1,8 @@
 #pragma once
 #include <array>
 
-#include "sphanorama/resource_access/frame_store_access.h"
 #include "sphanorama/engines/registration_engine.h"
+#include "sphanorama/resource_access/frame_store_access.h"
 
 namespace sphanorama {
 

@@ -34,14 +34,13 @@
 
 namespace sphanorama {
 
-
 inline constexpr ProjectId kProject{1};
 
 // What the capture loop does: arm a cell, then tick until the burst is full and its photos are on
 // disk. A burst takes at most one frame a tick and none before its interval is over (ADR 0018), so
 // the clock has to move. Bounded, so a burst that never ends fails a test and does not hang it.
 inline Status FireBurstOn(ICaptureSessionManager& manager, ManualClock& clock, NodeId node,
-                   const BurstSpec& burst) {
+                          const BurstSpec& burst) {
   if (auto armed = manager.ArmBurst(node, burst); !armed.ok()) return armed;
   // The first frame waits for the camera to settle on its locks (ADR 0032).
   clock.AdvanceMs(burst.settleMs);
@@ -105,8 +104,7 @@ class AimablePoseEngine final : public IPoseEngine {
     Aim(state);
     return Ok(state);
   }
-  Result<PoseState> Integrate(const PoseState& prior,
-                              std::span<const ImuSample> samples) override {
+  Result<PoseState> Integrate(const PoseState& prior, std::span<const ImuSample> samples) override {
     PoseState state = prior;
     if (!samples.empty()) {
       state.pose.timestampNs = samples.back().timestampNs;
@@ -139,9 +137,7 @@ class AimablePoseEngine final : public IPoseEngine {
 // about which frame is best.
 class CaptureOrderQualityEngine final : public IFrameQualityEngine {
  public:
-  Result<QualityScore> Score(const FrameRef&) override {
-    return Ok(QualityScore{});
-  }
+  Result<QualityScore> Score(const FrameRef&) override { return Ok(QualityScore{}); }
   Result<std::vector<CandidateId>> Rank(std::span<const Candidate> candidates,
                                         const SelectionPolicy&) override {
     std::vector<CandidateId> ranked;
@@ -188,9 +184,7 @@ class RefusingFramePreviewEngine final : public IFramePreviewEngine {
 // accident.
 class ReversedQualityEngine final : public IFrameQualityEngine {
  public:
-  Result<QualityScore> Score(const FrameRef&) override {
-    return Ok(QualityScore{});
-  }
+  Result<QualityScore> Score(const FrameRef&) override { return Ok(QualityScore{}); }
 
   Result<std::vector<CandidateId>> Rank(std::span<const Candidate> candidates,
                                         const SelectionPolicy&) override {
@@ -229,13 +223,12 @@ struct ManagerParts {
 
 inline CaptureSessionManager BuildManager(const ManagerParts& named, const ManagerParts& rest) {
   const auto either = [](auto* one, auto* other) -> auto& { return one ? *one : *other; };
-  return CaptureSessionManager(either(named.planner, rest.planner), either(named.pose, rest.pose),
-                               either(named.quality, rest.quality),
-                               either(named.preview, rest.preview),
-                               either(named.camera, rest.camera), either(named.sensor, rest.sensor),
-                               either(named.frames, rest.frames),
-                               either(named.projects, rest.projects),
-                               either(named.clock, rest.clock));
+  return CaptureSessionManager(
+      either(named.planner, rest.planner), either(named.pose, rest.pose),
+      either(named.quality, rest.quality), either(named.preview, rest.preview),
+      either(named.camera, rest.camera), either(named.sensor, rest.sensor),
+      either(named.frames, rest.frames), either(named.projects, rest.projects),
+      either(named.clock, rest.clock));
 }
 
 class CaptureSession : public ::testing::Test {
@@ -253,8 +246,8 @@ class CaptureSession : public ::testing::Test {
   }
 
   ManagerParts Parts() {
-    return {&planner, &pose, &quality, &preview, camera.get(), sensor.get(),
-            store.get(), projects.get(), &clock};
+    return {&planner,     &pose,       &quality,       &preview, camera.get(),
+            sensor.get(), store.get(), projects.get(), &clock};
   }
   CaptureSessionManager Manager(const ManagerParts& named = {}) {
     return BuildManager(named, Parts());
@@ -332,8 +325,7 @@ class CarelessCoveragePlannerEngine final : public ICoveragePlannerEngine {
     guidance.heldFraction = 7.0;
     return Ok(guidance);
   }
-  Result<CoverageState> Evaluate(const CapturePlan& plan,
-                                 std::span<const Candidate>) override {
+  Result<CoverageState> Evaluate(const CapturePlan& plan, std::span<const Candidate>) override {
     CoverageState state;
     state.nodesTotal = static_cast<int32_t>(plan.nodes.size());
     if (shot_) state.nodesSatisfied = state.nodesTotal;
@@ -399,8 +391,8 @@ class CaptureSessionUnderPressure : public ::testing::Test {
   }
 
   ManagerParts Parts() {
-    return {&rings, &aiming, &quality, &preview, camera.get(), sensor.get(),
-            store.get(), projects.get(), &clock};
+    return {&rings,       &aiming,     &quality,       &preview, camera.get(),
+            sensor.get(), store.get(), projects.get(), &clock};
   }
   CaptureSessionManager Manager(const ManagerParts& named = {}) {
     return BuildManager(named, Parts());
@@ -424,7 +416,7 @@ class CaptureSessionUnderPressure : public ::testing::Test {
   // Declared before the store, which holds a pointer to it.
   FakeSpillSink sink;
   RingsCoveragePlannerEngine rings;
-  AimablePoseEngine aiming;   // several cells to shoot, so the camera has to be able to turn
+  AimablePoseEngine aiming;  // several cells to shoot, so the camera has to be able to turn
   CaptureOrderQualityEngine quality;
   RefusingFramePreviewEngine preview;
   std::shared_ptr<MemoryFrameStoreAccess> store;
@@ -509,7 +501,7 @@ class StubbornStore final : public IFrameStoreAccess {
 // Replaces the nth whitespace-separated field of the first line with this tag, so a test can
 // corrupt one number and leave the rest as written.
 inline std::string SetField(const std::string& document, const std::string& tag, size_t field,
-                     const std::string& value) {
+                            const std::string& value) {
   std::istringstream lines(document);
   std::string line;
   std::string out;

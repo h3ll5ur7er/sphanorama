@@ -22,7 +22,7 @@ struct FeatureSet {
   // are the strongest of those kept, which can be chosen by where they lie too: ORB's are spread
   // over the frame (ADR 0095).
   int32_t count = 0;
-  FrameRef descriptors;      // count rows, each as wide as the detector's descriptor
+  FrameRef descriptors;  // count rows, each as wide as the detector's descriptor
   // Eight bytes a row: x then y as little-endian `float32`, in pixels of the frame named above.
   FrameRef keypoints;
   // Which extractor produced these, opaque to everyone but the engine that stamped it. The bytes do
@@ -84,7 +84,7 @@ struct GlobalSolution {
   // The frames the solve placed, in the order their priors were given. One it could not place is in
   // `droppedFrames` and in neither of these.
   std::vector<FrameId> frames;
-  std::vector<Quat> rotations;      // parallel to frames
+  std::vector<Quat> rotations;  // parallel to frames
 
   // The lens the rotations are expressed under: the one handed in, with its focal lengths times
   // `focalScale`.

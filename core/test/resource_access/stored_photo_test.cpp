@@ -113,17 +113,16 @@ TEST(StoredPhoto, APlainColourComesBackWithinRounding) {
 // and red differences for each square of four.
 TEST(StoredPhoto, IsLaidOutAsNv12WithJpegsLevels) {
   const Bytes photo = Drawn(4, 2, [](int32_t x, int32_t) { return x < 2 ? kRed : kBlue; });
-  EXPECT_EQ(Packed(photo, 4, 2), (Bytes{77, 77, 29, 29,    //
-                                        77, 77, 29, 29,    //
+  EXPECT_EQ(Packed(photo, 4, 2), (Bytes{77, 77, 29, 29,  //
+                                        77, 77, 29, 29,  //
                                         85, 255, 255, 107}));
 }
 
 TEST(StoredPhoto, ASquaresColourIsTakenFromAllFourOfItsPixels) {
   std::set<std::pair<uint8_t, uint8_t>> colours;
   for (int32_t red = 0; red < 4; ++red) {
-    const Bytes photo = Drawn(2, 2, [&](int32_t x, int32_t y) {
-      return y * 2 + x == red ? kRed : Colour{0, 0, 0};
-    });
+    const Bytes photo = Drawn(
+        2, 2, [&](int32_t x, int32_t y) { return y * 2 + x == red ? kRed : Colour{0, 0, 0}; });
     const Bytes packed = Packed(photo, 2, 2);
     colours.insert({packed[4], packed[5]});
   }
@@ -133,7 +132,8 @@ TEST(StoredPhoto, ASquaresColourIsTakenFromAllFourOfItsPixels) {
 
 // The last column and row of an odd photo have no neighbour to share a colour with.
 TEST(StoredPhoto, AnOddEdgeKeepsAColourOfItsOwn) {
-  const Bytes photo = Drawn(5, 3, [](int32_t x, int32_t y) { return x == 4 || y == 2 ? kRed : kBlue; });
+  const Bytes photo =
+      Drawn(5, 3, [](int32_t x, int32_t y) { return x == 4 || y == 2 ? kRed : kBlue; });
   EXPECT_LE(FurthestApart(ReadBack(photo, 5, 3), photo), 2);
 }
 
@@ -163,7 +163,9 @@ TEST(StoredPhoto, CanBeFortySevenLevelsOutBesideAStrongColour) {
   for (int square = 0; square < 8 * 8 * 8 * 8; ++square) {
     const Bytes photo = Drawn(2, 2, [&](int32_t x, int32_t y) {
       const int corner = square >> (3 * (2 * y + x));
-      const auto level = [&](int channel) { return static_cast<uint8_t>(corner >> channel & 1 ? 255 : 0); };
+      const auto level = [&](int channel) {
+        return static_cast<uint8_t>(corner >> channel & 1 ? 255 : 0);
+      };
       return Colour{level(0), level(1), level(2)};
     });
     furthest = std::max(furthest, FurthestInBrightness(photo, 2, 2));

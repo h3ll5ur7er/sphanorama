@@ -130,8 +130,8 @@ Result<QualityScore> SharpnessFrameQualityEngine::Score(const FrameRef& frame) {
   for (int64_t row = 1; row + 1 < rows; ++row) {
     for (int64_t col = 1; col + 1 < cols; ++col) {
       const size_t at = static_cast<size_t>(row) * width + static_cast<size_t>(col);
-      const double response = small[at - width] + small[at + width] + small[at - 1] +
-                              small[at + 1] - 4.0 * small[at];
+      const double response =
+          small[at - width] + small[at + width] + small[at - 1] + small[at + 1] - 4.0 * small[at];
       sum += response;
       sumSquares += response * response;
       ++count;

@@ -4,4 +4,6 @@
 
 // Referencing the exports keeps them from being stripped before EMSCRIPTEN_KEEPALIVE applies.
 extern "C" int32_t sph_module_link_anchor();
-extern "C" int32_t sph_module_link_anchor() { return sph_probe_field_count(); }
+extern "C" int32_t sph_module_link_anchor() {
+  return sph_probe_field_count();
+}

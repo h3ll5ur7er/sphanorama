@@ -142,7 +142,8 @@ QuaternionAverage AverageQuaternions(std::span<const Quat> rotations,
   const Eigen eigen = DominantEigenvector(m);
 
   // No check on the result: Jacobi's eigenvectors are orthonormal by construction.
-  out.rotation = Normalize(Quat{eigen.vector[0], eigen.vector[1], eigen.vector[2], eigen.vector[3]});
+  out.rotation =
+      Normalize(Quat{eigen.vector[0], eigen.vector[1], eigen.vector[2], eigen.vector[3]});
   out.isUnique = eigen.separation > kEigenvalueGap;
   out.separation = eigen.separation;
   out.valid = true;

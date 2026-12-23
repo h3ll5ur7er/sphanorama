@@ -19,11 +19,11 @@ namespace sphanorama::test {
 //   bad frame shows in `maxDeg`.
 
 struct RotationScore {
-  std::vector<double> perFrameDeg;   // one per input pair, in the order given
-  double medianDeg = 0;              // the number the roadmap's target is about
+  std::vector<double> perFrameDeg;  // one per input pair, in the order given
+  double medianDeg = 0;             // the number the roadmap's target is about
   double meanDeg = 0;
   double maxDeg = 0;
-  Quat alignment;                    // the gauge that was removed, for a caller that wants to see it
+  Quat alignment;  // the gauge that was removed, for a caller that wants to see it
 
   // False when more than one rotation aligns equally well, so the one returned is arbitrary, and so
   // is how the error is shared among the frames. Two frames 180 degrees apart are the reachable
@@ -39,10 +39,11 @@ struct RotationScore {
 // (`IsUsableRotation`).
 struct GaugeAlignment {
   Quat rotation;
-  bool isUnique = true;   // as `RotationScore::alignmentIsUnique`
+  bool isUnique = true;  // as `RotationScore::alignmentIsUnique`
   bool valid = false;
 };
-GaugeAlignment BestGaugeAlignment(const std::vector<Quat>& estimated, const std::vector<Quat>& truth);
+GaugeAlignment BestGaugeAlignment(const std::vector<Quat>& estimated,
+                                  const std::vector<Quat>& truth);
 
 // Per-frame angular error with the gauge removed. `medianDeg` of an even count is the mean of the
 // two middle values.

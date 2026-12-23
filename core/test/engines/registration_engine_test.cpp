@@ -18,10 +18,10 @@
 #include <vector>
 
 #include "engines/registration_engine/feature_registration_engine.h"
-#include "utilities/quaternion.h"
 #include "resource_access/frame_store_access/memory_frame_store_access.h"
-#include "utilities/pixel_format.h"
 #include "support/fake_spill_sink.h"
+#include "utilities/pixel_format.h"
+#include "utilities/quaternion.h"
 
 namespace sphanorama {
 namespace {
@@ -44,8 +44,8 @@ uint8_t TexturedLuma(int32_t x, int32_t y) {
 class PaddingFrameStore : public IFrameStoreAccess {
  public:
   enum class Lie {
-    PadRows,     // more bytes a row than asked for, so `stride != width`
-    ShortRows,   // a row fewer than asked for, and nothing said of it
+    PadRows,    // more bytes a row than asked for, so `stride != width`
+    ShortRows,  // a row fewer than asked for, and nothing said of it
   };
 
   explicit PaddingFrameStore(int64_t ceiling, Lie lie = Lie::PadRows)
@@ -185,9 +185,9 @@ class Extraction : public ::testing::TestWithParam<FeatureDetector> {
   // and AKAZE exactly 500.
   FrameRef Ruled(int32_t edge) {
     FrameRef frame;
-    Paint(&frame, [](int32_t x, int32_t y) -> uint8_t {
-      return (x % 8 == 0 || y % 8 == 0) ? 255 : 0;
-    }, edge);
+    Paint(
+        &frame,
+        [](int32_t x, int32_t y) -> uint8_t { return (x % 8 == 0 || y % 8 == 0) ? 255 : 0; }, edge);
     EXPECT_NE(frame.id.value, 0U) << "the painter did not produce a frame";
     return frame;
   }
@@ -204,7 +204,8 @@ class Extraction : public ::testing::TestWithParam<FeatureDetector> {
         orb->setFastThreshold(7);
         return orb;
       }
-      case FeatureDetector::Sift:  return cv::SIFT::create(kMaxFeaturesPerFrame);
+      case FeatureDetector::Sift:
+        return cv::SIFT::create(kMaxFeaturesPerFrame);
       case FeatureDetector::Akaze: {
         // OpenCV's defaults as OpenCV has them. The engine restates them, and this must not.
         cv::Ptr<cv::AKAZE> akaze = cv::AKAZE::create();
@@ -212,7 +213,7 @@ class Extraction : public ::testing::TestWithParam<FeatureDetector> {
         return akaze;
       }
       case FeatureDetector::Count:
-        break;   // not a detector, and the engine refuses it
+        break;  // not a detector, and the engine refuses it
     }
     return {};
   }
@@ -313,14 +314,12 @@ TEST_P(Extraction, TheDescriptorFrameHoldsExactlyTheDescriptorsItClaims) {
   // floats and not 128 bytes.
   const cv::Ptr<cv::Feature2D> reference = OpenCvDetector(GetParam());
   ASSERT_TRUE(reference) << "no reference detector for this parameter";
-  EXPECT_EQ(descriptors.width,
-            static_cast<int32_t>(reference->descriptorSize()) *
-                static_cast<int32_t>(CV_ELEM_SIZE(reference->descriptorType())));
+  EXPECT_EQ(descriptors.width, static_cast<int32_t>(reference->descriptorSize()) *
+                                   static_cast<int32_t>(CV_ELEM_SIZE(reference->descriptorType())));
 
   const Result<std::span<uint8_t>> pinned = store.Pin(descriptors);
   ASSERT_TRUE(pinned.ok()) << pinned.status.detail;
-  EXPECT_EQ(pinned.value.size(),
-            static_cast<size_t>(descriptors.width) * descriptors.height);
+  EXPECT_EQ(pinned.value.size(), static_cast<size_t>(descriptors.width) * descriptors.height);
   EXPECT_TRUE(store.Release(descriptors).ok());
   ForgetOutputs(features.value);
 }
@@ -411,8 +410,9 @@ TEST_P(Extraction, TheKeypointFrameHoldsACoordinatePairPerFeature) {
   EXPECT_TRUE(store.Release(source).ok());
   // In the order `FeatureSet` promises: best first, ties as the detector found them. Two of the
   // three detectors return an unsorted list.
-  std::stable_sort(expected.begin(), expected.end(),
-                   [](const cv::KeyPoint& a, const cv::KeyPoint& b) { return a.response > b.response; });
+  std::stable_sort(
+      expected.begin(), expected.end(),
+      [](const cv::KeyPoint& a, const cv::KeyPoint& b) { return a.response > b.response; });
   if (expected.size() > static_cast<size_t>(features.value.count)) {
     expected.resize(static_cast<size_t>(features.value.count));
   }
@@ -454,8 +454,9 @@ TEST_P(StrongestKept, TheCapIsAskedForAndNotOnlyTruncatedTo) {
   cv::Mat ignored;
   oracle->detectAndCompute(grey, cv::noArray(), expected, ignored);
   EXPECT_TRUE(store.Release(source).ok());
-  std::stable_sort(expected.begin(), expected.end(),
-                   [](const cv::KeyPoint& a, const cv::KeyPoint& b) { return a.response > b.response; });
+  std::stable_sort(
+      expected.begin(), expected.end(),
+      [](const cv::KeyPoint& a, const cv::KeyPoint& b) { return a.response > b.response; });
   if (expected.size() > static_cast<size_t>(features.value.count)) {
     expected.resize(static_cast<size_t>(features.value.count));
   }
@@ -505,8 +506,9 @@ TEST_P(StrongestKept, KeepsTheBestRowsWhenTheDetectorOverrunsTheCapOutright) {
 
   // Stable, because `FeatureSet` promises ties in the order they were found, and on this frame many
   // tie.
-  std::stable_sort(expected.begin(), expected.end(),
-                   [](const cv::KeyPoint& a, const cv::KeyPoint& b) { return a.response > b.response; });
+  std::stable_sort(
+      expected.begin(), expected.end(),
+      [](const cv::KeyPoint& a, const cv::KeyPoint& b) { return a.response > b.response; });
   expected.resize(static_cast<size_t>(kMaxFeaturesPerFrame));
 
   const Result<std::span<uint8_t>> pinned = store.Pin(features.value.keypoints);
@@ -534,10 +536,13 @@ TEST_P(SpreadKept, AFaintHalfOfTheFrameKeepsItsCorners) {
   constexpr int32_t kEdge = 768;
   FeatureRegistrationEngine engine = Engine();
   FrameRef source;
-  Paint(&source, [](int32_t x, int32_t y) {
-    const bool marked = x % 24 >= 8 && x % 24 < 17 && y % 24 >= 8 && y % 24 < 17;
-    return static_cast<uint8_t>(100 + (!marked ? 0 : x < kEdge / 2 ? 150 : 12));
-  }, kEdge);
+  Paint(
+      &source,
+      [](int32_t x, int32_t y) {
+        const bool marked = x % 24 >= 8 && x % 24 < 17 && y % 24 >= 8 && y % 24 < 17;
+        return static_cast<uint8_t>(100 + (!marked ? 0 : x < kEdge / 2 ? 150 : 12));
+      },
+      kEdge);
   const Result<FeatureSet> features = engine.ExtractFeatures(source);
   ASSERT_TRUE(features.ok()) << features.status.detail;
   ASSERT_EQ(features.value.count, kMaxFeaturesPerFrame) << "the cap has to bind to choose anything";
@@ -778,8 +783,7 @@ TEST_P(Extraction, APriorInsideTheBoundDoesNotOverrideThePixels) {
   const Result<FeatureSet> b = engine.ExtractFeatures(Textured());
   ASSERT_TRUE(a.ok() && b.ok());
 
-  const Quat wrongButPlausible =
-      FromAxisAngle(Vec3{0, 1, 0}, 12.0 * std::numbers::pi / 180.0);
+  const Quat wrongButPlausible = FromAxisAngle(Vec3{0, 1, 0}, 12.0 * std::numbers::pi / 180.0);
   const Result<PairwiseResult> pair =
       engine.EstimatePairwise(a.value, b.value, wrongButPlausible, Lens());
   ASSERT_TRUE(pair.ok()) << pair.status.detail;
@@ -805,8 +809,8 @@ TEST_P(Extraction, EstimatePairwiseForgetsNoneOfTheFourFramesItIsHanded) {
   ASSERT_TRUE(b.ok()) << b.status.detail;
   const int afterExtraction = counting.forgets;
 
-  const Result<PairwiseResult> ok = engine.EstimatePairwise(a.value, b.value, Quat{1, 0, 0, 0},
-                                                            Lens());
+  const Result<PairwiseResult> ok =
+      engine.EstimatePairwise(a.value, b.value, Quat{1, 0, 0, 0}, Lens());
   EXPECT_TRUE(ok.ok()) << ok.status.detail;
 
   // Refused before a pin is taken, and as `InvalidArgument`: `Unsupported` would say that this
@@ -869,7 +873,8 @@ TEST_P(Extraction, EstimatePairwiseForgetsNoneOfTheFourFramesItIsHanded) {
   EXPECT_EQ(mismatched.status.code, StatusCode::InvalidArgument) << mismatched.status.detail;
   EXPECT_EQ(counting.pins - pinsBeforeMismatch, 4)
       << "the mismatch was meant to refuse after the four frames were pinned, and took "
-      << (counting.pins - pinsBeforeMismatch) << " pins rather than four: " << mismatched.status.detail;
+      << (counting.pins - pinsBeforeMismatch)
+      << " pins rather than four: " << mismatched.status.detail;
 
   EXPECT_EQ(counting.forgets, afterExtraction)
       << "EstimatePairwise forgot " << (counting.forgets - afterExtraction)
@@ -887,10 +892,11 @@ TEST_P(Extraction, EstimatePairwiseForgetsNoneOfTheFourFramesItIsHanded) {
       << " of two `Forget`s it was asked to make, so the zero-delta assertion above proves nothing";
 
   // What the count stands for: the caller can estimate the same pair again.
-  const Result<PairwiseResult> again = engine.EstimatePairwise(a.value, b.value, Quat{1, 0, 0, 0},
-                                                               Lens());
+  const Result<PairwiseResult> again =
+      engine.EstimatePairwise(a.value, b.value, Quat{1, 0, 0, 0}, Lens());
   EXPECT_TRUE(again.ok()) << "the second estimate of the same pair failed, so the first consumed "
-                             "its input: " << again.status.detail;
+                             "its input: "
+                          << again.status.detail;
 
   ForgetOutputs(a.value);
   ForgetOutputs(b.value);
@@ -931,8 +937,8 @@ TEST_P(Extraction, EveryBoundsGuardRefusesRatherThanReadingPastTheFrame) {
   const auto refuses = [&](FeatureSet doctored, const char* what) {
     const Result<PairwiseResult> pair =
         engine.EstimatePairwise(doctored, b.value, Quat{1, 0, 0, 0}, Lens());
-    EXPECT_FALSE(pair.ok()) << what << ": answered instead of refusing, with "
-                            << pair.value.inliers << " inliers";
+    EXPECT_FALSE(pair.ok()) << what << ": answered instead of refusing, with " << pair.value.inliers
+                            << " inliers";
     return pair.status.detail;
   };
 
@@ -1040,8 +1046,7 @@ TEST_P(Extraction, TheDescriptorWidthComesFromTheFrameAndNotFromTheByteCount) {
       engine.EstimatePairwise(halved, b.value, Quat{1, 0, 0, 0}, Lens());
   ASSERT_TRUE(pair.ok()) << "the rows were read at the wrong width: " << pair.status.detail;
   EXPECT_TRUE(pair.value.accepted);
-  EXPECT_LT(AngleBetween(pair.value.relativeRotation, Quat{1, 0, 0, 0}) * 180.0 /
-                std::numbers::pi,
+  EXPECT_LT(AngleBetween(pair.value.relativeRotation, Quat{1, 0, 0, 0}) * 180.0 / std::numbers::pi,
             0.5);
 
   ForgetOutputs(a.value);
@@ -1121,8 +1126,8 @@ TEST_P(Extraction, RegisteringAFrameAgainstItselfIsTheIdentity) {
 
   // As an angle, because q and -q are the same rotation.
   const Quat& turn = pair.value.relativeRotation;
-  const double norm = std::sqrt(turn.w * turn.w + turn.x * turn.x + turn.y * turn.y +
-                                turn.z * turn.z);
+  const double norm =
+      std::sqrt(turn.w * turn.w + turn.x * turn.x + turn.y * turn.y + turn.z * turn.z);
   ASSERT_GT(norm, 0.0) << "a zero quaternion is not a rotation";
   const double angleDeg =
       2.0 * std::acos(std::min(1.0, std::abs(turn.w) / norm)) * 180.0 / std::numbers::pi;
@@ -1186,10 +1191,14 @@ TEST_P(Extraction, LeavesThePixelsItReadExactlyAsItFoundThem) {
       for (int32_t y = 0; y < kHeight; ++y) {
         for (int32_t x = 0; x < kWidth; ++x) {
           const uint8_t v = TexturedLuma(x, y);
-          uint8_t* px = bytes.value.data() + static_cast<size_t>(y) * allocated.value.stride
-                      + static_cast<size_t>(x) * (format == PixelFormat::RGBA8 ? 4 : 1);
+          uint8_t* px = bytes.value.data() + static_cast<size_t>(y) * allocated.value.stride +
+                        static_cast<size_t>(x) * (format == PixelFormat::RGBA8 ? 4 : 1);
           px[0] = v;
-          if (format == PixelFormat::RGBA8) { px[1] = v; px[2] = v; px[3] = 255; }
+          if (format == PixelFormat::RGBA8) {
+            px[1] = v;
+            px[2] = v;
+            px[3] = 255;
+          }
         }
       }
       EXPECT_TRUE(store.Release(allocated.value).ok());
@@ -1205,9 +1214,8 @@ TEST_P(Extraction, LeavesThePixelsItReadExactlyAsItFoundThem) {
     const Result<FeatureSet> features = Engine().ExtractFeatures(allocated.value);
     ASSERT_TRUE(features.ok()) << features.status.detail;
 
-    EXPECT_TRUE(before == pixels())
-        << "extraction wrote into the frame it was reading ("
-        << (format == PixelFormat::RGBA8 ? "RGBA8" : "Gray8") << ")";
+    EXPECT_TRUE(before == pixels()) << "extraction wrote into the frame it was reading ("
+                                    << (format == PixelFormat::RGBA8 ? "RGBA8" : "Gray8") << ")";
     ForgetOutputs(features.value);
     EXPECT_TRUE(store.Forget(allocated.value).ok());
   }
@@ -1280,14 +1288,17 @@ INSTANTIATE_TEST_SUITE_P(AkazeAndSift, StrongestKept,
                          ::testing::Values(FeatureDetector::Akaze, FeatureDetector::Sift));
 INSTANTIATE_TEST_SUITE_P(Orb, SpreadKept, ::testing::Values(FeatureDetector::Orb));
 
-INSTANTIATE_TEST_SUITE_P(EveryDetector, Extraction,
-                         ::testing::ValuesIn(kAllFeatureDetectors),
+INSTANTIATE_TEST_SUITE_P(EveryDetector, Extraction, ::testing::ValuesIn(kAllFeatureDetectors),
                          [](const ::testing::TestParamInfo<FeatureDetector>& info) {
                            switch (info.param) {
-                             case FeatureDetector::Orb: return "Orb";
-                             case FeatureDetector::Akaze: return "Akaze";
-                             case FeatureDetector::Sift: return "Sift";
-                             case FeatureDetector::Count: break;
+                             case FeatureDetector::Orb:
+                               return "Orb";
+                             case FeatureDetector::Akaze:
+                               return "Akaze";
+                             case FeatureDetector::Sift:
+                               return "Sift";
+                             case FeatureDetector::Count:
+                               break;
                            }
                            return "Unknown";
                          });
@@ -1308,7 +1319,8 @@ TEST_P(Extraction, TheTexturedFrameHasNoTwoTilesAlike) {
         for (int32_t i = 0; i < kTile; ++i) {
           const size_t at = static_cast<size_t>(ty * kTile + j) * frame.stride +
                             static_cast<size_t>(tx * kTile + i) * 4;
-          tile.push_back(pinned.value[at]);   // the red channel; the painter writes luma to all three
+          tile.push_back(
+              pinned.value[at]);  // the red channel; the painter writes luma to all three
         }
       }
       for (const std::vector<uint8_t>& earlier : tiles) {

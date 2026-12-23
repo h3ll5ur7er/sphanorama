@@ -42,18 +42,18 @@ constexpr int32_t kHeight = 480;
 constexpr double kWrongPairDeg = 10.0;
 
 struct Capture {
-  std::vector<FrameRef> frames;   // handles only: a frame is forgotten once its features are read
+  std::vector<FrameRef> frames;  // handles only: a frame is forgotten once its features are read
   std::vector<Quat> truth;
   std::vector<FramePrior> priors;
   std::vector<FeatureSet> features;
 };
 
 struct Outcome {
-  size_t placed = 0;       // frames the pixels placed, rather than the sensor
+  size_t placed = 0;  // frames the pixels placed, rather than the sensor
   int pieces = 0;
   double medianDeg = 0;
   double maxDeg = 0;
-  int wrongPairs = 0;      // accepted
+  int wrongPairs = 0;  // accepted
   double focalScale = 0;
 };
 
@@ -75,10 +75,10 @@ class WholeCapture : public ::testing::Test {
       const double off = spec.acceptanceConeDeg * std::sqrt(uniform()) / kDegPerRad;
       const double roll = (uniform() - 0.5) * 6 / kDegPerRad;
       test::Shot shot;
-      shot.orientation = Normalize(Multiply(
-          Multiply(node.targetOrientation,
-                   FromAxisAngle(Vec3{std::cos(around), std::sin(around), 0}, off)),
-          FromAxisAngle(Vec3{0, 0, 1}, roll)));
+      shot.orientation = Normalize(
+          Multiply(Multiply(node.targetOrientation,
+                            FromAxisAngle(Vec3{std::cos(around), std::sin(around), 0}, off)),
+                   FromAxisAngle(Vec3{0, 0, 1}, roll)));
       const Vec3 out = Direction(shot.orientation);
       shot.position = Vec3{out.x * armMetres, out.y * armMetres, out.z * armMetres};
       shot.seed = static_cast<uint32_t>(capture.frames.size() + 1);
@@ -103,7 +103,8 @@ class WholeCapture : public ::testing::Test {
       for (size_t b = a + 1; b < capture.frames.size(); ++b) {
         const Quat& first = capture.priors[a].pose.orientation;
         const Quat& second = capture.priors[b].pose.orientation;
-        if (AngleBetweenDirections(Direction(first), Direction(second)) >= kAcrossDeg / kDegPerRad) {
+        if (AngleBetweenDirections(Direction(first), Direction(second)) >=
+            kAcrossDeg / kDegPerRad) {
           continue;
         }
         ++asked_;
@@ -145,11 +146,11 @@ class WholeCapture : public ::testing::Test {
     outcome.medianDeg = score.medianDeg;
     outcome.maxDeg = score.maxDeg;
     outcome.focalScale = solved.value.focalScale;
-    std::printf("[room] %s: placed %zu of %zu in %d pieces, median %.3f max %.3f deg, "
-                "pairs %d of %d, %d wrong, focal length x%.4f\n",
-                room.c_str(), outcome.placed, capture.frames.size(), outcome.pieces,
-                outcome.medianDeg, outcome.maxDeg, accepted, asked_, outcome.wrongPairs,
-                outcome.focalScale);
+    std::printf(
+        "[room] %s: placed %zu of %zu in %d pieces, median %.3f max %.3f deg, "
+        "pairs %d of %d, %d wrong, focal length x%.4f\n",
+        room.c_str(), outcome.placed, capture.frames.size(), outcome.pieces, outcome.medianDeg,
+        outcome.maxDeg, accepted, asked_, outcome.wrongPairs, outcome.focalScale);
     return outcome;
   }
 
@@ -187,7 +188,7 @@ TEST_F(WholeCapture, ASparseOffice) {
   EXPECT_GE(office.placed, 28u);
   EXPECT_LE(office.pieces, 5);
   EXPECT_LT(office.medianDeg, 0.3);
-  EXPECT_LT(office.maxDeg, 3.5);   // what the sensor alone gives, for a frame no pair reached
+  EXPECT_LT(office.maxDeg, 3.5);  // what the sensor alone gives, for a frame no pair reached
   EXPECT_EQ(office.wrongPairs, 0);
 }
 

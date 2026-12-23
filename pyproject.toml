@@ -23,3 +23,6 @@ datasets = [
     "numpy>=2.4.6",
     "pillow>=13.0.0",
 ]
+format = [
+    "clang-format==21.1.8",
+]

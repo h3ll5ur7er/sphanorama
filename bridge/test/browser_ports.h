@@ -39,7 +39,9 @@ struct CameraAccessFactory {
   static void EndStream(ICameraAccess&) {
     EM_ASM({ Module.page.endStream(); });
   }
-  static bool IsOn(ICameraAccess&) { return EM_ASM_INT({ return Module.page.cameraIsOn(); }) != 0; }
+  static bool IsOn(ICameraAccess&) {
+    return EM_ASM_INT({ return Module.page.cameraIsOn(); }) != 0;
+  }
   static bool IsLocked(ICameraAccess&) {
     return EM_ASM_INT({ return Module.page.cameraIsLocked(); }) != 0;
   }
@@ -76,6 +78,7 @@ struct MotionSensorAccessFactory {
     const auto field = vector(sample.magneticField);
     const std::array<double, 4> attitude{sample.orientation.w, sample.orientation.x,
                                          sample.orientation.y, sample.orientation.z};
+    // clang-format off: JavaScript, in which `=>` would come out as `= >`
     EM_ASM({
       const vector = (at) => ({ x: HEAPF64[at >> 3], y: HEAPF64[(at >> 3) + 1], z: HEAPF64[(at >> 3) + 2] });
       const orientation = Object.assign({ w: HEAPF64[$8 >> 3] }, vector($8 + 8));
@@ -89,6 +92,7 @@ struct MotionSensorAccessFactory {
     }, static_cast<double>(sample.timestampNs), sample.screenAngleDeg, sample.hasAngularVelocity,
        rate.data(), acceleration.data(), sample.hasMagnetometer, field.data(),
        sample.hasOrientation, attitude.data());
+    // clang-format on
   }
 };
 
@@ -102,9 +106,8 @@ struct ExportAccessFactory {
         static_cast<size_t>(EM_ASM_INT({ return Module.page.files().length; })));
     for (size_t i = 0; i < taken.size(); ++i) {
       const auto text = [i](int32_t which) {
-        std::string value(static_cast<size_t>(EM_ASM_INT({
-          return Module.page.textOf($0, $1).length;
-        }, i, which)), '\0');
+        const int32_t length = EM_ASM_INT({ return Module.page.textOf($0, $1).length; }, i, which);
+        std::string value(static_cast<size_t>(length), '\0');
         EM_ASM({ HEAPU8.set(Module.page.textOf($0, $1), $2); }, i, which, value.data());
         return value;
       };
@@ -168,8 +171,12 @@ class SpillSink final : public ISpillSink {
     return static_cast<size_t>(
         EM_ASM_INT({ return Module.page.photosOf($0); }, static_cast<double>(project.value)));
   }
-  int Writes() const { return EM_ASM_INT({ return Module.page.writes(); }); }
-  int Drops() const { return EM_ASM_INT({ return Module.page.drops(); }); }
+  int Writes() const {
+    return EM_ASM_INT({ return Module.page.writes(); });
+  }
+  int Drops() const {
+    return EM_ASM_INT({ return Module.page.drops(); });
+  }
 
   void Damage(uint64_t frame) {
     EM_ASM({ Module.page.photo($0)[0] ^= 1; }, static_cast<double>(frame));
@@ -190,7 +197,12 @@ class SpillSink final : public ISpillSink {
   }
   // It looks once, when it starts, so this starts it again.
   void FailHasPhotos(bool fail) {
-    EM_ASM({ Module.page.breakLooks($0); Module.page.reload(); }, fail);
+    EM_ASM(
+        {
+          Module.page.breakLooks($0);
+          Module.page.reload();
+        },
+        fail);
   }
   // Another tab has the project open; or, for the one open here, the disk refuses.
   void FailRemoves(bool fail) {
@@ -200,10 +212,12 @@ class SpillSink final : public ISpillSink {
 
  private:
   static int SizeOf(uint64_t frame) {
-    return EM_ASM_INT({
-      const photo = Module.page.photo($0);
-      return photo ? photo.length : -1;
-    }, static_cast<double>(frame));
+    return EM_ASM_INT(
+        {
+          const photo = Module.page.photo($0);
+          return photo ? photo.length : -1;
+        },
+        static_cast<double>(frame));
   }
 
   bridge::OpfsSpillSink port_;
