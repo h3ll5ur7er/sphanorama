@@ -1323,64 +1323,28 @@ constexpr double kPriorWeightPerInlier = 0.01;
 
 namespace {
 
-// The focal lengths searched, as a scale of the one `Refine` was handed. Chosen rather than
-// measured: a field of view a page reports is a guess about the preview, and a guess out by more
-// than this leaves the inlier sets — chosen under it — too far from the truth to refit. What was
-// measured is that every pair of the photograph ring is still accepted at 10% out (ADR 0066).
+// What is fitted here is a scale, and not the camera's focal length (ADR 0095). Pairs round a loop
+// agree under one focal length only, so a lens guessed wrong is put right. But a phone held out turns
+// about the person and not about its lens, and that moves near things between two frames much as a
+// longer lens would: 20 cm in a furnished room reads as 1.12 times the true one. It is worth taking
+// either way, because it is the scale these rotations close under.
+//
+// The scales searched. A guess out by more than this leaves the matches chosen under it too far from
+// the truth to refit; every pair of the photograph ring is still accepted at a tenth out (ADR 0066).
 constexpr double kFocalScaleLow = 0.7;
 constexpr double kFocalScaleHigh = 1.4;
 // The search stops when the bracket is this narrow in log scale. A hundredth of a percent of focal
 // length moves a ring's closure by about 0.03 degrees, under every median the accuracy table holds.
 constexpr double kFocalScaleTolerance = 1e-4;
-// A least is an answer only where it is precise, and how precise is a property of the pairs' noise
-// and of how sharply the loops see the focal length — not of how much the loops fail to close at
-// the least, which is what the cost there is. That residual is a chi-square on the handful of
-// degrees of freedom the loops leave, independent of the error that moves the least: judged by it,
-// a ring with one skipping pair was fitted 2.2% out, and the photograph ring refused a fit within
-// 0.25% (a reviewer's probes, rounds 3 and 4). So the precision is estimated from what cannot move
-// with the least: each pair's own residual after its Kabsch fit, which no loop absorbs, through
-// each pair's information about its rotation, and the change in each edge's error across a step
-// either side of the least (ADR 0066).
-//
-// Measured over seeds 1 to 200 of noise at 0.4 to 2 px, the estimate's error in standard deviations
-// has a root mean square of 0.83 to 0.95 on every shape fitted — a twelve-frame ring, a two-by-four
-// grid, a ring of uneven pairs — and reached 2.8 at the most; a reviewer's seeds 9000 to 9099 put the
-// ring's at 1.15, one of them at 4.1 (round 7), so it is good to about 15% either way. The spread itself barely moves between seeds,
-// which is what makes it a threshold at all: 0.007 to 0.037% for the ring, 0.07 to 0.38% for the
-// grid, 0.39 to 2.8% for a triangle or a ring whose one loop skips a frame, and 0.005 to 0.14% for
-// the photograph ring's pairs, whichever detector, with up to 1.5 px of noise added to them.
-//
-// Taken when that spread and the model error below are together within `kFocalPrecision` — two
-// tenths of a percent, about a twentieth of a degree of ORB's median — and not otherwise, however far
-// the least lies from the lens handed in.
+// How precise a least has to be to be taken, in log scale: about a twentieth of a degree of a ring's
+// worst frame. Read from each pair's own residual, which no loop absorbs, and not from how far the
+// loops fail to close at the least: that says nothing of how far noise has moved the least (ADR 0066).
 constexpr double kFocalPrecision = 0.002;
-// **And no lens model is trusted to better than a thousandth of the focal length at the frame's
-// corner** — half a pixel on the 640 x 480, 65-degree frames the tests use, a pixel at the 1280 the
-// page grabs. Still a function of the field of view, through the corner's radius: at 104 degrees a
-// weak loop reads 0.058% and a ring 0.025%, and weak loops there are fitted, a tenth of a degree
-// worse than an exactly right lens left alone (round 9). ADR 0066 says why that stands.
-// Chosen, not measured: what a phone's ISP leaves is not measured here. A fraction of the focal
-// length rather than a count of pixels, because a lens's distortion does not change with the size of
-// the frame it is read into; counted in pixels it halved at 1280, and the chords below were fitted
-// 1.6% out again (round 8). The spread is the pairs' noise, and a lens model a little wrong moves the
-// least as well — by the same on every match and every loop, so no number of either averages it
-// away. So the lens is misread on purpose: its k1 moved until the furthest corner lands this far out,
-// every pair refitted under that at the least, and the change in the edges' errors projected on how
-// they move with the scale. A ring and a grid read 0.046 and 0.044%, and a real distortion four times
-// that size moves their least four times as far, within 1.6%. A weak loop reads the focal length through the tangent's curve
-// and distortion through the same curve, and reads 0.27 to 0.33%: a triangle, a ring whose loop
-// skips a frame, and a ring open at one pair with a chord across every other frame — whose noise
-// alone reads 0.15% at 0.4 px, and which a floor on each match's noise, this constant's first use,
-// fitted 1.8% out under a k1 of -0.01, its rotations six times worse, because a floor per match
-// shrinks as the matches and loops grow (round 7). A ring's least moves too, a k1 of -0.01 taking it
-// 0.24% short, but its rotations stay within a hundredth of a degree: it has the loops to make the
-// lens it fits consistent.
-//
-// A k1 is one shape of radial error. Others of the same size move the least by other amounts: a k2
-// or a k3 that moves the corner as far, a half to a quarter as much; a mustache that peaks at this
-// size inside the frame and is zero at the corner, two and a half to three times as much, on shapes
-// that read 0.05% and fit their rotations regardless (a reviewer's probe, round 8). So the figure is
-// a scale that separates weak loops from strong ones — six to one — not a bound on every lens error.
+// And no lens model is trusted to better than this, as a fraction of the focal length at the frame's
+// corner. A weak loop reads the scale through the same curve of the tangent that distortion bends, so
+// a lens this far wrong moves its least by 0.3 percent, and a ring's by 0.05. The error is the same on
+// every match, so more of them do not average it away. Chosen, not measured: a scale that tells weak
+// loops from strong ones, and not a bound on every lens (ADR 0066).
 constexpr double kLensModel = 1e-3;
 // The step either side of the least that the precision is measured across: wide enough that the
 // solver's stopping rule is small beside the change it makes, narrow enough that the cost is still
@@ -1427,15 +1391,10 @@ struct ScoredEdge {
   Shape a, b;
 };
 
-// Every scored pair refitted from its matches under the scaled lens, then solved as `Refine`
-// solves. Scored by the inlier-weighted mean square of the edge errors, not their median: a median
-// steps as one edge overtakes another and a search over it stalls on the steps.
-//
-// **Over the scored edges only, and on the same matches at every scale.** An edge between frames
-// the solve leaves unplaced was scored against the identity it gives them, and its whole angle —
-// which shrinks as the focal length grows — pulled the fit toward a longer lens. And a scale that
-// lost a pair's matches through a fold was scored on fewer of them, or not at all, so an end of the
-// bracket could cost infinity and pass for a cost that rose.
+// Every scored pair refitted from its matches under the scaled lens, then solved as `Refine` solves.
+// Scored by the weighted mean square of the pairs' errors: a median steps as one pair overtakes
+// another, and a search over it stalls on the steps. On the same pairs and matches at every scale, so
+// that no scale is cheap for having lost some.
 FocalTrial TryFocalScale(double scale, const Intrinsics& initial,
                          std::vector<RelativeRotation> edges,
                          const std::vector<ScoredEdge>& scored,
@@ -1499,23 +1458,12 @@ FocalTrial TryFocalScale(double scale, const Intrinsics& initial,
   return trial;
 }
 
-// How far, in log focal scale, the least could be from where it is, as a standard deviation. Each
-// edge's error moves with the scale by the change across the two trials either side; the least is
-// where the weighted errors stop moving, and the pairs' own noise, through each pair's information
-// about its rotation, is how far that point wanders. Infinite where the errors do not move at all,
-// which is a cost with no least.
+// How far noise could have moved the least, as a standard deviation in log scale: each pair's noise,
+// through what its matches say of its rotation, over how fast the pairs' errors move with the scale.
 //
-// **Each pair's own noise**, not the pairs' pooled: the solve pushes a loop's misfit onto its
-// lightest edge, so a thin pair's noise counts for most exactly where a pool of the rest would dilute
-// it. One pair of a ring thinned to fifteen matches at twenty times the others' noise was fitted in
-// every seed from the pool, up to 0.8% out, and is refused from its own (round 7). Never below the
-// pool, though: three matches leave a pair three degrees of freedom, and its own figure can read so
-// quiet that, taken alone, it put a ring's least eight of its spreads out.
-//
-// **And a pair measured twice counts once**: the two share their correspondences, so their noise is
-// one noise, and summing it as two independent ones read the spread √2 tight (round 5). Each edge's
-// term is scaled by how many scored edges join its two frames, which is exact where they are copies
-// and reads √2 wide where two measurements of one pair happen to be independent — the safe side.
+// Each pair's own noise, because the solve pushes a loop's misfit onto its lightest pair and a pool
+// would hide that pair's. Never below the pool, because three matches can agree by luck. A pair
+// measured twice counts once: the two share their matches, so their noise is one noise.
 double FocalScaleSpread(const FocalTrial& best, const FocalTrial& shorter,
                         const FocalTrial& longer, const std::vector<RelativeRotation>& edges,
                         const std::vector<ScoredEdge>& scored) {
@@ -1542,10 +1490,8 @@ double FocalScaleSpread(const FocalTrial& best, const FocalTrial& shorter,
   return std::sqrt(noise) / signal;
 }
 
-// How far the least moves, in log focal scale, when every pair is refitted under `misread` instead
-// of the lens the least was found under: the change in each edge's error, projected on how the errors
-// move with the scale. Linear, which a half-pixel misreading is small enough for. Infinite where the
-// errors do not move with the scale.
+// How far the least moves, in log scale, when every pair is refitted under `misread`: the change in
+// each pair's error, projected on how the errors move with the scale.
 double FocalScaleShift(const FocalTrial& best, const FocalTrial& misread, const FocalTrial& shorter,
                        const FocalTrial& longer, const std::vector<RelativeRotation>& edges,
                        const std::vector<ScoredEdge>& scored) {
@@ -1562,16 +1508,8 @@ double FocalScaleShift(const FocalTrial& best, const FocalTrial& misread, const 
   return std::abs(pull) / signal;
 }
 
-// Whether the accepted pairs close a loop, counting two pairs between the same frames once: a pair
-// measured twice agrees with itself under any focal length, which is no loop at all.
-//
-// Not implied by the cost rising, and not by the precision, though that refuses the open eleven-pair
-// chain of the refine test's ring today. The chain's priors, each three degrees out, pull hard
-// enough to give the cost a minimum, and it sits where their error puts it rather than the pixels' —
-// under an earlier rule, without this, the chain was fitted to 502.7 of 500. Neither the pairs' noise
-// nor the lens model measures that pull: on exact matches they read 0.65 to 0.71% and 0.047%, so the
-// precision refuses a chain only because its noise happens to exceed the threshold. This refuses it
-// for what it is, and leaves its spread and model error infinite.
+// Whether the pairs close a loop, counting two between the same frames once. On an open chain the
+// priors' pull alone gives the cost a least, and it sits where their errors put it.
 bool ClosesALoop(const std::vector<RelativeRotation>& edges, size_t frames) {
   std::vector<int32_t> parent(frames);
   for (size_t i = 0; i < frames; ++i) parent[i] = static_cast<int32_t>(i);
@@ -1670,44 +1608,35 @@ std::optional<size_t> WrongPair(const std::vector<RelativeRotation>& edges,
   return worst;
 }
 
-// Where the pairs put the focal length, and the solve under it.
+// The focal scale the pairs close best under, and the solve under it.
 struct FocalFit {
-  // Zero, which is never a scale, where the pairs do not say precisely enough.
-  double scale = 0.0;
-  double spread = std::numeric_limits<double>::infinity();
-  double modelError = std::numeric_limits<double>::infinity();
+  double scale = 1.0;
   std::vector<RelativeRotation> edges;
   AveragedRotations averaged;
 };
 
-// The focal length, where a loop of pairs can see it (ADR 0066). A pair alone cannot: its pixel
-// residual is flat within a few percent of the truth, while a ring fails to close by about three
-// degrees a percent. So the search is over the solve, not over any pair.
+// The focal scale, or none where the pairs do not say it precisely. A pair alone cannot: its pixels
+// fit as well within a few percent of the truth, where a ring fails to close by three degrees a
+// percent. So the search is over the solve and not over any pair (ADR 0066).
 //
-// Scored only where the solve placed both frames — an edge inside a component nothing anchors is
-// left out of the solve, and so out of the fit — and only on the matches that have a direction, in
-// both frames, at the short end of the bracket, so every scale is scored on the same evidence. A
-// pair left with fewer than three is not refitted — Kabsch takes two, with nothing to check them
-// against — and then the lens is passed through: that is the answer for a pair built without
-// matches, and for one whose matches a folding lens loses within the range searched.
-FocalFit FitFocalLength(const Intrinsics& initial, const std::vector<RelativeRotation>& edges,
-                        const std::vector<const PairwiseResult*>& sources,
-                        const std::vector<Shape>& shapes, const std::vector<Quat>& anchors,
-                        const AveragedRotations& averaged) {
-  FocalFit fit;
+// Scored on the pairs whose frames the solve placed, and on the matches with a direction at the
+// shortest focal length searched, so every scale is scored on the same evidence. A pair left with
+// fewer than three has nothing to check its rotation against, and then there is no fit.
+std::optional<FocalFit> FitFocalScale(const Intrinsics& initial,
+                                      const std::vector<RelativeRotation>& edges,
+                                      const std::vector<const PairwiseResult*>& sources,
+                                      const std::vector<Shape>& shapes,
+                                      const std::vector<Quat>& anchors,
+                                      const AveragedRotations& averaged) {
   std::vector<bool> unplaced(anchors.size(), false);
   for (const int32_t i : averaged.unplaced) unplaced[static_cast<size_t>(i)] = true;
-  // Filtered at the low end, where a folding lens loses the most: a longer focal length brings
-  // every pixel nearer the centre. Not everywhere, though — under tangential distortion the pixels
-  // `Unproject` takes are not a star about the centre, and a match can lose its direction partway
-  // along — so the search below also refuses to answer if any trial could not be scored.
+  // At the shortest, where a lens that folds loses the most.
   const Intrinsics lowest = ScaledLens(initial, kFocalScaleLow);
   const auto directed = [&](const Shape& shape, float x, float y) {
     return Unproject(LensForFrame(lowest, shape.width, shape.height), Pixel{x, y}).valid;
   };
   std::vector<ScoredEdge> scored;
   std::vector<RelativeRotation> scoredEdges;
-  bool refittable = true;
   for (size_t e = 0; e < edges.size(); ++e) {
     if (unplaced[static_cast<size_t>(edges[e].from)] || unplaced[static_cast<size_t>(edges[e].to)]) {
       continue;
@@ -1719,95 +1648,70 @@ FocalFit FitFocalLength(const Intrinsics& initial, const std::vector<RelativeRot
         at.matches.push_back(match);
       }
     }
-    if (at.matches.size() < 3) refittable = false;
+    if (at.matches.size() < 3) return std::nullopt;
     scoredEdges.push_back(edges[e]);
     scored.push_back(std::move(at));
   }
-  if (refittable && ClosesALoop(scoredEdges, anchors.size())) {
-    // Every trial scored, or no answer: a scale whose trial fails is a window the golden section
-    // steps around and then settles at the edge of, and an end that fails costs infinity, which
-    // passes for a cost that rose. One such match of ninety put a fit 3.2% out (ADR 0066).
-    bool everyTrialScored = true;
-    const auto trial = [&](double logScale, const Intrinsics& under) {
-      FocalTrial scoredTrial = TryFocalScale(std::exp(logScale), under, edges, scored, anchors);
-      if (!std::isfinite(scoredTrial.costDeg2)) everyTrialScored = false;
-      return scoredTrial;
-    };
-    const double golden = (std::sqrt(5.0) - 1.0) / 2.0;
-    double lo = std::log(kFocalScaleLow);
-    double hi = std::log(kFocalScaleHigh);
-    double x1 = hi - golden * (hi - lo);
-    double x2 = lo + golden * (hi - lo);
-    FocalTrial f1 = trial(x1, initial);
-    FocalTrial f2 = trial(x2, initial);
-    while (hi - lo > kFocalScaleTolerance) {
-      if (f1.costDeg2 <= f2.costDeg2) {
-        hi = x2;
-        x2 = x1;
-        f2 = std::move(f1);
-        x1 = hi - golden * (hi - lo);
-        f1 = trial(x1, initial);
-      } else {
-        lo = x1;
-        x1 = x2;
-        f1 = std::move(f2);
-        x2 = lo + golden * (hi - lo);
-        f2 = trial(x2, initial);
-      }
-    }
-    const bool firstIsBest = f1.costDeg2 <= f2.costDeg2;
-    FocalTrial& best = firstIsBest ? f1 : f2;
-    const double bestLog = firstIsBest ? x1 : x2;
-    const double bestScale = std::exp(bestLog);
-    const FocalTrial shorter = trial(bestLog - kPrecisionStep, initial);
-    const FocalTrial longer = trial(bestLog + kPrecisionStep, initial);
-    // The lens misread at the frame's furthest corner, as a radial distortion it does not carry, at
-    // the corner's undistorted radius, which is the one the added k1 acts on — the largest of the
-    // four, since under tangential distortion the furthest in pixels is not always the furthest out.
-    // Outward, though either way reads the same shift to within a percent, and no scored match can
-    // lose its direction to it: each has one at seven tenths of this focal length, where it sits
-    // further out still. Of the corners that have a direction: a tangential lens can fold one and
-    // not the others. A lens that gives no corner a direction is not one this can misread, and is
-    // not fitted.
-    const Intrinsics found = ScaledLens(initial, bestScale);
-    double corner = 0.0;
-    for (const double x : {0.0, static_cast<double>(found.width)}) {
-      for (const double y : {0.0, static_cast<double>(found.height)}) {
-        const UnprojectedDirection at = Unproject(found, Pixel{x, y});
-        // Camera space looks down -Z.
-        if (at.valid) corner = std::max(corner, std::hypot(at.direction.x, at.direction.y) / -at.direction.z);
-      }
-    }
-    const bool cornerDirected = corner > 0.0;
-    FocalTrial misread;
-    if (cornerDirected) {
-      Intrinsics misreadLens = initial;
-      misreadLens.k1 += kLensModel / (corner * corner * corner);
-      misread = trial(bestLog, misreadLens);
-    }
-    // A least with the cost rising on both sides, not one at an end of the bracket with the cost
-    // past it lower still; and precise.
-    const bool least = shorter.costDeg2 > best.costDeg2 && longer.costDeg2 > best.costDeg2;
-    const double none = std::numeric_limits<double>::infinity();
-    const double spread =
-        everyTrialScored ? FocalScaleSpread(best, shorter, longer, edges, scored) : none;
-    const double shift = everyTrialScored && cornerDirected
-                             ? FocalScaleShift(best, misread, shorter, longer, edges, scored)
-                             : none;
-    // A least at an end of the bracket is no least, however sharply the cost falls toward it.
-    fit.spread = least ? spread : none;
-    fit.modelError = least ? shift : none;
-    // And surer than the lens it would replace: a lens kept from earlier captures can be surer than
-    // a weak loop's fit, and replacing it would trade a known lens for a worse one (ADR 0067).
-    const double sure = std::hypot(spread, shift);
-    const bool precise = least && sure <= kFocalPrecision;
-    if (precise) {
-      fit.scale = bestScale;
-      fit.edges = std::move(best.edges);
-      fit.averaged = std::move(best.averaged);
+  if (!ClosesALoop(scoredEdges, anchors.size())) return std::nullopt;
+
+  // One trial that cannot be scored is no answer: tangential distortion can take a match's direction
+  // at one scale and give it back at the next, and the search would settle at the edge of that gap.
+  bool everyTrialScored = true;
+  const auto trial = [&](double logScale, const Intrinsics& under) {
+    FocalTrial scoredTrial = TryFocalScale(std::exp(logScale), under, edges, scored, anchors);
+    if (!std::isfinite(scoredTrial.costDeg2)) everyTrialScored = false;
+    return scoredTrial;
+  };
+  const double golden = (std::sqrt(5.0) - 1.0) / 2.0;
+  double lo = std::log(kFocalScaleLow);
+  double hi = std::log(kFocalScaleHigh);
+  double x1 = hi - golden * (hi - lo);
+  double x2 = lo + golden * (hi - lo);
+  FocalTrial f1 = trial(x1, initial);
+  FocalTrial f2 = trial(x2, initial);
+  while (hi - lo > kFocalScaleTolerance) {
+    if (f1.costDeg2 <= f2.costDeg2) {
+      hi = x2;
+      x2 = x1;
+      f2 = std::move(f1);
+      x1 = hi - golden * (hi - lo);
+      f1 = trial(x1, initial);
+    } else {
+      lo = x1;
+      x1 = x2;
+      f1 = std::move(f2);
+      x2 = lo + golden * (hi - lo);
+      f2 = trial(x2, initial);
     }
   }
-  return fit;
+  const bool firstIsBest = f1.costDeg2 <= f2.costDeg2;
+  FocalTrial& best = firstIsBest ? f1 : f2;
+  const double bestLog = firstIsBest ? x1 : x2;
+  const double bestScale = std::exp(bestLog);
+  const FocalTrial shorter = trial(bestLog - kPrecisionStep, initial);
+  const FocalTrial longer = trial(bestLog + kPrecisionStep, initial);
+  // The lens misread at the frame's furthest corner, by a k1 it does not carry. Furthest out as a
+  // direction, which under tangential distortion is not always the furthest in pixels.
+  const Intrinsics found = ScaledLens(initial, bestScale);
+  double corner = 0.0;
+  for (const double x : {0.0, static_cast<double>(found.width)}) {
+    for (const double y : {0.0, static_cast<double>(found.height)}) {
+      const UnprojectedDirection at = Unproject(found, Pixel{x, y});
+      // Camera space looks down -Z.
+      if (at.valid) corner = std::max(corner, std::hypot(at.direction.x, at.direction.y) / -at.direction.z);
+    }
+  }
+  if (corner == 0.0) return std::nullopt;
+  Intrinsics misreadLens = initial;
+  misreadLens.k1 += kLensModel / (corner * corner * corner);
+  const FocalTrial misread = trial(bestLog, misreadLens);
+  if (!everyTrialScored) return std::nullopt;
+  // Rising on both sides, so an end of the bracket with the cost lower still past it is no least.
+  const bool least = shorter.costDeg2 > best.costDeg2 && longer.costDeg2 > best.costDeg2;
+  const double unsure = std::hypot(FocalScaleSpread(best, shorter, longer, edges, scored),
+                                   FocalScaleShift(best, misread, shorter, longer, edges, scored));
+  if (!least || !(unsure <= kFocalPrecision)) return std::nullopt;
+  return FocalFit{bestScale, std::move(best.edges), std::move(best.averaged)};
 }
 
 }  // namespace
@@ -1841,12 +1745,6 @@ Result<GlobalSolution> FeatureRegistrationEngine::Solve(std::span<const Pairwise
   if (!IsUsableLens(initial)) {
     return Err<GlobalSolution>(StatusCode::InvalidArgument, kComponent,
                                "the lens given is not a usable lens");
-  }
-  // A fit is weighed against it, so it has to be a figure: NaN compares false against everything and
-  // would let every fit through, and a negative is surer than exact.
-  if (!(initial.focalUncertainty >= 0.0)) {
-    return Err<GlobalSolution>(StatusCode::InvalidArgument, kComponent,
-                               "the lens given has no focal uncertainty to weigh a fit against");
   }
   // Indexed with `int32_t` because the solver is. Past that the index wraps and the solver refuses
   // the size — as it does 2^31 accepted pairs — which comes back as `Internal`: a `FramePrior` is
@@ -1991,24 +1889,14 @@ Result<GlobalSolution> FeatureRegistrationEngine::Solve(std::span<const Pairwise
   // Twice at the most: a pair can look like the rest under a lens a tenth out and stand out under the
   // one fitted, and the fit made with it is then made again without it.
   for (int round = 0; round < 2; ++round) {
-    FocalFit fit = FitFocalLength(initial, edges, sources, shapes, anchors, averaged);
-    solution.focalSpread = fit.spread;
-    solution.focalModelError = fit.modelError;
-    if (fit.scale == 0.0) break;
-    // And surer than the lens it would replace: a lens kept from earlier captures can be surer than
-    // a weak loop's fit, and replacing it would trade a known lens for a worse one (ADR 0067).
-    const double sure = std::hypot(fit.spread, fit.modelError);
-    if (!(sure < initial.focalUncertainty)) {
-      solution.focalScale = fit.scale;
-      break;
-    }
-    edges = std::move(fit.edges);
-    averaged = std::move(fit.averaged);
-    solution.intrinsics = ScaledLens(initial, fit.scale);
-    solution.intrinsics.estimated = true;
-    solution.intrinsics.focalUncertainty = sure;
+    std::optional<FocalFit> fit =
+        FitFocalScale(initial, edges, sources, shapes, anchors, averaged);
+    if (!fit) break;
+    edges = std::move(fit->edges);
+    averaged = std::move(fit->averaged);
+    solution.focalScale = fit->scale;
+    solution.intrinsics = ScaledLens(initial, fit->scale);
     solution.lensFitted = true;
-    solution.focalScale = 1.0;
     if (!leaveOutWrongPairs()) break;
   }
   solution.medianEdgeErrorDeg = averaged.medianEdgeErrorDeg;

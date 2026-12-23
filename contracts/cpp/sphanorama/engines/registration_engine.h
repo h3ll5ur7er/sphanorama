@@ -124,41 +124,17 @@ class IRegistrationEngine {
   // relative to wherever the sensor started (ADR 0041), and averaged in with anchored priors would
   // turn the whole answer toward that accident. Zero is the only way to say there is no prior.
   //
-  // **The focal length is fitted where a loop of pairs can see it**, and nothing else of the lens
-  // is (ADR 0066). A pair cannot see it — rotated under a focal length a few percent out, its
-  // pixels fit as well as under the right one — but a loop can: the pairs agree around it only under
-  // the true focal length. So `Refine` searches the scale of `fx` and `fy` together for the one under
-  // which the pairs, each refitted from its `inlierMatches`, leave the solve least, and returns
-  // `initial` so scaled in `GlobalSolution::intrinsics` with `lensFitted` set. Only frames the solve
-  // places take part, and every scale is scored on the same matches — those with a direction at the
-  // shortest focal length searched, and where one loses its direction at a scale the search tries,
-  // which tangential distortion allows, there is no fit. Only the scales it tries: one that loses it
-  // in a window between two of them goes unseen, and the fit is taken on matches that all have a
-  // direction under the lens it returns. Where the accepted pairs among placed frames close no loop,
-  // where one of them keeps fewer than three such matches, where any trial could not be scored on
-  // them, where the cost does not rise on both sides of its least, where the lens gives the frame's
-  // corner no direction, or where the least is not precise — how far the pairs' noise could move it
-  // and how far a lens misread by a thousandth of the focal length at the frame's corner does,
-  // within two tenths of a percent together — or where that is not less than the
-  // `focalUncertainty` of the lens handed in, `initial` comes back as given, every field of it, and
-  // `lensFitted` is false. A lens read from a reported field of view is a guess, and any precise fit
-  // replaces it; a lens a device kept from earlier captures can be surer than a weak loop's fit, and
-  // is not replaced by one (ADR 0067). A fitted lens carries its own figure in `focalUncertainty`, and
-  // wherever the least is precise, taken or not, `GlobalSolution::focalScale` says where it lies,
-  // which is what a kept lens is amended with. Loops too weak to see the focal length
-  // past the pairs' noise or past that misreading are refused this way, however many of them there
-  // are and however far their least lies from the lens handed in. Where the lens is fitted the
-  // rotations are the refitted pairs' solve, not the one their own `relativeRotation`s give; where
-  // it is not, they are that one, read as measured under `initial` — so pairs estimated under
-  // another lens give rotations that lens's error, whether or not a precise least was found (ADR
-  // 0067).
+  // **The focal length is scaled to what the pairs close best under**, and nothing else of the lens is
+  // changed (ADR 0066). A pair cannot see its focal length — its pixels fit as well under one a few
+  // percent out — but a loop of them closes only near one. Where the accepted pairs close no loop,
+  // carry too few matches, or do not say it to two tenths of a percent, `initial` comes back as given
+  // and the rotations are read as measured under it. `GlobalSolution::focalScale` says what the scale
+  // stands for: the lens guessed wrong, and the length of the arm that held it.
   //
   // Refusals: `InvalidArgument` for no priors, an invalid or repeated frame among them, a prior
   // whose confidence is outside [0, 1] or whose orientation is not a rotation while its confidence
   // claims one, a frame whose shape the lens cannot be read for, turned or not (ADR 0082), a lens
-  // `IsUsableLens` would not accept or whose `focalUncertainty` is not a figure at all — NaN, or
-  // below zero — a pair naming a frame with no prior or the
-  // same frame twice, or an accepted pair whose rotation is not one — including one never written,
+  // `IsUsableLens` would not accept, a pair naming a frame with no prior or the same frame twice, or an accepted pair whose rotation is not one — including one never written,
   // which `PairwiseResult` defaults so as to be refused — or whose counts no engine fills in: no
   // inliers, or fewer correspondences than inliers. `FailedPrecondition` when every prior's
   // confidence is zero, because then nothing says which way the reconstruction faces.

@@ -361,9 +361,8 @@ TEST_P(Accuracy, TheRingSolvedWithItsClosingPairIsWithinTheStatedBound) {
   ASSERT_TRUE(solved.ok()) << solved.status.detail;
   ASSERT_EQ(solved.value.rotations.size(), truth.size());
   EXPECT_TRUE(solved.value.converged);
-  // Fitted even handed the rendered lens: the figures below are the refitted pairs' solve, and a
-  // pass-through would print the unrefitted ones and still sit inside these bounds (round 4).
-  EXPECT_TRUE(solved.value.lensFitted);
+  // Fitted even handed the rendered lens: the figures below are the refitted pairs' solve.
+  EXPECT_NE(solved.value.focalScale, 1.0);
   EXPECT_EQ(solved.value.edgesUsed, kFrames) << "not every pair was accepted";
 
   const test::RotationScore score = test::ScoreRotations(solved.value.rotations, truth);
@@ -442,7 +441,7 @@ void SolveTurnedRing(FeatureDetector detector, size_t first, size_t step, const 
       test::SolveRingThreeDegreesOut(engine, sets, held, dataset.value.lens);
   ASSERT_TRUE(solved.ok()) << solved.status.detail;
   EXPECT_TRUE(solved.value.converged);
-  EXPECT_TRUE(solved.value.lensFitted);
+  EXPECT_NE(solved.value.focalScale, 1.0) << "no focal scale was fitted";
   EXPECT_EQ(solved.value.edgesUsed, kFrames) << "not every pair was accepted";
 
   const test::RotationScore score = test::ScoreRotations(solved.value.rotations, truth);
@@ -529,12 +528,10 @@ TEST_P(Accuracy, AFocalLengthOutIsFittedFromTheRing) {
     ASSERT_TRUE(score.valid);
     const double fxOut = solved.value.intrinsics.fx / dataset.value.lens.fx - 1.0;
     std::fprintf(stderr,
-                 "[focal] detector=%d scale=%.2f fitted=%d fx=%+.4f%% median=%.4f max=%.4f "
-                 "edge=%.4f spread=%.4f%% model=%.4f%%\n",
-                 static_cast<int>(GetParam()), scale, solved.value.lensFitted ? 1 : 0,
-                 100.0 * fxOut, score.medianDeg, score.maxDeg, solved.value.medianEdgeErrorDeg,
-                 100.0 * solved.value.focalSpread, 100.0 * solved.value.focalModelError);
-    EXPECT_TRUE(solved.value.lensFitted) << scale;
+                 "[focal] detector=%d scale=%.2f fx=%+.4f%% median=%.4f max=%.4f edge=%.4f\n",
+                 static_cast<int>(GetParam()), scale, 100.0 * fxOut, score.medianDeg, score.maxDeg,
+                 solved.value.medianEdgeErrorDeg);
+    EXPECT_NE(solved.value.focalScale, 1.0) << scale;
     // Today's run, across the four scales: the focal length within -0.063 to -0.051% (ORB), -0.004
     // to +0.002% (AKAZE) and +0.010 to +0.012% (SIFT); medians 0.047 to 0.052, 0.029 to 0.034 and
     // 0.010 to 0.019; worst frames at most 0.146, 0.070 and 0.038; edge medians at most 0.018,
@@ -569,7 +566,7 @@ TEST_P(Accuracy, AFocalLengthOutIsFittedFromTheRing) {
       const Result<GlobalSolution> noisy =
           engine.Refine(test::WithNoise(pairs, 1.5, seed, dataset.value.lens), priors, guess);
       ASSERT_TRUE(noisy.ok()) << "seed " << seed << ": " << noisy.status.detail;
-      EXPECT_TRUE(noisy.value.lensFitted) << "seed " << seed;
+      EXPECT_NE(noisy.value.focalScale, 1.0) << "seed " << seed;
       EXPECT_LT(std::abs(noisy.value.intrinsics.fx / dataset.value.lens.fx - 1.0),
                 kNoisyFocal[static_cast<size_t>(GetParam())])
           << "seed " << seed;

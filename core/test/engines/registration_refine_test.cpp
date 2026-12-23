@@ -33,6 +33,9 @@ constexpr int kFrames = 12;
 Quat AboutY(double degrees) { return FromAxisAngle(Vec3{0, 1, 0}, degrees / kDegPerRad); }
 Quat AboutX(double degrees) { return FromAxisAngle(Vec3{1, 0, 0}, degrees / kDegPerRad); }
 
+// Whether `Refine` found a focal scale. The least a search finds is never one exactly.
+bool Fitted(const GlobalSolution& solution) { return solution.focalScale != 1.0; }
+
 double SeparationDeg(const Quat& a, const Quat& b) { return AngleBetween(a, b) * kDegPerRad; }
 
 FrameId Frame(int i) { return FrameId{static_cast<uint64_t>(100 + i)}; }
@@ -60,7 +63,6 @@ Intrinsics Lens() {
   lens.width = 640;
   lens.height = 480;
   lens.rollingShutterLineTimeNs = 15000;
-  lens.estimated = true;
   return lens;
 }
 
@@ -202,7 +204,6 @@ TEST_F(Refine, ExactPairsGiveTheTruthFacingWhereThePriorsAgree) {
   EXPECT_EQ(solution.intrinsics.width, lens.width);
   EXPECT_EQ(solution.intrinsics.height, lens.height);
   EXPECT_EQ(solution.intrinsics.rollingShutterLineTimeNs, lens.rollingShutterLineTimeNs);
-  EXPECT_EQ(solution.intrinsics.estimated, lens.estimated);
 }
 
 /**
@@ -575,13 +576,6 @@ TEST_F(Refine, InputThatIsNotAProblemIsRefused) {
   refused(firstFour, unnamed, Lens(), StatusCode::InvalidArgument, "a prior names no frame");
 
   refused(pairs, priors, Intrinsics{}, StatusCode::InvalidArgument, "not a usable lens");
-  // How sure a lens is must be a figure: no figure is infinity, a guess, and nothing is surer than
-  // zero.
-  for (const double unsure : {std::numeric_limits<double>::quiet_NaN(), -0.001}) {
-    Intrinsics claimed = Lens();
-    claimed.focalUncertainty = unsure;
-    refused(pairs, priors, claimed, StatusCode::InvalidArgument, "focal uncertainty");
-  }
   // Wrong in one field only, so a check that reads only some of them is not enough.
   Intrinsics oneFieldOut = Lens();
   oneFieldOut.cy = oneFieldOut.height + 1.0;
@@ -822,9 +816,8 @@ TEST_F(Refine, AFocalLengthOutIsFittedFromTheRing) {
     const Result<GlobalSolution> solved = engine_.Refine(pairs, PriorsOut(truth), initial);
     ASSERT_TRUE(solved.ok()) << solved.status.detail;
     const GlobalSolution& solution = solved.value;
-    EXPECT_TRUE(solution.lensFitted) << scale;
-    EXPECT_TRUE(solution.intrinsics.estimated) << scale;
-    // Within 9.1e-6 of the truth in every case measured, which is the search's own resolution:
+    EXPECT_NEAR(solution.focalScale * scale, 1.0, 3e-5) << scale;
+      // Within 9.1e-6 of the truth in every case measured, which is the search's own resolution:
     // three times that, so a tolerance ten times looser does not pass.
     EXPECT_NEAR(solution.intrinsics.fx / lens.fx, 1.0, 3e-5) << scale;
     EXPECT_NEAR(solution.intrinsics.fy / lens.fy, 1.0, 3e-5) << scale;
@@ -854,7 +847,7 @@ TEST_F(Refine, AFocalLengthOutIsFittedFromTheRing) {
   for (const double scale : {1.0 / 0.705, 1.0 / 1.39}) {
     const Result<GlobalSolution> solved = engine_.Refine(ring, PriorsOut(truth), Scaled(lens, scale));
     ASSERT_TRUE(solved.ok()) << solved.status.detail;
-    EXPECT_TRUE(solved.value.lensFitted) << scale;
+    EXPECT_TRUE(Fitted(solved.value)) << scale;
     EXPECT_NEAR(solved.value.intrinsics.fx / lens.fx, 1.0, 3e-5) << scale;
   }
 }
@@ -923,7 +916,7 @@ TEST_F(Refine, AFrameTurnedAQuarterIsReadThroughTheLensTurnedWithIt) {
   for (const double scale : {0.92, 1.08}) {
     const Result<GlobalSolution> solved = engine_.Refine(pairs, priors, Scaled(lens, scale));
     ASSERT_TRUE(solved.ok()) << solved.status.detail;
-    EXPECT_TRUE(solved.value.lensFitted) << scale;
+    EXPECT_TRUE(Fitted(solved.value)) << scale;
     EXPECT_NEAR(solved.value.intrinsics.fx / lens.fx, 1.0, 3e-5) << scale;
     EXPECT_NEAR(solved.value.intrinsics.fy / lens.fy, 1.0, 3e-5) << scale;
     EXPECT_EQ(solved.value.intrinsics.width, lens.width) << "the answer is the lens handed in";
@@ -956,7 +949,7 @@ TEST_F(Refine, AFrameTurnedAQuarterIsReadThroughTheLensTurnedWithIt) {
   barrelPairs[1].correspondences += 1;
   const Result<GlobalSolution> folded = engine_.Refine(barrelPairs, priors, Scaled(barrel, 0.92));
   ASSERT_TRUE(folded.ok()) << folded.status.detail;
-  EXPECT_TRUE(folded.value.lensFitted);
+  EXPECT_TRUE(Fitted(folded.value));
   EXPECT_NEAR(folded.value.intrinsics.fx / barrel.fx, 1.0, 3e-5);
 }
 
@@ -1091,60 +1084,45 @@ TEST_F(Refine, ALensNothingCanSeeIsPassedThrough) {
                {ring, priors, 1.0 / 0.6, "a focal length past the short end of the search"},
                {ring, priors, 2.5, "a focal length far outside the search"}};
   for (const auto& [pairs, poses, scale, why] : cases) {
-    for (const bool estimated : {true, false}) {
-      // Every field away from its default, so passing each through is told apart from resetting
-      // it — the distortion small enough that the fit decision is still about the focal length.
-      Intrinsics initial = Scaled(lens, scale);
-      initial.k1 = -1e-3;
-      initial.k2 = 2e-4;
-      initial.k3 = -3e-5;
-      initial.p1 = 4e-5;
-      initial.p2 = -5e-5;
-      initial.rollingShutterLineTimeNs = 15000;
-      initial.estimated = estimated;
-      const Result<GlobalSolution> solved = engine_.Refine(pairs, poses, initial);
-      ASSERT_TRUE(solved.ok()) << why << ": " << solved.status.detail;
-      EXPECT_FALSE(solved.value.lensFitted) << why;
-      const Intrinsics& out = solved.value.intrinsics;
-      EXPECT_EQ(out.fx, initial.fx) << why;
-      EXPECT_EQ(out.fy, initial.fy) << why;
-      EXPECT_EQ(out.cx, initial.cx) << why;
-      EXPECT_EQ(out.cy, initial.cy) << why;
-      EXPECT_EQ(out.k1, initial.k1) << why;
-      EXPECT_EQ(out.k2, initial.k2) << why;
-      EXPECT_EQ(out.k3, initial.k3) << why;
-      EXPECT_EQ(out.p1, initial.p1) << why;
-      EXPECT_EQ(out.p2, initial.p2) << why;
-      EXPECT_EQ(out.width, initial.width) << why;
-      EXPECT_EQ(out.height, initial.height) << why;
-      EXPECT_EQ(out.rollingShutterLineTimeNs, initial.rollingShutterLineTimeNs) << why;
-      EXPECT_EQ(out.estimated, estimated) << why;
-      // No least to report a spread for — at an end of the bracket too, however sharply the cost
-      // falls toward it. The rolled loop's cost is flat but for rounding, which can rise either side
-      // of some scale; what it reports then is no spread a fit could be taken on.
-      if (std::string(why) == "a loop about the viewing axis") {
-        EXPECT_TRUE(std::isinf(solved.value.focalSpread) || solved.value.focalSpread > 0.1)
-            << why << ": " << solved.value.focalSpread;
-      } else {
-        EXPECT_TRUE(std::isinf(solved.value.focalSpread)) << why << ": " << solved.value.focalSpread;
-        EXPECT_TRUE(std::isinf(solved.value.focalModelError)) << why << ": " << solved.value.focalModelError;
-      }
-
-      // And the rotations are the solve of the pairs' own rotations, not a trial's: the same pairs
-      // with no matches to refit from, which cannot reach the search at all, give them exactly.
-      std::vector<PairwiseResult> unrefittable = pairs;
-      for (PairwiseResult& pair : unrefittable) pair.inlierMatches.clear();
-      const Result<GlobalSolution> own = engine_.Refine(unrefittable, poses, initial);
-      ASSERT_TRUE(own.ok()) << why << ": " << own.status.detail;
-      ASSERT_EQ(solved.value.rotations.size(), own.value.rotations.size()) << why;
-      for (size_t i = 0; i < own.value.rotations.size(); ++i) {
-        const Quat& got = solved.value.rotations[i];
-        const Quat& want = own.value.rotations[i];
-        EXPECT_TRUE(got.w == want.w && got.x == want.x && got.y == want.y && got.z == want.z)
-            << why << ", frame " << i;
-      }
-      EXPECT_EQ(solved.value.medianEdgeErrorDeg, own.value.medianEdgeErrorDeg) << why;
+    // Every field away from its default, so passing each through is told apart from resetting
+    // it — the distortion small enough that the fit decision is still about the focal length.
+    Intrinsics initial = Scaled(lens, scale);
+    initial.k1 = -1e-3;
+    initial.k2 = 2e-4;
+    initial.k3 = -3e-5;
+    initial.p1 = 4e-5;
+    initial.p2 = -5e-5;
+    initial.rollingShutterLineTimeNs = 15000;
+    const Result<GlobalSolution> solved = engine_.Refine(pairs, poses, initial);
+    ASSERT_TRUE(solved.ok()) << why << ": " << solved.status.detail;
+    EXPECT_FALSE(Fitted(solved.value)) << why;
+    const Intrinsics& out = solved.value.intrinsics;
+    EXPECT_EQ(out.fx, initial.fx) << why;
+    EXPECT_EQ(out.fy, initial.fy) << why;
+    EXPECT_EQ(out.cx, initial.cx) << why;
+    EXPECT_EQ(out.cy, initial.cy) << why;
+    EXPECT_EQ(out.k1, initial.k1) << why;
+    EXPECT_EQ(out.k2, initial.k2) << why;
+    EXPECT_EQ(out.k3, initial.k3) << why;
+    EXPECT_EQ(out.p1, initial.p1) << why;
+    EXPECT_EQ(out.p2, initial.p2) << why;
+    EXPECT_EQ(out.width, initial.width) << why;
+    EXPECT_EQ(out.height, initial.height) << why;
+    EXPECT_EQ(out.rollingShutterLineTimeNs, initial.rollingShutterLineTimeNs) << why;
+    // And the rotations are the solve of the pairs' own rotations, not a trial's: the same pairs
+    // with no matches to refit from, which cannot reach the search at all, give them exactly.
+    std::vector<PairwiseResult> unrefittable = pairs;
+    for (PairwiseResult& pair : unrefittable) pair.inlierMatches.clear();
+    const Result<GlobalSolution> own = engine_.Refine(unrefittable, poses, initial);
+    ASSERT_TRUE(own.ok()) << why << ": " << own.status.detail;
+    ASSERT_EQ(solved.value.rotations.size(), own.value.rotations.size()) << why;
+    for (size_t i = 0; i < own.value.rotations.size(); ++i) {
+      const Quat& got = solved.value.rotations[i];
+      const Quat& want = own.value.rotations[i];
+      EXPECT_TRUE(got.w == want.w && got.x == want.x && got.y == want.y && got.z == want.z)
+          << why << ", frame " << i;
     }
+    EXPECT_EQ(solved.value.medianEdgeErrorDeg, own.value.medianEdgeErrorDeg) << why;
   }
 }
 
@@ -1210,7 +1188,7 @@ TEST_F(Refine, ALoopTooSmallToSeeThroughTheNoiseIsNotAFit) {
       const Result<GlobalSolution> solved =
           engine_.Refine(test::WithNoise(pairs, sigma, seed, TrueLens()), PriorsOut(poses), lens);
       ASSERT_TRUE(solved.ok()) << why << ": " << solved.status.detail;
-      EXPECT_EQ(solved.value.lensFitted, fits) << why << ", seed " << seed;
+      EXPECT_EQ(Fitted(solved.value), fits) << why << ", seed " << seed;
       if (fits) {
         // 0.39% in the worst of two hundred of the grid's seeds, 0.03% in the ring's.
         EXPECT_NEAR(solved.value.intrinsics.fx / lens.fx, 1.0, 0.006) << why << ", seed " << seed;
@@ -1222,170 +1200,73 @@ TEST_F(Refine, ALoopTooSmallToSeeThroughTheNoiseIsNotAFit) {
 }
 
 /**
- * A precision read from each pair's own noise, not the pairs' pooled.
+ * One noisy pair of a ring is enough for its focal scale not to be taken, however quiet the rest.
  *
- * One pair of the ring thinned to fifteen matches at five times the others' noise: the solve puts
- * the loop's misfit where the pairs say least, and a pooled residual diluted that pair's noise with
- * the rest's, so the least wandered three times further than the spread it reported — and at twenty
- * times the noise, a spread read from the pool fitted every seed, up to 0.8% out, where the pair's
- * own refuses every one (round 7).
+ * The solve puts the loop's misfit where the pairs say least. Pooled with the others' noise this pair's
+ * would be hidden, and every seed would be fitted, up to 0.8% out.
  */
 TEST_F(Refine, ANoisyThinPairIsWeighedByItsOwnNoise) {
   const NoisyShapes shapes;
   const Intrinsics lens = TrueLens();
-  const auto withThin = [&](size_t count, double sigma, uint32_t seed) {
-    std::vector<PairwiseResult> pairs = test::WithNoise(shapes.ring, 0.8, seed, TrueLens());
-    PairwiseResult thin = shapes.ring[0];
-    thin.inlierMatches.resize(count);
-    thin.inliers = static_cast<int32_t>(count);
-    pairs[0] = test::WithNoise({thin}, sigma, seed + 1000, TrueLens())[0];
-    return pairs;
-  };
-  double squares = 0.0;
-  for (uint32_t seed = 1; seed <= 20; ++seed) {
-    const Result<GlobalSolution> solved =
-        engine_.Refine(withThin(15, 4.0, seed), PriorsOut(shapes.truth), lens);
-    ASSERT_TRUE(solved.ok()) << solved.status.detail;
-    ASSERT_TRUE(solved.value.lensFitted) << "seed " << seed;
-    const double z = std::log(solved.value.intrinsics.fx / lens.fx) / solved.value.focalSpread;
-    squares += z * z;
-  }
-  // 0.99 over these twenty, and 3.3 read from the pool.
-  EXPECT_LT(std::sqrt(squares / 20.0), 1.5);
+  PairwiseResult thin = shapes.ring[0];
+  thin.inlierMatches.resize(15);
+  thin.inliers = 15;
   for (const uint32_t seed : {1u, 2u, 3u, 4u, 5u, 6u}) {
-    const Result<GlobalSolution> solved =
-        engine_.Refine(withThin(15, 16.0, seed), PriorsOut(shapes.truth), lens);
-    ASSERT_TRUE(solved.ok()) << solved.status.detail;
-    EXPECT_FALSE(solved.value.lensFitted) << "seed " << seed;
-  }
-
-  // But never quieter than the pool: three matches leave a pair three degrees of freedom, and in
-  // these seeds its own residual read so low that, taken alone, it put the least eight of its
-  // spreads out.
-  for (const uint32_t seed : {18u, 100u}) {
     std::vector<PairwiseResult> pairs = test::WithNoise(shapes.ring, 0.8, seed, TrueLens());
-    pairs[0].inlierMatches.resize(3);
-    pairs[0].inliers = 3;
+    pairs[0] = test::WithNoise({thin}, 16.0, seed + 1000, TrueLens())[0];
     const Result<GlobalSolution> solved = engine_.Refine(pairs, PriorsOut(shapes.truth), lens);
     ASSERT_TRUE(solved.ok()) << solved.status.detail;
-    ASSERT_TRUE(solved.value.lensFitted) << "seed " << seed;
-    EXPECT_LT(std::abs(std::log(solved.value.intrinsics.fx / lens.fx) / solved.value.focalSpread), 4.0)
-        << "seed " << seed;
+    EXPECT_FALSE(Fitted(solved.value)) << "seed " << seed;
   }
 }
 
 /**
- * A pair measured both ways is one measurement, so it does not make the least look more precise.
- *
- * The grid at 1.5 px is precise to about a quarter of a percent, too loose to be taken over the
- * right lens. With every pair also carried the other way round — the same matches, swapped — its
- * noise was summed as two independent noises and read √2 tighter, under the threshold (round 5).
+ * And a pair that reads quieter than the rest is no surer than them: three matches can agree by luck,
+ * and taken at its word this pair would have half of these rings fitted.
+ */
+TEST_F(Refine, AThinPairThatHappensToAgreeIsNoSurerThanTheRest) {
+  const NoisyShapes shapes;
+  for (const uint32_t seed : {1u, 2u, 3u, 4u, 5u, 6u}) {
+    std::vector<PairwiseResult> pairs = test::WithNoise(shapes.ring, 1.5, seed, TrueLens());
+    pairs[0].inlierMatches.resize(3);
+    pairs[0].inliers = 3;
+    const Result<GlobalSolution> solved =
+        engine_.Refine(pairs, PriorsOut(shapes.truth), TrueLens());
+    ASSERT_TRUE(solved.ok()) << solved.status.detail;
+    EXPECT_FALSE(Fitted(solved.value)) << "seed " << seed;
+  }
+}
+
+/**
+ * A pair measured both ways is one measurement: the grid at 1.5 px is too loose to be fitted and stays
+ * so with every pair also carried the other way round, and at 1 px it is precise enough either way.
  */
 TEST_F(Refine, APairMeasuredBothWaysIsNotTwiceAsSure) {
   const NoisyShapes shapes;
   const Intrinsics lens = TrueLens();
-  for (const uint32_t seed : {1u, 2u, 3u, 4u, 5u, 6u}) {
-    std::vector<PairwiseResult> pairs = test::WithNoise(shapes.gridPairs, 1.5, seed, TrueLens());
-    const Result<GlobalSolution> once = engine_.Refine(pairs, PriorsOut(shapes.grid), lens);
-    ASSERT_TRUE(once.ok()) << once.status.detail;
-    ASSERT_FALSE(once.value.lensFitted) << "the premise: once is too loose, seed " << seed;
+  for (const auto& [sigma, fits] : {std::pair{1.5, false}, std::pair{1.0, true}}) {
+    for (const uint32_t seed : {1u, 2u, 3u, 4u, 5u, 6u}) {
+      std::vector<PairwiseResult> pairs = test::WithNoise(shapes.gridPairs, sigma, seed, TrueLens());
+      const Result<GlobalSolution> once = engine_.Refine(pairs, PriorsOut(shapes.grid), lens);
+      ASSERT_TRUE(once.ok()) << once.status.detail;
+      ASSERT_EQ(Fitted(once.value), fits) << sigma << " px, seed " << seed;
 
-    const size_t count = pairs.size();
-    for (size_t i = 0; i < count; ++i) {
-      PairwiseResult back = pairs[i];
-      std::swap(back.a, back.b);
-      back.relativeRotation = Conjugate(back.relativeRotation);
-      for (PixelMatch& match : back.inlierMatches) {
-        std::swap(match.ax, match.bx);
-        std::swap(match.ay, match.by);
+      const size_t count = pairs.size();
+      for (size_t i = 0; i < count; ++i) {
+        PairwiseResult back = pairs[i];
+        std::swap(back.a, back.b);
+        back.relativeRotation = Conjugate(back.relativeRotation);
+        for (PixelMatch& match : back.inlierMatches) {
+          std::swap(match.ax, match.bx);
+          std::swap(match.ay, match.by);
+        }
+        pairs.push_back(back);
       }
-      pairs.push_back(back);
-    }
-    const Result<GlobalSolution> twice = engine_.Refine(pairs, PriorsOut(shapes.grid), lens);
-    ASSERT_TRUE(twice.ok()) << twice.status.detail;
-    EXPECT_FALSE(twice.value.lensFitted) << "seed " << seed;
-    // And no looser either: the same noise, measured twice, is exactly as precise as measured once
-    // — within 0.03% in every seed.
-    EXPECT_NEAR(twice.value.focalSpread / once.value.focalSpread, 1.0, 0.01) << "seed " << seed;
-  }
-}
-
-/**
- * The spread `Refine` reports is the scatter the least actually has, and a measured figure.
- *
- * Two halves, because each catches what the other cannot. Over twenty seeds of each fitted shape,
- * the least's error in reported spreads has a root mean square near one — 0.88 over these sixty
- * fits, the grid's at 1.07, the ring's 0.80 and the uneven ring's 0.73, and 0.83 to 0.95 each over
- * two hundred seeds — so a spread wrong by half or double is caught. The skipping ring is refused,
- * too rough to take, and its spread is held all the same. But a band that wide passes a spread 10 or 20% off, and the parts it is built from each
- * move it by that much: three coordinates a match rather than two moved the grid's 19%, a pair's
- * information gathered in its first frame rather than its second 11%, its error vector in the
- * other frame 11%, and the pairs' weights dropped moved the skipping ring's 9% (round 5). So one
- * seed of each is also held to within 3% of what it measured.
- *
- * And the spread is reported where the fit is refused, since a caller weighing lenses wants to see
- * how near a refused one came, and is infinite where no least was reached at all — including a
- * search that stopped at an end of its bracket, which `ALensNothingCanSeeIsPassedThrough` asserts.
- */
-TEST_F(Refine, TheSpreadReportedIsTheLeastsOwnScatter) {
-  const NoisyShapes shapes;
-  const Intrinsics lens = TrueLens();
-  // Every other pair of the ring thinned to nine matches, so the pairs' weights differ tenfold.
-  std::vector<PairwiseResult> uneven = shapes.ring;
-  for (size_t i = 0; i < uneven.size(); i += 2) {
-    uneven[i].inlierMatches.resize(9);
-    uneven[i].inliers = 9;
-  }
-  const struct {
-    std::vector<PairwiseResult> pairs;
-    std::vector<Quat> poses;
-    double sigma;
-    double scale;
-    bool fits;
-    double firstSeedSpread;
-    const char* why;
-  } rows[] = {{shapes.ring, shapes.truth, 0.8, 1.0, true, 0.00013976, "a ring"},
-              {shapes.gridPairs, shapes.grid, 0.8, 1.0, true, 0.00146026, "a grid"},
-              {shapes.skipping, shapes.truth, 0.8, 1.08, false, 0.00896840,
-               "a skipping ring handed a lens 8% out, too rough to take"},
-              {uneven, shapes.truth, 0.8, 1.0, true, 0.00081659, "a ring of uneven pairs"},
-              {shapes.gridPairs, shapes.grid, 1.25, 1.0, false, 0.00228224,
-               "a grid too noisy to take"}};
-
-  double squares = 0.0;
-  int fitted = 0;
-  for (const auto& row : rows) {
-    for (uint32_t seed = 1; seed <= 20; ++seed) {
-      const Result<GlobalSolution> solved = engine_.Refine(
-          test::WithNoise(row.pairs, row.sigma, seed, TrueLens()), PriorsOut(row.poses),
-          Scaled(lens, row.scale));
-      ASSERT_TRUE(solved.ok()) << row.why << ": " << solved.status.detail;
-      const GlobalSolution& solution = solved.value;
-      ASSERT_TRUE(std::isfinite(solution.focalSpread)) << row.why << ", seed " << seed;
-      EXPECT_EQ(solution.lensFitted, row.fits) << row.why << ", seed " << seed;
-      if (seed == 1) {
-        EXPECT_NEAR(solution.focalSpread / row.firstSeedSpread, 1.0, 0.03) << row.why;
-      }
-      if (solution.lensFitted) {
-        const double z = std::log(solution.intrinsics.fx / lens.fx) / solution.focalSpread;
-        EXPECT_LT(std::abs(z), 4.0) << row.why << ", seed " << seed;
-        squares += z * z;
-        ++fitted;
-      }
+      const Result<GlobalSolution> twice = engine_.Refine(pairs, PriorsOut(shapes.grid), lens);
+      ASSERT_TRUE(twice.ok()) << twice.status.detail;
+      EXPECT_EQ(Fitted(twice.value), fits) << sigma << " px, seed " << seed;
     }
   }
-  ASSERT_EQ(fitted, 60);
-  const double rms = std::sqrt(squares / fitted);
-  EXPECT_GT(rms, 0.6);
-  EXPECT_LT(rms, 1.15);
-
-  std::vector<PairwiseResult> chain = shapes.ring;
-  chain.pop_back();
-  const Result<GlobalSolution> open = engine_.Refine(chain, PriorsOut(shapes.truth), lens);
-  ASSERT_TRUE(open.ok()) << open.status.detail;
-  EXPECT_TRUE(std::isinf(open.value.focalSpread));
-  EXPECT_TRUE(std::isinf(open.value.focalModelError));
-  EXPECT_EQ(open.value.focalScale, 0.0);
 }
 
 /**
@@ -1423,7 +1304,7 @@ TEST_F(Refine, ALoopTooRoughToFitDoesNotOverrideTheLensHandedIn) {
             seed == 0 ? pairs : test::WithNoise(pairs, 0.8, seed, TrueLens());
         const Result<GlobalSolution> solved = engine_.Refine(noisy, PriorsOut(shapes.truth), lens);
         ASSERT_TRUE(solved.ok()) << solved.status.detail;
-        EXPECT_FALSE(solved.value.lensFitted) << k1 << ", seed " << seed;
+        EXPECT_FALSE(Fitted(solved.value)) << k1 << ", seed " << seed;
         EXPECT_EQ(solved.value.intrinsics.fx, lens.fx) << k1 << ", seed " << seed;
       }
     }
@@ -1443,10 +1324,7 @@ TEST_F(Refine, ALoopTooRoughToFitDoesNotOverrideTheLensHandedIn) {
           seed == 0 ? chords : test::WithNoise(chords, 0.4, seed, TrueLens());
       const Result<GlobalSolution> solved = engine_.Refine(noisy, PriorsOut(shapes.truth), lens);
       ASSERT_TRUE(solved.ok()) << solved.status.detail;
-      EXPECT_FALSE(solved.value.lensFitted) << "chords, " << k1 << ", seed " << seed;
-      // Refused by the model error, not the noise.
-      EXPECT_LT(solved.value.focalSpread, 0.002) << "chords, " << k1 << ", seed " << seed;
-      EXPECT_GT(solved.value.focalModelError, 0.002) << "chords, " << k1 << ", seed " << seed;
+      EXPECT_FALSE(Fitted(solved.value)) << "chords, " << k1 << ", seed " << seed;
       EXPECT_EQ(solved.value.intrinsics.fx, lens.fx) << "chords, " << k1 << ", seed " << seed;
     }
   }
@@ -1473,9 +1351,7 @@ TEST_F(Refine, ALoopTooRoughToFitDoesNotOverrideTheLensHandedIn) {
       const Result<GlobalSolution> solved =
           engine_.Refine(noisy, ShapedFor(PriorsOut(shapes.truth), doubled), doubled);
       ASSERT_TRUE(solved.ok()) << solved.status.detail;
-      EXPECT_FALSE(solved.value.lensFitted) << "chords at 1280, " << k1 << ", seed " << seed;
-      EXPECT_LT(solved.value.focalSpread, 0.002) << "chords at 1280, " << k1 << ", seed " << seed;
-      EXPECT_GT(solved.value.focalModelError, 0.002) << "chords at 1280, " << k1 << ", seed " << seed;
+      EXPECT_FALSE(Fitted(solved.value)) << "chords at 1280, " << k1 << ", seed " << seed;
     }
   }
   // A ring has the loops to absorb the same distortion into a focal length a little off and keep its
@@ -1485,7 +1361,7 @@ TEST_F(Refine, ALoopTooRoughToFitDoesNotOverrideTheLensHandedIn) {
   const Result<GlobalSolution> ring =
       engine_.Refine(MatchedRing(shapes.truth, distorted), PriorsOut(shapes.truth), lens);
   ASSERT_TRUE(ring.ok()) << ring.status.detail;
-  EXPECT_TRUE(ring.value.lensFitted);
+  EXPECT_TRUE(Fitted(ring.value));
   EXPECT_NEAR(ring.value.intrinsics.fx / lens.fx, 1.0, 0.005);
   const test::RotationScore absorbed = test::ScoreRotations(ring.value.rotations, shapes.truth);
   ASSERT_TRUE(absorbed.valid);
@@ -1498,208 +1374,31 @@ TEST_F(Refine, ALoopTooRoughToFitDoesNotOverrideTheLensHandedIn) {
           engine_.Refine(test::WithNoise(shapes.skipping, 0.8, seed, TrueLens()),
                          PriorsOut(shapes.truth), Scaled(lens, scale));
       ASSERT_TRUE(solved.ok()) << solved.status.detail;
-      EXPECT_FALSE(solved.value.lensFitted) << scale << ", seed " << seed;
+      EXPECT_FALSE(Fitted(solved.value)) << scale << ", seed " << seed;
       EXPECT_EQ(solved.value.intrinsics.fx, Scaled(lens, scale).fx) << scale << ", seed " << seed;
     }
   }
 }
 
 /**
- * The model error `Refine` reports is how far a lens whose frame corner is misread by a thousandth of
- * the focal length moves the least — measured by misreading it.
- *
- * Rendered through a radial distortion that moves the corner that far either way and handed the lens
- * without it, a ring and a grid put their least where the error they report under that lens says:
- * 0.046% and 0.044%. Four times over, so the search's own tolerance — a tenth of one misreading —
- * is small beside what it finds: within 1.6%, and it moves linearly. Handed the focal length 8% out as well, the same, because the
- * misreading is under the lens the least was found at, not the one handed in. At twice the
- * resolution, the same: the misreading was half a pixel at first, which halved at 1280 x 960 — the
- * size the page grabs at — and let the chords shape round 7 refused be fitted again (round 8). And
- * on a lens handed in with barrel distortion, the same: the corner's radius is the undistorted one
- * the added k1 acts on, not the pixel's, which read the misreading a quarter too small (round 8).
- * And with the optical centre off the middle of the frame, the same: the corner is the one
- * furthest from it, and every other lens here has its centre in the middle, where any corner is.
- * And under tangential distortion, the same: the furthest corner is the one whose direction is
- * furthest out, which is not always the one furthest in pixels (round 9).
- */
-TEST_F(Refine, TheModelErrorIsHowFarALensMisreadMovesTheLeast) {
-  const NoisyShapes shapes;
-  Intrinsics doubled = TrueLens();
-  doubled.fx *= 2.0;
-  doubled.fy *= 2.0;
-  doubled.cx *= 2.0;
-  doubled.cy *= 2.0;
-  doubled.width *= 2;
-  doubled.height *= 2;
-  Intrinsics barrel = TrueLens();
-  barrel.k1 = -0.1;
-  Intrinsics offCentre = TrueLens();
-  // Nearer the far corner than the near one, so the corner furthest from it is (0, 0): with the
-  // centre toward the top left, the furthest is (w, h), and a rule that always took that passed.
-  offCentre.cx = 440.0;
-  offCentre.cy = 330.0;
-  Intrinsics tangential = TrueLens();
-  // Strong enough that the corners' undistorted radii differ by 15% in their cube; at a third of it
-  // they differed by 5%, inside the test's own wander, and a rule that took the corner furthest in
-  // pixels failed by a hair (round 9).
-  tangential.p1 = 0.015;
-  tangential.p2 = -0.012;
-  for (const auto& [lens, which] : {std::pair{TrueLens(), "640 x 480"}, std::pair{doubled, "1280 x 960"},
-                                    std::pair{barrel, "barrel"}, std::pair{offCentre, "off centre"},
-                                    std::pair{tangential, "tangential"}}) {
-    // The corner furthest from the optical centre, whichever it is.
-    double corner = 0.0;
-    for (const double x : {0.0, static_cast<double>(lens.width)}) {
-      for (const double y : {0.0, static_cast<double>(lens.height)}) {
-        const UnprojectedDirection at = Unproject(lens, Pixel{x, y});
-        ASSERT_TRUE(at.valid) << which;
-        corner = std::max(corner, std::hypot(at.direction.x, at.direction.y) / -at.direction.z);
-      }
-    }
-    // Four thousandths, so the search's own tolerance is a quarter as large beside what it finds.
-    constexpr double kTimes = 4.0;
-    const double misread = kTimes * 0.001 / (corner * corner * corner);
-    for (const double k1 : {lens.k1 - misread, lens.k1 + misread}) {
-      Intrinsics distorted = lens;
-      distorted.k1 = k1;
-      std::vector<PairwiseResult> grid;
-      for (int row = 0; row < 2; ++row) {
-        for (int column = 0; column < 3; ++column) {
-          grid.push_back(Matched(row * 4 + column, row * 4 + column + 1, shapes.grid, distorted));
-        }
-      }
-      for (int column = 0; column < 4; ++column) {
-        grid.push_back(Matched(column, 4 + column, shapes.grid, distorted));
-      }
-      for (const double scale : {1.0, 1.08}) {
-        for (const auto& [pairs, poses, why] :
-             {std::tuple{MatchedRing(shapes.truth, distorted), shapes.truth, "a ring"},
-              std::tuple{grid, shapes.grid, "a grid"}}) {
-          const Result<GlobalSolution> solved =
-              engine_.Refine(pairs, ShapedFor(PriorsOut(poses), lens), Scaled(lens, scale));
-          ASSERT_TRUE(solved.ok()) << which << ", " << why << ", k1 " << k1 << ": " << solved.status.detail;
-          ASSERT_TRUE(solved.value.lensFitted) << which << ", " << why << ", k1 " << k1 << ", scale " << scale;
-          const double moved = std::abs(std::log(solved.value.intrinsics.fx / lens.fx));
-          EXPECT_NEAR(moved / (kTimes * solved.value.focalModelError), 1.0, 0.03)
-              << which << ", " << why << ", k1 " << k1 << ", scale " << scale;
-        }
-      }
-    }
-  }
-}
-
-/**
- * A fit is taken only where it is surer than the lens it would replace (ADR 0067).
- *
- * Against a guess — the lens a page reports, which says nothing of how sure it is — any fit precise
- * enough to take is surer. Against a lens a device kept from earlier captures it need not be: the
- * weak loops a wide lens lets through, fitted within the two tenths of a percent, left rotations
- * ten times worse than an exactly right lens left alone (ADR 0066, round 9). So a lens says how
- * sure it is, the fit is weighed against that, and a fitted lens carries its own figure out.
- */
-TEST_F(Refine, AFitIsTakenOnlyWhereItIsSurerThanTheLensItReplaces) {
-  const NoisyShapes shapes;
-  const Intrinsics guess = TrueLens();
-  ASSERT_TRUE(std::isinf(guess.focalUncertainty)) << "the premise: a lens by default is a guess";
-  const std::vector<PairwiseResult> pairs = test::WithNoise(shapes.gridPairs, 0.8, 1, TrueLens());
-
-  const Result<GlobalSolution> overGuess = engine_.Refine(pairs, PriorsOut(shapes.grid), guess);
-  ASSERT_TRUE(overGuess.ok()) << overGuess.status.detail;
-  ASSERT_TRUE(overGuess.value.lensFitted) << "the premise: over a guess, this grid is fitted";
-  const double sure = std::hypot(overGuess.value.focalSpread, overGuess.value.focalModelError);
-  EXPECT_EQ(overGuess.value.intrinsics.focalUncertainty, sure);
-  EXPECT_EQ(overGuess.value.focalScale, 1.0) << "the least is the lens it answers with";
-
-  // Handed the same focal length as a lens kept surer than the fit, it stands, every field of it.
-  Intrinsics kept = guess;
-  kept.focalUncertainty = 0.9 * sure;
-  kept.estimated = true;
-  const Result<GlobalSolution> overKept = engine_.Refine(pairs, PriorsOut(shapes.grid), kept);
-  ASSERT_TRUE(overKept.ok()) << overKept.status.detail;
-  EXPECT_FALSE(overKept.value.lensFitted);
-  EXPECT_EQ(overKept.value.intrinsics.fx, kept.fx);
-  EXPECT_EQ(overKept.value.intrinsics.focalUncertainty, kept.focalUncertainty);
-  // What the fit would have been is still reported, where it lies and how sure it is, so a caller
-  // keeping the lens can amend it with a measurement this call did not take.
-  EXPECT_EQ(overKept.value.intrinsics.fx * overKept.value.focalScale, overGuess.value.intrinsics.fx);
-  EXPECT_EQ(overKept.value.focalSpread, overGuess.value.focalSpread);
-  EXPECT_EQ(overKept.value.focalModelError, overGuess.value.focalModelError);
-  // And the rotations are the pairs' own, not the refitted trial's the fit would have brought: the
-  // same pairs with no matches to refit from give them exactly.
-  std::vector<PairwiseResult> unrefittable = pairs;
-  for (PairwiseResult& pair : unrefittable) pair.inlierMatches.clear();
-  const Result<GlobalSolution> own = engine_.Refine(unrefittable, PriorsOut(shapes.grid), kept);
-  ASSERT_TRUE(own.ok()) << own.status.detail;
-  ASSERT_EQ(overKept.value.rotations.size(), own.value.rotations.size());
-  for (size_t i = 0; i < own.value.rotations.size(); ++i) {
-    const Quat& got = overKept.value.rotations[i];
-    const Quat& want = own.value.rotations[i];
-    EXPECT_TRUE(got.w == want.w && got.x == want.x && got.y == want.y && got.z == want.z) << i;
-  }
-
-  // As sure as the fit is not surer, and the figure weighed is the two combined, not the noise
-  // alone: the noise is below this lens, the two together are not.
-  kept.focalUncertainty = sure;
-  ASSERT_LT(overGuess.value.focalSpread, kept.focalUncertainty) << "the premise";
-  const Result<GlobalSolution> overEqual = engine_.Refine(pairs, PriorsOut(shapes.grid), kept);
-  ASSERT_TRUE(overEqual.ok()) << overEqual.status.detail;
-  EXPECT_FALSE(overEqual.value.lensFitted);
-
-  // And one kept less surely than the fit is replaced by it.
-  kept.focalUncertainty = 1.1 * sure;
-  const Result<GlobalSolution> overLooser = engine_.Refine(pairs, PriorsOut(shapes.grid), kept);
-  ASSERT_TRUE(overLooser.ok()) << overLooser.status.detail;
-  EXPECT_TRUE(overLooser.value.lensFitted);
-  EXPECT_EQ(overLooser.value.intrinsics.fx, overGuess.value.intrinsics.fx);
-  EXPECT_EQ(overLooser.value.intrinsics.focalUncertainty, sure);
-  EXPECT_EQ(overLooser.value.focalScale, 1.0);
-
-  // A lens known exactly is never replaced.
-  kept.focalUncertainty = 0.0;
-  const Result<GlobalSolution> overExact = engine_.Refine(pairs, PriorsOut(shapes.grid), kept);
-  ASSERT_TRUE(overExact.ok()) << overExact.status.detail;
-  EXPECT_FALSE(overExact.value.lensFitted);
-  EXPECT_EQ(overExact.value.focalScale, overKept.value.focalScale);
-}
-
-/**
- * The noise and the model error are combined, not judged one at a time.
- *
- * The grid at 1.08 px, in this seed, is precise to 0.197% by its noise and 0.045% by its model error
- * — each within the two tenths of a percent a fit is taken at, and 0.202% combined as independent
- * errors, which is not. Judged by the larger of the two it was fitted (round 8). The next seed reads
- * 0.196% combined and is fitted, so the refusal is the combination's and not the grid's.
+ * Noise and a lens a little wrong are added up, not judged one at a time. The grid at 1.08 px is
+ * within the two tenths of a percent a fit is taken at by either alone. In the first seed the two
+ * together read 0.202%, and in the second 0.196%.
  */
 TEST_F(Refine, NoiseAndModelErrorEachWithinTheThresholdCanBeOverItTogether) {
   const NoisyShapes shapes;
-  const Intrinsics lens = TrueLens();
-  const Result<GlobalSolution> over =
-      engine_.Refine(test::WithNoise(shapes.gridPairs, 1.08, 1, TrueLens()),
-                     PriorsOut(shapes.grid), lens);
-  ASSERT_TRUE(over.ok()) << over.status.detail;
-  ASSERT_LT(over.value.focalSpread, 0.002) << "the premise: the noise alone is within it";
-  ASSERT_LT(over.value.focalModelError, 0.002) << "the premise: the model error alone is within it";
-  EXPECT_GT(std::hypot(over.value.focalSpread, over.value.focalModelError), 0.002);
-  EXPECT_FALSE(over.value.lensFitted);
-  // Not precise, so not a measurement of the lens, and nothing a kept one is amended with.
-  EXPECT_EQ(over.value.focalScale, 0.0);
-
-  const Result<GlobalSolution> under =
-      engine_.Refine(test::WithNoise(shapes.gridPairs, 1.08, 2, TrueLens()),
-                     PriorsOut(shapes.grid), lens);
-  ASSERT_TRUE(under.ok()) << under.status.detail;
-  EXPECT_LT(std::hypot(under.value.focalSpread, under.value.focalModelError), 0.002);
-  EXPECT_TRUE(under.value.lensFitted);
-  EXPECT_EQ(under.value.focalScale, 1.0);
+  for (const auto& [seed, fits] : {std::pair{1u, false}, std::pair{2u, true}}) {
+    const Result<GlobalSolution> solved =
+        engine_.Refine(test::WithNoise(shapes.gridPairs, 1.08, seed, TrueLens()),
+                       PriorsOut(shapes.grid), TrueLens());
+    ASSERT_TRUE(solved.ok()) << solved.status.detail;
+    EXPECT_EQ(Fitted(solved.value), fits) << "seed " << seed;
+  }
 }
 
 /**
- * A lens that gives its own frame's corner no direction cannot be misread there, and is not fitted.
- *
- * Its k1 of -0.3 folds the lens inside the frame: matches nearer the centre still have directions,
- * and their loops a least and a spread, but there is no corner radius to misread the lens at. Not
- * left to the misread lens to fail — which it would, for a corner of no direction reads as no
- * number, and then every trial would count as unscored and the spread go unreported with it.
+ * A lens that gives its own frame's corner no direction is not fitted: how far a wrong lens could move
+ * the least is measured by misreading that corner.
  */
 TEST_F(Refine, ALensThatFoldsInsideItsFrameIsNotMisreadOrFitted) {
   Intrinsics folded = TrueLens();
@@ -1709,9 +1408,7 @@ TEST_F(Refine, ALensThatFoldsInsideItsFrameIsNotMisreadOrFitted) {
   const Result<GlobalSolution> solved =
       engine_.Refine(MatchedRing(truth, folded), PriorsOut(truth), folded);
   ASSERT_TRUE(solved.ok()) << solved.status.detail;
-  EXPECT_FALSE(solved.value.lensFitted);
-  EXPECT_TRUE(std::isfinite(solved.value.focalSpread)) << solved.value.focalSpread;
-  EXPECT_TRUE(std::isinf(solved.value.focalModelError)) << solved.value.focalModelError;
+  EXPECT_FALSE(Fitted(solved.value));
 }
 
 /**
@@ -1798,7 +1495,7 @@ TEST_F(Refine, AnIslandTheSolveCannotPlaceDoesNotMoveTheFit) {
       const Result<GlobalSolution> solved = engine_.Refine(pairs, priors, Scaled(lens, scale));
       ASSERT_TRUE(solved.ok()) << solved.status.detail;
       EXPECT_EQ(solved.value.droppedFrames.size(), 2u);
-      EXPECT_TRUE(solved.value.lensFitted) << island.inliers << " at " << scale;
+      EXPECT_TRUE(Fitted(solved.value)) << island.inliers << " at " << scale;
       EXPECT_NEAR(solved.value.intrinsics.fx / lens.fx, 1.0, 3e-5) << island.inliers << " at " << scale;
     }
   }
@@ -1851,7 +1548,7 @@ TEST_F(Refine, AScaleThatLosesMatchesIsNotAFit) {
     }
     const Result<GlobalSolution> solved = engine_.Refine(pairs, PriorsOut(truth), initial);
     ASSERT_TRUE(solved.ok()) << k3 << ": " << solved.status.detail;
-    EXPECT_FALSE(solved.value.lensFitted) << k3;
+    EXPECT_FALSE(Fitted(solved.value)) << k3;
     EXPECT_EQ(solved.value.intrinsics.fx, initial.fx) << k3;
     // Not the rotations: passed through, they are the solve of the pairs' own `relativeRotation`s,
     // which `Matched` leaves half a degree out on purpose.
@@ -1899,11 +1596,8 @@ TEST_F(Refine, ATrialTheRiseTestAddsIsScoredLikeTheRest) {
 
   const Result<GlobalSolution> solved = engine_.Refine(pairs, PriorsOut(truth), handed);
   ASSERT_TRUE(solved.ok()) << solved.status.detail;
-  EXPECT_FALSE(solved.value.lensFitted);
+  EXPECT_FALSE(Fitted(solved.value));
   EXPECT_EQ(solved.value.intrinsics.fx, handed.fx);
-  // A trial not scored reaches no least to report a spread for.
-  EXPECT_TRUE(std::isinf(solved.value.focalSpread)) << solved.value.focalSpread;
-  EXPECT_TRUE(std::isinf(solved.value.focalModelError)) << solved.value.focalModelError;
 }
 
 /**
@@ -1930,7 +1624,7 @@ TEST_F(Refine, AMatchThatLosesItsDirectionMidRangeIsNotAFit) {
 
   const Result<GlobalSolution> clean = engine_.Refine(pairs, PriorsOut(truth), handed);
   ASSERT_TRUE(clean.ok()) << clean.status.detail;
-  ASSERT_TRUE(clean.value.lensFitted) << "the ring without the stray match must fit";
+  ASSERT_TRUE(Fitted(clean.value)) << "the ring without the stray match must fit";
   EXPECT_NEAR(clean.value.intrinsics.fx / lens.fx, 1.0, 3e-5);
 
   // A pixel the lens as handed takes, and so one an engine working under it could keep; its
@@ -1952,11 +1646,8 @@ TEST_F(Refine, AMatchThatLosesItsDirectionMidRangeIsNotAFit) {
 
   const Result<GlobalSolution> solved = engine_.Refine(pairs, PriorsOut(truth), handed);
   ASSERT_TRUE(solved.ok()) << solved.status.detail;
-  EXPECT_FALSE(solved.value.lensFitted);
+  EXPECT_FALSE(Fitted(solved.value));
   EXPECT_EQ(solved.value.intrinsics.fx, handed.fx);
-  // A trial not scored reaches no least to report a spread for.
-  EXPECT_TRUE(std::isinf(solved.value.focalSpread)) << solved.value.focalSpread;
-  EXPECT_TRUE(std::isinf(solved.value.focalModelError)) << solved.value.focalModelError;
 }
 
 // The lens `AMatchThatLosesItsDirectionMidRangeIsNotAFit` is handed, whose tangential terms make
@@ -2000,7 +1691,7 @@ TEST_F(Refine, ATrialTheSearchMakesFarFromTheLeastCounts) {
   const std::vector<Quat> truth = Ring();
   const Intrinsics handed = Tangential();
   std::vector<PairwiseResult> pairs = MatchedRing(truth, Scaled(handed, 1.05));
-  ASSERT_TRUE(engine_.Refine(pairs, PriorsOut(truth), handed).value.lensFitted);
+  ASSERT_TRUE(Fitted(engine_.Refine(pairs, PriorsOut(truth), handed).value));
 
   const double golden = (std::sqrt(5.0) - 1.0) / 2.0;
   const double lo = std::log(0.7);
@@ -2017,11 +1708,8 @@ TEST_F(Refine, ATrialTheSearchMakesFarFromTheLeastCounts) {
 
   const Result<GlobalSolution> solved = engine_.Refine(pairs, PriorsOut(truth), handed);
   ASSERT_TRUE(solved.ok()) << solved.status.detail;
-  EXPECT_FALSE(solved.value.lensFitted);
+  EXPECT_FALSE(Fitted(solved.value));
   EXPECT_EQ(solved.value.intrinsics.fx, handed.fx);
-  // A trial not scored reaches no least to report a spread for.
-  EXPECT_TRUE(std::isinf(solved.value.focalSpread)) << solved.value.focalSpread;
-  EXPECT_TRUE(std::isinf(solved.value.focalModelError)) << solved.value.focalModelError;
 }
 
 /**
@@ -2034,7 +1722,7 @@ TEST_F(Refine, TheRiseTestsLongerTrialCountsToo) {
   const std::vector<Quat> truth = Ring();
   const Intrinsics handed = Tangential();
   std::vector<PairwiseResult> pairs = MatchedRing(truth, Scaled(handed, 1.398));
-  ASSERT_TRUE(engine_.Refine(pairs, PriorsOut(truth), handed).value.lensFitted);
+  ASSERT_TRUE(Fitted(engine_.Refine(pairs, PriorsOut(truth), handed).value));
 
   const Pixel stray{173.5, 460.0};
   const auto directed = [&](double scale) { return Unproject(Scaled(handed, scale), stray).valid; };
@@ -2046,11 +1734,8 @@ TEST_F(Refine, TheRiseTestsLongerTrialCountsToo) {
 
   const Result<GlobalSolution> solved = engine_.Refine(pairs, PriorsOut(truth), handed);
   ASSERT_TRUE(solved.ok()) << solved.status.detail;
-  EXPECT_FALSE(solved.value.lensFitted);
+  EXPECT_FALSE(Fitted(solved.value));
   EXPECT_EQ(solved.value.intrinsics.fx, handed.fx);
-  // A trial not scored reaches no least to report a spread for.
-  EXPECT_TRUE(std::isinf(solved.value.focalSpread)) << solved.value.focalSpread;
-  EXPECT_TRUE(std::isinf(solved.value.focalModelError)) << solved.value.focalModelError;
 }
 
 }  // namespace

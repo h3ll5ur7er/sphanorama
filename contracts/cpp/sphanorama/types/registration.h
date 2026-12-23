@@ -129,8 +129,7 @@ struct PairwiseResult {
   // The correspondences the returned rotation agrees with, which `inliers` counts — so on an engine's
   // answer the two are the same number, and `Refine` refuses an accepted pair where they are not.
   // Carried because the focal length is invisible to a pair and visible to a loop of them: `Refine`
-  // refits every accepted pair between frames the solve places from these, under each lens it tries
-  // (ADR 0066). At most one per feature of frame `a`, so bounded by the detector's cap. Empty on a
+  // refits the pairs from these under each focal length it tries (ADR 0066). At most one per feature of frame `a`, so bounded by the detector's cap. Empty on a
   // pair built without them, whose rotation cannot be refitted, and then — if the solve places both
   // its frames — `Refine` passes the lens through.
   std::vector<PixelMatch> inlierMatches;
@@ -156,8 +155,7 @@ struct FramePrior {
 
 // One consistent set of absolute rotations for the frames of a capture, and how far to trust it.
 //
-// **Every figure is in degrees because the solve is over rotations**, including when the lens was
-// fitted: the fit is scored by how well the pairs agree as rotations (ADR 0066).
+// Every figure is in degrees, because the solve is over rotations.
 struct GlobalSolution {
   // The frames the solve placed, in the order their priors were given. A frame it could not place is
   // left out of both of these and named in `droppedFrames`, so neither ever holds a value that was
@@ -165,15 +163,24 @@ struct GlobalSolution {
   std::vector<FrameId> frames;
   std::vector<Quat> rotations;      // parallel to frames
 
-  // The lens the rotations are expressed under, which a compositor needs beside them: `Refine`'s
-  // `initial` with the focal length fitted where `lensFitted` says so, and every field as given
-  // where it does not (ADR 0066).
+  // The lens the rotations are expressed under, which a compositor needs beside them: the one handed
+  // in, with its focal lengths times `focalScale`.
   Intrinsics intrinsics;
+  // How much longer the focal length is that the pairs close best under, or one where they do not say
+  // precisely enough (ADR 0066).
+  //
+  // Not a measure of the camera. It puts right a lens guessed wrong, and it also takes up the arm's
+  // length: a phone held out turns about the person, which moves near things as a longer lens would,
+  // and 20 cm in a furnished room reads as 1.12. So it belongs to this capture's rotations, and is not
+  // the lens to start the next capture from (ADR 0095).
+  double focalScale = 1.0;
+  // Whether `focalScale` was fitted.
+  bool lensFitted = false;
 
   // How far the answer leaves the pairs it used, and over how many. Read them together: no
   // disagreement over eleven pairs and none over zero are the same two figures and not the same fact.
-  // Where `lensFitted`, "the pairs" are each pair refitted from its matches under the fitted lens,
-  // not the `relativeRotation` it was handed: those were measured under the lens the fit replaced.
+  // Under a `focalScale` that was fitted, each pair is read again from its matches, and its own
+  // `relativeRotation` is not what it is compared with.
   double medianEdgeErrorDeg = 0;
   double maxEdgeErrorDeg = 0;
   int32_t edgesUsed = 0;
@@ -206,50 +213,6 @@ struct GlobalSolution {
   std::vector<FrameId> ambiguousFrames;
   // False when the solve ran out of sweeps; the rotations are the best it reached.
   bool converged = false;
-  // Whether this call fitted the focal length, rather than `intrinsics.estimated`, which says
-  // whether a lens was ever estimated and is passed through with the rest of an unfitted one — a
-  // lens a device kept from an earlier capture is an estimate this call did not make. False where
-  // the fit is not an answer (ADR 0066): the placed frames' accepted pairs close no loop; one of
-  // them keeps fewer than three matches with a direction at the shortest focal length searched; any
-  // trial of the search, the misread one below included, could not be scored on those matches; the cost does not rise on both sides
-  // of its least, as at an end of the range or with no least at all; the lens gives the frame's
-  // corner no direction; or the least is not precise — `focalSpread` and `focalModelError`, combined
-  // as independent errors, over two tenths of a percent, or not less than the lens handed in's own
-  // `focalUncertainty` (ADR 0067) — however far it lies from the lens handed in.
-  bool lensFitted = false;
-  // Where the least puts the focal length, as a multiple of `intrinsics`' own, wherever it is
-  // precise — every condition above but the last, whether or not it was taken — and zero, which is
-  // never a scale, where it is not. So one where `lensFitted`. A lens a device keeps is amended with
-  // every precise least, including one this call did not take because the kept lens handed in was
-  // surer: a capture of a shape the kept lens was made from shares its model error, so it is surer
-  // only where its noise is below the kept lens's, and it measured the lens either way (ADR 0067).
-  double focalScale = 0.0;
-  // How far the focal length's least could be from where it is, as a standard deviation in its
-  // natural log — about the fraction it could be out — from the scatter the pairs' own residuals put
-  // on it (ADR 0066). The pairs' noise alone, which more matches or another capture of the same lens
-  // average down; what a lens model a little wrong does is `focalModelError`, which they do not.
-  // Reported wherever the search reached a least — the cost rising on both sides of it — taken or
-  // not, so a caller can weigh a fitted lens against others and see how near a refused one came;
-  // infinite where it did not: no loop, too few matches, a trial not scored, or a least at an end of
-  // the range. Loops that cannot see the focal length leave a cost flat but for rounding, which may
-  // still rise either side of some scale: they report infinity or a spread of tens of percent and
-  // more, never one a fit could be taken on.
-  double focalSpread = std::numeric_limits<double>::infinity();
-  // How far the least moves, in the same units, under a lens whose furthest corner is misread by a
-  // thousandth of the focal length — on a 65-degree lens half a pixel at 640 x 480, a pixel at 1280 —
-  // as a k1 the
-  // lens does not carry. A fraction of the focal length, not pixels, so it does not change with the
-  // size of the frame. Not noise: a lens's distortion is the same in every capture, so more captures
-  // do not shrink it, and more matches move it only by where they sit — the misreading grows toward
-  // the corner — which is why it is reported apart from `focalSpread`. On a 65-degree lens, 0.02 to
-  // 0.05% where loops see the focal length well, as a ring or a grid does, and more where the matches
-  // crowd one edge of the frame: 0.09% for a ring whose every other pair keeps only its top row. 0.27
-  // to 0.33% on a lone small loop or a chain of them, which read distortion through the same curve of
-  // the tangent they read the focal length through. Less on a wider lens, whose corner is further
-  // out — 0.025% and 0.058% at 104 degrees — and more on a narrower one. A scale, not a bound: other radial errors of the same size move a
-  // least from a quarter to three times as far, and tangential distortion or a rolling shutter by
-  // more. Infinite where `focalSpread` is, and where the lens gives the frame's corner no direction.
-  double focalModelError = std::numeric_limits<double>::infinity();
 };
 
 }  // namespace sphanorama

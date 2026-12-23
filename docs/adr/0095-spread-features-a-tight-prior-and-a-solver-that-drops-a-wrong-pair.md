@@ -1,7 +1,9 @@
 # 0095 — Spread features, a tight prior, and a solver that drops a wrong pair
 
-**Status:** accepted; amends [0052](0052-opencv-enters-the-core-behind-a-build-flag.md) and
-[0065](0065-refine-solves-rotations-and-passes-the-lens-through.md)
+**Status:** accepted; supersedes [0067](0067-a-device-keeps-its-lens-and-a-fit-must-beat-it.md); amends
+[0052](0052-opencv-enters-the-core-behind-a-build-flag.md),
+[0065](0065-refine-solves-rotations-and-passes-the-lens-through.md) and
+[0066](0066-refine-fits-the-focal-length-from-the-ring.md)
 
 ## Context
 
@@ -12,6 +14,8 @@ from where it was. Three things went wrong in them.
   32 frames.
 - A pair could be 45 degrees from the sensor. Two copies of a picture, one cell apart, are 36.
 - One pair 12 degrees wrong moved the worst frame of a sphere from 0.2 degrees to 5.
+- With the phone held 20 cm out, the fitted focal length was 1.12 times the true one, and a phone was to
+  keep it for its next capture.
 
 ## Decision
 
@@ -23,6 +27,8 @@ from where it was. Three things went wrong in them.
    how far it is from a solve made without it. At most one in ten goes, and `pairsLeftOut` counts them.
 4. **A pair nothing checks stays.** It may be all that joins two pieces, or be in a loop that does not close
    without saying where.
+5. **The focal length fitted is a scale for this capture,** `focalScale`. It takes up the arm's length as well
+   as a lens guessed wrong, so a device keeps no lens and every capture starts from the guess.
 
 ## Consequences
 

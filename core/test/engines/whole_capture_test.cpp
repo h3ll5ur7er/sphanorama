@@ -147,7 +147,7 @@ class WholeCapture : public ::testing::Test {
     outcome.pieces = solved.value.pieces;
     outcome.medianDeg = score.medianDeg;
     outcome.maxDeg = score.maxDeg;
-    outcome.focalScale = solved.value.intrinsics.fx / lens_.fx;
+    outcome.focalScale = solved.value.focalScale;
     std::printf("[room] %s: placed %zu of %zu in %d pieces, median %.3f max %.3f deg, "
                 "pairs %d of %d, %d wrong, focal length x%.4f\n",
                 room.c_str(), outcome.placed, capture.frames.size(), outcome.pieces,
@@ -221,9 +221,9 @@ TEST_F(WholeCapture, AFurnishedRoomAndThenOneWrongPairInIt) {
 }
 
 // The phone swings round the person holding it, not round its lens, so near things shift between two
-// frames and the solve reads the shift as a longer lens. Taking that lens is worth having: it absorbs
-// what the shift does to every pair. It is not the camera's, whose focal length here is exactly the
-// one given.
+// frames and the solve reads the shift as a longer lens. That scale is worth taking, because it absorbs
+// some of what the shift does to every pair. It is not the camera's, whose focal length here is
+// exactly the one given.
 TEST_F(WholeCapture, AFurnishedRoomAtArmsLength) {
   const Capture capture = Take(test::FurnishedRoom(), 0.2);
   const Outcome room = Solve("furnished room, 20 cm arm", capture, Pairs(capture));
