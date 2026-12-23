@@ -55,8 +55,8 @@ constexpr int64_t kMaxDwellCreditNs = 300'000'000;
 constexpr double kRadToDeg = 180.0 / std::numbers::pi;
 
 // How many candidates a cell keeps. Ranking reads them all back into the heap, and an uncapped cell
-// grows with every retake: 25 frames fill the 128 MB an iPhone gets (ADR 0037). Eight and a burst of
-// five are half of that.
+// grows with every retake: 25 frames fill the 128 MB an iPhone gets (ADR 0037). Eight and a burst
+// of five are half of that.
 constexpr size_t kMostCandidatesPerCell = 8;
 
 // Puts a cell best first, and answers how many of its candidates the ranking named. Those it left
@@ -108,7 +108,7 @@ CaptureSessionManager::CaptureSessionManager(ICoveragePlannerEngine& planner, IP
       sensor_(sensor), frames_(frames), projects_(projects), clock_(clock) {}
 
 Status CaptureSessionManager::RequireSession() const {
-  return active_ ? Status::Ok()
+  return session_ ? Status::Ok()
                  : Fail(StatusCode::FailedPrecondition, kComponent, "no session in progress");
 }
 
@@ -117,14 +117,14 @@ bool CaptureSessionManager::HasNode(NodeId node) const {
 }
 
 const CoverageNode* CaptureSessionManager::FindNode(NodeId node) const {
-  const auto found = std::find_if(plan_.nodes.begin(), plan_.nodes.end(),
+  const auto found = std::find_if(session_->plan.nodes.begin(), session_->plan.nodes.end(),
                                   [&](const CoverageNode& n) { return n.id.value == node.value; });
-  return found == plan_.nodes.end() ? nullptr : &*found;
+  return found == session_->plan.nodes.end() ? nullptr : &*found;
 }
 
 std::vector<Candidate> CaptureSessionManager::AllCandidates() const {
   std::vector<Candidate> all;
-  for (const auto& [node, candidates] : candidates_) {
+  for (const auto& [node, candidates] : session_->candidates) {
     all.insert(all.end(), candidates.begin(), candidates.end());
   }
   return all;
@@ -144,7 +144,7 @@ void CaptureSessionManager::Discard(std::vector<Candidate>& candidates) {
 }
 
 Result<SessionId> CaptureSessionManager::Begin(ProjectId project, const CapturePlanSpec& spec) {
-  if (active_) {
+  if (session_) {
     // Replacing a live session would drop the only handles to its frames.
     return Err<SessionId>(StatusCode::FailedPrecondition, kComponent,
                           "a session is already in progress; end it first");
@@ -170,8 +170,6 @@ Result<SessionId> CaptureSessionManager::Begin(ProjectId project, const CaptureP
   CapturePlanSpec resolved = spec;
   if (resolved.horizontalFovDeg <= 0.0) resolved.horizontalFovDeg = opened.value.horizontalFovDeg;
   if (resolved.verticalFovDeg <= 0.0) resolved.verticalFovDeg = opened.value.verticalFovDeg;
-
-  camera_capabilities_ = opened.value;
 
   resolved.motion = motion;
 
@@ -215,17 +213,18 @@ Result<SessionId> CaptureSessionManager::Begin(ProjectId project, const CaptureP
 
   // The spec asked for, since a planner may hand back another with its cells (ADR 0077).
   plan.value.spec = resolved;
-  plan_ = std::move(plan.value);
-  project_ = project;
-  session_ = SessionId{next_session_++};
   next_candidate_ = next.value;
-  candidates_.clear();
-  lens_ = lens;
-  pose_state_ = initialPose.value;
-  active_ = true;
+  Session session;
+  session.project = project;
+  session.id = SessionId{next_session_++};
+  session.plan = std::move(plan.value);
+  session.lens = lens;
+  session.pose = initialPose.value;
+  session.camera = opened.value;
+  session_ = std::move(session);
   // Now rather than only at `End`, which a reload never reaches.
   Checkpoint();
-  return Ok(session_);
+  return Ok(session_->id);
 }
 
 Result<MotionCapability> CaptureSessionManager::RequireMotion() {
@@ -259,7 +258,7 @@ Result<PoseState> CaptureSessionManager::StartTracking(MotionCapability motion) 
 }
 
 Result<SessionId> CaptureSessionManager::Resume(ProjectId project) {
-  if (active_) {
+  if (session_) {
     // The document stays. The frames may still be on disk, in a tier this tab could not take.
     return Err<SessionId>(StatusCode::FailedPrecondition, kComponent,
                           "a session is already in progress; end it first");
@@ -354,34 +353,28 @@ Result<SessionId> CaptureSessionManager::Resume(ProjectId project) {
   // Last, once nothing left can refuse: this lights the indicator and raises the prompt.
   auto opened = camera_.Open(CameraOpenSpec{});
   if (!opened.ok()) return opened.status;
-  camera_capabilities_ = opened.value;
 
   auto initialPose = StartTracking(motion);
   if (!initialPose.ok()) return initialPose.status;
 
-  plan_ = std::move(plan.value);
-  project_ = project;
-  session_ = SessionId{stored.session};
-  lens_ = stored.lens;
-  candidates_.clear();
+  Session session;
+  session.project = project;
+  session.id = SessionId{stored.session};
+  session.plan = std::move(plan.value);
+  session.lens = stored.lens;
+  session.pose = initialPose.value;
+  session.camera = opened.value;
   for (const Candidate& candidate : stored.candidates) {
-    candidates_[candidate.node.value].push_back(candidate);
+    session.candidates[candidate.node.value].push_back(candidate);
   }
+  session_ = std::move(session);
   // Past what the document used and past every pick, or the next burst would reissue a restored
   // candidate's identity.
   next_candidate_ = next;
   if (stored.session >= next_session_) next_session_ = stored.session + 1;
-  pose_state_ = initialPose.value;
-  active_ = true;
   // A build started now reads the counter from the document, and refuses a pick beyond it.
   if (next != stored.nextCandidate) Checkpoint();
-  return Ok(session_);
-}
-
-void CaptureSessionManager::ResetDwell() {
-  dwell_ns_ = 0;
-  dwell_node_ = std::nullopt;
-  dwell_marked_ns_ = clock_.MonotonicNs();
+  return Ok(session_->id);
 }
 
 Status CaptureSessionManager::WriteSessionDocument() const {
@@ -392,13 +385,14 @@ Status CaptureSessionManager::WriteSessionDocument() const {
 
   SessionDocument stored;
   stored.generation = generation.value;
-  stored.session = session_.value;
+  stored.session = session_->id.value;
   stored.nextCandidate = next_candidate_;
-  stored.spec = plan_.spec;
-  stored.lens = lens_;
-  stored.nodes = plan_.nodes;
+  stored.spec = session_->plan.spec;
+  stored.lens = session_->lens;
+  stored.nodes = session_->plan.nodes;
   stored.candidates = AllCandidates();
-  return projects_.WriteDocument(project_, kSessionDocumentKey, EncodeSessionDocument(stored));
+  return projects_.WriteDocument(session_->project, kSessionDocumentKey,
+                                 EncodeSessionDocument(stored));
 }
 
 void CaptureSessionManager::Checkpoint() const {
@@ -409,7 +403,7 @@ void CaptureSessionManager::Checkpoint() const {
 
 Result<CapturePlan> CaptureSessionManager::GetPlan() const {
   if (auto status = RequireSession(); !status.ok()) return status;
-  return Ok(plan_);
+  return Ok(session_->plan);
 }
 
 Result<CaptureGuidance> CaptureSessionManager::OnMotion() {
@@ -427,21 +421,21 @@ Result<CaptureGuidance> CaptureSessionManager::OnMotion() {
   // Every failure from here on goes through `Abandon`: a client may stop ticking once calls fail,
   // and a burst left armed would hold the camera's locks for good.
   if (!batch.empty()) {
-    auto advanced = pose_.Integrate(pose_state_, batch);
+    auto advanced = pose_.Integrate(session_->pose, batch);
     if (!advanced.ok()) return Abandon(advanced.status);
-    pose_state_ = advanced.value;
+    session_->pose = advanced.value;
   }
 
   // Asked every tick rather than cached, so guidance cannot aim at a cell a burst has just
   // finished.
-  auto covered = planner_.Evaluate(plan_, AllCandidates());
+  auto covered = planner_.Evaluate(session_->plan, AllCandidates());
   if (!covered.ok()) return Abandon(covered.status);
 
   // A pose the solve would refuse is no measurement, whatever its confidence says. Left as it
   // stands it faces the identity, and the dwell fires into a cell `ArmBurst` refuses (ADR 0065).
-  PoseSample aim = pose_state_.pose;
+  PoseSample aim = session_->pose.pose;
   if (PoseSampleDefect(aim)) aim.confidence = 0.0;
-  auto located = planner_.Locate(aim, plan_, covered.value);
+  auto located = planner_.Locate(aim, session_->plan, covered.value);
   if (!located.ok()) return Abandon(located.status);
   CaptureGuidance guidance = located.value;
 
@@ -455,10 +449,10 @@ Result<CaptureGuidance> CaptureSessionManager::OnMotion() {
   }
 
   // After the pose, so the frame is scored against the attitude this batch produced (ADR 0018).
-  if (firing_) {
+  if (session_->burst) {
     // The armed cell, not the nearest: a burst that followed the user would mix two cells in one
     // set.
-    guidance.targetNode = burst_node_;
+    guidance.targetNode = session_->burst->node;
     SPH_TRY(const BurstTick advanced, AdvanceBurst());
     guidance.action = advanced == BurstTick::Filled    ? GuidanceAction::CellDone
                       : advanced == BurstTick::Dropped ? GuidanceAction::TooFast
@@ -467,28 +461,29 @@ Result<CaptureGuidance> CaptureSessionManager::OnMotion() {
 
   // The dwell, after the burst has had its say about the action (ADR 0043). It starts again when
   // the *cell* changes though the action does not: a slow pan holds `HoldStill` across several.
+  Dwell& dwell = session_->dwell;
   const int64_t now = clock_.MonotonicNs();
   const bool held = guidance.action == GuidanceAction::HoldStill;
-  const bool sameCell = dwell_node_.has_value() && dwell_node_->value == guidance.targetNode.value;
+  const bool sameCell = dwell.node.has_value() && dwell.node->value == guidance.targetNode.value;
   if (!held || !sameCell) {
-    dwell_ns_ = 0;
-    dwell_node_ = held ? std::optional<NodeId>(guidance.targetNode) : std::nullopt;
+    dwell.heldNs = 0;
+    dwell.node = held ? std::optional<NodeId>(guidance.targetNode) : std::nullopt;
   // Only a tick with a sample adds time, since a silent sensor may have left the cell. The clamp
   // also stops a clock that stepped back from taking away dwell the user held.
   } else if (!batch.empty()) {
-    dwell_ns_ += std::clamp(now - dwell_marked_ns_, int64_t{0}, kMaxDwellCreditNs);
+    dwell.heldNs += std::clamp(now - dwell.markedNs, int64_t{0}, kMaxDwellCreditNs);
   }
-  dwell_marked_ns_ = now;
+  dwell.markedNs = now;
   // On every tick, since `Locate` may leave anything in it; capped, because one tick can pass the
   // end.
-  guidance.heldFraction = held ? std::min(1.0, static_cast<double>(dwell_ns_) / kDwellNs) : 0.0;
+  guidance.heldFraction = held ? std::min(1.0, static_cast<double>(dwell.heldNs) / kDwellNs) : 0.0;
   if (held) {
-    if (dwell_ns_ >= kDwellNs) {
+    if (dwell.heldNs >= kDwellNs) {
       // An edge, and the dwell starts again: the client may be refused the arm, and nothing else
       // would ever fire. A client slower than a dwell sees a second one while the first arm is out,
       // which `ArmBurst` refuses and the page ignores.
       guidance.action = GuidanceAction::Fire;
-      dwell_ns_ = 0;
+      dwell.heldNs = 0;
     }
   }
   return Ok(guidance);
@@ -509,7 +504,7 @@ Status CaptureSessionManager::ArmBurst(NodeId node, const BurstSpec& burst) {
     return Fail(StatusCode::InvalidArgument, kComponent, "a burst settle cannot be negative");
   }
   // The burst in flight holds the locks and frames it has not committed.
-  if (firing_) {
+  if (session_->burst) {
     return Fail(StatusCode::FailedPrecondition, kComponent, "a burst is already in flight");
   }
 
@@ -519,17 +514,17 @@ Status CaptureSessionManager::ArmBurst(NodeId node, const BurstSpec& burst) {
   // First that anything has measured a direction. An unanchored pose sits at the identity, dead on
   // whichever cell is there (ADR 0044). A broken pose is asked about before that, since it is a
   // defect and not a reading still to come (ADR 0065).
-  if (const std::optional<std::string_view> defect = PoseSampleDefect(pose_state_.pose)) {
+  if (const std::optional<std::string_view> defect = PoseSampleDefect(session_->pose.pose)) {
     return Fail(StatusCode::FailedPrecondition, kComponent,
                 "the pose engine reported a pose with " + std::string(*defect));
   }
-  if (!(pose_state_.pose.confidence > 0.0)) {
+  if (!(session_->pose.pose.confidence > 0.0)) {
     return Fail(StatusCode::FailedPrecondition, kComponent,
                 "nothing has measured where the camera is pointing yet");
   }
 
   const double offBy =
-      AngleBetweenDirections(Direction(pose_state_.pose.orientation),
+      AngleBetweenDirections(Direction(session_->pose.pose.orientation),
                              Direction(aimed->targetOrientation)) * kRadToDeg;
 
   // A plain comparison, since `PlanDefect` has held every cell of the plan to a usable cone and
@@ -551,43 +546,34 @@ Status CaptureSessionManager::ArmBurst(NodeId node, const BurstSpec& burst) {
   if (auto refreshed = camera_.Capabilities(); refreshed.ok()) {
     // Zero is "the platform will not say", so it replaces nothing. The rate stands by itself; the
     // frame and its angles describe one shape and are kept or taken together.
-    const CameraCapabilities kept = camera_capabilities_;
-    camera_capabilities_ = refreshed.value;
-    if (!(camera_capabilities_.maxBurstFps > 0.0)) {
-      camera_capabilities_.maxBurstFps = kept.maxBurstFps;
-    }
-    const bool anglesDerived = std::isfinite(camera_capabilities_.horizontalFovDeg) &&
-                               camera_capabilities_.horizontalFovDeg > 0.0 &&
-                               std::isfinite(camera_capabilities_.verticalFovDeg) &&
-                               camera_capabilities_.verticalFovDeg > 0.0;
-    if (camera_capabilities_.maxWidth <= 0 || camera_capabilities_.maxHeight <= 0 ||
-        !anglesDerived) {
-      camera_capabilities_.maxWidth = kept.maxWidth;
-      camera_capabilities_.maxHeight = kept.maxHeight;
-      camera_capabilities_.horizontalFovDeg = kept.horizontalFovDeg;
-      camera_capabilities_.verticalFovDeg = kept.verticalFovDeg;
+    const CameraCapabilities kept = session_->camera;
+    CameraCapabilities& now = session_->camera;
+    now = refreshed.value;
+    if (!(now.maxBurstFps > 0.0)) now.maxBurstFps = kept.maxBurstFps;
+    const bool anglesDerived = std::isfinite(now.horizontalFovDeg) && now.horizontalFovDeg > 0.0 &&
+                               std::isfinite(now.verticalFovDeg) && now.verticalFovDeg > 0.0;
+    if (now.maxWidth <= 0 || now.maxHeight <= 0 || !anglesDerived) {
+      now.maxWidth = kept.maxWidth;
+      now.maxHeight = kept.maxHeight;
+      now.horizontalFovDeg = kept.horizontalFovDeg;
+      now.verticalFovDeg = kept.verticalFovDeg;
     }
   }
 
-  firing_ = true;
-  burst_node_ = node;
-  burst_aim_ = aimed->targetOrientation;
-  burst_cone_deg_ = aimed->acceptanceConeDeg;
-  burst_spec_ = burst;
-  pending_.clear();
+  session_->burst = Burst{node, aimed->targetOrientation, aimed->acceptanceConeDeg, burst, {}, 0};
   // The camera now has to converge on the locks, and the first frame waits for it (ADR 0032).
-  next_frame_ns_ = clock_.MonotonicNs() + BurstSettleNs();
+  session_->burst->nextFrameNs = clock_.MonotonicNs() + BurstSettleNs();
   return Status::Ok();
 }
 
 int64_t CaptureSessionManager::CameraFramePeriodNs() const {
   // Spelled so that a NaN rate is "will not say" too.
-  if (!(camera_capabilities_.maxBurstFps > 0.0)) return 0;
+  if (!(session_->camera.maxBurstFps > 0.0)) return 0;
 
   // Capped before the conversion, since a double past int64's range converts to anything at all, a
   // negative period included. A camera slower than a frame an hour cannot be burst from.
   constexpr int64_t kSlowestUsefulFramePeriodNs = 3'600'000'000'000;
-  const double period = 1000000000.0 / camera_capabilities_.maxBurstFps;
+  const double period = 1000000000.0 / session_->camera.maxBurstFps;
   if (!(period < static_cast<double>(kSlowestUsefulFramePeriodNs))) {
     return kSlowestUsefulFramePeriodNs;
   }
@@ -595,7 +581,7 @@ int64_t CaptureSessionManager::CameraFramePeriodNs() const {
 }
 
 int64_t CaptureSessionManager::BurstIntervalNs() const {
-  int64_t interval = static_cast<int64_t>(burst_spec_.intervalMs) * 1000000;
+  int64_t interval = static_cast<int64_t>(session_->burst->spec.intervalMs) * 1000000;
 
   // `PeekPreviewFrame` hands back the *latest* frame, so asking faster than the camera makes them
   // fills the burst with duplicates of one exposure.
@@ -605,7 +591,7 @@ int64_t CaptureSessionManager::BurstIntervalNs() const {
 }
 
 int64_t CaptureSessionManager::BurstSettleNs() const {
-  int64_t settle = static_cast<int64_t>(burst_spec_.settleMs) * 1000000;
+  int64_t settle = static_cast<int64_t>(session_->burst->spec.settleMs) * 1000000;
 
   // Within one frame period of arming, the latest frame is one from before the locks.
   const int64_t byCamera = CameraFramePeriodNs();
@@ -614,17 +600,17 @@ int64_t CaptureSessionManager::BurstSettleNs() const {
 }
 
 Status CaptureSessionManager::Disarm(bool rollBack) {
-  if (!firing_) return Status::Ok();
+  if (!session_->burst) return Status::Ok();
   if (rollBack) {
     // Only this burst's frames, and they were never in the cell.
-    for (const auto& candidate : pending_) (void)frames_.Forget(candidate.frame);
+    for (const auto& candidate : session_->burst->pending) (void)frames_.Forget(candidate.frame);
   }
-  pending_.clear();
-  firing_ = false;
+  const NodeId node = session_->burst->node;
+  session_->burst.reset();
 
   // Here because every way out of a burst passes here: scoring a retake brings the cell's spilled
   // frames back into the heap however the burst ends.
-  Cool(candidates_[burst_node_.value]);
+  Cool(session_->candidates[node.value]);
 
   // Now rather than at the next burst: a build reads the document (ADR 0070), and the one from
   // before this names frames the store has just forgotten.
@@ -671,12 +657,13 @@ void CaptureSessionManager::Trim(std::vector<Candidate>& cell, size_t judged) {
 }
 
 Result<CaptureSessionManager::BurstTick> CaptureSessionManager::AdvanceBurst() {
+  Burst& burst = *session_->burst;
   const int64_t now = clock_.MonotonicNs();
   // One deadline for both waits: arming sets it a settle ahead, each frame an interval ahead.
-  if (now < next_frame_ns_) return Ok(BurstTick::Filling);   // not due yet; the burst keeps waiting
+  if (now < burst.nextFrameNs) return Ok(BurstTick::Filling);
 
   // A pose that broke since the arm would file frames no `Refine` could use (ADR 0065).
-  if (const std::optional<std::string_view> defect = PoseSampleDefect(pose_state_.pose)) {
+  if (const std::optional<std::string_view> defect = PoseSampleDefect(session_->pose.pose)) {
     return Abandon(Fail(StatusCode::FailedPrecondition, kComponent,
                         "the pose engine reported a pose with " + std::string(*defect)));
   }
@@ -694,20 +681,20 @@ Result<CaptureSessionManager::BurstTick> CaptureSessionManager::AdvanceBurst() {
     // hold the exposure lock for as long as it stayed so.
     return Abandon(frame.status);
   }
-  next_frame_ns_ = now + BurstIntervalNs();
+  burst.nextFrameNs = now + BurstIntervalNs();
 
   Candidate candidate;
   candidate.id = CandidateId{next_candidate_++};
-  candidate.node = burst_node_;
+  candidate.node = burst.node;
   candidate.frame = frame.value;
-  candidate.pose = pose_state_.pose;
+  candidate.pose = session_->pose.pose;
 
   // The cell as it stands and what this burst has taken so far.
-  std::vector<Candidate> siblings = candidates_[burst_node_.value];
-  siblings.insert(siblings.end(), pending_.begin(), pending_.end());
+  std::vector<Candidate> siblings = session_->candidates[burst.node.value];
+  siblings.insert(siblings.end(), burst.pending.begin(), burst.pending.end());
   NodeContext context;
   context.siblings = siblings;
-  auto scored = quality_.Score(frame.value, pose_state_.pose, context);
+  auto scored = quality_.Score(frame.value, session_->pose.pose, context);
   if (!scored.ok()) {
     // Not a default score: that is what a terrible frame gets, and the cell would then count as
     // covered by frames nothing judged.
@@ -715,16 +702,16 @@ Result<CaptureSessionManager::BurstTick> CaptureSessionManager::AdvanceBurst() {
     return Abandon(scored.status);
   }
   candidate.quality = scored.value;
-  pending_.push_back(candidate);
+  burst.pending.push_back(candidate);
 
-  if (static_cast<int32_t>(pending_.size()) < burst_spec_.frameCount) {
+  if (static_cast<int32_t>(burst.pending.size()) < burst.spec.frameCount) {
     return Ok(BurstTick::Filling);
   }
 
   // Only now in the cell, so coverage never counts a burst that could still roll back.
-  std::vector<Candidate>& cell = candidates_[burst_node_.value];
+  std::vector<Candidate>& cell = session_->candidates[burst.node.value];
   const size_t before = cell.size();
-  cell.insert(cell.end(), pending_.begin(), pending_.end());
+  cell.insert(cell.end(), burst.pending.begin(), burst.pending.end());
 
   auto ranked = quality_.Rank(cell, SelectionPolicy{});
   if (!ranked.ok()) {
@@ -743,21 +730,21 @@ Result<CaptureSessionManager::BurstTick> CaptureSessionManager::AdvanceBurst() {
 }
 
 bool CaptureSessionManager::OnArmedCell() const {
-  const double offBy = AngleBetweenDirections(Direction(pose_state_.pose.orientation),
-                                              Direction(burst_aim_)) * kRadToDeg;
-  return !(offBy > burst_cone_deg_);
+  const double offBy = AngleBetweenDirections(Direction(session_->pose.pose.orientation),
+                                              Direction(session_->burst->aim)) * kRadToDeg;
+  return !(offBy > session_->burst->coneDeg);
 }
 
 Result<CameraCapabilities> CaptureSessionManager::CameraInUse() const {
   if (auto status = RequireSession(); !status.ok()) return status;
   // What the bursts are paced by, not a fresh read (ADR 0045).
-  return Ok(camera_capabilities_);
+  return Ok(session_->camera);
 }
 
 Result<CoverageState> CaptureSessionManager::Coverage() const {
   if (auto status = RequireSession(); !status.ok()) return status;
   const std::vector<Candidate> all = AllCandidates();
-  return planner_.Evaluate(plan_, all);
+  return planner_.Evaluate(session_->plan, all);
 }
 
 Result<std::vector<Candidate>> CaptureSessionManager::Candidates(NodeId node) const {
@@ -767,8 +754,8 @@ Result<std::vector<Candidate>> CaptureSessionManager::Candidates(NodeId node) co
     return Err<std::vector<Candidate>>(StatusCode::NotFound, kComponent,
                                        "no such cell in the plan");
   }
-  const auto it = candidates_.find(node.value);
-  return Ok(it == candidates_.end() ? std::vector<Candidate>{} : it->second);
+  const auto it = session_->candidates.find(node.value);
+  return Ok(it == session_->candidates.end() ? std::vector<Candidate>{} : it->second);
 }
 
 Result<FramePreview> CaptureSessionManager::CandidatePreview(NodeId node, CandidateId candidate,
@@ -777,9 +764,9 @@ Result<FramePreview> CaptureSessionManager::CandidatePreview(NodeId node, Candid
   if (!HasNode(node)) {
     return Err<FramePreview>(StatusCode::NotFound, kComponent, "no such cell in the plan");
   }
-  const auto cell = candidates_.find(node.value);
+  const auto cell = session_->candidates.find(node.value);
   const Candidate* found = nullptr;
-  if (cell != candidates_.end()) {
+  if (cell != session_->candidates.end()) {
     for (const Candidate& held : cell->second) {
       if (held.id.value == candidate.value) {
         found = &held;
@@ -810,14 +797,16 @@ Status CaptureSessionManager::RequestRetake(NodeId node, bool replace) {
   if (auto status = RequireSession(); !status.ok()) return status;
   if (!HasNode(node)) return Fail(StatusCode::NotFound, kComponent, "no such cell in the plan");
 
-  if (firing_ && burst_node_.value == node.value) {
+  if (session_->burst && session_->burst->node.value == node.value) {
     // Reported before the cell is touched: the user is about to aim again through a viewfinder that
     // cannot respond. The burst is gone, so asking again gets the retake.
     if (auto disarmed = Disarm(true); !disarmed.ok()) return disarmed;
   }
 
   if (replace) {
-    if (auto it = candidates_.find(node.value); it != candidates_.end()) Discard(it->second);
+    if (auto it = session_->candidates.find(node.value); it != session_->candidates.end()) {
+      Discard(it->second);
+    }
     Checkpoint();
   }
   return Status::Ok();
@@ -826,19 +815,19 @@ Status CaptureSessionManager::RequestRetake(NodeId node, bool replace) {
 Result<CapturePlan> CaptureSessionManager::FillGaps(const FoundGaps& found) {
   if (Status session = RequireSession(); !session.ok()) return session;
   // A burst's frames are judged against its cell and the ones around it.
-  if (firing_) {
+  if (session_->burst) {
     return Err<CapturePlan>(StatusCode::FailedPrecondition, kComponent,
                             "a burst is under way; fill once it is done");
   }
   uint64_t highest = 0;
   int32_t ring = 0;
-  for (const CoverageNode& node : plan_.nodes) {
+  for (const CoverageNode& node : session_->plan.nodes) {
     highest = std::max(highest, node.id.value);
     ring = std::max(ring, node.ringIndex);
   }
   // Cells still to shoot are open in the build too, so filled now each would get a second cell
   // beside it. The fill's own cells count, which is what refuses a second press.
-  SPH_TRY(const CoverageState coverage, planner_.Evaluate(plan_, AllCandidates()));
+  SPH_TRY(const CoverageState coverage, planner_.Evaluate(session_->plan, AllCandidates()));
   if (const int32_t unshot = coverage.nodesTotal - coverage.nodesSatisfied; unshot > 0) {
     return Err<CapturePlan>(StatusCode::FailedPrecondition, kComponent,
                             unshot == 1 ? "1 cell of the plan is still to shoot; fill once it is"
@@ -849,7 +838,7 @@ Result<CapturePlan> CaptureSessionManager::FillGaps(const FoundGaps& found) {
   // The gaps describe the document the build read, and a cell shot since is open in it. Every frame
   // steps the counter, so it says whether any was. The document is caught up before the refusal:
   // with every cell shot no burst would do it, and the next build would be as stale.
-  if (found.judged.project != project_ || found.judged.session != session_
+  if (found.judged.project != session_->project || found.judged.session != session_->id
       || found.judged.nextCandidate != next_candidate_) {
     if (Status written = WriteSessionDocument(); !written.ok()) return written;
     return Err<CapturePlan>(StatusCode::FailedPrecondition, kComponent,
@@ -857,7 +846,7 @@ Result<CapturePlan> CaptureSessionManager::FillGaps(const FoundGaps& found) {
                             "its latest frames; build again, then fill");
   }
   const std::vector<CoverageGap>& gaps = found.gaps;
-  if (gaps.empty()) return Ok(plan_);
+  if (gaps.empty()) return Ok(session_->plan);
   // Each new cell steps both, and a ring index stepped past its top is undefined behaviour.
   if (!IssuableIdentity(highest + std::min<uint64_t>(gaps.size(), kMostCellsAPlanHolds))
       || ring == std::numeric_limits<int32_t>::max()) {
@@ -865,8 +854,8 @@ Result<CapturePlan> CaptureSessionManager::FillGaps(const FoundGaps& found) {
                             "this plan leaves no room for a cell past its own");
   }
   // A copy, held to the rule a stored plan is (ADR 0077), so a refusal changes nothing.
-  CapturePlan filled = plan_;
-  filled.nodes.reserve(plan_.nodes.size() + std::min(gaps.size(), kMostCellsAPlanHolds + 1));
+  CapturePlan filled = session_->plan;
+  filled.nodes.reserve(filled.nodes.size() + std::min(gaps.size(), kMostCellsAPlanHolds + 1));
   for (const CoverageGap& gap : gaps) {
     if (filled.nodes.size() > kMostCellsAPlanHolds) break;
     // Before `Normalize`, which answers the identity for what is not a rotation.
@@ -878,7 +867,7 @@ Result<CapturePlan> CaptureSessionManager::FillGaps(const FoundGaps& found) {
     cell.id = NodeId{++highest};
     cell.ringIndex = ring + 1;
     cell.targetOrientation = Normalize(gap.target);
-    cell.acceptanceConeDeg = plan_.spec.acceptanceConeDeg;
+    cell.acceptanceConeDeg = session_->plan.spec.acceptanceConeDeg;
     filled.nodes.push_back(cell);
   }
   if (auto defect = PlanDefect(filled.nodes, filled.spec)) {
@@ -886,16 +875,17 @@ Result<CapturePlan> CaptureSessionManager::FillGaps(const FoundGaps& found) {
                             "these gaps make a plan no resume could read: " + *defect);
   }
   // A pick recorded under a fill cell's identity is an earlier capture's (ADR 0070).
-  SPH_TRY(const uint64_t next, PastEveryPick(projects_, project_, filled, next_candidate_));
+  SPH_TRY(const uint64_t next,
+          PastEveryPick(projects_, session_->project, filled, next_candidate_));
   // Written down before it is answered, since a resume is what makes the cells the capture's.
-  CapturePlan before = std::exchange(plan_, std::move(filled));
+  CapturePlan before = std::exchange(session_->plan, std::move(filled));
   const uint64_t counter = std::exchange(next_candidate_, next);
   if (Status written = WriteSessionDocument(); !written.ok()) {
-    plan_ = std::move(before);
+    session_->plan = std::move(before);
     next_candidate_ = counter;
     return written;
   }
-  return Ok(plan_);
+  return Ok(session_->plan);
 }
 
 Status CaptureSessionManager::End() {
@@ -911,12 +901,7 @@ Status CaptureSessionManager::End() {
   (void)camera_.StopPreview();
   const Status closed = camera_.Close();
 
-  active_ = false;
-  camera_capabilities_ = CameraCapabilities{};
-  candidates_.clear();
-  plan_ = CapturePlan{};
-  // Here only, since this is the one way a session ends.
-  ResetDwell();
+  session_.reset();
 
   // A camera that closed took its locks with it, so a refused unlock matters only if it stayed
   // open.
