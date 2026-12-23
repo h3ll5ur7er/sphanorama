@@ -11,11 +11,10 @@
 namespace sphanorama::test {
 
 // Every coordinate of every match moved by Gaussian noise of `sigma` pixels. By Box-Muller over the
-// engine's raw draws rather than `std::normal_distribution`, whose output the standard leaves to
-// each library, so the same seed is the same noise on every toolchain. Kept inside frames of
-// `lens`'s shape, since no detector finds a keypoint past its frame's edge and `Refine` refuses a
-// match that lies there (ADR 0082); so a ring whose frames are not all one way round cannot be
-// given noise here.
+// engine's raw draws: the standard leaves `std::normal_distribution`'s output to each library, and
+// a seed has to be the same noise everywhere. Kept inside frames of `lens`'s shape, since `Refine`
+// refuses a match past its frame's edge (ADR 0082); so a ring with frames turned both ways cannot
+// be given noise here.
 inline std::vector<PairwiseResult> WithNoise(std::vector<PairwiseResult> pairs, double sigma,
                                              uint32_t seed, const Intrinsics& lens) {
   const int32_t width = lens.width;

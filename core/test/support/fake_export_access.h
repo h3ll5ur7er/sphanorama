@@ -8,8 +8,7 @@
 
 namespace sphanorama {
 
-// Records what left the device. Export is the one place bytes escape, so a test asserting
-// "nothing was exported" is as useful as one asserting the filename and payload.
+// Records what left the device, so a test can also assert that nothing did.
 class FakeExportAccess final : public IExportAccess {
  public:
   struct Artifact {

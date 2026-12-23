@@ -11,14 +11,8 @@
 namespace sphanorama::test {
 namespace {
 
-/**
- * The quoting survives a real shell, not a shell we imagine.
- *
- * **Asserted by running one**, because the failure being guarded against is the shell's parse and
- * not the string's contents — a test comparing `Quoted(x)` against an expected literal would pass
- * for an escape that `sh` reads differently from the author. `printf %s` writes the argument back
- * with nothing added, so what comes out is exactly what the shell decided the argument was.
- */
+// Asked of a real shell, because the shell's parse is what can go wrong: `printf %s` writes back
+// exactly the argument the shell made of it.
 TEST(ShellQuoting, APathWithAnApostropheReachesTheCommandIntact) {
   const std::string awkward = "/home/o'brien/my repo/$(touch pwned)/`id`; rm -rf x";
   const std::string command = "printf %s " + Quoted(awkward);

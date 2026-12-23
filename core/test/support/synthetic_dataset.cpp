@@ -25,8 +25,8 @@ Result<T> Refuse(std::string why) {
   return Err<T>(StatusCode::InvalidArgument, kComponent, std::move(why));
 }
 
-// One frame file, `width` x `height`, read as strictly as the generator writes it: a stale or cut
-// short file is still a picture, and a measurement against one is a number.
+// One frame file, `width` x `height`. Read strictly, because a stale or cut short file is still a
+// picture, and a measurement against one is still a number.
 Result<FrameRef> ReadFrame(IFrameStoreAccess& store, const fs::path& path, int32_t width,
                            int32_t height) {
   std::ifstream in(path, std::ios::binary);
@@ -67,8 +67,8 @@ Result<FrameRef> ReadFrame(IFrameStoreAccess& store, const fs::path& path, int32
   return frame;
 }
 
-// `node[name]`, or NaN with the name noted in `missing`. Asked for by name each time because OpenCV
-// answers 0 for a field that is not there, and a lens or a rotation of zeros is one that scores.
+// `node[name]`, or NaN with the name noted in `missing`. OpenCV answers 0 for a field that is not
+// there, and a lens or a rotation of zeros would be scored.
 double Number(const cv::FileNode& node, const char* name, std::string* missing) {
   const cv::FileNode field = node.isMap() ? node[name] : cv::FileNode();
   const double value = field.isReal() || field.isInt() ? static_cast<double>(field)
@@ -81,8 +81,8 @@ Result<SyntheticDataset> Load(IFrameStoreAccess& store, const fs::path& director
   const cv::FileStorage file((directory / "truth.json").string(),
                              cv::FileStorage::READ | cv::FileStorage::FORMAT_JSON);
 
-  // The one mistake nothing downstream could notice: read the other way round, every rotation
-  // scores as wrong by its own inverse.
+  // Read the other way round, every rotation scores as wrong by its own inverse, and nothing
+  // downstream could notice.
   const cv::FileNode convention = file["convention"];
   const cv::FileNode spelled = convention.isMap() ? convention["rotation"] : cv::FileNode();
   if (!spelled.isString() || static_cast<std::string>(spelled) != kRotationConvention) {

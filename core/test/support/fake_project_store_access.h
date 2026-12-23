@@ -9,10 +9,9 @@
 
 namespace sphanorama {
 
-// An in-memory document store. Documents only, never pixels — the same split the real IndexedDB
-// store keeps, so that a "resume the session" test exercises metadata reload rather than a
-// wholesale restore. Like the browser's it accepts a write before it is saved, so what a test reads
-// here is what this page holds, and `Reopen` is what the disk does.
+// An in-memory document store: documents only, never pixels, as the browser's. Like the browser's
+// it accepts a write before it is saved, so a read answers what this page holds, and `Reopen` is
+// what the disk holds.
 class FakeProjectStoreAccess final : public IProjectStoreAccess {
  public:
   Result<std::vector<ProjectId>> ListProjects() override;
@@ -22,9 +21,8 @@ class FakeProjectStoreAccess final : public IProjectStoreAccess {
   Status DeleteProject(ProjectId project) override;
 
   int WriteCount() const { return write_count_; }
-  // Reads of this key fail with `code`: no store here fails a read with anything but `NotFound`
-  // otherwise, and a caller must not read any other failure as absence. Chosen by the test, so a
-  // caller that answers a fixed code of its own instead of the store's can be told apart.
+  // Reads of this key fail with `code`. A caller must read no failure but `NotFound` as absence,
+  // and has to pass the store's own code on.
   void RefuseReadsOf(std::string key, StatusCode code = StatusCode::StorageQuotaExceeded) {
     unreadable_ = std::move(key);
     unreadable_code_ = code;

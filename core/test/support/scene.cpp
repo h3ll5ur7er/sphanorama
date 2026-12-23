@@ -18,8 +18,8 @@ namespace {
 
 constexpr double kDegPerRad = 180.0 / std::numbers::pi;
 
-// Uniform in [0, 1). Over the engine's raw draws, since what the standard's distributions make of
-// them is each library's own and a scene has to be the same picture on every toolchain.
+// Uniform in [0, 1). Over the engine's raw draws: the standard's distributions differ between
+// libraries, and a scene has to be the same picture everywhere.
 class Draws {
  public:
   explicit Draws(uint32_t seed) : engine_(seed) {}
@@ -152,8 +152,7 @@ Scene Inside(Room room) {
   return [shared](const Vec3& from, const Vec3& along) { return (*shared)(from, along); };
 }
 
-// The sensor's noise as a table of standard Gaussian draws, by Box-Muller over the engine's raw
-// ones for the reason `Draws` gives.
+// Standard Gaussian draws for the sensor's noise, by Box-Muller for the reason `Draws` gives.
 const std::vector<float>& GaussianDraws() {
   static const std::vector<float> table = [] {
     Draws draws(20);
