@@ -3,6 +3,10 @@
  *
  * Every stretch that is run from end to end or not at all first adds its length to a counter. The same
  * work then gives the same number on any machine, however busy, which no clock does.
+ *
+ * An instruction that copies or fills memory can move megabytes. It adds one for every byte, which is about
+ * what that takes: eight more copies of the picture at each step of a preview made the step take 30% more
+ * time and its count 25% higher.
  */
 
 const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
@@ -26,6 +30,7 @@ const OPERANDS = new Map([
   [2, [0x11, ...range(0x28, 0x3e)]],
 ].flatMap(([count, opcodes]) => opcodes.map((opcode) => [opcode, count])));
 
+const [COPY, FILL] = [10, 11];
 const MISC_OPERANDS = [0, 0, 0, 0, 0, 0, 0, 0, 2, 1, 2, 1, 2, 1, 2, 1, 1, 1];
 
 /** A number as the format writes it: seven bits a byte, the lowest first. */
@@ -109,21 +114,33 @@ class Reader {
   }
 }
 
-/** One function's body, with the counter stepped at the start of each stretch. */
-function counted(bytes, from, to, counter) {
+/** One function's body, with the counter stepped at the start of each stretch, and before what moves memory. */
+function counted(bytes, from, to, counter, moved) {
   const body = new Reader(bytes, from);
   for (let left = body.number(); left > 0; left -= 1) body.skipNumbers(2); // the local variables
   const parts = [bytes.subarray(from, body.at)];
+  // How much is moved lies on top of the stack, where it has to be again afterwards.
+  const countMoved = Uint8Array.from([
+    0x24, ...moved, 0x23, ...counter, 0x23, ...moved, // global.set, global.get, global.get
+    0xad, 0x7c, 0x24, ...counter, 0x23, ...moved, // to an i64, i64.add, global.set, global.get
+  ]);
   while (body.at < to) {
-    const start = body.at;
+    let start = body.at;
+    const stretch = [];
     let length = 0;
     for (let opcode; body.at < to && !ENDS_A_STRETCH.has(opcode); length += 1) {
+      const at = body.at;
       opcode = body.byte();
       body.skipOperands(opcode);
+      if (opcode === MISC && [COPY, FILL].includes(bytes[at + 1])) {
+        stretch.push(bytes.subarray(start, at), countMoved);
+        start = at;
+      }
     }
     parts.push(
       // global.get, i64.const, i64.add, global.set
       Uint8Array.from([0x23, ...counter, 0x42, ...positive(length), 0x7c, 0x24, ...counter]),
+      ...stretch,
       bytes.subarray(start, body.at),
     );
   }
@@ -148,8 +165,9 @@ export function countInstructions(bytes) {
     if (id === GLOBALS) {
       const own = module.number();
       globals += own;
-      // An i64 that can change, and is zero to begin with.
-      section(id, own + 1, [bytes.subarray(module.at, end), Uint8Array.from([0x7e, 1, 0x42, 0, 0x0b])]);
+      // An i64 and an i32 that can change, and are zero to begin with.
+      section(id, own + 2, [bytes.subarray(module.at, end),
+        Uint8Array.from([0x7e, 1, 0x42, 0, 0x0b, 0x7f, 1, 0x41, 0, 0x0b])]);
     } else if (id === EXPORTS) {
       const own = module.number();
       const name = Buffer.from('instructions');
@@ -160,7 +178,7 @@ export function countInstructions(bytes) {
       const bodies = [];
       for (let i = 0; i < functions; i += 1) {
         const length = module.number();
-        const body = counted(bytes, module.at, module.at + length, unsigned(globals));
+        const body = counted(bytes, module.at, module.at + length, unsigned(globals), unsigned(globals + 1));
         bodies.push(Uint8Array.from(unsigned(body.length)), body);
         module.at += length;
       }

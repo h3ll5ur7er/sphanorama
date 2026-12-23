@@ -95,7 +95,17 @@ describe('counting instructions', () => {
       0x20, 0, 0x20, 0, 0x20, 0, 0x1c, 1, 0x7f, //            one of two
     ]);
     expect(run(operands, 9).answer).toBe(9);
-    expect(run(operands, 9).ran).toBe(6 + 2 + 3 + 3 + 4 + 3 + 4 + 3 + 4 + 1);
+    // The fill's eleven bytes too.
+    expect(run(operands, 9).ran).toBe(6 + 2 + 3 + 3 + 4 + 3 + 4 + 11 + 3 + 4 + 1);
+  });
+
+  it('counts every byte that a copy or a fill moves', () => {
+    const copy = moduleOf([0x41, 0, 0x41, 0, 0x20, 0, 0xfc, 0x0a, 0, 0, 0x20, 0]);
+    const fill = moduleOf([0x41, 0, 0x41, 3, 0x20, 0, 0xfc, 0x0b, 0, 0x20, 0]);
+    for (const moves of [copy, fill]) {
+      expect(run(moves, 0)).toEqual({ answer: 0, ran: 6 });
+      expect(run(moves, 65536)).toEqual({ answer: 65536, ran: 6 + 65536 });
+    }
   });
 
   it('counts past a stretch longer than one byte can say', () => {

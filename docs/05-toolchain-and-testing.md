@@ -128,7 +128,7 @@ still for that long. It takes less than half a minute.
   differed by half. The count was the same every time, to the last instruction. So a limit can be a twentieth above
   it and still never fail for nothing.
 - **What it cannot see.** An instruction that waits for the one before it, or for memory, counts no more than one
-  that does not. A hash that took a photo a byte at a time made the first stage 16% slower and its count 5%
+  that does not. One that copies memory counts every byte it copies. A hash that took a photo a byte at a time made the first stage 16% slower and its count 5%
   higher. The page's own code is not counted either. The tool prints the seconds beside the counts: compare them
   on one quiet machine before and after a change meant to make something faster.
 - **When it fails,** or the size does: make the change cheaper, or raise the limit in the same commit and say in
