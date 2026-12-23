@@ -140,7 +140,7 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore) {
   let review: ReviewPanel | null = null;
   const loop: CaptureLoop = createCaptureLoop({
     core: core.captureSession,
-    drain: () => motion.drain(32),
+    drain: () => motion.drain(),
     pushMotion: (samples) => remote.pushMotion(flattenImuSamples(samples.map(toImuSample))),
     pushFrame() {
       const grabbed = grabFrame(viewfinder);

@@ -70,6 +70,9 @@ class CaptureSessionManager final : public ICaptureSessionManager {
     std::deque<FrameRef> frames;
     // Turned down by the tier, and offered again now and then.
     std::deque<FrameRef> refused;
+    // Ranked out of a full cell while these are on the disk and what took their place may not be. The
+    // document names them until it is.
+    std::vector<Candidate> displaced;
     // In no cell any more, and still to be forgotten.
     std::vector<FrameRef> dropped;
     bool document = false;
