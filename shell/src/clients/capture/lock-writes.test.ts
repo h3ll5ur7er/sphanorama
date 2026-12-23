@@ -1,10 +1,3 @@
-// The queue and the clock, tested where they can actually fail.
-//
-// This suite exists because a reviewer showed the browser test named for the clock — `a slow
-// camera spends its lock budget on the track, not in the queue` — passing with the enqueue-clock
-// defect reintroduced, at 400 ms per constraint and at 700 ms. Nothing in that arrangement ever
-// puts two writes on the chain at once, so the two clocks are indistinguishable through the page.
-// Contention is one line here.
 import { describe, expect, it, vi } from 'vitest';
 
 import { createLockWriteChain } from './lock-writes';
@@ -27,13 +20,7 @@ function slowCamera(ms: number) {
 
 describe('the lock write chain', () => {
   it('spends a write budget on the track, not in the queue', async () => {
-    // The defect this is named for, in the one arrangement that separates the two clocks: three
-    // writes, each taking two thirds of the budget. Every one reaches the track well inside its
-    // own three seconds; the third does not join the queue until four seconds in.
-    //
-    // With the clock started at enqueue the third is abandoned — and in the page that abandonment
-    // queues a release behind the write it gave up on, so the queue grows by one write per
-    // failure and every burst after the first is refused.
+    // Each takes two thirds of the budget, and the third reaches the track four seconds in.
     vi.useFakeTimers();
     try {
       const camera = slowCamera(2000);
@@ -57,9 +44,6 @@ describe('the lock write chain', () => {
   });
 
   it('gives up on a write the track never answers, and says it did not answer', async () => {
-    // "No answer" is not "refused". A caller told the second would fire a burst believing the
-    // camera had declined; a caller told the first knows nothing about the camera's state, which
-    // is the only honest thing to say and the reason `answered` is a separate field (ADR 0022).
     vi.useFakeTimers();
     try {
       const writeLocks = createLockWriteChain(() => new Promise<string>(() => {}), 3000);
@@ -79,10 +63,7 @@ describe('the lock write chain', () => {
   });
 
   it('does not let the queue advance past a write nobody is waiting for any more', async () => {
-    // The half that is easy to get backwards. The caller stops waiting; the *chain* does not — if
-    // it advanced on the timeout, the release queued behind a stuck write would reach the track
-    // first and the stuck one would land afterwards, ending a session with the camera locked.
-    // Which is the exact failure the ordering exists to prevent.
+    // A release that overtook the stuck write would be undone by it.
     vi.useFakeTimers();
     try {
       const asked: string[] = [];
@@ -111,8 +92,6 @@ describe('the lock write chain', () => {
   });
 
   it('carries on after a write the camera rejected', async () => {
-    // A camera that refuses a constraint is a supported outcome, and the release after it is
-    // exactly when the ordering matters most — so a rejection must not park the chain.
     const asked: string[] = [];
     const writeLocks = createLockWriteChain((wanted: string) => {
       asked.push(wanted);
