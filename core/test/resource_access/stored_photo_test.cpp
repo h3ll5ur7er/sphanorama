@@ -122,6 +122,15 @@ TEST(StoredPhoto, AnOddEdgeKeepsAColourOfItsOwn) {
   EXPECT_LE(FurthestApart(ReadBack(photo, 5, 3), photo), 2);
 }
 
+double FurthestInBrightness(const Bytes& photo, int32_t width, int32_t height) {
+  const Bytes back = ReadBack(photo, width, height);
+  double furthest = 0;
+  for (size_t at = 0; at < photo.size(); at += 4) {
+    furthest = std::max(furthest, std::abs(Luma(&photo[at]) - Luma(&back[at])));
+  }
+  return furthest;
+}
+
 // Features are found in the brightness, so that is what must not change. Colours near enough to grey
 // that none of them leaves the range when its square's mean colour is put on it.
 TEST(StoredPhoto, KeepsTheBrightnessOfEveryPixel) {
@@ -129,12 +138,23 @@ TEST(StoredPhoto, KeepsTheBrightnessOfEveryPixel) {
   const auto level = [&] { return static_cast<uint8_t>(90 + draws() % 76); };
   const Bytes photo =
       Drawn(64, 48, [&](int32_t, int32_t) { return Colour{level(), level(), level()}; });
-  const Bytes back = ReadBack(photo, 64, 48);
+  EXPECT_LT(FurthestInBrightness(photo, 64, 48), 1.5);
+}
+
+// Where one does leave the range it is cut off there, and its brightness goes with it. Every square of
+// black, white and the six strongest colours, which are the worst there are to within half a level.
+TEST(StoredPhoto, CanBeFortySevenLevelsOutBesideAStrongColour) {
   double furthest = 0;
-  for (size_t at = 0; at < photo.size(); at += 4) {
-    furthest = std::max(furthest, std::abs(Luma(&photo[at]) - Luma(&back[at])));
+  for (int square = 0; square < 8 * 8 * 8 * 8; ++square) {
+    const Bytes photo = Drawn(2, 2, [&](int32_t x, int32_t y) {
+      const int corner = square >> (3 * (2 * y + x));
+      const auto level = [&](int channel) { return static_cast<uint8_t>(corner >> channel & 1 ? 255 : 0); };
+      return Colour{level(0), level(1), level(2)};
+    });
+    furthest = std::max(furthest, FurthestInBrightness(photo, 2, 2));
   }
-  EXPECT_LT(furthest, 1.5);
+  EXPECT_GT(furthest, 45) << "ADR 0103 says more than there is";
+  EXPECT_LT(furthest, 47);
 }
 
 TEST(StoredPhoto, RefusesAPhotoThatIsNotOpaque) {
