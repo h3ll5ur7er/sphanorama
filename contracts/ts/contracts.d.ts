@@ -32,10 +32,7 @@ export type BuildId = number & { readonly __brand: 'BuildId' };
 
 export type BufferId = number & { readonly __brand: 'BufferId' };
 
-/**
- * ---------------------------------------------------------------- error model
- * No exceptions cross a layer boundary; every fallible call returns Result<T>.
- */
+/** No exceptions cross a layer boundary; every fallible call returns Result<T>. */
 export type StatusCode = 'Ok' | 'InvalidArgument' | 'NotFound' | 'FailedPrecondition' | 'Cancelled' | 'Unsupported' | 'SensorPermissionDenied' | 'SensorUnavailable' | 'CameraUnavailable' | 'FrameStoreExhausted' | 'StorageQuotaExceeded' | 'ComputeUnavailable' | 'RegistrationFailed' | 'InsufficientCoverage' | 'CodecFailure' | 'Internal';
 
 export interface Status {
@@ -46,7 +43,6 @@ export interface Status {
   detail: string;
 }
 
-/** ---------------------------------------------------------------- geometry */
 export interface Vec3 {
   x: number;
   y: number;
@@ -97,7 +93,6 @@ export interface Intrinsics {
   focalUncertainty: number;
 }
 
-/** ---------------------------------------------------------------- sensing */
 export interface ImuSample {
   timestampNs: number;
   /** rad/s */
@@ -166,7 +161,6 @@ export interface PoseSample {
 
 export type MotionCapability = 'None' | 'OrientationOnly' | 'GyroAccel' | 'GyroAccelMag';
 
-/** ---------------------------------------------------------------- pixels */
 export type PixelFormat = 'Unknown' | 'RGBA8' | 'BGRA8' | 'NV12' | 'I420' | 'Gray8' | 'EncodedJpeg';
 
 export type Residency = 'HeapPinned' | 'HeapEncoded' | 'GpuTexture' | 'Spilled';
@@ -231,7 +225,6 @@ export interface FramePreview {
   pixels: Uint8Array;
 }
 
-/** ---------------------------------------------------------------- capture plan */
 export type TessellationStrategy = 'Rings' | 'Geodesic' | 'Adaptive';
 
 export interface CapturePlanSpec {
@@ -311,7 +304,6 @@ export interface FoundGaps {
 
 export type NodeState = 'Pending' | 'Capturing' | 'Captured' | 'Satisfied' | 'Flagged' | 'Retaking';
 
-/** ---------------------------------------------------------------- candidates */
 export interface QualityScore {
   /** higher is better */
   sharpness: number;
@@ -364,7 +356,6 @@ export interface BurstSpec {
 }
 
 /**
- * ---------------------------------------------------------------- guidance
  * What the user should do about the cell guidance is naming.
  * `CellDone` is an *edge*: the manager emits it on the one tick a burst fills, and callers act on
  * it once — **unless that tick fails**. Releasing the camera's locks is the last thing a filled
@@ -445,7 +436,6 @@ export interface CoverageState {
   underOverlapped: NodeId[];
 }
 
-/** ---------------------------------------------------------------- build */
 export type Projection = 'Equirectangular' | 'Cubemap';
 
 export type QualityTier = 'Preview' | 'Standard' | 'Maximum';
@@ -480,7 +470,6 @@ export interface GhostReport {
   regions: GhostRegion[];
 }
 
-/** ---------------------------------------------------------------- export */
 export type EncodeFormat = 'Jpeg' | 'Avif' | 'Png';
 
 export interface EncodeSpec {
@@ -511,11 +500,6 @@ export interface PanoramaRef {
   preview: FrameRef;
 }
 
-/**
- * --------------------------------------------------- engine value types
- * Data has no layer: these cross engine contracts freely, which is exactly why they
- * live here rather than in any one engine's header.
- */
 export type PoseMode = 'Fused' | 'GyroOnly' | 'VisionOnly';
 
 /**
@@ -926,7 +910,6 @@ export interface SeamMap {
 }
 
 /**
- * ------------------------------------------------- platform value types
  * **Zero means "the platform will not say", on every measured field below.** Not "zero" and not a
  * default to improve on: an implementation that cannot answer must answer 0, and one that guesses
  * a plausible number is worse than one that says nothing, because a caller can act on a silence
@@ -1029,11 +1012,6 @@ export interface KernelArgs {
   scalars: number[];
 }
 
-/**
- * The one place that knows whether work runs on the GPU, on threads, or serially.
- * Both backends must produce numerically equivalent results; a differential test enforces it.
- * -------------------------------------------------- manager value types
- */
 export type FrameVerdict = 'Accepted' | 'RejectedQuality' | 'RejectedPose' | 'BurstComplete';
 
 export interface ProjectSummary {

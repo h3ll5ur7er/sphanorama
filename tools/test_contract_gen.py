@@ -242,14 +242,21 @@ class RealHeaderTest(unittest.TestCase):
     """The generator has to cope with the actual contract header, not just fixtures."""
 
     def setUp(self):
-        self.types = Path(__file__).parent.parent / "contracts/cpp/sphanorama/types.h"
+        self.contracts = Path(__file__).parent.parent / "contracts/cpp/sphanorama"
 
-    def test_the_real_types_header_parses(self):
-        module = contract_gen.parse(self.types.read_text())
-        names = {d.name for d in module.declarations}
+    def test_the_real_types_headers_parse(self):
+        names = {d.name for header in (self.contracts / "types").glob("*.h")
+                 for d in contract_gen.parse(header.read_text()).declarations}
         self.assertIn("FrameRef", names)
         self.assertIn("StatusCode", names)
         self.assertIn("NodeId", names)
+
+    def test_types_h_gathers_every_header_beside_it(self):
+        # The generator reads the types through these includes, so a header missing from them would
+        # reach neither the mirror nor the codec.
+        gathered = contract_gen.TYPES_INCLUDE_RE.findall((self.contracts / "types.h").read_text())
+        present = [f"types/{p.name}" for p in (self.contracts / "types").glob("*.h")]
+        self.assertCountEqual(gathered, present)
 
     def test_the_committed_mirror_is_up_to_date(self):
         # This is the drift check itself, run as a unit test so it fails locally before CI.
@@ -273,9 +280,11 @@ class CommandLineTest(unittest.TestCase):
     def test_check_mode_exits_nonzero_on_a_stale_mirror(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "contracts/cpp/sphanorama").mkdir(parents=True)
+            (root / "contracts/cpp/sphanorama/types").mkdir(parents=True)
             (root / "contracts/ts").mkdir(parents=True)
             (root / "contracts/cpp/sphanorama/types.h").write_text(
+                '#include "sphanorama/types/ids.h"\n')
+            (root / "contracts/cpp/sphanorama/types/ids.h").write_text(
                 PRELUDE + "using NodeId = Id<NodeTag>;\n" + POSTLUDE)
             (root / "contracts/ts/contracts.d.ts").write_text("stale\n")
             r = subprocess.run([sys.executable, str(self.script()), "--check", "--root", str(root)],
