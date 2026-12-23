@@ -27,11 +27,16 @@ double DegreesApart(const Quat& a, const Quat& b) { return AngleBetween(a, b) * 
 
 class Matching : public ::testing::Test {
  protected:
-  // `count` things frame `a` and frame `b` both hold, each where `turn` puts it in `b`.
-  void Agree(const Quat& turn, int count, const Intrinsics& lens) {
+  // `count` things frame `a` and frame `b` both hold, each up to `offDeg` from where `turn` puts it.
+  void Agree(const Quat& turn, int count, const Intrinsics& lens, double offDeg = 0) {
     for (int made = 0; made < count;) {
       const Pixel at{Uniform() * lens.width, Uniform() * lens.height};
-      const ProjectedPixel landed = Project(lens, Rotate(turn, Unproject(lens, at).direction));
+      const Vec3 exact = Rotate(turn, Unproject(lens, at).direction);
+      // About an axis across the direction, so all of the turn shows.
+      const double around = 2 * std::numbers::pi * Uniform();
+      const Vec3 aside{std::cos(around), std::sin(around), 0};
+      const Vec3 across{aside.y * exact.z, -aside.x * exact.z, aside.x * exact.y - aside.y * exact.x};
+      const ProjectedPixel landed = Project(lens, Rotate(Turn(across, offDeg * Uniform()), exact));
       if (!landed.valid || landed.pixel.x < 0 || landed.pixel.x > lens.width ||
           landed.pixel.y < 0 || landed.pixel.y > lens.height) {
         continue;
@@ -57,6 +62,8 @@ class Matching : public ::testing::Test {
   double Uniform() { return static_cast<double>(draws_()) / 4294967296.0; }
 
   std::mt19937 draws_{7};
+
+  std::vector<Pixel> a_, b_;
 
  private:
   // Row `n` of either set has the same descriptor, and no two rows of one set are alike, so the
@@ -95,7 +102,6 @@ class Matching : public ::testing::Test {
 
   MemoryFrameStoreAccess store_{1 << 24};
   FeatureRegistrationEngine engine_{store_, FeatureDetector::Orb};
-  std::vector<Pixel> a_, b_;
 };
 
 const Intrinsics kPhone = LensFromFieldOfView(51.9455, 66.0, 960, 1280);
@@ -124,6 +130,31 @@ TEST_F(Matching, ASensorTwelveDegreesOutLosesToThePixels) {
   ASSERT_TRUE(pair.ok()) << pair.status.detail;
   EXPECT_LT(DegreesApart(pair.value.relativeRotation, kStep), 0.1);
   EXPECT_TRUE(pair.value.accepted);
+}
+
+// The answer is the least-squares fit to the matches it says agree, and not what the search happened on:
+// what each of them would still turn it by comes to nothing in all.
+TEST_F(Matching, TheAnswerIsTheFitToEveryMatchThatAgrees) {
+  const Quat sensor = Normalize(Multiply(kStep, Turn(Vec3{1, 0, 0}, 5)));
+  for (uint32_t seed = 1; seed <= 40; ++seed) {
+    draws_.seed(seed);
+    a_.clear();
+    b_.clear();
+    Agree(kStep, 60, kPhone, 0.2);
+    Mismatch(60, kPhone);
+    const Result<PairwiseResult> pair = Estimate(sensor, kPhone);
+    ASSERT_TRUE(pair.ok()) << pair.status.detail;
+    Vec3 left{0, 0, 0};
+    for (const PixelMatch& match : pair.value.inlierMatches) {
+      const Vec3 at = Rotate(pair.value.relativeRotation,
+                             Unproject(kPhone, Pixel{match.ax, match.ay}).direction);
+      const Vec3 seen = Unproject(kPhone, Pixel{match.bx, match.by}).direction;
+      left.x += at.y * seen.z - at.z * seen.y;
+      left.y += at.z * seen.x - at.x * seen.z;
+      left.z += at.x * seen.y - at.y * seen.x;
+    }
+    EXPECT_LT(std::hypot(left.x, left.y, left.z) / pair.value.inliers * kDegPerRad, 1e-4) << seed;
+  }
 }
 
 }  // namespace

@@ -742,6 +742,8 @@ constexpr double kLoweRatio = 0.75;
 // lowers this to admit the algebraic minimum gets a SIGFPE in the search rather than a worse
 // estimate. Said here because this is the line they will edit; the draw says it too.
 constexpr size_t kMinimumCorrespondences = 8;
+// More than a fit needs to settle. A match going back and forth across the gate could keep one from it.
+constexpr int kMostRefits = 10;
 // The inlier gate, in pixels of reprojection error. Generous on purpose, per the skill's advice for
 // a first bound: a bound that exists and is loose beats a precise one that does not.
 constexpr double kInlierPx = 3.0;
@@ -1035,23 +1037,23 @@ Result<PairwiseResult> FitRotation(const std::vector<Vec3>& from, const std::vec
                                    std::to_string(bestInliers.size()));
   }
 
-  // Refit on every inlier, which is what makes the answer better than the three points that found
-  // it, and re-gate: the refit moves the rotation, so its inlier set is not the one it was fitted
-  // from and reporting the old count would overstate the agreement.
-  std::vector<Vec3> inFrom;
-  std::vector<Vec3> inTo;
-  for (size_t at : bestInliers) {
-    inFrom.push_back(from[at]);
-    inTo.push_back(to[at]);
-  }
-  cv::Matx33d refined = best;
-  if (KabschRotation(inFrom, inTo, &refined) && withinBound(refined)) {
-    std::vector<size_t> after;
-    countInliers(refined, &after);
-    if (after.size() >= bestInliers.size()) {
-      best = refined;
-      bestInliers = after;
+  // The least-squares fit to everything that agrees, made again until the same matches agree with it.
+  // Taken even where a match at the edge of the gate falls out: what the search found carries all of
+  // the scatter of the few matches it was drawn from.
+  for (int again = 0; again < kMostRefits; ++again) {
+    std::vector<Vec3> inFrom;
+    std::vector<Vec3> inTo;
+    for (const size_t at : bestInliers) {
+      inFrom.push_back(from[at]);
+      inTo.push_back(to[at]);
     }
+    cv::Matx33d refined;
+    if (!KabschRotation(inFrom, inTo, &refined) || !withinBound(refined)) break;
+    countInliers(refined, &candidate);
+    if (candidate.size() < kMinimumCorrespondences) break;
+    best = refined;
+    if (candidate == bestInliers) break;
+    std::swap(bestInliers, candidate);
   }
 
   // **Over the inliers, and bounded by `kInlierPx` by construction** — they are exactly the rows at

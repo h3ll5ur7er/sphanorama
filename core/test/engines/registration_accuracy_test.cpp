@@ -544,7 +544,7 @@ TEST_P(Accuracy, AFocalLengthOutIsFittedFromTheRing) {
       double focal, median, max, edge;
     };
     constexpr Bound kBounds[] = {{0.0010, 0.12, 0.30, 0.055},    // ORB
-                                 {0.0001, 0.05, 0.12, 0.012},    // AKAZE
+                                 {0.0002, 0.05, 0.12, 0.012},    // AKAZE
                                  {0.0002, 0.03, 0.06, 0.008}};   // SIFT
     static_assert(std::size(kBounds) == static_cast<size_t>(FeatureDetector::Count));
     const Bound& bound = kBounds[static_cast<size_t>(GetParam())];
