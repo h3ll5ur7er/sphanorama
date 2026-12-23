@@ -161,6 +161,8 @@ export function createReviewPanel(
   // thing the user was reading every time another cell completes.
   let opened: NodeId | null = null;
   const dots = new Map<NodeId, HTMLButtonElement>();
+  // The strip's rows, by the photo each one picks.
+  const buttons = new Map<CandidateId, HTMLButtonElement>();
   // Which open() call the strip belongs to. Every call this panel makes crosses a postMessage to
   // the worker the core runs in (ADR 0019), so two taps in quick succession are two answers in
   // flight with nothing promising they come back in the order they were asked. Drawing from
@@ -229,6 +231,16 @@ export function createReviewPanel(
     }
   }
 
+  function addDot(node: NodeId): HTMLButtonElement {
+    const dot = document.createElement('button');
+    dot.type = 'button';
+    dot.className = 'cell';
+    dot.addEventListener('click', () => { void open(node); });
+    elements.map.append(dot);
+    dots.set(node, dot);
+    return dot;
+  }
+
   function markOpened(): void {
     for (const [node, dot] of dots) dot.setAttribute('aria-pressed', String(node === opened));
   }
@@ -247,9 +259,18 @@ export function createReviewPanel(
     // showing what was asked for most recently, which is the only cell the rest of the panel
     // claims to be showing.
     if (ticket !== latest) return;
+    // The rows are about to be replaced, and an element that is removed loses the focus to the
+    // page. It goes back to the same photo's new row, or to the cell when that photo is gone.
+    const focused = [...buttons].find(([, button]) => button === document.activeElement)?.[0];
+    const restoreFocus = () => {
+      if (focused === undefined) return;
+      (buttons.get(focused) ?? dots.get(node))?.focus({ preventScroll: true });
+    };
+    buttons.clear();
     elements.strip.replaceChildren();
     if (!answered.ok) {
       elements.stripHeading.textContent = `Cell ${node} could not be read.`;
+      restoreFocus();
       return;
     }
 
@@ -356,28 +377,27 @@ export function createReviewPanel(
       item.append(button);
       elements.strip.append(item);
       rows.set(entry.candidate, thumbnail);
+      buttons.set(entry.candidate, button);
     }
+    restoreFocus();
     await fillPreviews(node, ticket, rows);
   }
 
   return {
     show(plan, coverage) {
       elements.panel.dataset.active = 'true';
-      elements.map.replaceChildren();
-      dots.clear();
+      // An earlier session drew its own cells on this map.
+      if (dots.size === 0) elements.map.replaceChildren();
       for (const cell of mapCoverage(plan, coverage)) {
-        const dot = document.createElement('button');
-        dot.type = 'button';
-        dot.className = 'cell';
+        // A cell that is drawn already is updated where it stands: replacing it would take the
+        // focus, or a tap that is half done, away with it.
+        const dot = dots.get(cell.node) ?? addDot(cell.node);
         dot.dataset.state = cell.state;
         dot.style.left = percent(cell.x);
         dot.style.top = percent(cell.y);
         dot.setAttribute(
           'aria-label',
           `Cell ${cell.node}, ${cell.state === 'hole' ? 'not captured' : 'captured'}`);
-        dot.addEventListener('click', () => { void open(cell.node); });
-        elements.map.append(dot);
-        dots.set(cell.node, dot);
       }
       markOpened();
     },

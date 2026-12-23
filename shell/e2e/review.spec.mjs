@@ -142,3 +142,64 @@ test('the review strip shows the frames, not just their scores', async ({ page }
     await server.close();
   }
 });
+
+test('the keyboard keeps its place through a pick and a cell completing', async ({ page }) => {
+  // Real key presses in a real browser, because focus falls back to the page the moment the
+  // element holding it is replaced, and nothing on screen says so.
+  const server = await serve();
+  try {
+    await page.goto(server.appUrl);
+    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    await page.locator('#enable').click();
+    await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
+    const shootACell = async (total) => {
+      await aimAtACell(page);
+      await viewfinderIsLive(page);
+      expect(await page.evaluate(() => window.sphanoramaCapture())).toBe(true);
+      await expect(page.locator('#coverage-map .cell[data-state="covered"]'))
+        .toHaveCount(total, { timeout: 15000 });
+    };
+    await shootACell(1);
+    await page.locator('#panel-toggle').click();
+
+    const focused = () => page.evaluate(() => {
+      const held = document.activeElement;
+      return {
+        cell: held.closest('#coverage-map') === null ? null : held.getAttribute('aria-label'),
+        photo: [...document.querySelectorAll('#strip button')].indexOf(held),
+        pressed: held.getAttribute('aria-pressed'),
+        ring: getComputedStyle(held).outlineColor,
+      };
+    });
+    const tabTo = async (there) => {
+      for (let press = 0; press < 80; press += 1) {
+        await page.keyboard.press('Tab');
+        if (there(await focused())) return;
+      }
+      throw new Error('80 presses of Tab did not reach it');
+    };
+
+    await tabTo((at) => at.cell !== null && !at.cell.includes('not captured'));
+    const { cell, ring } = await focused();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#strip-heading'))
+      .toHaveText(`${cell.split(',')[0]}: 5 photos, best first.`, { timeout: 15000 });
+    // The mark for the open cell does not hide where the keyboard is, and is not taken for it.
+    expect(await focused()).toEqual({ cell, photo: -1, pressed: 'true', ring });
+
+    await tabTo((at) => at.photo === 1);
+    await expect(page.locator('#coverage-map .cell[aria-pressed="true"]'))
+      .not.toHaveCSS('outline-color', ring);
+    expect(await focused()).toMatchObject({ pressed: 'false' });
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#strip button').nth(1))
+      .toHaveAttribute('aria-pressed', 'true', { timeout: 15000 });
+    expect(await focused()).toMatchObject({ photo: 1, pressed: 'true' });
+
+    await page.locator('#coverage-map .cell[aria-pressed="true"]').focus();
+    await shootACell(2);
+    expect(await focused()).toMatchObject({ cell, pressed: 'true' });
+  } finally {
+    await server.close();
+  }
+});

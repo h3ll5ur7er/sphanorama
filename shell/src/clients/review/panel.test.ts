@@ -963,3 +963,124 @@ describe('paintPreviewOnCanvas', () => {
     expect(canvas.dataset.preview).not.toBe('malformed');
   });
 });
+
+describe('keeping the keyboard where it was', () => {
+  /** On the page, because focus is the document's: a detached button cannot hold it. */
+  function mounted(): ReviewElements {
+    const ui = elements();
+    document.body.replaceChildren(ui.map, ui.strip);
+    return ui;
+  }
+  const twoOf = (first: number) => [candidate(first, 1), candidate(first + 1, 1)];
+
+  it('fills in a cell without replacing it, or adding it twice', () => {
+    const { core } = deferredCore();
+    const { paint } = recordingPainter();
+    const ui = mounted();
+    const panel = createReviewPanel(ui, core, paint);
+    panel.show(plan, { ...coverage, holes: [1, 2] as NodeId[] });
+    const dot = ui.map.querySelector<HTMLButtonElement>('.cell')!;
+    dot.focus();
+
+    panel.show(plan, { ...coverage, holes: [2] as NodeId[] });
+
+    expect(document.activeElement).toBe(dot);
+    expect(Array.from(ui.map.querySelectorAll('.cell'), (cell) => cell.getAttribute('aria-label')))
+      .toEqual(['Cell 1, captured', 'Cell 2, not captured']);
+    expect(dot.dataset.state).toBe('covered');
+  });
+
+  it('adds the cells a fill appended', () => {
+    const { core } = deferredCore();
+    const { paint } = recordingPainter();
+    const ui = mounted();
+    const panel = createReviewPanel(ui, core, paint);
+    panel.show(plan, coverage);
+    panel.show({ ...plan, nodes: [...plan.nodes, node(3, 45)] } as CapturePlan, coverage);
+    expect(ui.map.querySelectorAll('.cell')).toHaveLength(3);
+  });
+
+  it('starts from an empty map, since the last session drew on the same one', () => {
+    const { core } = deferredCore();
+    const { paint } = recordingPainter();
+    const ui = mounted();
+    createReviewPanel(ui, core, paint).show(plan, coverage);
+    createReviewPanel(ui, core, paint).show(plan, coverage);
+    expect(ui.map.querySelectorAll('.cell')).toHaveLength(2);
+  });
+
+  it('stays on the photo that was picked', async () => {
+    const { core, answer, recorded } = deferredCore();
+    const { paint } = recordingPainter();
+    const ui = mounted();
+    const panel = createReviewPanel(ui, core, paint);
+    panel.show(plan, coverage);
+    const opening = panel.open(1 as NodeId);
+    answer(1, twoOf(10));
+    await opening;
+
+    const second = ui.strip.querySelectorAll('button')[1];
+    second.focus();
+    second.click();
+    answer(1, twoOf(10));
+    await recorded();
+
+    expect(document.activeElement?.textContent).toContain('#11');
+    expect(document.activeElement?.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('goes back to the cell when the photo it was on is gone', async () => {
+    const { core, answer, recorded } = deferredCore();
+    const { paint } = recordingPainter();
+    const ui = mounted();
+    const panel = createReviewPanel(ui, core, paint);
+    panel.show(plan, coverage);
+    const opening = panel.open(1 as NodeId);
+    answer(1, twoOf(10));
+    await opening;
+
+    const second = ui.strip.querySelectorAll('button')[1];
+    second.focus();
+    second.click();
+    answer(1, twoOf(20));   // the cell was shot again while the pick was in flight
+    await recorded();
+
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Cell 1, captured');
+  });
+
+  it('goes back to the cell when its photos can no longer be read', async () => {
+    const { core, answer, recorded, killWorker } = deferredCore();
+    const { paint } = recordingPainter();
+    const ui = mounted();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const panel = createReviewPanel(ui, core, paint);
+    panel.show(plan, coverage);
+    const opening = panel.open(1 as NodeId);
+    answer(1, twoOf(10));
+    await opening;
+
+    const first = ui.strip.querySelector('button')!;
+    first.focus();
+    first.click();
+    killWorker();
+    await recorded();
+    await settle();
+
+    expect(ui.stripHeading.textContent).toBe('Cell 1 could not be read.');
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Cell 1, captured');
+  });
+
+  it('is left alone when it was somewhere else', async () => {
+    const { core, answer } = deferredCore();
+    const { paint } = recordingPainter();
+    const ui = mounted();
+    const panel = createReviewPanel(ui, core, paint);
+    panel.show(plan, coverage);
+    const other = ui.map.querySelectorAll<HTMLButtonElement>('.cell')[1];
+    other.focus();
+    const opening = panel.open(1 as NodeId);
+    answer(1, twoOf(10));
+    await opening;
+    expect(document.activeElement).toBe(other);
+  });
+});
