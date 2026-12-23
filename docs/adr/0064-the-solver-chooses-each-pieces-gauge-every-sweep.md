@@ -2,7 +2,8 @@
 
 **Status:** accepted. Withdraws the sweep table and the `590` that ADR 0062 published. Amended by
 [0095](0095-spread-features-a-tight-prior-and-a-solver-that-drops-a-wrong-pair.md),
-under which the solver leaves out a pair that the others contradict
+under which the solver leaves out a pair that the others contradict, and turns all the frames at once
+after each sweep, which withdraws the sweep counts and stopping figures below
 
 ## Context
 

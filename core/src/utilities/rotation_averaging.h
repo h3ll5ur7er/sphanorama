@@ -72,6 +72,8 @@ struct AveragedRotations {
   // decide.
   std::vector<int32_t> ambiguous;
 
+  // Each moves every frame to the average of what its edges and its anchor say, and then all the frames
+  // at once.
   int32_t sweeps = 0;
 
   // False when the sweeps ran out before the largest move fell under tolerance. The rotations are still
