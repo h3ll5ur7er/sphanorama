@@ -61,6 +61,8 @@ function rig() {
     toldMotion: '', began: [] as ProjectId[],
     /** Whether the panel is open. */
     panel: true,
+    /** Whether the other buttons that start a capture were told to wait. */
+    starting: false,
     /** Whether the sensor is on. */
     sensing: false,
     /** What the loop was told, in order, and whether it runs. */
@@ -111,6 +113,7 @@ function rig() {
     leaving: async () => { did.push('leaving'); },
     left: () => { did.push('left'); },
     pause: async () => { did.push('pause'); },
+    starting: (now) => { seen.starting = now; },
     openPanel: (open) => { seen.panel = open; },
     question: createQuestion(ask),
     ui,
@@ -172,8 +175,10 @@ describe('starting a capture', () => {
     await settle();
     r.offer(STORED);
     expect(r.offered()).toEqual([]);
+    expect(r.seen.starting).toBe(true);
     answer.give(ok(1 as SessionId));
     await settle();
+    expect(r.seen.starting).toBe(false);
     expect(r.seen.plans).toHaveLength(1);
     expect(r.did.filter((what) => what !== 'motion')).toEqual(['camera', 'create', 'begin']);
   });
@@ -328,6 +333,23 @@ describe('a start that comes to nothing', () => {
     r.world.saving = false;
     await r.press(r.ui.start);
     expect(r.ask.text.textContent).toMatch(/will be lost/);
+  });
+
+  it('leaves the keyboard where it was, or where it went meanwhile', async () => {
+    const elsewhere = r.ask.stay;
+    r.offer(null);
+    for (const goes of [false, true]) {
+      const answer = held<Result<ProjectId>>();
+      r.world.create = () => answer.answer;
+      r.ui.start.focus();
+      await r.press(r.ui.start);
+      // A browser takes the focus from a button that is disabled. This DOM does not.
+      elsewhere.focus();
+      if (!goes) elsewhere.blur();
+      answer.give(refused('Internal'));
+      await settle();
+      expect(document.activeElement).toBe(goes ? elsewhere : r.ui.start);
+    }
   });
 
   it('can be tried again after the core did not answer', async () => {
@@ -797,13 +819,15 @@ describe('changing to another capture', () => {
     await capturing();
     r.world.photos = 'refused';
     r.session.ended('done');
-    for (const leave of [() => r.session.open(OTHER), () => r.ui.start.click()]) {
-      leave();
-      await settle();
+    const listed = document.body.appendChild(document.createElement('button'));
+    listed.onclick = () => r.session.open(OTHER, listed);
+    for (const button of [listed, r.ui.start]) {
+      await r.press(button);
       expect(r.ask.text.textContent).toMatch(/not all photos.*lost/i);
       expect(r.did).toEqual([]);
       await r.press(r.ask.stay);
       expect(r.session.current()).toBe(STORED);
+      expect(document.activeElement).toBe(button);
     }
   });
 

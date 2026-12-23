@@ -62,9 +62,12 @@ let saving = true;
 /** Whether the running capture's photos are reaching the disk, which can fill up while the documents still fit. */
 let photosKept = true;
 function openPanel(open: boolean) {
+  const folds = !open && panel.dataset.open === 'true';
   panel.dataset.open = String(open);
   panelToggle.setAttribute('aria-expanded', String(open));
   panelToggle.textContent = panelToggleLabel(open, saving && photosKept);
+  // Everything else that can be pressed is in the panel.
+  if (folds) panelToggle.focus();
 }
 openPanel(true);
 panelToggle.addEventListener('click', () => openPanel(panel.dataset.open !== 'true'));
@@ -96,7 +99,7 @@ function startCore() {
  * `list` is the captures there are, read again when the open one is another, or has stopped.
  */
 function wireCapture(core: SphanoramaCore, remote: RemoteCore,
-                     list: { refresh(): void; count(): number }) {
+                     list: { refresh(): void; count(): number; hold(held: boolean): void }) {
   const device = createCameraAccess(navigator.mediaDevices);
   const motion = createMotionSensorAccess(window);
   const storage = createStorageRoom(navigator.storage);
@@ -273,6 +276,7 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore,
       list.refresh();
     },
     openPanel,
+    starting: (now) => list.hold(now),
     pause: () => new Promise((resolve) => { setTimeout(resolve, 50); }),
     question,
     ui: { stage, motion: motionState, start: el('enable'), resume: el('resume') },
@@ -364,7 +368,7 @@ function wireLibrary(core: SphanoramaCore, remote: RemoteCore, session: Session)
   const library = createLibrary(
     { section: el('library'), heading: el('library-heading'), list: el('library-list') },
     {
-      open: (project) => session.open(project),
+      open: (project, from) => session.open(project, from),
       async remove(project) {
         try {
           if (!await session.release(project)) return;
@@ -377,6 +381,7 @@ function wireLibrary(core: SphanoramaCore, remote: RemoteCore, session: Session)
           session.tell(`That capture was not deleted: ${String(cause)}.`);
         }
       },
+      leaveFocus: () => (el('enable').hidden ? panelToggle : el('enable')).focus(),
       // For a developer: `?record` in the address (docs/05 §5.6).
       ...(new URLSearchParams(location.search).has('record') && {
         record(project: ProjectId) {
@@ -390,6 +395,7 @@ function wireLibrary(core: SphanoramaCore, remote: RemoteCore, session: Session)
   return {
     read,
     count: () => count,
+    hold: (held: boolean) => library.hold(held),
     /** After something changed. A core that is gone lists nothing, and is reported elsewhere. */
     refresh() { read(false).catch(() => library.show([], null)); },
   };
@@ -399,7 +405,11 @@ async function main() {
   try {
     const { core, remote } = await startCore();
     let library: ReturnType<typeof wireLibrary> | null = null;
-    const list = { refresh: () => library?.refresh(), count: () => library?.count() ?? 0 };
+    const list = {
+      refresh: () => library?.refresh(),
+      count: () => library?.count() ?? 0,
+      hold: (held: boolean) => library?.hold(held),
+    };
     const session = wireCapture(core, remote, list);
 
     // On the way out, because a phone drops a background tab without warning. On the way back too:

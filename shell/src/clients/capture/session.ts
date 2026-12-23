@@ -63,6 +63,8 @@ export interface SessionPorts {
   left(): void;
   /** The panel is folded while the picture is the interface, and open when there is something to press. */
   openPanel(open: boolean): void;
+  /** Whether a capture is starting. Whatever else would start one does nothing until that is over. */
+  starting(now: boolean): void;
   /** Asks in place of the two buttons. */
   question: Asking;
   /** Resolves a moment later. */
@@ -87,8 +89,8 @@ export interface Session {
   offer(waiting: Waiting, say?: boolean): void;
   /** Says what came of something that was asked of another capture. */
   tell(line: string): void;
-  /** Goes on with this capture, in place of the one that is open. Called in a press. */
-  open(project: ProjectId): void;
+  /** Goes on with this capture, in place of the one that is open. Called in a press, of `from`. */
+  open(project: ProjectId, from?: HTMLElement): void;
   /** The project whose session is open. */
   current(): ProjectId | null;
   /** Ends the session if it is this project's, and says whether the project is free of it. */
@@ -418,8 +420,10 @@ export function createSession(ports: SessionPorts): Session {
   const attempt = (pressed: Button | null, start: () => Promise<void>) => {
     if (starting) return;
     starting = true;
+    const focused = document.activeElement;
     ui.start.disabled = true;
     ui.resume.disabled = true;
+    ports.starting(true);
     underWay = start()
       .catch((cause: unknown) => {
         stage(`could not start: ${cause instanceof Error ? cause.message : String(cause)}`);
@@ -431,6 +435,9 @@ export function createSession(ports: SessionPorts): Session {
       })
       .finally(() => {
         starting = false;
+        ports.starting(false);
+        // A browser takes the focus from a button that is disabled.
+        if (focused instanceof HTMLElement && document.activeElement === document.body) focused.focus();
         if (!leftWhileStarting) return;
         leftWhileStarting = false;
         // A start that was refused has left the camera on for another try, and its sensor is off.
@@ -469,7 +476,7 @@ export function createSession(ports: SessionPorts): Session {
   };
 
   /** Says what a press would cost before it does it, and first what it would cost the open capture. */
-  const askFirst = (question: Question | null, from: HTMLElement | null, go: () => void) => {
+  const askFirst = (question: Question | null, from: HTMLElement | undefined, go: () => void) => {
     if (starting) return;
     const asked = (project !== null && LEAVE_UNSAVED[ports.photos()]) || question;
     if (asked === null) go();
@@ -513,7 +520,7 @@ export function createSession(ports: SessionPorts): Session {
 
     tell: (line) => { ui.stage.textContent = stuck === null ? line : `${line} ${stuck}`; },
 
-    open: (stored) => askFirst(null, null, () => change(null, stored)),
+    open: (stored, from) => askFirst(null, from, () => change(null, stored)),
 
     current: () => project,
 

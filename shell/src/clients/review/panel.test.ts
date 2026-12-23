@@ -938,6 +938,31 @@ describe('asking for a cell again', () => {
 });
 
 describe('keeping the keyboard where it was', () => {
+  it('goes back to the button for a retake that was refused, unless it went elsewhere', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const elsewhere = document.createElement('button');
+    for (const goes of [false, true]) {
+      let refuse = () => {};
+      const { core, answer } = deferredCore();
+      const ui = elements();
+      const panel = createReviewPanel(ui, {
+        ...core, retake: () => new Promise((resolve) => { refuse = () => resolve({ ok: false }); }),
+      }, recordingPainter().paint);
+      document.body.replaceChildren(ui.retake, elsewhere);
+      panel.show(plan, coverage);
+      const opening = panel.open(1 as NodeId);
+      answer(1, [candidate(10, 1)]);
+      await opening;
+      ui.retake.click();
+      // A browser takes the focus from a button that is disabled. This DOM does not.
+      elsewhere.focus();
+      if (!goes) elsewhere.blur();
+      refuse();
+      await settle();
+      expect(document.activeElement).toBe(goes ? elsewhere : ui.retake);
+    }
+  });
+
   /** On the page, because focus is the document's: a detached button cannot hold it. */
   function mounted(): ReviewElements {
     const ui = elements();

@@ -202,6 +202,7 @@ test('a cell can be retaken, beside the photos it has', async ({ page }) => {
     await page.getByRole('button', { name: 'Retake this cell' }).click();
 
     await expect(page.locator('#panel')).toHaveAttribute('data-open', 'false');
+    await expect(page.locator('#panel-toggle')).toBeFocused();
     expect(await countCandidates(page)).toBe(5);
     // Guidance is back on the cell and fires by itself. A cell keeps the best eight.
     await expect.poll(() => countCandidates(page), { timeout: 20000 }).toBe(8);

@@ -14,10 +14,15 @@ export interface LibraryElements {
 }
 
 export interface LibraryPorts {
-  /** Goes on with a capture. Called inside the press, which is when a browser asks for the camera. */
-  open(project: ProjectId): void;
+  /**
+   * Goes on with a capture. Called inside the press, which is when a browser asks for the camera. `from` is
+   * the button, for the focus to come back to.
+   */
+  open(project: ProjectId, from: HTMLElement): void;
   /** Deletes a capture and shows the list again, or says why not. Never rejects. */
   remove(project: ProjectId): Promise<void>;
+  /** Puts the focus on what the page offers besides the list, which is gone with its last capture. */
+  leaveFocus(): void;
   /** Saves a capture's photos and session as a file. Only for a page that was asked to offer it. */
   record?(project: ProjectId): void;
 }
@@ -25,6 +30,8 @@ export interface LibraryPorts {
 export interface Library {
   /** Draws these captures, in place of the ones before. `open` is the one with a session. */
   show(captures: readonly ProjectSummary[], open: ProjectId | null): void;
+  /** While a capture is starting, whoever started it, none can be opened. */
+  hold(held: boolean): void;
 }
 
 const DELETE: Question = {
@@ -53,11 +60,14 @@ export function describeCapture(capture: ProjectSummary, isOpen: boolean):
 
 interface Row {
   item: HTMLElement;
+  /** Sets which of its buttons can be pressed now. */
+  enable(): void;
   update(capture: ProjectSummary, isOpen: boolean): void;
 }
 
 export function createLibrary(ui: LibraryElements, ports: LibraryPorts): Library {
   const rows = new Map<ProjectId, Row>();
+  let held = false;
 
   const make = (project: ProjectId): Row => {
     const add = <K extends keyof HTMLElementTagNameMap>(tag: K, into: HTMLElement, name = '') => {
@@ -94,19 +104,29 @@ export function createLibrary(ui: LibraryElements, ports: LibraryPorts): Library
       instead: buttons, box, text, stay: button(box, DELETE.stay), go: button(box, DELETE.go),
     });
 
-    open.onclick = () => ports.open(project);
+    let removing = false;
+    const enable = () => {
+      open.disabled = held || removing;
+      remove.disabled = removing;
+    };
+    enable();
+
+    open.onclick = () => ports.open(project, open);
     remove.onclick = () => question.ask(DELETE, () => {
-      open.disabled = true;
-      remove.disabled = true;
+      removing = true;
+      enable();
       void ports.remove(project).then(() => {
-        open.disabled = false;
-        remove.disabled = false;
-        if (!rows.has(project)) ui.heading.focus();
+        removing = false;
+        enable();
+        if (rows.has(project)) remove.focus();
+        else if (rows.size > 0) ui.heading.focus();
+        else ports.leaveFocus();
       });
     }, () => remove.focus());
 
     return {
       item,
+      enable,
       update(capture, isOpen) {
         const { line, canOpen } = describeCapture(capture, isOpen);
         title.textContent = capture.title;
@@ -136,6 +156,11 @@ export function createLibrary(ui: LibraryElements, ports: LibraryPorts): Library
         if (there !== row.item) ui.list.insertBefore(row.item, there ?? null);
       });
       ui.section.hidden = captures.length === 0;
+    },
+
+    hold(now) {
+      held = now;
+      for (const row of rows.values()) row.enable();
     },
   };
 }
