@@ -440,6 +440,8 @@ export function createSession(ports: SessionPorts): Session {
     plan = null;
     resting = null;
     atRest = () => {};
+    // The line is written by whoever left. Until then it is about a capture that is over.
+    ui.stage.dataset.session = 'none' satisfies Open;
     ports.left();
     return ended.ok;
   };

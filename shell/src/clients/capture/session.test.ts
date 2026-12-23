@@ -588,6 +588,15 @@ describe('the state beside the line', () => {
     r.session.tell('That capture was not deleted.');
     expect(state()).toBe('resumed');
   });
+
+  it('says that none is open as soon as one has been left, whatever the line says next', async () => {
+    r.offer(STORED);
+    await r.press(r.ui.resume);
+    expect(await r.session.release(STORED)).toBe(true);
+    expect(state()).toBe('none');
+    r.session.tell('That capture was not deleted.');
+    expect(state()).toBe('none');
+  });
 });
 
 describe('picking a capture back up', () => {
