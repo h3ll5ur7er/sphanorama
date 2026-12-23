@@ -5,6 +5,7 @@
 #include <numbers>
 #include <string>
 
+#include "resource_access/frame_store_access/pinned_frame.h"
 #include "utilities/camera_model.h"
 #include "utilities/quaternion.h"
 #include "utilities/saved_capture.h"
@@ -524,22 +525,19 @@ Result<PanoramaRef> PanoramaBuildManager::Panorama(BuildId id) {
 Result<FramePreview> PanoramaBuildManager::PanoramaPreview(BuildId id) {
   SPH_TRY(const PanoramaRef panorama, Panorama(id));
   const FrameRef& frame = panorama.preview;
-  SPH_TRY(const std::span<uint8_t> bytes, frames_.Pin(frame));
+  SPH_TRY(PinnedFrame pixels, PinnedFrame::Open(frames_, frame));
   // Row by row, since a frame's rows are `stride` apart and the page wants them packed.
   const size_t row = static_cast<size_t>(frame.width) * 4;
-  const size_t rows = static_cast<size_t>(frame.height);
-  const size_t stride = static_cast<size_t>(frame.stride);
   FramePreview preview;
   preview.frame = frame.id;
   preview.width = frame.width;
   preview.height = frame.height;
   preview.format = PixelFormat::RGBA8;
-  preview.pixels.resize(row * rows);
-  for (size_t y = 0; y < rows; ++y) {
-    const auto from = bytes.subspan(y * stride, row);
-    std::copy(from.begin(), from.end(), preview.pixels.begin() + static_cast<ptrdiff_t>(row * y));
+  preview.pixels.resize(row * static_cast<size_t>(frame.height));
+  for (int32_t y = 0; y < frame.height; ++y) {
+    std::copy_n(pixels.Row(y), row, preview.pixels.data() + row * static_cast<size_t>(y));
   }
-  if (Status released = frames_.Release(frame); !released.ok()) return released;
+  if (Status released = pixels.Release(); !released.ok()) return released;
   return Ok(std::move(preview));
 }
 

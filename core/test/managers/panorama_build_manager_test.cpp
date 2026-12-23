@@ -72,8 +72,8 @@ class ScriptedRegistrationEngine final : public IRegistrationEngine {
   Result<PairwiseResult> EstimatePairwise(const FeatureSet& a, const FeatureSet& b,
                                           const Quat& prior, const Intrinsics& lens) override {
     asked.push_back({a.frame, b.frame, prior, lens});
-    // The real engine's `BorrowedFrame` discards a refused `Release`, which leaves the set's frame
-    // pinned behind a call that answered.
+    // The real engine drops a refused `Release`, which leaves the set's frame pinned behind a call
+    // that answered.
     if (leaveFeaturesPinned) (void)store_.Pin(a.descriptors);
     if (auto found = pairFailures.find({a.frame.value, b.frame.value});
         found != pairFailures.end()) {
@@ -184,6 +184,7 @@ class ScriptedCompositionEngine final : public ICompositionEngine {
     auto answer = store_.Allocate(maxWidth + paddedBy, maxWidth / 2, PixelFormat::RGBA8);
     if (!answer.ok()) return answer.status;
     answer.value.width = maxWidth;
+    answer.value.height += claimedRows;
     if (!failure.ok()) {
       // The contract's hardest refusal: the answer could not be taken back, so it comes back in
       // the value, pinned, for the caller to release and forget.
@@ -207,6 +208,8 @@ class ScriptedCompositionEngine final : public ICompositionEngine {
   // Pixels past the end of each row: a `FrameRef` says where its rows start, and nothing promises a
   // store will lay them end to end.
   int32_t paddedBy = 0;
+  // Rows the picture's handle claims and its bytes do not have.
+  int32_t claimedRows = 0;
 
  private:
   IFrameStoreAccess& store_;
@@ -1403,7 +1406,7 @@ TEST_F(PanoramaBuildManagerTest, AFeatureFrameEveryPairLeftPinnedIsStillGivenBac
 }
 
 // A feature set's frames are the build's alone, so a pin on one is an engine's that could not
-// release it — the real engine's `BorrowedFrame` discards a refused `Release` — and nothing but
+// release it — the real engine drops a refused `Release` — and nothing but
 // the build can name the frame to release it.
 TEST_F(PanoramaBuildManagerTest, AFeatureFrameAnEngineLeftPinnedIsStillGivenBack) {
   CaptureRing(3);
@@ -1578,6 +1581,18 @@ TEST_F(PanoramaBuildManagerTest, APreviewsRowsAreReadWhereTheFrameSaysTheyStart)
       ASSERT_EQ(preview.value.pixels[y * row + x], Patterned(y * stride + x)) << y << ", " << x;
     }
   }
+}
+
+// Refused as every reader of a frame refuses it (`frame_readers_test.cpp`), and let go of.
+TEST_F(PanoramaBuildManagerTest, APictureWithFewerRowsThanItClaimsIsNotReadPastItsEnd) {
+  composition_.claimedRows = 1;
+  CaptureRing(3);
+  auto build = manager_.Start(kProject, BuildSpec{});
+  ASSERT_TRUE(build.ok());
+  ASSERT_EQ(RunToEnd(build.value).back().stage, BuildStage::Complete);
+  EXPECT_EQ(manager_.PanoramaPreview(build.value).status.code, StatusCode::InvalidArgument);
+  EXPECT_EQ(store_.ResidencyOf(manager_.Panorama(build.value).value.preview).value,
+            Residency::HeapEncoded);
 }
 
 // The same refusals `Panorama` gives, for the same reasons.

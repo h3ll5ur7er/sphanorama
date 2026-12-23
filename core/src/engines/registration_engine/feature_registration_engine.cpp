@@ -20,6 +20,7 @@
 #include <utility>
 #include <vector>
 
+#include "resource_access/frame_store_access/pinned_frame.h"
 #include "utilities/camera_model.h"
 #include "utilities/pixel_format.h"
 #include "utilities/quaternion.h"
@@ -47,26 +48,6 @@ constexpr const char* kComponent = "FeatureRegistrationEngine";
 // x and y as two float32s. The smallest thing a matcher needs, and the reason the keypoint frame
 // exists separately from the descriptor frame: their row widths differ per detector.
 constexpr int32_t kKeypointBytes = 8;
-
-// How a format carries its luma, and the one place that is decided.
-enum class LumaKind { None, Planar, FourChannel };
-
-LumaKind LumaKindOf(PixelFormat format) {
-  switch (format) {
-    case PixelFormat::Gray8:
-    case PixelFormat::NV12:
-    case PixelFormat::I420:
-      // All three lead with a full-resolution luma plane, which is all a detector reads.
-      return LumaKind::Planar;
-    case PixelFormat::RGBA8:
-    case PixelFormat::BGRA8:
-      return LumaKind::FourChannel;
-    default:
-      return LumaKind::None;
-  }
-}
-
-bool HasReadableLuma(PixelFormat format) { return LumaKindOf(format) != LumaKind::None; }
 
 // How many grey levels a corner has to stand out by. OpenCV's own 20 finds nothing on a carpet or a
 // painted wall, whose marks are about ten levels apart; a frame's noise is about two.
@@ -98,37 +79,17 @@ cv::Ptr<cv::Feature2D> Make(FeatureDetector detector) {
   return {};
 }
 
-// Bytes one pixel takes in the row this engine reads: from `LumaKindOf`, so that the bounds are checked
-// at the width the read steps by.
-int64_t LumaRowBytesPerPixel(PixelFormat format) {
-  switch (LumaKindOf(format)) {
-    case LumaKind::FourChannel:
-      return 4;
-    case LumaKind::Planar:
-      return 1;
-    case LumaKind::None:
-      break;
+// The luma plane as a single-channel Mat, without copying where the frame leads with one.
+cv::Mat LumaOf(const FrameRef& frame, const PinnedFrame& pixels) {
+  const size_t stride = static_cast<size_t>(frame.stride);
+  if (BytesPerPixel(frame.format) != 4) {
+    return cv::Mat(frame.height, frame.width, CV_8UC1, pixels.Row(0), stride);
   }
-  return 0;
-}
-
-// The luma plane as a single-channel Mat, without copying where the layout already allows it.
-cv::Mat LumaOf(const FrameRef& frame, std::span<uint8_t> bytes, size_t stride) {
-  switch (LumaKindOf(frame.format)) {
-    case LumaKind::Planar:
-      return cv::Mat(frame.height, frame.width, CV_8UC1, bytes.data(), stride);
-    case LumaKind::FourChannel: {
-      const cv::Mat colour(frame.height, frame.width, CV_8UC4, bytes.data(), stride);
-      cv::Mat grey;
-      cv::cvtColor(colour, grey,
-                   frame.format == PixelFormat::RGBA8 ? cv::COLOR_RGBA2GRAY : cv::COLOR_BGRA2GRAY);
-      return grey;
-    }
-    case LumaKind::None:
-      // Refused by `Extract` before the frame is pinned.
-      break;
-  }
-  return {};
+  const cv::Mat colour(frame.height, frame.width, CV_8UC4, pixels.Row(0), stride);
+  cv::Mat grey;
+  cv::cvtColor(colour, grey,
+               frame.format == PixelFormat::RGBA8 ? cv::COLOR_RGBA2GRAY : cv::COLOR_BGRA2GRAY);
+  return grey;
 }
 
 // A frame this engine allocated, forgotten again unless the extraction commits it. A destructor, because
@@ -216,69 +177,8 @@ std::vector<cv::KeyPoint> SpreadOverTheFrame(const std::vector<cv::KeyPoint>& fo
 }  // namespace
 
 Result<FeatureSet> FeatureRegistrationEngine::Extract(const FrameRef& frame) {
-  if (!HasReadableLuma(frame.format)) {
-    return Err<FeatureSet>(StatusCode::Unsupported, kComponent,
-                           "this frame has no luma plane to read; an encoded frame needs decoding "
-                           "before features can be found in it");
-  }
-  if (frame.width <= 0 || frame.height <= 0) {
-    return Err<FeatureSet>(StatusCode::InvalidArgument, kComponent, "a frame with no pixels");
-  }
-
-  Result<std::span<uint8_t>> pinned = frames_.Pin(frame);
-  if (!pinned.ok()) return pinned.status;
-
-  // Released on every path out, failures and exceptions included. Pin promises the mapping until
-  // Release, and an engine that kept one would pin a frame per extraction until the session ended.
-  struct Unpin {
-    IFrameStoreAccess& frames;
-    const FrameRef& frame;
-    ~Unpin() { (void)frames.Release(frame); }
-  } unpin{frames_, frame};
-
-  // A `FrameRef` is the caller's account of a frame, and the store finds the frame by its id alone. So
-  // what the handle claims is checked against what the store handed over, in int64, since an int32
-  // width times four can overflow.
-  const int64_t bytesPerPixel = LumaRowBytesPerPixel(frame.format);
-  const int64_t rowBytes = static_cast<int64_t>(frame.width) * bytesPerPixel;
-  const int64_t stride = frame.stride > 0 ? frame.stride : rowBytes;
-  if (stride < rowBytes) {
-    // In bounds, but rows that overlap are not a frame anybody allocated.
-    return Err<FeatureSet>(StatusCode::InvalidArgument, kComponent,
-                           "this frame's stride is narrower than one row of it");
-  }
-  const int64_t held = static_cast<int64_t>(pinned.value.size());
-  // Asked by division, because it is the product that can overflow.
-  const int64_t rows = static_cast<int64_t>(frame.height) - 1;
-  if (rows > 0) {
-    // `rows * stride + rowBytes <= held`, without forming the product. A row wider than the whole frame
-    // makes the right side negative, and is refused by it too.
-    if (stride > (held - rowBytes) / rows) {
-      return Err<FeatureSet>(StatusCode::InvalidArgument, kComponent,
-                             "this frame claims more pixels than the store is holding for it");
-    }
-  } else if (rowBytes > held) {
-    return Err<FeatureSet>(StatusCode::InvalidArgument, kComponent,
-                           "this frame claims more pixels than the store is holding for it");
-  }
-  // A planar frame holds chroma after its luma, so rows that fit the bytes can still run past the picture.
-  if (BytesPerPixel(frame.format) <= 0) {
-    // `FrameByteSize` counts packed bytes, so a stride wider than the width would buy room for rows of
-    // chroma. No store pads planar rows, but a stride can be read from a saved session.
-    if (stride != rowBytes) {
-      return Err<FeatureSet>(StatusCode::InvalidArgument, kComponent,
-                             "a planar frame's rows must be packed; this one claims a stride wider "
-                             "than its width, which would hide chroma behind the claim");
-    }
-    const int64_t whole = FrameByteSize(frame.width, frame.height, frame.format);
-    if (whole <= 0 || whole > held) {
-      return Err<FeatureSet>(StatusCode::InvalidArgument, kComponent,
-                             "this frame claims more rows of picture than the store is holding for "
-                             "it; the bytes past the luma plane are chroma");
-    }
-  }
-
-  const cv::Mat luma = LumaOf(frame, pinned.value, static_cast<size_t>(stride));
+  SPH_TRY(const PinnedFrame pixels, PinnedFrame::Open(frames_, frame));
+  const cv::Mat luma = LumaOf(frame, pixels);
 
   cv::Ptr<cv::Feature2D> detector = Make(detector_);
   if (!detector) {
@@ -388,29 +288,6 @@ Result<FeatureSet> FeatureRegistrationEngine::ExtractFeatures(const FrameRef& fr
 }
 
 namespace {
-
-// A frame this call was handed, pinned for the length of it and given back, and never forgotten: it is
-// the caller's, who may estimate the same pair again.
-class BorrowedFrame {
- public:
-  BorrowedFrame(IFrameStoreAccess& frames, const FrameRef& frame) : frames_(frames), frame_(frame) {}
-  ~BorrowedFrame() {
-    if (pinned_) (void)frames_.Release(frame_);
-  }
-  BorrowedFrame(const BorrowedFrame&) = delete;
-  BorrowedFrame& operator=(const BorrowedFrame&) = delete;
-
-  Result<std::span<uint8_t>> Pin() {
-    Result<std::span<uint8_t>> pinned = frames_.Pin(frame_);
-    if (pinned.ok()) pinned_ = true;
-    return pinned;
-  }
-
- private:
-  IFrameStoreAccess& frames_;
-  FrameRef frame_;
-  bool pinned_ = false;
-};
 
 /**
  * The direction a keypoint names, or none: `Unproject` refuses rather than guessing (ADR 0046).
@@ -554,26 +431,23 @@ constexpr double kRansacConfidence = 0.99;
 // of it at once can lose a pair, which leaves a seam where a wrong pair bends the sphere.
 constexpr double kPriorBoundDeg = 15.0;
 
+// What of the rows a set counts its frames do not have, or null: a set is a value its caller fills in.
+const char* RowsMissing(const FeatureSet& set) {
+  if (set.keypoints.width < kKeypointBytes) return "a keypoint frame's rows are too short for one";
+  if (set.keypoints.height < set.count) return "a keypoint frame has fewer rows than its set counts";
+  if (set.descriptors.height < set.count) {
+    return "a descriptor frame has fewer rows than its set counts";
+  }
+  return nullptr;
+}
+
 // The keypoint rows of a set as directions, one for every row.
-Result<std::vector<Bearing>> ReadBearings(const FeatureSet& set, std::span<uint8_t> rows,
+Result<std::vector<Bearing>> ReadBearings(const FeatureSet& set, const PinnedFrame& rows,
                                           const Intrinsics& lens) {
-  // The frame's own stride, since a store may pad its rows.
-  const int64_t pitch = set.keypoints.stride > 0 ? set.keypoints.stride : kKeypointBytes;
-  if (pitch < kKeypointBytes) {
-    return Err<std::vector<Bearing>>(StatusCode::InvalidArgument, kComponent,
-                                     "the keypoint frame's stride is narrower than one row");
-  }
-  // By division, because the product can wrap where `size_t` is 32 bits.
-  if (set.count > 0 && static_cast<int64_t>(rows.size()) / pitch < set.count) {
-    return Err<std::vector<Bearing>>(StatusCode::InvalidArgument, kComponent,
-                                     "the keypoint frame holds fewer bytes than its own row count "
-                                     "needs");
-  }
   std::vector<Bearing> bearings(static_cast<size_t>(set.count));
   for (int32_t row = 0; row < set.count; ++row) {
     float xy[2] = {0, 0};
-    std::memcpy(xy, rows.data() + static_cast<size_t>(row) * static_cast<size_t>(pitch),
-                sizeof(xy));
+    std::memcpy(xy, rows.Row(row), sizeof(xy));
     const Pixel pixel{static_cast<double>(xy[0]), static_cast<double>(xy[1])};
     // The shape the set names decides which way round the lens reads it (ADR 0082), so a keypoint
     // past that frame's edge was found in another frame, read the wrong way round.
@@ -604,41 +478,15 @@ int DescriptorType(FeatureDetector detector) {
 }
 
 /** The descriptor rows as a `cv::Mat` over the pinned bytes — a view, copied by nothing. */
-Result<cv::Mat> ReadDescriptors(const FeatureSet& set, std::span<uint8_t> rows, int type) {
-  if (set.count <= 0 || rows.empty()) {
-    return Err<cv::Mat>(StatusCode::InvalidArgument, kComponent, "no descriptor rows to read");
-  }
-  // The frame's own stride, since a set may name fewer rows than its frame holds. The division is for
-  // a store that leaves the stride unset.
-  const int64_t pitch = set.descriptors.stride > 0
-                            ? set.descriptors.stride
-                            : static_cast<int64_t>(rows.size() / static_cast<size_t>(set.count));
-  if (pitch <= 0) {
+Result<cv::Mat> ReadDescriptors(const FeatureSet& set, const PinnedFrame& rows, int type) {
+  const int32_t element = CV_ELEM_SIZE(type);
+  if (set.descriptors.width % element != 0 || set.descriptors.stride % element != 0) {
     return Err<cv::Mat>(StatusCode::InvalidArgument, kComponent,
-                        "the descriptor frame holds fewer bytes than one row per feature");
+                        "the descriptor rows are not a whole number of elements wide, or apart, for "
+                        "the detector that wrote them");
   }
-  if (pitch < set.descriptors.width) {
-    return Err<cv::Mat>(StatusCode::InvalidArgument, kComponent,
-                        "the descriptor frame's stride is narrower than one row");
-  }
-  // By division, because the product can wrap where `size_t` is 32 bits.
-  if (static_cast<int64_t>(rows.size()) / pitch < set.count) {
-    return Err<cv::Mat>(StatusCode::InvalidArgument, kComponent,
-                        "the descriptor frame holds fewer bytes than its own row count needs");
-  }
-  const int64_t element = static_cast<int64_t>(CV_ELEM_SIZE(type));
-  if (pitch % element != 0) {
-    return Err<cv::Mat>(StatusCode::InvalidArgument, kComponent,
-                        "the descriptor rows are not a whole number of elements wide for the "
-                        "detector that wrote them");
-  }
-  const int64_t columns = pitch / element;
-  if (columns > std::numeric_limits<int>::max()) {
-    return Err<cv::Mat>(StatusCode::InvalidArgument, kComponent,
-                        "the descriptor rows are wider than OpenCV can describe");
-  }
-  return Ok(cv::Mat(set.count, static_cast<int>(columns), type, rows.data(),
-                    static_cast<size_t>(pitch)));
+  return Ok(cv::Mat(set.count, set.descriptors.width / element, type, rows.Row(0),
+                    static_cast<size_t>(set.descriptors.stride)));
 }
 
 /**
@@ -807,6 +655,11 @@ Result<PairwiseResult> FeatureRegistrationEngine::EstimatePairwise(const Feature
         "carry no record of the metric they want: matching them here would answer confidently "
         "under the wrong one");
   }
+  for (const FeatureSet* set : {&a, &b}) {
+    if (const char* missing = RowsMissing(*set)) {
+      return Err<PairwiseResult>(StatusCode::InvalidArgument, kComponent, missing);
+    }
+  }
   // Refused and not read as the identity, which is a rotation: it says the phone did not turn.
   if (!IsUsableRotation(prior)) {
     return Err<PairwiseResult>(StatusCode::InvalidArgument, kComponent,
@@ -828,36 +681,20 @@ Result<PairwiseResult> FeatureRegistrationEngine::EstimatePairwise(const Feature
   }
 
   try {
-    BorrowedFrame keypointsA(frames_, a.keypoints);
-    BorrowedFrame descriptorsA(frames_, a.descriptors);
-    BorrowedFrame keypointsB(frames_, b.keypoints);
-    BorrowedFrame descriptorsB(frames_, b.descriptors);
+    // A store's own refusal says that it was the store that refused.
+    SPH_TRY(const PinnedFrame keypointsA, PinnedFrame::Open(frames_, a.keypoints));
+    SPH_TRY(const PinnedFrame descriptorsA, PinnedFrame::Open(frames_, a.descriptors));
+    SPH_TRY(const PinnedFrame keypointsB, PinnedFrame::Open(frames_, b.keypoints));
+    SPH_TRY(const PinnedFrame descriptorsB, PinnedFrame::Open(frames_, b.descriptors));
 
-    const Result<std::span<uint8_t>> kaSpan = keypointsA.Pin();
-    const Result<std::span<uint8_t>> daSpan = descriptorsA.Pin();
-    const Result<std::span<uint8_t>> kbSpan = keypointsB.Pin();
-    const Result<std::span<uint8_t>> dbSpan = descriptorsB.Pin();
-    for (const Result<std::span<uint8_t>>* pinned : {&kaSpan, &daSpan, &kbSpan, &dbSpan}) {
-      // The store's own status, which says that it was the store that refused.
-      if (!pinned->ok()) return pinned->status;
-    }
-
-    const Result<std::vector<Bearing>> bearingsA = ReadBearings(a, kaSpan.value, lensA);
-    if (!bearingsA.ok()) {
-      return Err<PairwiseResult>(bearingsA.status.code, kComponent, bearingsA.status.detail);
-    }
-    const Result<std::vector<Bearing>> bearingsB = ReadBearings(b, kbSpan.value, lensB);
-    if (!bearingsB.ok()) {
-      return Err<PairwiseResult>(bearingsB.status.code, kComponent, bearingsB.status.detail);
-    }
+    SPH_TRY(const std::vector<Bearing> bearingsA, ReadBearings(a, keypointsA, lensA));
+    SPH_TRY(const std::vector<Bearing> bearingsB, ReadBearings(b, keypointsB, lensB));
 
     const int type = DescriptorType(detector_);
-    const Result<cv::Mat> matA = ReadDescriptors(a, daSpan.value, type);
-    if (!matA.ok()) return Err<PairwiseResult>(matA.status.code, kComponent, matA.status.detail);
-    const Result<cv::Mat> matB = ReadDescriptors(b, dbSpan.value, type);
-    if (!matB.ok()) return Err<PairwiseResult>(matB.status.code, kComponent, matB.status.detail);
-    // A caller that set a stride itself can still make them differ.
-    if (matA.value.cols != matB.value.cols) {
+    SPH_TRY(const cv::Mat matA, ReadDescriptors(a, descriptorsA, type));
+    SPH_TRY(const cv::Mat matB, ReadDescriptors(b, descriptorsB, type));
+    // A caller that sets a width itself can still make them differ.
+    if (matA.cols != matB.cols) {
       return Err<PairwiseResult>(StatusCode::InvalidArgument, kComponent,
                                  "the two feature sets have different descriptor widths");
     }
@@ -867,7 +704,7 @@ Result<PairwiseResult> FeatureRegistrationEngine::EstimatePairwise(const Feature
     const int norm = type == CV_8U ? cv::NORM_HAMMING : cv::NORM_L2;
     cv::BFMatcher matcher(norm);
     std::vector<std::vector<cv::DMatch>> knn;
-    matcher.knnMatch(matA.value, matB.value, knn, 2);
+    matcher.knnMatch(matA, matB, knn, 2);
 
     std::vector<Vec3> fromAll;
     std::vector<Vec3> toAll;
@@ -880,11 +717,11 @@ Result<PairwiseResult> FeatureRegistrationEngine::EstimatePairwise(const Feature
       // many. A guard here would only hide a fault from the sanitizer.
       const size_t ia = static_cast<size_t>(pair[0].queryIdx);
       const size_t ib = static_cast<size_t>(pair[0].trainIdx);
-      if (!bearingsA.value[ia].usable || !bearingsB.value[ib].usable) continue;
-      fromAll.push_back(bearingsA.value[ia].direction);
-      toAll.push_back(bearingsB.value[ib].direction);
-      source.push_back(bearingsA.value[ia].pixel);
-      observed.push_back(bearingsB.value[ib].pixel);
+      if (!bearingsA[ia].usable || !bearingsB[ib].usable) continue;
+      fromAll.push_back(bearingsA[ia].direction);
+      toAll.push_back(bearingsB[ib].direction);
+      source.push_back(bearingsA[ia].pixel);
+      observed.push_back(bearingsB[ib].pixel);
     }
 
     if (fromAll.size() < kMinimumCorrespondences) {

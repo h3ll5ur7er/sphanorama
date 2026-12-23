@@ -211,72 +211,6 @@ TEST_F(FramePreviewEngine, AFormatWithNoReadablePixelsSaysSoRatherThanGuessing) 
   EXPECT_EQ(engine.Reduce(encoded, 32).status.code, StatusCode::Unsupported);
 }
 
-TEST_F(FramePreviewEngine, AFrameTheStoreDoesNotHaveIsNotFound) {
-  // A replace-retake forgets a cell's frames, and a review client can be holding a candidate list
-  // taken before that happened. The answer has to be the store's, not a crash.
-  FrameRef missing;
-  missing.id = FrameId{9999};
-  missing.format = PixelFormat::RGBA8;
-  missing.width = 64;
-  missing.height = 64;
-
-  EXPECT_EQ(engine.Reduce(missing, 32).status.code, StatusCode::NotFound);
-}
-
-TEST_F(FramePreviewEngine, TheFrameIsReleasedOnEveryPathOut) {
-  // Pin guarantees its mapping until Release. An engine that kept one would pin every candidate a
-  // user looked at for the rest of the session — and the store's own refusal to demote a pinned
-  // frame would then defeat the residency restore above it, so the leak would be two leaks.
-  const FrameRef good = Flat(640, 480, {128, 128, 128});
-  ASSERT_TRUE(engine.Reduce(good, 64).ok());
-  auto residency = store.ResidencyOf(good);
-  ASSERT_TRUE(residency.ok());
-  EXPECT_NE(residency.value, Residency::HeapPinned);
-
-  // And on the failing path that runs *after* the pin, which is the one that gets written
-  // without a release. A refusal made before pinning would pass this test having proved nothing.
-  FrameRef lying = Flat(640, 480, {128, 128, 128});
-  lying.width = 4000;
-  lying.stride = 4000 * 4;
-  EXPECT_EQ(engine.Reduce(lying, 64).status.code, StatusCode::FailedPrecondition);
-  auto after = store.ResidencyOf(lying);
-  ASSERT_TRUE(after.ok());
-  EXPECT_NE(after.value, Residency::HeapPinned);
-}
-
-TEST_F(FramePreviewEngine, AFrameShorterThanItClaimsIsRefusedRatherThanReadPast) {
-  // A FrameRef is a plain value the caller passes in, and the store's entry is the only thing
-  // that knows how many bytes are really there. Trusting the handle's dimensions over the span
-  // reads off the end of the allocation — which is a crash on a good day and somebody else's
-  // pixels on a bad one.
-  FrameRef lying = Flat(64, 64, {128, 128, 128});
-  lying.height = 4096;
-
-  auto reduced = engine.Reduce(lying, 32);
-  EXPECT_EQ(reduced.status.code, StatusCode::FailedPrecondition);
-}
-
-TEST_F(FramePreviewEngine, AFrameThatEndsAtItsLastPixelNeedsNoPaddingAfterIt) {
-  // Seven pixels, held as two rows of three with one of padding between: the scoring and the
-  // composition read such a frame, so its thumbnail has to come too.
-  FrameRef padded = Frame(7, 1, PixelFormat::RGBA8, [](int32_t x, int32_t) -> Rgb {
-    return {static_cast<uint8_t>(x * 10), 0, 0};
-  });
-  padded.width = 3;
-  padded.height = 2;
-  padded.stride = 4 * 4;
-
-  const auto preview = engine.Reduce(padded, 8);
-  ASSERT_TRUE(preview.ok()) << preview.status.detail;
-  EXPECT_EQ(PixelAt(preview.value, 2, 0)[0], 20);
-  EXPECT_EQ(PixelAt(preview.value, 0, 1)[0], 40);
-  EXPECT_EQ(PixelAt(preview.value, 2, 1)[0], 60);
-
-  // One more pixel of padding, and the last row runs past the end.
-  padded.stride = 5 * 4;
-  EXPECT_EQ(engine.Reduce(padded, 8).status.code, StatusCode::FailedPrecondition);
-}
-
 TEST_F(FramePreviewEngine, AFrameThinnerThanOneBlockIsNotReadPastItsEdge) {
   // The block is sized from the *longest* edge, so a very wide, very short frame gets a block
   // taller than the frame is. `rows` is then forced up to 1 — a preview of no rows is not an
@@ -301,46 +235,6 @@ TEST_F(FramePreviewEngine, AFrameThinnerThanOneBlockIsNotReadPastItsEdge) {
       EXPECT_EQ(preview.value.pixels[at + 2], colour[2]) << shape.first << "x" << shape.second;
     }
   }
-}
-
-TEST_F(FramePreviewEngine, AHandleWhoseStrideIsLessThanARowIsRefused) {
-  // Rows that overlap read inside the allocation, so only this refuses them: what they would show is
-  // a shear of the picture. A handle comes from a document after a reload, which could say anything.
-  const FrameRef real = Flat(8, 8, Rgb{10, 20, 30});
-
-  FrameRef lying = real;
-  lying.width = 16;
-  lying.stride = 4;
-  auto refused = engine.Reduce(lying, 8);
-  EXPECT_FALSE(refused.ok()) << "a handle that understates its stride was believed";
-  EXPECT_EQ(refused.status.code, StatusCode::FailedPrecondition);
-
-  // And the honest handle still reduces, so this cannot pass by refusing everything.
-  EXPECT_TRUE(engine.Reduce(real, 8).ok());
-}
-
-TEST_F(FramePreviewEngine, AHandleClaimingImpossibleDimensionsIsRefusedWithoutOverflowing) {
-  // The largest width and height at four bytes a pixel multiply to 1.8e19, past where an `int64_t`
-  // stops. The sanitizer build fails on the product; this asserts the answer as well.
-  const FrameRef real = Flat(8, 8, Rgb{1, 2, 3});
-
-  FrameRef enormous = real;
-  enormous.width = std::numeric_limits<int32_t>::max();
-  enormous.height = std::numeric_limits<int32_t>::max();
-  enormous.stride = 0;   // derived from the width, which is where the size comes from
-  auto refused = engine.Reduce(enormous, 8);
-  EXPECT_FALSE(refused.ok()) << "a frame claiming 2^31 pixels a side was believed";
-  EXPECT_EQ(refused.status.code, StatusCode::FailedPrecondition);
-
-  // And again with the stride stated rather than derived, since that is the other way in.
-  FrameRef wide = real;
-  wide.height = std::numeric_limits<int32_t>::max();
-  wide.stride = std::numeric_limits<int32_t>::max();
-  auto alsoRefused = engine.Reduce(wide, 8);
-  EXPECT_FALSE(alsoRefused.ok());
-  EXPECT_EQ(alsoRefused.status.code, StatusCode::FailedPrecondition);
-
-  EXPECT_TRUE(engine.Reduce(real, 8).ok()) << "the honest handle stopped working";
 }
 
 }  // namespace

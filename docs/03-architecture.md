@@ -133,6 +133,8 @@ every browser API and every platform quirk lives.
 5. Engines may call exactly one resource access, `IFrameStoreAccess`, because where a frame's bytes
    live is a property of the platform, not of the algorithm, and threading it through every signature
    would invert the dependency for no gain. All other resources reach an engine as function arguments.
+   Whoever reads a frame, an engine or not, opens it as a `PinnedFrame`, which stands beside the store:
+   it holds the shape in the handle to the bytes the store has, and unpins on every way out.
 6. ResourceAccess calls resources only. No business rules, no policy, no cross-resource
    orchestration — with the same exception as rule 5, and for the same reason: a port may call
    `IFrameStoreAccess`. `ICameraAccess::PeekPreviewFrame` returns a `FrameRef`, so a port that

@@ -30,20 +30,6 @@ class FrameQuality : public ::testing::Test {
   MemoryFrameStoreAccess store{1 << 22};
   SharpnessFrameQualityEngine engine{store};
 
-  /** An I420 frame with flat luma and chroma full of edges, so that reading chroma shows. */
-  FrameRef PlanarFrame(int32_t width, int32_t height) {
-    const Result<FrameRef> allocated = store.Allocate(width, height, PixelFormat::I420);
-    EXPECT_TRUE(allocated.ok()) << allocated.status.detail;
-    const Result<std::span<uint8_t>> pinned = store.Pin(allocated.value);
-    EXPECT_TRUE(pinned.ok()) << pinned.status.detail;
-    const size_t luma = static_cast<size_t>(width) * height;
-    for (size_t at = 0; at < pinned.value.size(); ++at) {
-      pinned.value[at] = at < luma ? 128 : static_cast<uint8_t>(((at / 4) % 2) == 0 ? 16 : 240);
-    }
-    EXPECT_TRUE(store.Release(allocated.value).ok());
-    return allocated.value;
-  }
-
   /** A planar frame whose luma carries the detail, and whose chroma is flat. */
   template <typename Paint>
   FrameRef PlanarFrameWithDetail(PixelFormat format, Paint paint, int32_t width = kWidth,
@@ -88,15 +74,6 @@ class FrameQuality : public ::testing::Test {
   }
 
   FrameRef Flat(uint8_t value = 128) { return Frame([value](int32_t, int32_t) { return value; }); }
-
-  /** A handle that names a real frame and lies about how big it is. */
-  static FrameRef Claiming(FrameRef real, int32_t width, int32_t height, int32_t stride) {
-    FrameRef lying = real;
-    lying.width = width;
-    lying.height = height;
-    lying.stride = stride;
-    return lying;
-  }
 
   /** Hard black-and-white squares: the most sharpness a frame this size can carry. */
   FrameRef Checkerboard(int32_t square = 4) {
@@ -259,62 +236,6 @@ TEST_F(FrameQuality, ScoringIsDeterministic) {
   EXPECT_DOUBLE_EQ(Sharpness(frame), Sharpness(frame));
 }
 
-TEST_F(FrameQuality, AFrameTheStoreCannotProduceIsAFailureRatherThanAZero) {
-  // A default QualityScore is what a genuinely terrible frame gets, so a scorer that returned one
-  // on failure would make the two indistinguishable — and the manager would bank a cell whose
-  // frames nothing ever read.
-  FrameRef stranger;
-  stranger.id = FrameId{9999};
-  stranger.width = kWidth;
-  stranger.height = kHeight;
-  stranger.format = PixelFormat::RGBA8;
-  EXPECT_FALSE(engine.Score(stranger, PoseSample{}, NodeContext{}).ok());
-}
-
-TEST_F(FrameQuality, AHandleWhoseOwnArithmeticWouldOverflowIsRefused) {
-  // At its largest, `(height - 1) * stride + rowBytes` wraps negative, and a negative is smaller than
-  // any allocation. With no stride given the step is `width * 4`, which is the way in.
-  const FrameRef honest = Frame([](int32_t, int32_t) -> uint8_t { return 128; });
-  FrameRef absurd = honest;
-  absurd.width = std::numeric_limits<int32_t>::max();
-  absurd.height = std::numeric_limits<int32_t>::max();
-  absurd.stride = 0;
-
-  const Result<QualityScore> scored = engine.Score(absurd, PoseSample{}, NodeContext{});
-  ASSERT_FALSE(scored.ok());
-  EXPECT_EQ(scored.status.code, StatusCode::InvalidArgument) << scored.status.detail;
-}
-
-TEST_F(FrameQuality, APlanarHandleClaimingChromaIsPictureIsRefused) {
-  // In bounds, so nothing crashes: a frame with no detail scores 8,532 on its chroma instead of 0.
-  const FrameRef honest = PlanarFrame(kWidth, kHeight);
-  FrameRef overclaimed = honest;
-  overclaimed.height = kHeight + kHeight / 2;
-
-  const Result<QualityScore> scored = engine.Score(overclaimed, PoseSample{}, NodeContext{});
-  ASSERT_FALSE(scored.ok());
-  EXPECT_EQ(scored.status.code, StatusCode::InvalidArgument) << scored.status.detail;
-}
-
-TEST_F(FrameQuality, AFrameWithNoPixelsInItIsRefused) {
-  // The rule about grid sizes would refuse these too, with the same code. The detail is asked for
-  // because "too small to measure" is not what is wrong with a frame of no width.
-  const FrameRef source = Frame([](int32_t, int32_t) -> uint8_t { return 128; });
-  for (const auto& [width, height] : std::vector<std::pair<int32_t, int32_t>>{
-           {0, kHeight}, {kWidth, 0}, {-1, kHeight}, {kWidth, -1}}) {
-    FrameRef empty = source;
-    empty.width = width;
-    empty.height = height;
-    const Result<QualityScore> scored = engine.Score(empty, PoseSample{}, NodeContext{});
-    ASSERT_FALSE(scored.ok()) << width << "x" << height;
-    EXPECT_EQ(scored.status.code, StatusCode::InvalidArgument)
-        << width << "x" << height << ": " << scored.status.detail;
-    EXPECT_NE(scored.status.detail.find("no pixels"), std::string::npos)
-        << "refused, but by the grid-size rule rather than the guard this test is for: "
-        << scored.status.detail;
-  }
-}
-
 TEST_F(FrameQuality, AFrameTooSmallToHoldALaplacianIsRefused) {
   // Its Laplacian is an empty sum, and the zero that gives reads as "no detail" rather than as "not a
   // photograph". Long and thin both ways, because a square asks about both edges at once.
@@ -330,31 +251,6 @@ TEST_F(FrameQuality, AFrameTooSmallToHoldALaplacianIsRefused) {
     EXPECT_EQ(scored.status.code, StatusCode::InvalidArgument)
         << width << "x" << height << ": " << scored.status.detail;
   }
-}
-
-TEST_F(FrameQuality, APlanarHandleWithAWideStrideIsRefused) {
-  // A narrower width buys room for more rows inside the same bytes, and those are chroma: 26,940.9
-  // instead of 0. Not the fixture's 64x64, where the size alone refuses the claim.
-  const FrameRef honest = PlanarFrame(640, 480);
-  FrameRef smuggled = honest;
-  smuggled.width = 400;
-  smuggled.height = 720;
-  smuggled.stride = 640;
-
-  const Result<QualityScore> scored = engine.Score(smuggled, PoseSample{}, NodeContext{});
-  ASSERT_FALSE(scored.ok()) << "chroma was scored as picture";
-  EXPECT_EQ(scored.status.code, StatusCode::InvalidArgument) << scored.status.detail;
-}
-
-TEST_F(FrameQuality, AFormatWithNoPixelsToReadIsRefused) {
-  // Encoded frames are coming — the frame store's own comment says a JPEG tier is what makes a
-  // sphere fit — and scoring one as if it were raster would read the header as image data.
-  auto allocated = store.Allocate(kWidth, kHeight, PixelFormat::RGBA8);
-  ASSERT_TRUE(allocated.ok());
-  FrameRef encoded = allocated.value;
-  encoded.format = PixelFormat::EncodedJpeg;
-  EXPECT_EQ(engine.Score(encoded, PoseSample{}, NodeContext{}).status.code,
-            StatusCode::Unsupported);
 }
 
 TEST_F(FrameQuality, GreyFramesAreScoredWithoutNeedingColour) {
@@ -567,36 +463,6 @@ TEST_F(FrameQuality, SharpnessIsWeighedAgainstExposureRatherThanDrowningIt) {
   EXPECT_EQ(Ranked({Scored(1, 6250, 250), Scored(2, 1250, 50), Scored(3, 1250, 50),
                     Scored(4, 1250, 50)}),
             (std::vector<uint64_t>{2, 3, 4, 1}));
-}
-
-TEST_F(FrameQuality, AFrameRefThatLiesAboutItsSizeIsRefusedRatherThanRead) {
-  // A handle is the caller's claim, and after a reload it is what a document says. Only the store
-  // knows how much there is to read.
-  const FrameRef real = Flat(128);
-
-  for (const auto& [label, lying] : {
-           std::pair{"width", Claiming(real, kWidth * 8, kHeight, 0)},
-           std::pair{"height", Claiming(real, kWidth, kHeight * 8, 0)},
-           std::pair{"stride", Claiming(real, kWidth, kHeight, kWidth * 4 * 8)},
-           std::pair{"everything", Claiming(real, 4096, 4096, 16384)},
-       }) {
-    auto scored = engine.Score(lying, PoseSample{}, NodeContext{});
-    EXPECT_FALSE(scored.ok()) << "a frame claiming more " << label << " than it has was read";
-    if (!scored.ok()) {
-      EXPECT_EQ(scored.status.code, StatusCode::InvalidArgument) << label;
-    }
-  }
-}
-
-TEST_F(FrameQuality, AStrideNarrowerThanARowIsRefused) {
-  // It reads inside the allocation, so a bounds check alone lets it past, and what it scores is a
-  // shear of the picture.
-  auto scored = engine.Score(Claiming(Flat(128), kWidth, kHeight, kWidth * 4 - 4),
-                             PoseSample{}, NodeContext{});
-  EXPECT_FALSE(scored.ok());
-  if (!scored.ok()) {
-    EXPECT_EQ(scored.status.code, StatusCode::InvalidArgument);
-  }
 }
 
 TEST_F(FrameQuality, RankingNothingIsNotAFailure) {
