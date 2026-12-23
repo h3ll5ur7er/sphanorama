@@ -226,8 +226,8 @@ std::vector<std::vector<char>> Echoes(const Graph& graph, const Estimate& at) {
 // Moves each frame to the weighted average of where its anchor and its edges say it is. A frame moved
 // is read by its neighbours in the same sweep, so what one learns crosses the graph in one.
 //
-// The largest move in degrees, or none if an average was refused. Nothing that reaches an average is
-// refused today; were it, the frame would hold an identity nobody measured.
+// The largest move in degrees, or none if an average was refused. Nothing that reaches one is
+// refused; were it, the frame would hold an identity nobody measured.
 std::optional<double> AverageFrames(const Graph& graph, const std::vector<std::vector<char>>& echo,
                                     Estimate* at) {
   double largestMoveDeg = 0.0;

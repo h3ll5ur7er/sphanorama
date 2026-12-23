@@ -8,11 +8,10 @@
 
 namespace sphanorama {
 
-// Never inlined, so that there is one compiled copy and every caller gets the same rounding. The gate
-// below tests this norm and its callers divide by it, and a compiler free to fuse a multiply and an
-// add does so differently in different places: two copies an ulp apart disagree at the ends of the
-// admissible range (ADR 0062). `std::fma` would also settle it, at ten times the price wherever that
-// is a library routine.
+// Never inlined, so that there is one compiled copy and every caller gets the same rounding
+// (ADR 0102). The gate below tests this norm and its callers divide by it. A compiler free to fuse
+// a multiply and an add does so differently in different places, and two copies an ulp apart
+// disagree at the ends of the admissible range.
 [[gnu::noinline]] double Norm(const Quat& q) {
   return std::sqrt(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z);
 }

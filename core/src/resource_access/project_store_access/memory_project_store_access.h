@@ -7,11 +7,8 @@
 
 namespace sphanorama {
 
-// Documents held in memory for the lifetime of the process.
-//
-// This is a real implementation, not a stand-in: it is what the native bench uses, where a CLI
-// run has no browser storage and wants none. The browser gets an IndexedDB-backed port instead,
-// and both are held to the same contract suite — which is the point of having one (ADR 0010).
+// Documents in memory for the life of the process, for the native build. Held to the same contract
+// suite as the browser's store (ADR 0010).
 class MemoryProjectStoreAccess final : public IProjectStoreAccess {
  public:
   Result<std::vector<ProjectId>> ListProjects() override;

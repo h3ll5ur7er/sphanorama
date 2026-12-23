@@ -210,10 +210,7 @@ bool DecodeSessionDocument(const std::string& text, SessionDocument& out) {
           || !ReadMeasurements(in, quality.sharpness, quality.meanLuma) || !Skip(in, 4)) {
         return false;
       }
-      // Same rule as the session line above, and it matters more here: a candidate or frame under
-      // an invalid identity is one the store would be asked to adopt, and the first thing to go
-      // wrong with it would go wrong a long way from this document.
-      // A frame's too, which crosses to the spill sink as a double.
+      // As the session line above. A frame's crosses to the spill sink as a double.
       if (!IssuableIdentity(candidate.id.value) || !candidate.node.valid()
           || !IssuableIdentity(candidate.frame.id.value)
           || !candidate.frame.buffer.valid()) {
