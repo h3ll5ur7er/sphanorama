@@ -221,8 +221,10 @@ void Paint(const View& view, const FrameRef& frame, const PinnedFrame& pixels, s
     for (int32_t x = 0; x < width; ++x, pixel += kChannels) {
       // Alpha says that a pixel is painted, and its colour is then no longer a frame's number.
       if (pixel[3] != 0 || static_cast<size_t>(pixel[0] | (pixel[1] << 8)) != index + 1) continue;
-      // Settled only where it lands, so this is an answer here.
+      // It was settled where the frame lands, by an earlier call. A caller who has turned the frame since
+      // then gets a hole here.
       const std::optional<Pixel> at = view.Landing(grid.At(x, y));
+      if (!at) continue;
       const std::array<double, 3> rgb =
           MeanOf(pixels, frame, *at, view.Covered(twiceAsFine, x, y));
       for (size_t c = 0; c < 3; ++c) pixel[c] = static_cast<uint8_t>(std::round(rgb[c]));

@@ -769,6 +769,18 @@ TEST_F(InPieces, ADraftOfAnotherPictureIsRefused) {
   EXPECT_TRUE(real.Forget(draft.preview).ok());
 }
 
+// Against the contract, and still nothing outside the frame may be read for it.
+TEST_F(InPieces, AFrameTurnedBetweenTwoPiecesColoursNothingItNoLongerSees) {
+  PreviewDraft draft;
+  while (draft.rowsSettled < kAcross / 2) ASSERT_TRUE(Piece(draft).ok());
+  constexpr size_t kCentre = (size_t{kAcross} / 4 * kAcross + kAcross / 2) * 4;
+  ASSERT_EQ(Bytes(draft)[kCentre], 1) << "the first frame's, which looks that way";
+  solution.rotations[0] = FromAzimuthElevation(180.0, 0.0);
+  while (!draft.finished) ASSERT_TRUE(Piece(draft).ok());
+  EXPECT_EQ(Bytes(draft)[kCentre + 3], 0);
+  EXPECT_TRUE(real.Forget(draft.preview).ok());
+}
+
 // A picture the store would not pin, would not let go of, or describes as another than it was asked
 // for. Its caller has the handle in every case, and nothing else could name it to the store again.
 TEST_F(InPieces, ARefusedPictureIsLeftToItsCaller) {
