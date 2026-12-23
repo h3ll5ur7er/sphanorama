@@ -67,8 +67,7 @@ class CompositionAccuracy : public ::testing::Test {
   static void TearDownTestSuite() { rendered_.reset(); }
 
   void SetUp() override {
-    ASSERT_FALSE(rendered_->inputMissing()) << rendered_->why();
-    if (!rendered_->ok()) GTEST_SKIP() << rendered_->why();
+    if (!test::CanMeasure(*rendered_)) return;
     Result<SyntheticDataset> dataset = LoadSyntheticDataset(store_, rendered_->path());
     ASSERT_TRUE(dataset.ok()) << dataset.status.detail;
     for (const SyntheticFrame& frame : dataset.value.frames) owned_.push_back(frame.frame);

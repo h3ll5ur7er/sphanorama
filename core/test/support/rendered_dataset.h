@@ -1,4 +1,5 @@
 #pragma once
+#include <gtest/gtest.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -7,6 +8,7 @@
 #include <fstream>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "support/photograph.h"
@@ -125,5 +127,24 @@ class Rendered {
   bool ok_ = false;
   bool missingInput_ = false;
 };
+
+/**
+ * Whether there is anything to measure; where there is not, the calling test is over and only has
+ * to return.
+ *
+ * A machine without `uv`, or without a network for its first run, skips. A missing photograph
+ * fails everywhere, since it is the measurement's own input. And everything fails under
+ * `SPHANORAMA_REQUIRE_ACCURACY=1`, which CI sets: `ctest` counts a skip as a pass.
+ */
+inline bool CanMeasure(const Rendered& rendered) {
+  if (rendered.ok()) return true;
+  const char* required = std::getenv("SPHANORAMA_REQUIRE_ACCURACY");
+  const bool mustRun = required != nullptr && std::string_view(required) == "1";
+  [&] {
+    if (mustRun || rendered.inputMissing()) FAIL() << rendered.why();
+    GTEST_SKIP() << "nothing was measured: " << rendered.why();
+  }();
+  return false;
+}
 
 }  // namespace sphanorama::test

@@ -71,28 +71,10 @@ void Release(IFrameStoreAccess& store, const FrameRef& frame) {
 }
 
 /**
- * Nothing is left in the store, which is the half `Release` cannot see.
- *
- * `Release` catches a frame that will not go — a pin nobody dropped. It cannot catch a frame nobody
- * *asked* it about: deleting one `Release(store, set.keypoints)` strands 43 to 48 KB per detector
- * (47848, 43496 and 44296 measured here) and leaves all three parameters `[ OK ]`, every number
- * identical to the digit, process exit 0. The two questions need two instruments, and this one is
- * already in the tree — `synthetic_dataset_alloc_test.cpp` asks the budget exactly this way.
- */
-/**
  * Everything the measurement allocated, given back on every path out — a failed assertion included.
  *
- * The release loops these replace sat at the end of the function body, and this file has **five**
- * `ASSERT_*` between the first allocation and them. `ASSERT_*` returns, so any one of them left the
- * whole dataset in the store — 14,745,600 bytes for twelve 640x480 frames — and skipped the very
- * check that would have said so. That is `synthetic_dataset.h`'s stated contract broken on exactly
- * the paths nobody was looking at: "**It belongs to the caller**, who must `Forget` it … a harness
- * that leaked a dataset per run would exhaust the heap somewhere in the middle of a measurement and
- * report that instead of an accuracy number."
- *
- * A destructor needs no reachability argument, which is the point: the assertions above it can grow
- * without anyone remembering this. The budget check moved inside for the same reason — at the end of
- * the body it would have run *before* this cleanup and read non-zero.
+ * It then asks the store whether it is empty, which `Release` cannot: that catches a frame that
+ * will not go, and not one nobody asked it to let go of.
  */
 class Owned {
  public:
@@ -166,12 +148,7 @@ class Accuracy : public ::testing::TestWithParam<FeatureDetector> {};
 TEST_P(Accuracy, ConsecutiveFramesOfARingRegisterToWithinTheStatedBound) {
   constexpr int kFrames = 12;
   Rendered rendered(kFrames, 640, 480, World::Photograph);
-  ASSERT_FALSE(rendered.inputMissing()) << rendered.why();
-  if (!rendered.ok()) {
-    GTEST_SKIP() << "the dataset generator did not run, so nothing was measured — and a skipped "
-                    "measurement is not a passing one. "
-                 << rendered.why();
-  }
+  if (!test::CanMeasure(rendered)) return;
 
   MemoryFrameStoreAccess store{1 << 28};
   // Declared before anything is allocated, so it outlives every `ASSERT_*` below and unwinds last.
@@ -279,14 +256,11 @@ TEST_P(Accuracy, ConsecutiveFramesOfARingRegisterToWithinTheStatedBound) {
   // comment. The checkerboard leaves ORB at 8 of 11 and the hangar gives 11 of 11 to all three, so
   // an equality here fails loudly if `--panorama` ever stops arriving.
   //
-  // **It rests on ORB, and on two things outside this file.** Every other assertion here passes in
+  // **It rests on ORB, and on one thing outside this file.** Every other assertion here passes in
   // both worlds for all three detectors, so this conjunct on this one parameter is the whole of the
   // discrimination — and the checkerboard is a world this suite never renders, so a better matcher
-  // that registered all eleven there would take it away silently. What holds the rest of the chain:
-  // `Rendered` fails rather than skips when the panorama is not in the tree, and
-  // `tools/asset_provenance.py` and `TheCommittedPanoramaIsWhatItsRecordSays` pin the file at that
-  // path to the bytes and the shape recorded for it. The world is held by three things together;
-  // none of them alone is enough.
+  // that registered all eleven there would take it away silently. What holds the rest of the chain
+  // is that `CanMeasure` fails rather than skips when the panorama is not in the tree.
   EXPECT_EQ(steps - unregistered, steps)
       << "only " << (steps - unregistered) << " of " << steps
       << " consecutive pairs produced an accepted rotation";
@@ -433,10 +407,7 @@ TEST_P(Accuracy, ConsecutiveFramesOfARingRegisterToWithinTheStatedBound) {
 TEST_P(Accuracy, TheRingSolvedWithItsClosingPairIsWithinTheStatedBound) {
   constexpr int kFrames = test::kSolvedRingFrames;
   Rendered rendered(kFrames, test::kSolvedRingWidth, test::kSolvedRingHeight, World::Photograph);
-  ASSERT_FALSE(rendered.inputMissing()) << rendered.why();
-  if (!rendered.ok()) {
-    GTEST_SKIP() << "the dataset generator did not run, so nothing was measured. " << rendered.why();
-  }
+  if (!test::CanMeasure(rendered)) return;
 
   MemoryFrameStoreAccess store{1 << 28};
   Owned owned{store};
@@ -510,11 +481,7 @@ void SolveTurnedRing(FeatureDetector detector, size_t first, size_t step, const 
                      const TurnedBound (&bounds)[static_cast<size_t>(FeatureDetector::Count)]) {
   constexpr int kFrames = test::kSolvedRingFrames;
   Rendered rendered(kFrames, test::kSolvedRingWidth, test::kSolvedRingHeight, World::Photograph);
-  ASSERT_FALSE(rendered.inputMissing()) << rendered.why();
-  if (!rendered.ok()) {
-    GTEST_SKIP() << "the dataset generator did not run, so nothing was measured. "
-                 << rendered.why();
-  }
+  if (!test::CanMeasure(rendered)) return;
 
   MemoryFrameStoreAccess store{1 << 28};
   Owned owned{store};
@@ -594,10 +561,7 @@ TEST_P(Accuracy, ARingTakenWithThePhoneTurnedThroughoutSolvesAsTheUnturnedOneDoe
 TEST_P(Accuracy, AFocalLengthOutIsFittedFromTheRing) {
   constexpr int kFrames = 12;
   Rendered rendered(kFrames, 640, 480, World::Photograph);
-  ASSERT_FALSE(rendered.inputMissing()) << rendered.why();
-  if (!rendered.ok()) {
-    GTEST_SKIP() << "the dataset generator did not run, so nothing was measured. " << rendered.why();
-  }
+  if (!test::CanMeasure(rendered)) return;
 
   MemoryFrameStoreAccess store{1 << 28};
   Owned owned{store};
@@ -712,13 +676,7 @@ TEST_P(Accuracy, AFocalLengthOutIsFittedFromTheRing) {
  */
 TEST(Acceptance, AnAnswerWithAMinorityBehindItIsReturnedAndNotAccepted) {
   Rendered rendered(12, 640, 480, World::Checkerboard);
-  // Asserted here too, though a checkerboard has no input to be missing: the guard is conditional on
-  // the world, so keeping the two in step is otherwise done by hand at every call site.
-  ASSERT_FALSE(rendered.inputMissing()) << rendered.why();
-  if (!rendered.ok()) {
-    GTEST_SKIP() << "the dataset generator did not run, so nothing was measured. "
-                 << rendered.why();
-  }
+  if (!test::CanMeasure(rendered)) return;
 
   MemoryFrameStoreAccess store{1 << 28};
   // Declared before anything is allocated, so it outlives every `ASSERT_*` below and unwinds last.
