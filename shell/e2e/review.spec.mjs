@@ -37,8 +37,8 @@ test('a pick survives the tab that made it', async ({ page }) => {
       const captured = page.locator('#coverage-map .cell[data-state="covered"]').first();
       await expect(captured).toBeVisible({ timeout: 15000 });
       await captured.click({ timeout: 5000 });
-      await expect(page.locator('#strip-heading')).toContainText(/candidates, best first/i,
-                                                                { timeout: 15000 });
+      await expect(page.locator('#strip-heading')).toHaveText(/^Cell \d+: \d+ photos/,
+                                                           { timeout: 15000 });
     };
     const pressedIndex = async () => page.evaluate(() =>
       [...document.querySelectorAll('#strip button')]
@@ -101,7 +101,7 @@ test('the review strip shows the frames, not just their scores', async ({ page }
     await expect(captured).toBeVisible({ timeout: 15000 });
     await captured.click({ timeout: 5000 });
 
-    await expect(page.locator('#strip-heading')).toContainText(/candidates, best first/i, {
+    await expect(page.locator('#strip-heading')).toHaveText(/^Cell \d+: 5 photos/, {
       timeout: 15000,
     });
     const thumbnails = page.locator('#strip canvas.thumb[data-preview="ready"]');

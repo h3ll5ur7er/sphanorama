@@ -160,11 +160,12 @@ export function createReviewPanel(
   // Which cell's strip is open, so a redraw of the map keeps it open rather than closing the
   // thing the user was reading every time another cell completes.
   let opened: NodeId | null = null;
+  const dots = new Map<NodeId, HTMLButtonElement>();
   // Which open() call the strip belongs to. Every call this panel makes crosses a postMessage to
   // the worker the core runs in (ADR 0019), so two taps in quick succession are two answers in
   // flight with nothing promising they come back in the order they were asked. Drawing from
-  // whichever settles last would put one cell's candidates under another cell's heading — and
-  // under the map's pressed dot, which is set before the await and so always names the later tap.
+  // whichever settles last would put one cell's candidates under another cell's heading, and
+  // under a pressed dot that names the later tap.
   let latest = 0;
   // The open cell's previews, so that recording a pick does not read its pixels again. Refreshing
   // the strip re-opens the cell, and every preview it asks for again faults a spilled frame back
@@ -228,8 +229,14 @@ export function createReviewPanel(
     }
   }
 
+  function markOpened(): void {
+    for (const [node, dot] of dots) dot.setAttribute('aria-pressed', String(node === opened));
+  }
+
   async function open(node: NodeId): Promise<void> {
     opened = node;
+    // Before the await: the mark answers the tap, and the strip follows when the core does.
+    markOpened();
     const ticket = ++latest;
     // Asked together, because they are one question with two halves — what is here, and which of
     // it is in force — and asking them in sequence would put a second round trip in front of the
@@ -242,7 +249,7 @@ export function createReviewPanel(
     if (ticket !== latest) return;
     elements.strip.replaceChildren();
     if (!answered.ok) {
-      elements.stripHeading.textContent = 'That cell could not be read.';
+      elements.stripHeading.textContent = `Cell ${node} could not be read.`;
       return;
     }
 
@@ -271,11 +278,11 @@ export function createReviewPanel(
       if (!entries.some((entry) => entry.candidate === candidate)) previews.delete(candidate);
     }
     const counted = entries.length === 0
-      ? 'Nothing captured here yet.'
-      : `${entries.length} candidate${entries.length === 1 ? '' : 's'}, best first.`;
+      ? `Cell ${node}: nothing captured yet.`
+      : `Cell ${node}: ${entries.length} photo${entries.length === 1 ? '' : 's'}, best first.`;
     elements.stripHeading.textContent = recorded.ok || entries.length === 0
       ? counted
-      : `${counted} Which one is in force could not be read.`;
+      : `${counted} Could not tell which one is in use.`;
 
     const rows = new Map<CandidateId, HTMLCanvasElement>();
     for (const entry of entries) {
@@ -357,6 +364,7 @@ export function createReviewPanel(
     show(plan, coverage) {
       elements.panel.dataset.active = 'true';
       elements.map.replaceChildren();
+      dots.clear();
       for (const cell of mapCoverage(plan, coverage)) {
         const dot = document.createElement('button');
         dot.type = 'button';
@@ -364,13 +372,14 @@ export function createReviewPanel(
         dot.dataset.state = cell.state;
         dot.style.left = percent(cell.x);
         dot.style.top = percent(cell.y);
-        dot.setAttribute('aria-pressed', String(cell.node === opened));
         dot.setAttribute(
           'aria-label',
           `Cell ${cell.node}, ${cell.state === 'hole' ? 'not captured' : 'captured'}`);
         dot.addEventListener('click', () => { void open(cell.node); });
         elements.map.append(dot);
+        dots.set(cell.node, dot);
       }
+      markOpened();
     },
     open,
   };

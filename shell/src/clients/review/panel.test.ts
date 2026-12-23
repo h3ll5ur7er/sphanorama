@@ -200,7 +200,50 @@ afterEach(() => { vi.restoreAllMocks(); });
 const plan = { nodes: [node(1, 0), node(2, 90)], spec: {} } as unknown as CapturePlan;
 const coverage = { nodesSatisfied: 0, holes: [], underOverlapped: [] } as unknown as CoverageState;
 
+/** The cells the map marks as open, by the name a screen reader gives them. */
+function pressedCells(ui: ReviewElements): Array<string | null> {
+  return Array.from(ui.map.querySelectorAll('.cell[aria-pressed="true"]'),
+                    (dot) => dot.getAttribute('aria-label'));
+}
+
 describe('opening a cell', () => {
+  it('marks the cell you tapped at once, and only that one', () => {
+    // No answer is ever released here: the mark says which cell was asked for, so it cannot wait
+    // for the core, or for the next cell to complete.
+    const { core } = deferredCore();
+    const { paint } = recordingPainter();
+    const ui = elements();
+    const panel = createReviewPanel(ui, core, paint);
+    panel.show(plan, coverage);
+    expect(pressedCells(ui)).toEqual([]);
+
+    const dots = ui.map.querySelectorAll<HTMLButtonElement>('.cell');
+    dots[0].click();
+    expect(pressedCells(ui)).toEqual([expect.stringContaining('Cell 1')]);
+    dots[1].click();
+    expect(pressedCells(ui)).toEqual([expect.stringContaining('Cell 2')]);
+  });
+
+  it('names the cell whose photos the strip is showing', async () => {
+    const { core, answer } = deferredCore();
+    const { paint } = recordingPainter();
+    const ui = elements();
+    const panel = createReviewPanel(ui, core, paint);
+    panel.show(plan, coverage);
+
+    const first = panel.open(1 as NodeId);
+    answer(1, [candidate(10, 1)]);
+    await first;
+    expect(ui.stripHeading.textContent).toBe('Cell 1: 1 photo, best first.');
+
+    // Until the second cell answers, the rows on screen are still the first one's.
+    const second = panel.open(2 as NodeId);
+    expect(ui.stripHeading.textContent).toBe('Cell 1: 1 photo, best first.');
+    answer(2, [candidate(20, 2), candidate(21, 2)]);
+    await second;
+    expect(ui.stripHeading.textContent).toBe('Cell 2: 2 photos, best first.');
+  });
+
   it('lets the answer you are waiting for win, whatever order the replies arrive in', async () => {
     // Every call crosses a postMessage to the worker the core runs in, so two taps in quick
     // succession are two answers in flight with no promise that they come back in order. Writing
@@ -247,11 +290,7 @@ describe('opening a cell', () => {
     expect(Array.from(ui.strip.querySelectorAll('button'), (b) => b.textContent)).toEqual([
       expect.stringContaining('#20'),
     ]);
-    panel.show(plan, coverage);
-    const pressed = Array.from(ui.map.querySelectorAll('.cell'))
-      .filter((dot) => dot.getAttribute('aria-pressed') === 'true')
-      .map((dot) => dot.getAttribute('aria-label'));
-    expect(pressed).toEqual([expect.stringContaining('Cell 2')]);
+    expect(pressedCells(ui)).toEqual([expect.stringContaining('Cell 2')]);
   });
 
   it('does refresh the strip when the pick lands and you are still on that cell', async () => {
@@ -536,7 +575,7 @@ describe('opening a cell', () => {
     // Exact, because this sentence is the whole of what "says so" means here, and two fragments
     // leave everything between them free — including a sentence that inverts the meaning.
     expect(ui.stripHeading.textContent)
-      .toBe('2 candidates, best first. Which one is in force could not be read.');
+      .toBe('Cell 1: 2 photos, best first. Could not tell which one is in use.');
   });
 
   it('coalesces two quick picks into one refresh', async () => {
@@ -584,7 +623,7 @@ describe('opening a cell', () => {
     panel.show(plan, coverage);
     await panel.open(1 as NodeId);
 
-    expect(ui.stripHeading.textContent).toBe('That cell could not be read.');
+    expect(ui.stripHeading.textContent).toBe('Cell 1 could not be read.');
     expect(ui.strip.querySelectorAll('button')).toHaveLength(0);
     // And the reason is somewhere. The heading is the honest sentence for a *user* and carries no
     // reason, deliberately — none of the things that reject here is repairable by picking again,
@@ -615,7 +654,7 @@ describe('opening a cell', () => {
     killWorker();
     await opening;
 
-    expect(ui.stripHeading.textContent).toBe('2 candidates, best first.');
+    expect(ui.stripHeading.textContent).toBe('Cell 1: 2 photos, best first.');
     expect(ui.strip.querySelectorAll('button')).toHaveLength(2);
     expect([...ui.strip.querySelectorAll('canvas')].map((c) => c.dataset.preview))
       .toEqual(['missing', 'missing']);
@@ -636,7 +675,7 @@ describe('opening a cell', () => {
     answer(1, []);
     await opening;
 
-    expect(ui.stripHeading.textContent).toBe('Nothing captured here yet.');
+    expect(ui.stripHeading.textContent).toBe('Cell 1: nothing captured yet.');
   });
 
   it('shows the later of two quick picks, not whichever refresh ran first', async () => {
