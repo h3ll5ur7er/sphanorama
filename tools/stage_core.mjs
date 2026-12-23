@@ -21,11 +21,8 @@ try {
   process.exit(1);
 }
 
-// Everything the link step emitted for the module, not a list of the two files it happens to
-// produce today. Emscripten's output set moves with the toolchain and the profile: pthread builds
-// once shipped a separate sphanorama-core.worker.js (6.0.9 spawns the worker from the module
-// itself instead), and a debug build adds a .wasm.map. A hard-coded pair silently leaves any of
-// those behind, and the shortfall shows up as a 404 at runtime rather than as a failed build.
+// Everything the link step emitted for the module: the set moves with the toolchain and the
+// profile, and a file left behind is a 404 on the phone rather than a failed build.
 const emitted = (await readdir(from))
   .filter((name) => name.startsWith('sphanorama-core.') && !name.endsWith('.a'));
 
