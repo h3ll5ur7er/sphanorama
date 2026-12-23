@@ -126,8 +126,6 @@ struct GlobalSolution {
   // and 20 cm in a furnished room reads as 1.12. So it belongs to this capture's rotations, and is not
   // the lens to start the next capture from (ADR 0095).
   double focalScale = 1.0;
-  // Whether `focalScale` was fitted.
-  bool lensFitted = false;
 
   // How far the answer leaves the pairs it used, and over how many. Read them together: no
   // disagreement over eleven pairs and none over zero are the same two figures and not the same fact.

@@ -85,7 +85,6 @@ TEST_F(SyntheticDatasetLoader, ReadsBackWhatTheRendererWrote) {
   ASSERT_TRUE(loaded.ok()) << loaded.status.detail;
   EXPECT_DOUBLE_EQ(loaded.value.lens.fx, 36.95675913154999);
   EXPECT_DOUBLE_EQ(loaded.value.lens.fy, 38.60112456917206);
-  EXPECT_FALSE(loaded.value.lens.estimated);
 
   // A quarter turn about +y a frame. The last is written with a negative scalar part, and stays so.
   const double half = 0.7071067811865476;

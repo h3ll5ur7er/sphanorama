@@ -254,7 +254,7 @@ TEST_P(RegisteredComposition, ARegisteredRingComposesToThePhotographOnceItsGauge
   ASSERT_TRUE(solved.ok()) << solved.status.detail;
   ASSERT_EQ(solved.value.frames, truth_.frames);
   EXPECT_EQ(solved.value.edgesUsed, kFrames) << "not every pair was accepted";
-  EXPECT_TRUE(solved.value.lensFitted);
+  EXPECT_NE(solved.value.focalScale, 1.0);
 
   const test::GaugeAlignment gauge =
       test::BestGaugeAlignment(solved.value.rotations, truth_.rotations);

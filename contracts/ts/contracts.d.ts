@@ -79,9 +79,6 @@ export interface Intrinsics {
   height: number;
   /** 0 == global shutter / unknown */
   rollingShutterLineTimeNs: number;
-  /** Nothing sets or reads these two. */
-  estimated: boolean;
-  focalUncertainty: number;
 }
 
 export interface ImuSample {
@@ -664,8 +661,6 @@ export interface GlobalSolution {
    * the lens to start the next capture from (ADR 0095).
    */
   focalScale: number;
-  /** Whether `focalScale` was fitted. */
-  lensFitted: boolean;
   /**
    * How far the answer leaves the pairs it used, and over how many. Read them together: no
    * disagreement over eleven pairs and none over zero are the same two figures and not the same fact.

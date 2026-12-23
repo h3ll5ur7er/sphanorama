@@ -31,7 +31,7 @@ What we set out to build. [The roadmap](06-roadmap.md) says how much of it works
 | WebAssembly threads need `SharedArrayBuffer`, which needs response headers (COOP/COEP) that GitHub Pages cannot send | **There are no threads.** One single-threaded build ships (ADR [0088](adr/0088-one-build-ships.md)) |
 | Mobile WebAssembly heaps are bounded (often well under 1 GB), and running out kills the tab | Frames are never all in memory. A finished cell's frames go to a file on the device (OPFS), and the frame store that does this is a component of its own, not an optimisation |
 | A sphere of 38 cells, five frames each, is about 9 GB uncompressed at 12 megapixels | Frames are capped at 1280 pixels on the long edge. That makes it about 0.9 GB, and it is on disk |
-| Phones drift: gyro bias, rolling shutter, unknown lens intrinsics | Camera intrinsics are *estimated*, not configured. Sensor pose is a prior, never ground truth |
+| Phones drift: gyro bias, rolling shutter, unknown lens intrinsics | The focal length is *fitted* for each capture, not configured (ADR 0095). Sensor pose is a prior, never ground truth |
 
 ## 1.4 Glossary
 

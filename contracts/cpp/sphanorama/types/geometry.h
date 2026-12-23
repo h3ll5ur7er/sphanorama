@@ -1,7 +1,6 @@
 #pragma once
 
 #include <cstdint>
-#include <limits>
 
 namespace sphanorama {
 
@@ -15,9 +14,6 @@ struct Intrinsics {
   double k1 = 0, k2 = 0, k3 = 0, p1 = 0, p2 = 0;   // Brown-Conrady
   int32_t width = 0, height = 0;
   double rollingShutterLineTimeNs = 0;             // 0 == global shutter / unknown
-  // Nothing sets or reads these two.
-  bool estimated = false;
-  double focalUncertainty = std::numeric_limits<double>::infinity();
 };
 
 }  // namespace sphanorama

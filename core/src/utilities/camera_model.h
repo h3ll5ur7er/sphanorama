@@ -29,13 +29,13 @@ struct Pixel {
 // Whether these intrinsics describe a camera at all: every field this model reads finite, a positive
 // focal length on both axes, an image with area, and the optical centre inside it. A
 // default-constructed `Intrinsics` is not usable, which is what a capture holds before a build has
-// estimated its lens.
+// worked out its lens.
 bool IsUsableLens(const Intrinsics& lens);
 
 // Intrinsics for a lens of a stated field of view over an image of a stated size, with no
-// distortion. The only place intrinsics are invented rather than measured: it seeds an estimate, and
-// renders synthetic datasets whose truth is known because the lens was chosen. A real lens is
-// estimated by `IRegistrationEngine::Refine`, which sets `estimated` (ADR 0066); this does not.
+// distortion. The only place intrinsics are invented: it starts a build off, and renders synthetic
+// datasets whose truth is known because the lens was chosen. A build scales the focal length to what
+// the capture's pairs close best under, and keeps nothing of it for the next (ADR 0095).
 //
 // An unusable lens for a field of view that is not a lens: zero, negative, 180 degrees or wider, or
 // not a number.

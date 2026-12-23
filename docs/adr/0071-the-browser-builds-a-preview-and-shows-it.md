@@ -2,7 +2,8 @@
 
 **Status:** accepted; partly superseded by
 [0088](0088-one-build-ships.md), which removed the threaded module, the build
-without OpenCV and the null registration engine
+without OpenCV and the null registration engine. There is no kept lens any more
+([0095](0095-spread-features-a-tight-prior-and-a-solver-that-drops-a-wrong-pair.md))
 
 ## Context
 

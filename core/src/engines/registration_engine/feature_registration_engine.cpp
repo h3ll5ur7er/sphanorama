@@ -1540,7 +1540,6 @@ Result<GlobalSolution> FeatureRegistrationEngine::Solve(std::span<const Pairwise
 
   GlobalSolution solution = NameFrames(averaged, priors);
   solution.pairsLeftOut = static_cast<int32_t>(believed.value.leftOut);
-  solution.lensFitted = scale.has_value();
   solution.focalScale = scale.value_or(1.0);
   solution.intrinsics = scale ? ScaledLens(initial, *scale) : initial;
   return Ok(std::move(solution));

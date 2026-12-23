@@ -18,8 +18,8 @@ struct SyntheticFrame {
 };
 
 struct SyntheticDataset {
-  // The true lens, so `estimated` stays false; and a true global shutter, so a rolling shutter time
-  // of 0 is the answer here rather than the "unknown" it can also mean.
+  // The true lens, with a true global shutter: a rolling shutter time of 0 is the answer here rather
+  // than the "unknown" it can also mean.
   Intrinsics lens;
   std::vector<SyntheticFrame> frames;
 };

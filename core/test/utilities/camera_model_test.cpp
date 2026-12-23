@@ -149,10 +149,6 @@ TEST(LensFromFieldOfView, AnAngleThatIsNotALensYieldsNoLens) {
   EXPECT_FALSE(IsUsableLens(LensFromFieldOfView(66.0, 50.0, 960, -1)));
 }
 
-TEST(LensFromFieldOfView, TheLensItInventsDoesNotClaimToHaveBeenMeasured) {
-  EXPECT_FALSE(Phone().estimated);
-}
-
 TEST(HorizontalFovDeg, AnUnusableLensSaysNothingRatherThanZeroDegrees) {
   // 0 is the contract's silence, not a measurement of a pinhole. The planner already refuses it.
   EXPECT_DOUBLE_EQ(HorizontalFovDeg(Intrinsics{}), 0.0);
@@ -1125,15 +1121,6 @@ TEST(LensForFrame, ACentreTheArithmeticLeftAnUlpFromTheMiddleStillTurns) {
   // And no further: a centre a hundredth of a pixel off reads differently turned each way.
   lens.cy = 483.01;
   EXPECT_FALSE(IsUsableLens(LensForFrame(lens, 966, 1288)));
-}
-
-TEST(LensForFrame, WhatTheLensSaysOfItselfTurnsWithIt) {
-  Intrinsics lens = Phone();
-  lens.estimated = true;
-  lens.focalUncertainty = 0.004;
-  const Intrinsics turned = LensForFrame(lens, lens.height, lens.width);
-  EXPECT_TRUE(turned.estimated);
-  EXPECT_EQ(turned.focalUncertainty, 0.004);
 }
 
 TEST(LensForFrame, AnUnusableLensHasNoFrame) {
