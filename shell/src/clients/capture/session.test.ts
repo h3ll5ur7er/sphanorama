@@ -124,7 +124,7 @@ describe('starting a capture', () => {
   });
 
   it('asks for the sensor before the camera, inside the press', () => {
-    // iOS grants motion only to a press, and the camera's prompt ends one.
+    // A browser that asks about motion does so only during a press, which the first wait ends.
     r.session.offer({ resume: null, question: null });
     r.ui.start.click();
     expect(r.did).toEqual(['motion']);
