@@ -383,7 +383,7 @@ TEST_F(CaptureSession, AFieldOfViewIsKeptWithTheFrameItWasDerivedFrom) {
   EXPECT_DOUBLE_EQ(after.value.verticalFovDeg, atBegin.value.verticalFovDeg);
 }
 
-TEST_F(CaptureSession, AFrameIsKeptWithTheAnglesItCouldNotBeDerivedInto) {
+TEST_F(CaptureSession, AFrameReportedWithoutItsAnglesReplacesNeither) {
   // The other way round: the port zeroes both angles when either is not finite and positive, so a
   // resolution can arrive without them. The frame and its angles move together or not at all
   // (`types.h`).

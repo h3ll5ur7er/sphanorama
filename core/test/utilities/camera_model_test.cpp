@@ -45,7 +45,7 @@ Intrinsics Distorted() {
 
 // ------------------------------------------------------------------ what counts as a lens
 
-TEST(IsUsableLens, TheIntrinsicsACaptureHoldsTodayAreNotALens) {
+TEST(IsUsableLens, AFrameSizeAloneIsNotALens) {
   // A focal length of zero is not a measurement.
   Intrinsics held;
   held.width = 960;

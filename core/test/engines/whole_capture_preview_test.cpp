@@ -16,7 +16,7 @@
 namespace sphanorama {
 namespace {
 
-TEST(WholeCapturePreview, StripesFinerThanItsPixels) {
+TEST(WholeCapturePreview, StripesFinerThanItsPixelsAreAveraged) {
   constexpr int32_t kPreviewWidth = 2048;
   MemoryFrameStoreAccess store{1 << 28};
   NearestCentreCompositionEngine engine{store};

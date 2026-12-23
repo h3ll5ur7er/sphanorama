@@ -32,7 +32,7 @@ TEST(Wire, RoundTripsEveryScalarKind) {
   EXPECT_TRUE(r.ok());
 }
 
-TEST(Wire, PreservesEveryBitOfA64BitHash) {
+TEST(Wire, PreservesEveryBitOfA64BitNumber) {
   // A double holds 53 bits of it.
   const uint64_t hash = 0x0123456789ABCDEFull;
   Writer w;

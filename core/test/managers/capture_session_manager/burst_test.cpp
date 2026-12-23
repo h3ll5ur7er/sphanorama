@@ -317,7 +317,7 @@ TEST_F(CaptureSession, APoseTheSolveWouldRefuseNeitherArmsNorKeepsABurst) {
   EXPECT_TRUE(FireBurstOn(*manager, clock, AimedNode(*manager), BurstSpec{}).ok());
 }
 
-TEST_F(CaptureSession, EveryCandidateCarriesItsCellAndAScore) {
+TEST_F(CaptureSession, EveryCandidateCarriesItsCellAnIdentityAndAFrame) {
   Begin();
   BurstSpec burst;
   burst.frameCount = 3;

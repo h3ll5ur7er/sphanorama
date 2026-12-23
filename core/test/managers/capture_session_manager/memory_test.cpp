@@ -5,7 +5,7 @@
 namespace sphanorama {
 namespace {
 
-TEST_F(CaptureSession, BeginOpensTheCameraSoAPreviewCanStart) {
+TEST_F(CaptureSession, BeginOpensTheCameraAndStartsItsPreview) {
   Begin();
   // Opening the camera and starting the preview is the manager's work. A peek before `StartPreview`
   // is a `FailedPrecondition`.

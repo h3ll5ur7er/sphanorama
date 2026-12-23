@@ -434,7 +434,7 @@ TEST(CoveragePlanner, ATypicalPhoneLensGivesAWorkableNumberOfCells) {
   EXPECT_LE(cells, 150u);
 }
 
-TEST(CoveragePlanner, RingsAreNarrowerNearThePoles) {
+TEST(CoveragePlanner, RingsHoldFewerCellsNearThePoles) {
   // Azimuth spacing widens as the rings shrink, or the poles get hundreds of cells nobody needs.
   const CapturePlan plan = Plan(Spec());
   std::map<int32_t, int> perRing;
@@ -1088,7 +1088,7 @@ TEST(CoveragePlanner, AimedAtACellStraightUpOrDownAnyRollReadsZero) {
   }
 }
 
-TEST(CoveragePlanner, APhoneTippedOverStraightUpOrDownKeepsAMeaningfulHorizon) {
+TEST(CoveragePlanner, TheRollDoesNotJumpAsThePhoneTipsOverStraightUpOrDown) {
   // What the fade is for: a rolled phone pitched over the zenith passes through every heading at
   // once, and unfaded its roll would turn half a turn in a twentieth of a degree.
   RingsCoveragePlannerEngine engine;

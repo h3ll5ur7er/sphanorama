@@ -22,7 +22,7 @@ struct Taken {
   double turningRadPerS;
 };
 
-TEST(WholeCaptureBurst, OneSharpFrameAmongTheOthers) {
+TEST(WholeCaptureBurst, TheSharpFrameRanksFirstAndTheNoisyOneLast) {
   constexpr Taken kBurst[] = {
       {"mid-turn", 0.6, 2, 1, 1.0},
       {"sharp", 0.6, 2, 1, 0},

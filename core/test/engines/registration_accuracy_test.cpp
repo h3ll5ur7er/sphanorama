@@ -295,7 +295,7 @@ void SolveTurnedRing(FeatureDetector detector, size_t first, size_t step, const 
 // unturned ring's share 36. The half pixel between OpenCV's keypoints and the camera model costs
 // these pairs most (ADR 0061). Median and worst: ORB 0.1039/0.1749, AKAZE 0.0696/0.0874, SIFT
 // 0.0296/0.0512. Bounds at about one and a half times each.
-TEST_P(Accuracy, ARingTakenWithThePhoneTurnedEveryOtherFrameSolvesAsTheUnturnedOneDoes) {
+TEST_P(Accuracy, ARingTakenWithThePhoneTurnedEveryOtherFrameSolvesWithinItsBound) {
   constexpr TurnedBound kBounds[] = {{0.16, 0.27}, {0.10, 0.13}, {0.045, 0.08}};
   SolveTurnedRing(GetParam(), 1, 2, "turned", kBounds);
 }
@@ -304,7 +304,7 @@ TEST_P(Accuracy, ARingTakenWithThePhoneTurnedEveryOtherFrameSolvesAsTheUnturnedO
 // 0.0654/0.1397, AKAZE 0.0562/0.0719, SIFT 0.0372/0.0458. Bounds at about one and a half times
 // each, except AKAZE's: they are below its figures in the ring above, which has pairs across a
 // quarter turn and is worse for it.
-TEST_P(Accuracy, ARingTakenWithThePhoneTurnedThroughoutSolvesAsTheUnturnedOneDoes) {
+TEST_P(Accuracy, ARingTakenWithThePhoneTurnedThroughoutSolvesWithinItsBound) {
   constexpr TurnedBound kBounds[] = {{0.10, 0.21}, {0.06, 0.08}, {0.055, 0.071}};
   SolveTurnedRing(GetParam(), 0, 1, "turned-all", kBounds);
 }

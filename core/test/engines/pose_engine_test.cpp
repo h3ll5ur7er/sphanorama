@@ -334,7 +334,7 @@ TEST(PoseEngine, ARateOnlyStreamTurnsTheOrientationAndStillReportsNoAim) {
   EXPECT_DOUBLE_EQ(turning.value.pose.confidence, 0.0);
 }
 
-TEST(PoseEngine, ASampleThatSaidNothingDoesNotMakeTheNextReadingSomethingToCorrectTowards) {
+TEST(PoseEngine, AStillRateDoesNotMakeTheFirstReadingACorrection) {
   // With an estimate to predict from, the filter takes a fraction of the way to the reading, about
   // 15% over a 16 ms gap. With none it must take the reading whole, and a still rate starts the
   // clock and says nothing about where the phone points. Taken as an estimate, it would leave the
@@ -623,7 +623,7 @@ TEST(PoseEngine, AStillDeviceIsPerfectlyStable) {
   EXPECT_NEAR(stability.value, 1.0, 1e-9);
 }
 
-TEST(PoseEngine, AMovingDeviceIsNot) {
+TEST(PoseEngine, AMovingDeviceIsNotStable) {
   // A burst fired mid-swing is all blurred frames.
   OrientationPoseEngine engine;
   const std::vector<ImuSample> samples{Spinning(0, 3.0), Spinning(100'000'000, 3.0)};
@@ -721,7 +721,7 @@ TEST(PoseEngine, OneOrientationIsNotEnoughToJudgeMotion) {
   EXPECT_FALSE(engine.Stability(single).ok());
 }
 
-TEST(PoseEngine, StillPrefersMeasuredRatesWhenAPlatformSuppliesThem) {
+TEST(PoseEngine, RatesAloneAreEnoughToJudgeMotion) {
   OrientationPoseEngine engine;
   const std::vector<ImuSample> spun{Spinning(0, 3.0), Spinning(100'000'000, 3.0)};
   auto stability = engine.Stability(spun);

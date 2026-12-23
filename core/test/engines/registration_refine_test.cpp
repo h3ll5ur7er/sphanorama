@@ -709,7 +709,7 @@ TEST_F(Refine, AmbiguousFramesAreNamed) {
 
 // Each case is a valid input with one thing wrong. The detail is checked as well as the code,
 // because several refusals share a code and another check could refuse first.
-TEST_F(Refine, InputThatIsNotAProblemIsRefused) {
+TEST_F(Refine, MalformedInputIsRefused) {
   const std::vector<Quat> truth = Ring();
   const std::vector<PairwiseResult> pairs = RingPairs(truth);
   const std::vector<FramePrior> priors = PriorsOut(truth);
