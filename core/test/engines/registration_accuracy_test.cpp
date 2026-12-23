@@ -288,73 +288,11 @@ TEST_P(Accuracy, ConsecutiveFramesOfARingRegisterToWithinTheStatedBound) {
   // caught, loose enough not to fail on the next OpenCV bump, which is the only thing that should
   // move these numbers at all (the dataset, the seed and the detectors are pinned).
   //
-  // **Where else the table is written, because a bump moves all of it and the suite would stay
-  // green.** The bounds here are what fail — **both of them**, `EXPECT_LT(score.medianDeg, 0.2)` and
-  // `EXPECT_LT(score.maxDeg, 0.4)`, which is worth naming together because a correction that moves
-  // one and forgets the other leaves a red suite for a reason the commit message will not mention.
-  // The figures are prose in the places listed below, which may be corrected and which nothing
-  // invalidates. **There is deliberately no count.** This list has had
-  // a total three times — eight, then nine, then ten — and every one of them was left stale by the
-  // edit that added an entry, in a comment whose entire job is stopping a figure from going stale
-  // somewhere. "Every entry below" is greppable and survives the next `6c`. In this file:
+  // **Where else the table is written.** `docs/06-roadmap.md` publishes it, and nothing fails when
+  // the two disagree, so a change that moves these figures corrects that table in the same commit.
+  // `Bearing`'s comment in `feature_registration_engine.cpp` has the medians too, beside what they
+  // would be with the half pixel corrected (ADR 0061).
   //
-  //   1. this comment's `0.024 to 0.101` and `0.1551` — **and the refit paragraph above it**,
-  //      whose `0.2108 / 0.6477`, `0.1826 / 0.2989` and `0.0535 / 0.1147` are hangar measurements
-  //      an OpenCV bump moves and no bound asserts. Re-run the refit sabotage to get them;
-  //   2. the `Today's run, for comparison:` transcript below — the whole triple;
-  //   3. the worst-frame bound's `0.1551`, under `EXPECT_LT(score.maxDeg, 0.4)`;
-  //   4. the acceptance docblock's `20 of 141 / 42 of 199 / 61 of 178`;
-  //   5. its repeat beside `kFirst`;
-  //   5b. the margin `0.2 - 0.1826 = 0.0174` below, which is arithmetic over two of those;
-  //   6. the `0.6522` lowest inlier fraction in `World`'s docblock, which is the one figure here
-  //      that no bound asserts and no probe in the tree reproduces.
-  //
-  // **And one thing that is not a figure at all**, listed because ADR 0061 points a reader here for
-  // the whole blast radius rather than keeping a second copy of it: the `+ 0.5` that a correction
-  // adds to `ReadBearings` in `feature_registration_engine.cpp`. It moves in the same commit as
-  // every figure here, and it is the only entry whose absence leaves the tree self-consistent —
-  // which is exactly why it is the one that would be forgotten.
-  //
-  // And outside it:
-  //
-  //   6b. the `Bearing` docblock in `feature_registration_engine.cpp`, which spells the whole
-  //      *today* column in its own table and is not a copy of the roadmap's — it carries a second
-  //      column of corrected figures beside it, so a bump moves six numbers there and leaves six
-  //      more that are only correct relative to them. It was missing from this list until ADR 0061
-  //      went to add a figure to it and a reviewer asked which of the eight that was;
-  //   7. `docs/06-roadmap.md`'s table, and separately the prose around it that the table does not
-  //      cover — `ORB's median roughly triples` beside the half-pixel paragraph, which carries no
-  //      digits on purpose and still has to move when the ratio stops being three;
-  //      `the hangar's lowest inlier fraction is 0.6522`, `SIFT's median is 4.2 times
-  //      better than ORB's` and `now reads eleven of eleven for all three`. Editing the table
-  //      alone leaves all three standing, and a reader who trusts the entry stops at the table;
-  //   8. `CLAUDE.md`'s `0.024 … 0.061 … 0.101` — **twice**, once in the paragraph on the pair
-  //      estimator and again in the one on `Refine`, as "the chain's 0.101, 0.061 and 0.024";
-  //   9. the solved-ring test below, whose docblock quotes the chain's medians beside its own;
-  //  10. `docs/06-roadmap.md`'s solved-ring table, whose "Chained median" column is this table's
-  //      median column again, and ADR 0065, which quotes it (an ADR, so superseded, not edited).
-  //  11. the two turned rings below, their figures and their per-detector bounds, and the turned
-  //      build's in `panorama_build_accuracy_test.cpp`, whose bounds move the same way. The
-  //      correction moves these further than the rest: a frame held the other way round reads the
-  //      half pixel in another direction of the lens's, so it is not absorbed by the centre, and
-  //      AKAZE's ring with every other frame turned goes from 0.068 to 0.036 (ADR 0082, an ADR, so
-  //      superseded, not edited, as is the roadmap's turned-capture entry's prose).
-  //
-  // The table rounds to three places and the bounds above claim four, which is how `0.155` and
-  // `0.1551` came to name one quantity — keep the rounding where it is and the claims exact.
-  //
-  // **ADR 0059 carries `0.652` and the live medians, and ADR 0061 carries this file's whole table
-  // beside the figures a correction would produce. Neither is an entry here.** An ADR is never
-  // edited into agreement with the present (`docs/adr/README.md`), so a bump that moves these
-  // figures supersedes both rather than correcting either. That is the same reason the `+ 0.5`
-  // above is listed apart from the figure sites: those are things the correction *touches*, and the
-  // entries below are figures it *rewrites*.
-  // (`docs/adr/0056` is deliberately absent: its numbers are the checkerboard's, which is what that
-  // ADR is about, so it is not a copy of this table.)
-  //
-  // Re-run `--gtest_filter='*Accuracy*'` — it prints `[accuracy] detector=N … median=… max=…` for
-  // each — correct every entry in the list above, and supersede ADR 0059 rather than correcting it. Otherwise the next
-  // reader inherits a table that was true of a different OpenCV.
   // Today's run, for comparison: ORB 0.1009/0.1091/0.1551, AKAZE 0.0612/0.0673/0.1330, SIFT
   // 0.0239/0.0250/0.0435, eleven of eleven each.
   //
@@ -456,9 +394,7 @@ TEST_P(Accuracy, TheRingSolvedWithItsClosingPairIsWithinTheStatedBound) {
   // reason. The reason was the pairs, not the solve: `FitRotation` returns the rotation fitted on its
   // inlier set *before* the re-gate and reports the set after it, and `Refine` now refits every pair
   // on its reported inliers — which alone, at the rendered focal length with no search, gives
-  // 0.0375, 0.0291 and 0.0147 (ADR 0066). Written also in `docs/06-roadmap.md`, `CLAUDE.md` and
-  // `docs/05-toolchain-and-testing.md`, which move with these; the chain's list above does not
-  // cover them.
+  // 0.0375, 0.0291 and 0.0147 (ADR 0066). Written also in `docs/06-roadmap.md`.
   //
   // The median's bound is what fails a solve that has lost the closing pair: handed eleven, ORB
   // reads 0.1005, AKAZE 0.0601 and SIFT 0.0229, and only ORB's is past 0.08 — which is why the

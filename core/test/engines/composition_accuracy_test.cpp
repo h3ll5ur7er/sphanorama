@@ -268,8 +268,7 @@ TEST_P(RegisteredComposition, ARegisteredRingComposesToThePhotographOnceItsGauge
   // and 11; about 5 with the gauge left on, and 14.2 to 14.3 under the guess. The truth's bound
   // rather than one per detector: the rotations are bounded in degrees in
   // `registration_accuracy_test.cpp`, and what this adds is that nothing between the solve and the
-  // preview loses what they got right. Written also in `docs/06-roadmap.md` and `CLAUDE.md`, which
-  // move with these.
+  // preview loses what they got right.
   EXPECT_EQ(drawn.equatorCovered, 1.0);
   EXPECT_LE(drawn.meanError, kMeanErrorBound);
   EXPECT_LE(drawn.p99Error, kP99ErrorBound);

@@ -17,7 +17,8 @@ not build.
 - It runs the generator as a program. A C++ copy inside the test would be the shared code that ADR
   0050 exists to prevent.
 - Without `uv`, the group or the network the test skips, and says what was missing. A skipped
-  measurement is not a passing one, so CI installs `uv` and fails if the measurement did not run.
+  measurement is not a passing one, so with
+  `SPHANORAMA_REQUIRE_ACCURACY=1`, which the gate sets, it fails instead.
 
 ## Consequences
 

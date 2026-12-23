@@ -47,7 +47,7 @@ namespace sphanorama::test {
 //
 // It falls as roughly 1/N but never reaches immunity. At the 30 to 60 cells a real sphere plans,
 // one badly placed frame still moves the median by about a degree on its own — the same order as
-// any plausible value for the threshold the roadmap's exit criterion has yet to state. So the
+// the half degree the roadmap asks for. So the
 // median is the right headline number because it is far steadier than the mean, not because it is
 // immune; and `maxDeg` is reported beside it because that is where a single bad frame is actually
 // legible.

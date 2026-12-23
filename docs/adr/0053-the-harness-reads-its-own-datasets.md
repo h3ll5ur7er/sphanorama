@@ -22,9 +22,8 @@ ends on could not be computed.
   loader is checked against bytes its writer wrote and not its author's idea of the format. A
   measurement dataset may not be committed: it is megabytes, and a snapshot of a generator that moves.
 - JSON is read by `cv::FileStorage`. Registration is the only user and already needs OpenCV.
-- The loader and its tests compile with `-fexceptions`, because OpenCV reports failure by throwing,
-  and the loader turns that into a `Result`. No test inherits the core's `-fno-exceptions`, so the
-  flag is insurance.
+- The loader catches what OpenCV throws and turns it into a `Result`. Only the core is built with
+  `-fno-exceptions`, so the tests need no flag.
 
 ## Consequences
 

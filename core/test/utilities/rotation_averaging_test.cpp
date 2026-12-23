@@ -246,24 +246,7 @@ TEST(AverageRotations, TheClosingEdgeIsWhatRemovesAChainsDrift) {
   // about the closing edge that 1.100000 against 0.0000024 would. What it must not be read as is the
   // precision of the solve.
 
-  // **Where else this pair is written.** Both figures are published outside this file, so they move
-  // in one commit or not at all — the same rule the accuracy table keeps under the heading "Where
-  // else the table is written" in `registration_accuracy_test.cpp`:
-  //
-  //   1. `docs/06-roadmap.md`, in the `RegistrationEngine` bullet.
-  //   2. `docs/06-roadmap.md` again, in the paragraph on what the discarded closing edge costs.
-  //   3. `CLAUDE.md`, in the `rotation_averaging` paragraph.
-  //   4. `rotation_averaging.cpp`, in `kSettledDeg`'s own docblock, which publishes the stopped
-  //      figure and the fixed point as `2.8e-5` and `2.4e-6` and derives "a factor of eleven" from
-  //      them. Half the pair rather than both, which is exactly why it was missed — and the
-  //      registry recording that a previous miss said "the roadmap" and meant one of its two sites
-  //      then made a partial-site miss of its own, on its first outing.
-  //   5. This test, here, which is the only place either is asserted.
-  //
-  // The list said "the roadmap" and meant one of its two sites — the same defect the accuracy
-  // table's catalogue records making three times, in a list written to prevent it. Note also that the three prose sites round to `0.000028` where this asserts `0.0000278`, so
-  // a drift small enough to move only the fourth decimal fails here and leaves them true. That is
-  // deliberate: the prose is quoting a figure, not specifying a tolerance.
+  // `kSettledDeg`'s comment in `rotation_averaging.cpp` derives its value from these two figures.
   //
   // Asserted rather than bounded, and the bound is why: this was `EXPECT_LT(recovered.maxDeg, 1e-4)`
   // — 3.6 times looser than the number it was published beside, so the published digits reached a
