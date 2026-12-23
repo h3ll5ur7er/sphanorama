@@ -1,6 +1,7 @@
 # ADR 0026 — A cell's candidates come back ranked, and the review client reads that order
 
-**Status:** accepted
+**Status:** accepted; amended by [0070](0070-a-build-reads-the-capture-and-is-paced-by-poll.md): a
+build takes a cell's best-ranked candidate whose pose was measured, not always the first
 
 ## Context
 `CaptureSessionManager` asks `IFrameQualityEngine::Rank` on every committed burst, checks that it

@@ -45,8 +45,8 @@ OS crash and the page cache keeps what a killed worker wrote.
 
 **The right to the resident pair is a Web Lock, held by a page for its whole life, and handed to
 the page that replaces its holder.** The files stay the lock that matters to the worker; the Web
-Lock decides who may ask for them. Page side it is `bridge/tier-claim.ts`; the worker is told the
-outcome with `boot` and never touches the pair without it.
+Lock decides who may ask for them. Page side it is `shell/src/bridge/tier-claim.ts`; the worker is
+told the outcome with `boot` and never touches the pair without it.
 
 - **The holder's successor queues for the right.** A lock is granted to the first waiter the moment
   its holder goes, so the successor is next without having to be quick. Its worker then polls the

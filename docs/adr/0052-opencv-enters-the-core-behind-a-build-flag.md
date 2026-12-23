@@ -2,7 +2,8 @@
 
 **Status:** accepted; extended by
 [ADR 0053](0053-the-harness-reads-its-own-datasets.md); "the flag is off for WASM" superseded by
-[ADR 0069](0069-opencv-is-cross-compiled-for-the-browser.md)
+[ADR 0069](0069-opencv-is-cross-compiled-for-the-browser.md), and the browser's null registration by
+[ADR 0071](0071-the-browser-builds-a-preview-and-shows-it.md), whose runtime selects the real engine
 
 > **The browser's build has OpenCV since ADR 0069**, so "the browser gets a null registration" is
 > now true of the runtime and not of the build: the WASM builds compile the OpenCV engine, and

@@ -1,6 +1,8 @@
 # ADR 0018 — A burst is paced by the manager over a resident preview frame
 
-**Status:** accepted
+**Status:** accepted; amended by
+[0032](0032-a-burst-waits-for-the-camera-before-its-first-frame.md), which gives `BurstSpec` a settle
+time
 
 ## Context
 ADR 0014 made every resource-access port synchronous over a host that keeps its state resident,

@@ -1,7 +1,8 @@
 # ADR 0014 — Resource-access ports are synchronous over a resident host
 
 **Status:** accepted; amended by [0079](0079-the-page-says-whether-it-is-saving-now.md), which
-reports a failing persist through `persistFailing()` and removes `lastPersistError()`
+reports a failing persist through `persistFailing()` and removes `lastPersistError()`, and by
+[0019](0019-the-core-runs-in-a-worker.md), which moves the resident host into the worker
 
 ## Context
 The resource-access contracts are synchronous: `ReadDocument` returns `Result<std::string>`, not a

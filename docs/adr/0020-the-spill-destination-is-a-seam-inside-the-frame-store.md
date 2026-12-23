@@ -1,6 +1,8 @@
 # ADR 0020 — Where a spilled frame goes is a seam inside the frame store, not a port beside it
 
-**Status:** accepted
+**Status:** accepted; narrowed by
+[0030](0030-the-spill-tier-is-resident-and-carries-its-own-index.md), under which a name per session
+is the fallback
 
 ## Context
 [ADR 0019](0019-the-core-runs-in-a-worker.md) moved the core into a worker so that a spilled frame
