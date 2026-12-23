@@ -1,0 +1,553 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import {
+  openCaptureFiles, type CaptureDirectory, type CaptureFiles, type CaptureFilesOptions,
+} from './capture-files';
+import { fakeDisk, fromALaterVersion, hashOf, photo, type FakeDisk } from './fake-files';
+
+const KITCHEN = 1001;
+const GARDEN = 1002;
+
+const filesOf = (project: number) =>
+  ['', '.index-a', '.index-b'].map((end) => `sphanorama-capture-${project}${end}`);
+
+/** Documents that name these projects, each with its session document. */
+const documents = (sessions: Record<number, string> = { [KITCHEN]: '', [GARDEN]: '' },
+                   loadError: string | null = null) => ({
+  projectIds: () => Object.keys(sessions).map(Number),
+  read: (project: number, key: string) => (key === 'session' ? sessions[project] : undefined),
+  loadError: () => loadError,
+});
+
+const at = async (disk: FakeDisk, options: CaptureFilesOptions = {}) => {
+  const files = await openCaptureFiles({
+    directory: disk.directory(), sleep: async () => {}, answerMs: 50, ...options,
+  });
+  files.recognise(documents());
+  await settled();
+  return files;
+};
+
+/** Lets what goes on behind a call end. */
+const settled = () => new Promise((done) => setTimeout(done, 0));
+
+/** What the core does in each of the three calls. */
+const begin = (files: CaptureFiles, project: number) => files.around(project, true, async () => {
+  const removed = files.sink.remove(project);
+  return removed === 'ok' ? files.sink.open(project) : removed;
+});
+const resume = (files: CaptureFiles, project: number) =>
+  files.around(project, true, async () => files.sink.open(project));
+const remove = async (files: CaptureFiles, project: number) => {
+  const said = await files.around(project, false, async () => files.sink.remove(project));
+  await settled();
+  return said;
+};
+
+const put = (files: CaptureFiles, frame: number, fill: number) =>
+  files.sink.write(frame, photo(fill), hashOf(photo(fill)));
+const get = (files: CaptureFiles, frame: number) => {
+  const into = photo(0);
+  return files.sink.read(frame, into) === null ? null : into[0];
+};
+
+let warned: string[] = [];
+beforeEach(() => {
+  warned = [];
+  vi.spyOn(console, 'warn').mockImplementation((...said) => { warned.push(said.join(' ')); });
+});
+afterEach(() => { vi.restoreAllMocks(); });
+
+describe('the photos of each project', () => {
+  it('are in files of its own, which another capture leaves alone', async () => {
+    const files = await at(fakeDisk());
+    expect(await begin(files, KITCHEN)).toBe('ok');
+    expect(put(files, 1, 0xa1)).toBe(true);
+    expect(await begin(files, GARDEN)).toBe('ok');
+    expect(get(files, 1)).toBeNull();
+    expect(put(files, 2, 0xb2)).toBe(true);
+
+    expect(await resume(files, KITCHEN)).toBe('ok');
+    expect(get(files, 1)).toBe(0xa1);
+    expect(files.sink.has(1, 16)).toBe(true);
+    expect(files.sink.has(2, 16)).toBe(false);
+  });
+
+  it('are there after a reload', async () => {
+    const disk = fakeDisk();
+    const before = await at(disk);
+    await begin(before, KITCHEN);
+    put(before, 1, 0xa1);
+    disk.endWorkers();
+
+    const after = await at(disk);
+    expect(after.sink.hasPhotosOf(KITCHEN)).toBe(true);
+    expect(await resume(after, KITCHEN)).toBe('ok');
+    expect(get(after, 1)).toBe(0xa1);
+  });
+
+  it('go when a capture is begun again on that project', async () => {
+    const disk = fakeDisk();
+    const before = await at(disk);
+    await begin(before, KITCHEN);
+    put(before, 1, 0xa1);
+    disk.endWorkers();
+
+    const after = await at(disk);
+    expect(await begin(after, KITCHEN)).toBe('ok');
+    expect(get(after, 1)).toBeNull();
+    expect(put(after, 2, 0xb2)).toBe(true);
+    // And again in the tab that has it open.
+    expect(await begin(after, KITCHEN)).toBe('ok');
+    expect(get(after, 2)).toBeNull();
+    expect(put(after, 3, 0xc3)).toBe(true);
+    disk.endWorkers();
+    const last = await at(disk);
+    await resume(last, KITCHEN);
+    expect([1, 2, 3].map((frame) => get(last, frame))).toEqual([null, null, 0xc3]);
+  });
+
+  it('are known for every project, open or not', async () => {
+    const disk = fakeDisk();
+    const files = await at(disk);
+    const known = () => [KITCHEN, GARDEN].map((project) => files.sink.hasPhotosOf(project));
+    expect(known()).toEqual([false, false]);
+    await begin(files, KITCHEN);
+    expect(known()).toEqual([false, false]);
+    put(files, 1, 0xa1);
+    expect(known()).toEqual([true, false]);
+    await begin(files, GARDEN);
+    expect(known()).toEqual([true, false]);
+    disk.endWorkers();
+    const after = await at(disk);
+    expect([KITCHEN, GARDEN].map((project) => after.sink.hasPhotosOf(project))).toEqual([true, false]);
+    await remove(files, KITCHEN);
+    expect(known()).toEqual([false, false]);
+  });
+
+  it('are at hand at once when the capture is open already', async () => {
+    const disk = fakeDisk();
+    const sleep = vi.fn(async () => {});
+    const files = await at(disk, { sleep });
+    await begin(files, KITCHEN);
+    put(files, 1, 0xa1);
+    expect(await resume(files, KITCHEN)).toBe('ok');
+    expect(get(files, 1)).toBe(0xa1);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it('are not opened by a version of the app that cannot read their index', async () => {
+    const disk = fakeDisk();
+    const before = await at(disk);
+    await begin(before, KITCHEN);
+    put(before, 1, 0xa1);
+    disk.endWorkers();
+    fromALaterVersion(disk, filesOf(KITCHEN)[2]);
+    const after = await at(disk);
+    expect(after.sink.hasPhotosOf(KITCHEN)).toBe(true);
+    expect(await resume(after, KITCHEN)).toBe('failed');
+    expect(disk.bytes(filesOf(KITCHEN)[0])).toEqual(photo(0xa1));
+  });
+
+  it('are looked for again when the capture is opened, since another tab may have deleted them',
+    async () => {
+    const disk = fakeDisk();
+    const mine = await at(disk);
+    await begin(mine, KITCHEN);
+    put(mine, 1, 0xa1);
+    await begin(mine, GARDEN);
+    const theirs = await at(disk);
+    expect(await remove(theirs, KITCHEN)).toBe('ok');
+
+    // What the core asks before it opens one.
+    const there = await mine.around(KITCHEN, true, async () => mine.sink.hasPhotosOf(KITCHEN));
+    expect(there).toBe(false);
+  });
+
+  it('go nowhere before a capture is open', async () => {
+    const files = await at(fakeDisk());
+    expect(put(files, 1, 0xa1)).toBe(false);
+    expect(files.sink.has(1, 16)).toBe(false);
+    expect(files.sink.drop(1)).toBe(true);
+    expect(files.sink.open(KITCHEN)).toBe('failed');
+    expect(files.sink.remove(KITCHEN)).toBe('failed');
+  });
+});
+
+describe('deleting a project', () => {
+  it('takes its files away, open or not', async () => {
+    const disk = fakeDisk();
+    const files = await at(disk);
+    const empty = disk.names();
+    await begin(files, KITCHEN);
+    put(files, 1, 0xa1);
+    await begin(files, GARDEN);
+    put(files, 2, 0xb2);
+    expect(await remove(files, KITCHEN)).toBe('ok');
+    expect(disk.names()).toEqual([...empty, ...filesOf(GARDEN)].sort());
+    expect(await remove(files, GARDEN)).toBe('ok');
+    expect(disk.names()).toEqual(empty);
+    expect(disk.held()).toEqual([]);
+    expect(put(files, 3, 0xc3)).toBe(false);
+  });
+
+  it('is done where there is nothing, and makes no files for it', async () => {
+    const disk = fakeDisk();
+    const files = await at(disk);
+    const before = disk.changes();
+    expect(await remove(files, KITCHEN)).toBe('ok');
+    expect(disk.changes()).toBe(before);
+  });
+
+  it('takes away what a tab that died in the middle of it left', async () => {
+    const disk = fakeDisk();
+    const files = await at(disk);
+    await begin(files, KITCHEN);
+    put(files, 1, 0xa1);
+    disk.endWorkers();
+    await disk.directory().removeEntry(filesOf(KITCHEN)[1]);
+    const after = await at(disk);
+    expect(await remove(after, KITCHEN)).toBe('ok');
+    expect(disk.names()).toEqual(['sphanorama-probe']);
+  });
+
+  it('is refused while another tab has the capture open, and takes nothing', async () => {
+    const disk = fakeDisk();
+    const mine = await at(disk);
+    const theirs = await at(disk);
+    await begin(mine, KITCHEN);
+    put(mine, 1, 0xa1);
+    expect(await remove(theirs, KITCHEN)).toBe('busy');
+    expect(get(mine, 1)).toBe(0xa1);
+    expect(disk.names()).toEqual(expect.arrayContaining(filesOf(KITCHEN)));
+  });
+
+  it('that fails halfway leaves the open capture open', async () => {
+    const disk = fakeDisk();
+    const files = await at(disk);
+    await begin(files, KITCHEN);
+    put(files, 1, 0xa1);
+    disk.setRoom(0);
+    expect(await remove(files, KITCHEN)).toBe('failed');
+    disk.setRoom(Infinity);
+    expect(get(files, 1)).toBe(0xa1);
+    expect(put(files, 2, 0xb2)).toBe(true);
+  });
+});
+
+describe('two tabs', () => {
+  it('capture side by side', async () => {
+    const disk = fakeDisk();
+    const mine = await at(disk);
+    const theirs = await at(disk);
+    expect(await begin(mine, KITCHEN)).toBe('ok');
+    expect(await begin(theirs, GARDEN)).toBe('ok');
+    expect(put(mine, 1, 0xa1)).toBe(true);
+    expect(put(theirs, 1, 0xb2)).toBe(true);
+    expect([get(mine, 1), get(theirs, 1)]).toEqual([0xa1, 0xb2]);
+  });
+
+  it('cannot both have one capture: the second hears so within about three seconds', async () => {
+    const disk = fakeDisk();
+    const mine = await at(disk);
+    await begin(mine, KITCHEN);
+    const slept: number[] = [];
+    const theirs = await at(disk, { sleep: async (ms) => { slept.push(ms); } });
+    expect(await resume(theirs, KITCHEN)).toBe('busy');
+    const waited = slept.reduce((sum, ms) => sum + ms, 0);
+    expect(waited).toBeGreaterThan(2500);
+    expect(waited).toBeLessThan(3500);
+    // It holds none of the files that it could have.
+    expect(disk.held()).toEqual(filesOf(KITCHEN));
+    expect(await begin(theirs, GARDEN)).toBe('ok');
+  });
+
+  it('get it as soon as the other lets go, one file after another', async () => {
+    const disk = fakeDisk();
+    const mine = await at(disk);
+    await begin(mine, KITCHEN);
+    put(mine, 1, 0xa1);
+    disk.endWorkers();
+    const held = filesOf(KITCHEN).map((name) => disk.open(name));
+    let naps = 0;
+    const theirs = await at(disk, {
+      sleep: async () => { naps += 1; if (naps % 5 === 0) held.shift()?.close(); },
+    });
+    expect(await resume(theirs, KITCHEN)).toBe('ok');
+    expect(naps).toBe(15);
+    expect(get(theirs, 1)).toBe(0xa1);
+  });
+});
+
+describe('a call that the core refuses', () => {
+  it('leaves no files behind and no file open', async () => {
+    const disk = fakeDisk();
+    const files = await at(disk);
+    const before = disk.names();
+    expect(await files.around(KITCHEN, true, async () => 'refused')).toBe('refused');
+    await settled();
+    expect(disk.names()).toEqual(before);
+    expect(disk.held()).toEqual([]);
+  });
+
+  it('leaves the photos that were there, and the capture that is open', async () => {
+    const disk = fakeDisk();
+    const files = await at(disk);
+    await begin(files, KITCHEN);
+    put(files, 1, 0xa1);
+    await begin(files, GARDEN);
+    await files.around(KITCHEN, true, async () => 'refused');
+    await settled();
+    expect(disk.held()).toEqual(filesOf(GARDEN));
+    expect(put(files, 2, 0xb2)).toBe(true);
+    await resume(files, KITCHEN);
+    expect(get(files, 1)).toBe(0xa1);
+  });
+
+  it('or that throws, does not stop the next one', async () => {
+    const disk = fakeDisk();
+    const files = await at(disk);
+    await expect(files.around(KITCHEN, true, async () => { throw new Error('stopped'); }))
+      .rejects.toThrow('stopped');
+    expect(await begin(files, KITCHEN)).toBe('ok');
+  });
+});
+
+it('one such call waits for the one before', async () => {
+  const files = await at(fakeDisk());
+  const order: string[] = [];
+  let finish = () => {};
+  const first = files.around(KITCHEN, true, () => new Promise<void>((done) => {
+    order.push('first');
+    finish = () => { order.push('first done'); done(); };
+  }));
+  const second = files.around(GARDEN, true, async () => { order.push('second'); });
+  await settled();
+  expect(order).toEqual(['first']);
+  finish();
+  await Promise.all([first, second]);
+  expect(order).toEqual(['first', 'first done', 'second']);
+});
+
+describe('at the start of the app', () => {
+  it('photos of a project that no document names are deleted', async () => {
+    const disk = fakeDisk();
+    const before = await at(disk);
+    await begin(before, KITCHEN);
+    put(before, 1, 0xa1);
+    await begin(before, GARDEN);
+    put(before, 2, 0xb2);
+    disk.endWorkers();
+
+    const files = await openCaptureFiles({ directory: disk.directory() });
+    files.recognise(documents({ [GARDEN]: '' }));
+    await settled();
+    expect(disk.names().filter((name) => name.includes('capture'))).toEqual(filesOf(GARDEN));
+  });
+
+  it('they are left where the documents did not load, or another tab has them open', async () => {
+    const disk = fakeDisk();
+    const theirs = await at(disk);
+    await begin(theirs, KITCHEN);
+    put(theirs, 1, 0xa1);
+    const open = await openCaptureFiles({ directory: disk.directory() });
+    open.recognise(documents({}));
+    await settled();
+    expect(disk.names()).toEqual(expect.arrayContaining(filesOf(KITCHEN)));
+
+    disk.endWorkers();
+    const unread = await openCaptureFiles({ directory: disk.directory() });
+    unread.recognise(documents({}, 'the database would not open'));
+    await settled();
+    expect(disk.names()).toEqual(expect.arrayContaining(filesOf(KITCHEN)));
+  });
+
+  it('pairs that no page can read any more are deleted, except the last capture\'s', async () => {
+    const disk = fakeDisk();
+    for (const name of ['resident', 'resident.index', 'f00', 'f00.index', 'beef']) {
+      disk.put(`sphanorama-spill-${name}`, photo(1));
+    }
+    const inUse = disk.open('sphanorama-spill-beef');
+    disk.put('something else', photo(2));
+    await at(disk);
+    expect(disk.names()).toEqual(['something else', 'sphanorama-probe', 'sphanorama-spill-beef',
+      'sphanorama-spill-resident', 'sphanorama-spill-resident.index']);
+    inUse.close();
+  });
+});
+
+describe('a capture from the version before', () => {
+  const TOKEN = 4711;
+  const PAIR = ['sphanorama-spill-resident', 'sphanorama-spill-resident.index'];
+
+  /** Frames 1, 3 and 5 of 16 bytes, with a hole before the last, as that version left them. */
+  const withPair = () => {
+    const disk = fakeDisk();
+    disk.put(PAIR[0], new Uint8Array([...photo(0xa1), ...photo(0xc3), ...photo(0), ...photo(0xe5)]));
+    const index = JSON.stringify({
+      v: 2, g: TOKEN, end: 64, slots: [[1, 0, 16], [3, 16, 16], [5, 48, 16]], free: [[16, [32]]],
+    });
+    const bytes = new Uint8Array(1024);
+    bytes.set(new TextEncoder().encode(index));
+    disk.put(PAIR[1], bytes);
+    return disk;
+  };
+  const oldDocuments = documents({ [KITCHEN]: `version 3\ntier ${TOKEN}\ncell 1`, [GARDEN]: 'tier 0' });
+  const after = async (disk: FakeDisk, options: CaptureFilesOptions = {}) => {
+    const files = await openCaptureFiles({
+      directory: disk.directory(), sleep: async () => {}, answerMs: 50, ...options,
+    });
+    files.recognise(oldDocuments);
+    await settled();
+    return files;
+  };
+
+  it('is the capture whose document has the number of the pair, and can be continued', async () => {
+    const disk = withPair();
+    const files = await after(disk);
+    expect([KITCHEN, GARDEN].map((project) => files.sink.hasPhotosOf(project))).toEqual([true, false]);
+    // Another capture does not touch it.
+    await begin(files, GARDEN);
+    put(files, 9, 0x99);
+    expect(disk.names()).toEqual(expect.arrayContaining(PAIR));
+
+    expect(await resume(files, KITCHEN)).toBe('ok');
+    expect([1, 2, 3, 5].map((frame) => get(files, frame))).toEqual([0xa1, null, 0xc3, 0xe5]);
+    // Nobody took a hash of them.
+    expect(files.sink.read(1, photo(0))).toBe(0);
+    expect(disk.names()).not.toEqual(expect.arrayContaining([PAIR[0]]));
+    expect(disk.names()).not.toEqual(expect.arrayContaining([PAIR[1]]));
+    // The hole is used, and the capture goes on in files of its own.
+    expect(put(files, 4, 0xd4)).toBe(true);
+    expect(disk.bytes(filesOf(KITCHEN)[0])).toHaveLength(64);
+    await begin(files, GARDEN);
+    expect(await resume(files, KITCHEN)).toBe('ok');
+    disk.endWorkers();
+    const later = await after(disk);
+    await resume(later, KITCHEN);
+    expect([1, 3, 4, 5].map((frame) => get(later, frame))).toEqual([0xa1, 0xc3, 0xd4, 0xe5]);
+  });
+
+  it('is still there whenever the tab dies while it is taken over', async () => {
+    const whole = withPair();
+    const files = await after(whole);
+    const start = whole.changes();
+    await resume(files, KITCHEN);
+    const changes = whole.changes() - start;
+    expect(changes).toBeGreaterThan(4);
+
+    for (let at = 0; at < changes; ++at) {
+      const disk = withPair();
+      const dying = await after(disk);
+      disk.dieAfter(at);
+      await resume(dying, KITCHEN);
+      for (const found of disk.afterwards()) {
+        const next = await after(found);
+        expect(next.sink.hasPhotosOf(KITCHEN), `change ${at}`).toBe(true);
+        expect(await resume(next, KITCHEN), `change ${at}`).toBe('ok');
+        expect([1, 3].map((frame) => get(next, frame)), `change ${at}`).toEqual([0xa1, 0xc3]);
+      }
+    }
+  });
+
+  it('is deleted with its project', async () => {
+    const disk = withPair();
+    const files = await after(disk);
+    expect(await remove(files, GARDEN)).toBe('ok');
+    expect(disk.names()).toEqual(expect.arrayContaining(PAIR));
+    expect(await remove(files, KITCHEN)).toBe('ok');
+    expect(disk.names()).toEqual(['sphanorama-probe']);
+  });
+
+  it('is refused while a tab on that version has it open, and stays', async () => {
+    const disk = withPair();
+    const theirs = disk.open(PAIR[0]);
+    const files = await after(disk);
+    expect(await resume(files, KITCHEN)).toBe('busy');
+    theirs.close();
+    expect(await resume(files, KITCHEN)).toBe('ok');
+    expect(get(files, 1)).toBe(0xa1);
+  });
+
+  it('is not mixed up with one that such a tab has begun since', async () => {
+    const disk = withPair();
+    const files = await after(disk);
+    disk.put(PAIR[1], new TextEncoder().encode(JSON.stringify({
+      v: 2, g: TOKEN + 1, end: 16, slots: [[1, 0, 16]], free: [],
+    })));
+    await files.around(KITCHEN, true, async () => {
+      expect(files.sink.hasPhotosOf(KITCHEN)).toBe(false);
+    });
+    expect(disk.names()).toEqual(expect.arrayContaining(PAIR));
+  });
+
+  it('stays where this browser cannot rename a file', async () => {
+    const disk = withPair();
+    const real = disk.directory();
+    const directory: CaptureDirectory = {
+      ...real,
+      getFileHandle: async (name, options) => ({ ...await real.getFileHandle(name, options), move: undefined }),
+    };
+    const files = await after(disk, { directory });
+    expect(await resume(files, KITCHEN)).toBe('failed');
+    expect(disk.names()).toEqual(expect.arrayContaining(PAIR));
+    expect(warned.join()).toContain('cannot rename');
+  });
+});
+
+describe('a browser', () => {
+  it('that has no such files is found out before a capture starts', async () => {
+    const real = fakeDisk().directory();
+    const directory: CaptureDirectory = {
+      ...real,
+      getFileHandle: async (name, options) =>
+        ({ ...await real.getFileHandle(name, options), createSyncAccessHandle: undefined }),
+    };
+    await expect(openCaptureFiles({ directory })).rejects.toThrow('no synchronous access handles');
+  });
+
+  it('that has them has them while another tab is finding that out', async () => {
+    const disk = fakeDisk();
+    const theirs = disk.open('sphanorama-probe');
+    await expect(openCaptureFiles({ directory: disk.directory() })).resolves.toBeDefined();
+    theirs.close();
+  });
+
+  it('that never answers is not waited for, and what it opens late is closed', async () => {
+    const disk = fakeDisk();
+    const real = disk.directory();
+    let answer = () => {};
+    const stuck = { on: false };
+    const directory: CaptureDirectory = {
+      ...real,
+      getFileHandle: async (name, options) => {
+        const handle = await real.getFileHandle(name, options);
+        return {
+          ...handle,
+          createSyncAccessHandle: async () => {
+            if (stuck.on) await new Promise<void>((done) => { answer = done; });
+            return handle.createSyncAccessHandle!();
+          },
+        };
+      },
+    };
+    const files = await at(disk, { directory });
+    stuck.on = true;
+    expect(await begin(files, KITCHEN)).toBe('failed');
+    answer();
+    await settled();
+    expect(disk.held()).toEqual([]);
+    stuck.on = false;
+    expect(await begin(files, KITCHEN)).toBe('ok');
+  });
+
+  it('that will not open the files says so, and can be asked again', async () => {
+    const disk = fakeDisk();
+    const files = await at(disk);
+    disk.dieAfter(0);
+    expect(await begin(files, KITCHEN)).toBe('failed');
+    expect(warned.join()).toContain(`project ${KITCHEN}`);
+    disk.dieAfter(Infinity);
+    expect(await begin(files, KITCHEN)).toBe('ok');
+  });
+});

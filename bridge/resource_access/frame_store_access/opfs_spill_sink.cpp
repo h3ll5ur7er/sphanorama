@@ -58,13 +58,15 @@ EM_JS(int32_t, host_spill_has_photos_of, (double project), {
   return Module.sphSpill.hasPhotosOf(project) ? 1 : 0;
 });
 
-Status AsStatus(int32_t answered, const char* refused) {
+Status AsStatus(int32_t answered) {
   if (answered == 0) return Status::Ok();
   if (answered == 1) {
     return Fail(StatusCode::Busy, kComponent,
                 "This capture is open in another tab of this browser. Close that tab, then try again.");
   }
-  return Fail(StatusCode::Internal, kComponent, refused);
+  return Fail(StatusCode::Internal, kComponent,
+              "This browser would not give the app the files for the photos of this capture. Reload, then "
+              "try again.");
 }
 
 }  // namespace
@@ -105,13 +107,11 @@ Result<bool> OpfsSpillSink::Has(uint64_t frame, int64_t size) {
 }
 
 Status OpfsSpillSink::Open(ProjectId project) {
-  return AsStatus(host_spill_open(static_cast<double>(project.value)),
-                  "the files for this capture's photos could not be opened");
+  return AsStatus(host_spill_open(static_cast<double>(project.value)));
 }
 
 Status OpfsSpillSink::Remove(ProjectId project) {
-  return AsStatus(host_spill_remove(static_cast<double>(project.value)),
-                  "the photos of this capture could not be deleted");
+  return AsStatus(host_spill_remove(static_cast<double>(project.value)));
 }
 
 Result<bool> OpfsSpillSink::HasPhotosOf(ProjectId project) {

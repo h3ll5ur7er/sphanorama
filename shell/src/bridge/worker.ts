@@ -11,12 +11,12 @@
  * fault a spilled frame back in synchronously cannot do it from the main thread.
  */
 import { createCaptureHost } from '../access/capture-host';
+import type { CaptureFiles } from '../access/capture-files';
 import type { DocumentHost } from '../access/document-host';
-import type { ResidentAccess, SpillHost } from '../access/spill-host';
 import { loadCoreRuntime, type CoreRuntime } from './core';
 import { CoreStopped } from './facade';
 import type { FromWorker, ToWorker } from './protocol';
-import { openStores } from './stores';
+import { callWithFiles, openStores } from './stores';
 
 const scope = self as unknown as {
   postMessage(message: FromWorker, transfer?: Transferable[]): void;
@@ -33,7 +33,7 @@ const captureHost = createCaptureHost({
 
 let runtime: CoreRuntime | null = null;
 let documents: DocumentHost | null = null;
-let spill: SpillHost | null = null;
+let files: CaptureFiles | null = null;
 
 function fail(seq: number, cause: unknown): void {
   scope.postMessage({ kind: 'failed', seq, detail: String(cause) });
@@ -51,21 +51,21 @@ async function stop(cause: CoreStopped): Promise<void> {
   reportError(cause);
 }
 
-async function boot(seq: number, coreUrl: string, access: ResidentAccess): Promise<void> {
+async function boot(seq: number, coreUrl: string): Promise<void> {
   // Before the module, because the core reads documents through a synchronous port and a store
   // that is still loading would answer "no such project" to a session it should resume.
-  const stores = await openStores(access);
-  ({ spill, documents } = stores);
+  const stores = await openStores();
+  ({ files, documents } = stores);
   stores.documents.onPersistChange((failing) => scope.postMessage({ kind: 'persisting', failing }));
 
   // Imported at runtime rather than bundled: the module is an artifact of the C++ build. The page
   // resolved the URL, because it is the side that knows the base path.
   const factory = (await import(/* @vite-ignore */ coreUrl)).default;
   const host = { ...documents, ...captureHost };
-  runtime = await loadCoreRuntime(async () => factory({ sphHost: host, sphSpill: spill }));
+  runtime = await loadCoreRuntime(async () => factory({ sphHost: host, sphSpill: files?.sink ?? null }));
 
   scope.postMessage({
-    kind: 'booted', seq, methods: runtime.methods(), spill: spill !== null, resident: stores.resident,
+    kind: 'booted', seq, methods: runtime.methods(), spill: files !== null,
     motionSampleLayout: runtime.motionSampleLayout(),
     sameContracts: runtime.sameContracts(),
     storageError: stores.documents.loadError(),
@@ -78,12 +78,14 @@ scope.onmessage = (event: MessageEvent<ToWorker>) => {
     try {
       switch (message.kind) {
         case 'boot':
-          await boot(message.seq, message.coreUrl, message.access);
+          await boot(message.seq, message.coreUrl);
           return;
 
         case 'call': {
-          if (!runtime) throw new Error('the core is not loaded');
-          const bytes = await runtime.call(message.method, message.args);
+          const core = runtime;
+          if (!core) throw new Error('the core is not loaded');
+          const { method, args } = message;
+          const bytes = await callWithFiles(files, method, args, () => core.call(method, args));
           // Transferred: the buffer was made by the call path and nothing here reads it again.
           scope.postMessage({ kind: 'result', seq: message.seq, bytes }, [bytes.buffer]);
           return;

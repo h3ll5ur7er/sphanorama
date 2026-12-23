@@ -21,19 +21,11 @@ import { describeFailure } from './status';
  * only by the second (ADR 0081), while the listing's *order* is whatever the document host's key
  * map happened to iterate.
  *
- * Newest rather than any, because only one capture's frames are in the spill tier: `Begin`
- * empties it, so an older session's document would come back naming frames the tier no longer
- * has (ADR 0034). One unfinished sphere is also the case this is for — resuming means standing in
- * the same spot again, which is a phone call, not tomorrow.
+ * Newest rather than any, because one unfinished sphere is the case this is for: resuming means
+ * standing in the same spot again, which is a phone call, not tomorrow.
  *
- * And the newest in *this page's* tier. A tab beside the one holding the resident tier captures
- * into one of its own (ADR 0063), so its capture can be newer and still be one this page cannot
- * give back; offered, it was refused, and offered again on every load, in front of the capture
- * this tier does hold (ADR 0083).
- *
- * A capture this build cannot read comes last, offered only where no readable one in this tier is:
- * its refusal withdraws the offer and leaves a new capture, which would empty the tier a readable
- * one is in.
+ * A capture whose photos are gone would be refused on every press, in front of one that is there
+ * (ADR 0083). One this build cannot read comes last, offered only where no readable one is.
  */
 export function resumableProject(projects: readonly ProjectSummary[]): ProjectId | null {
   let newest: ProjectSummary | null = null;
@@ -67,8 +59,8 @@ export interface ResumeRefusal {
   /**
    * Whether starting a *different* capture could work, which is not the same question.
    *
-   * Most refusals are about this project — a document this build cannot read, frames the tier
-   * lost — and a fresh sphere is unaffected, so the way out stays on offer. `SensorUnavailable`
+   * Most refusals are about this project — a document this build cannot read, photos that are
+   * gone — and a fresh sphere is unaffected, so the way out stays on offer. `SensorUnavailable`
    * is about the device: nothing on this page load can capture anything, so offering a new
    * capture invites a press that fails exactly as the resume just did. That was the case the
    * "two dead buttons" reasoning was written for and did not cover, because only the resume
@@ -87,9 +79,8 @@ export interface ResumeRefusal {
  *
  * The offer comes back for every refusal except `Unsupported` and `SensorUnavailable`, and the
  * asymmetry is the answer to the question ADR 0035 and ADR 0036 left between them (ADR 0039). Most
- * refusals are statements about this attempt: a store that would not take the frames back, a camera
- * another tab has. (A tier this device does not hold was one; since ADR 0083 such a capture is not
- * offered at all.) Those can be different on the next press or the next load, and a capture that is
+ * refusals are statements about this attempt: a capture another tab has open, a camera another tab
+ * has. Those can be different on the next press or the next load, and a capture that is
  * still on disk must not be made to look gone. `Unsupported` is the core's word for "this build
  * does not read that", and no press changes which build is running.
  *
@@ -122,18 +113,11 @@ export function describeResumeRefusal(status: Status): ResumeRefusal {
            offerFresh: !deviceCannotCapture };
 }
 
-/**
- * Where this page's photos go: the file a reload resumes from, one of the page's own that no later
- * page reads (ADR 0063), or nowhere but memory. The last two both lose a capture when the page
- * closes, and only the first of them is about another tab.
- */
-export type PhotoStorage = 'kept' | 'own' | 'none';
+/** Where this page's photos go: files on the device, or nowhere but memory, which the page loses. */
+export type PhotoStorage = 'kept' | 'none';
 
-export function photoStorage(
-  tier: { canSpill(): boolean; holdsResidentTier(): boolean },
-): PhotoStorage {
-  if (!tier.canSpill()) return 'none';
-  return tier.holdsResidentTier() ? 'kept' : 'own';
+export function photoStorage(remote: { canSpill(): boolean }): PhotoStorage {
+  return remote.canSpill() ? 'kept' : 'none';
 }
 
 /** What starting a new capture would cost, and the two answers, asked in the page beforehand. */
@@ -143,22 +127,13 @@ export interface StartQuestion {
   stay: string;
 }
 
-/**
- * The question a new capture has to be asked, or null where it costs nothing.
- *
- * A new capture empties the tier it writes to (ADR 0034). On a tier of the page's own that erases
- * nothing stored, and what is lost instead is the new capture, since no later page reads that tier
- * (ADR 0063).
- */
+/** The question a new capture has to be asked, or null where it costs nothing. */
 function questionBeforeNew(stored: 'none' | 'one' | 'unknown',
                            photos: PhotoStorage): StartQuestion | null {
   if (photos !== 'kept') {
     return {
-      text: photos === 'own'
-        ? 'Close any other tab of this app and reload first, or this capture will be lost when '
-          + 'the page closes.'
-        : 'This browser gives the app no place to keep photos, so this capture will be lost when '
-          + 'the page closes. A private window can be the reason.',
+      text: 'This browser gives the app no place to keep photos, so this capture will be lost when '
+        + 'the page closes. A private window can be the reason.',
       go: 'Start anyway',
       stay: 'Not now',
     };
@@ -191,21 +166,8 @@ const RESUME_OR_NEW = 'Resume the last capture, or start a new one.';
  * What the page offers once the core is up: the capture to resume, if any, and the line saying
  * which presses are on offer.
  *
- * A listing that failed is not one with nothing in it. A new capture empties the spill tier
- * (ADR 0034), so a line inviting one after a listing that could not say whether a capture is
- * waiting invites the press that would erase it. The new capture stays on offer, since a store
- * that keeps failing must not lock the user out of capturing anything, and the line says what it
- * would cost (ADR 0078).
- *
- * `photos` is `'own'` for a page whose worker took a tier of its own rather than the resident one: a
- * second tab, or one opened while the last tab's worker was still letting go (ADR 0063). There a
- * capture in another tier may be the resident tier's, still on disk and offered by a reload that
- * gets the resident tier, so the line says one may be waiting. "May", because the page cannot tell
- * it from one the resident tier will not give back: an older capture it has since cleared, another
- * fallback tier's, one that named frames on a page with no tier, or one with no frames written on
- * a page with no tier, which only such a page offers. Where nothing readable is offered, that is,
- * since an unreadable capture can be offered on any tier. On the resident tier every capture in
- * another tier is one of those, and nothing is said (ADR 0083).
+ * A listing that failed is not one with nothing in it, so the line does not say that nothing is waiting
+ * (ADR 0078).
  */
 export function startOffer(listed: Result<ProjectSummary[]>, storageError: string | null,
                            photos: PhotoStorage): {
@@ -241,21 +203,6 @@ export function startOffer(listed: Result<ProjectSummary[]>, storageError: strin
   // A listing that counts no cells at all has not counted the photos either, so that one is asked.
   const holdsNone = offered !== undefined && offered.nodesTotal > 0 && offered.nodesSatisfied === 0;
   const question = questionBeforeNew(offered === undefined || holdsNone ? 'none' : 'one', photos);
-  const readableOffered = offered !== undefined && !offered.sessionUnreadable;
-  if (!readableOffered && photos === 'own'
-      && listed.value.some((project) => project.hasSession && project.photosMissing)) {
-    // An unreadable capture is still offered, and the line names that press first, apart from the
-    // hint, so the hint does not read as what the resume button reaches.
-    return {
-      resume,
-      question,
-      message: resume === null
-        ? 'A capture may be waiting that this page could not open. Close any other tab of this ' +
-          'app and reload to find out, or start a new one.'
-        : `${RESUME_OR_NEW} A capture that this page could not open may also be waiting. Close ` +
-          'any other tab of this app and reload to find out.',
-    };
-  }
   return {
     resume,
     question,
