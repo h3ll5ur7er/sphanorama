@@ -81,20 +81,27 @@ export function describePlacement(
 }
 
 /**
- * The gaps as a sentence: how much of the sphere is open, and how many frames would complete the
- * capture's plan. Each entry is a fill frame's target, not a hole — one hole wider than a frame is
- * several (ADR 0084) — so the count is of frames. The share is of the whole sphere, as
- * `solidAngleFraction` is; only the plan's directions are judged, which for a band without caps is
- * not the whole sphere, so the frames and an empty answer are said of the plan. Where they are is
- * for the capture to lead the user to.
+ * What a build's gaps mean to whoever took the photos: how much of the sphere is open, and what to do.
+ * `wasWhole` is whether every planned cell was shot when the build read the capture, and `canFill`
+ * whether the capture could take more cells now. One gap is one cell to shoot, not one hole (ADR 0084).
  */
-export function describeGaps(gaps: readonly CoverageGap[]): string {
+export function describeGaps(
+  gaps: readonly CoverageGap[], wasWhole: boolean, canFill: boolean,
+): string {
   if (gaps.length === 0) return 'Nothing the capture planned is missing.';
+  if (!wasWhole && canFill) {
+    return 'It has none of the cells you captured since it started. Build again to add them.';
+  }
   const percent = 100 * gaps.reduce((sum, g) => sum + g.solidAngleFraction, 0);
   // A seam a few directions wide is open all the same, and "0%" would read as nothing.
-  const share = percent < 0.05 ? 'Under 0.1%' : `About ${percent.toFixed(1)}%`;
-  const frames = gaps.length === 1 ? '1 more frame' : `${gaps.length} more frames`;
-  return `${share} of the sphere is open; ${frames} would complete the capture's plan.`;
+  const share = percent < 0.05 ? 'under 0.1%' : `about ${percent.toFixed(1)}%`;
+  if (!wasWhole) {
+    return `${share[0].toUpperCase()}${share.slice(1)} of the sphere is still open.`
+      + ' Capture the cells that are left, then build again.';
+  }
+  const open = `Your photos leave ${share} of the sphere open.`;
+  const cells = gaps.length === 1 ? '1 cell' : `${gaps.length} cells`;
+  return canFill ? `${open} The button below adds ${cells} to capture there.` : open;
 }
 
 /**
@@ -204,6 +211,7 @@ export function createBuildClient(
       return;
     }
     let placement = '';
+    let matched = true;
     for (;;) {
       await yieldToPage();
       const polled = await core.poll(started.value);
@@ -219,6 +227,7 @@ export function createBuildClient(
       }
       if (stage === 'Complete') {
         placement = describePlacement(polled.value);
+        matched = polled.value.framesPlacedBySensor < polled.value.framesTotal;
         break;
       }
       ui.status.textContent = `Building a preview: ${doing[stage] ?? stage}.`;
@@ -253,11 +262,15 @@ export function createBuildClient(
         `${built} Whether the sphere has gaps could not be judged: ${why(gaps.status)}.`;
       return;
     }
+    const open = gaps.value.gaps;
+    // The plan closes the sphere with every photo on its cell, which is where the sensor put them all.
+    if (couldFill && !matched) return;
+    const fillable = canFill();
     // A sphere closed by frames that are degrees out has not been seen to be closed.
-    if (gaps.value.gaps.length > 0 || placement === '') {
-      ui.status.textContent = `${built} ${describeGaps(gaps.value.gaps)}`;
+    if (open.length > 0 || placement === '') {
+      ui.status.textContent = `${built} ${describeGaps(open, couldFill, fillable)}`;
     }
-    if (gaps.value.gaps.length > 0 && couldFill && canFill()) {
+    if (open.length > 0 && couldFill && fillable) {
       found = gaps.value;
       ui.fill.hidden = false;
     }
