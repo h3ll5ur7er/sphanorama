@@ -1,11 +1,13 @@
 #include "managers/project_manager/project_manager.h"
 
+#include <algorithm>
 #include <cctype>
 #include <optional>
 #include <string>
 #include <string_view>
 
 #include "utilities/session_document.h"
+#include "utilities/utf8.h"
 
 namespace sphanorama {
 namespace {
@@ -21,14 +23,21 @@ std::string_view MimeTypeOf(EncodeFormat format) {
   return "application/octet-stream";
 }
 
-// Whether a file's name says the format it holds: once saved, the name is all that does. No
-// separator, since a directory is the device's to decide, and no ASCII control character, which is
-// where a C string stops or what a terminal acts on; then a stem, and the format's extension. What
-// one platform reserves beyond that is the export port's (`ExportSpec::filename`).
-bool NameSays(std::string_view filename, EncodeFormat format) {
-  for (const char c : filename) {
+// An ASCII control character is where a C string stops, or what a terminal acts on.
+bool HoldsControlCharacter(std::string_view text) {
+  return std::any_of(text.begin(), text.end(), [](char c) {
     const auto byte = static_cast<unsigned char>(c);
-    if (byte < 0x20 || byte == 0x7F || c == '/' || c == '\\') return false;
+    return byte < 0x20 || byte == 0x7F;
+  });
+}
+
+// Whether a file's name says the format it holds: once saved, the name is all that does. No
+// separator, since a directory is the device's to decide, and no control character; then a stem,
+// and the format's extension. What one platform reserves beyond that is the export port's
+// (`ExportSpec::filename`).
+bool NameSays(std::string_view filename, EncodeFormat format) {
+  if (HoldsControlCharacter(filename) || filename.find_first_of("/\\") != std::string_view::npos) {
+    return false;
   }
   const size_t dot = filename.rfind('.');
   if (dot == std::string_view::npos || dot == 0) return false;
@@ -106,6 +115,10 @@ Result<ProjectId> ProjectManager::Create(std::string_view title) {
     // An untitled project is indistinguishable from every other one in the listing, which is the
     // single screen where a user has to tell them apart.
     return Err<ProjectId>(StatusCode::InvalidArgument, kComponent, "a project needs a title");
+  }
+  // The browser's store keeps text, so a title it would change is refused by every build alike.
+  if (!IsUtf8(title) || HoldsControlCharacter(title)) {
+    return Err<ProjectId>(StatusCode::InvalidArgument, kComponent, "a project's title is plain text");
   }
   // Issued by the store rather than counted here. A listing is what this page loaded, so one past
   // the highest id in it may be an id another tab has written since, and a write creates on demand:

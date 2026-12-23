@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { existsSync } from 'node:fs';
 
 import { MOTION_SAMPLE_LAYOUT } from '../src/access/capture-host.ts';
+import { StatusCodeValues } from '../src/bridge/codec.generated.ts';
 import { aimAtACell, dist, serve, viewfinderIsLive } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
@@ -310,6 +311,68 @@ test('a core that stops is said to have, even where its documents will not save'
       ]);
     });
     expect(said).toMatch(/core stopped.*the host threw/);
+  } finally {
+    await server.close();
+  }
+});
+
+// Creates a project whose title is these bytes, encoded by hand because the proxy only takes a
+// string, and answers with the core's status code.
+function createFromBytes(page, title) {
+  return page.evaluate(async (bytes) => {
+    const args = new Uint8Array(4 + bytes.length);
+    new DataView(args.buffer).setInt32(0, bytes.length, true);
+    args.set(bytes, 4);
+    const reply = await window.sphanoramaCore.call('ProjectManager.create', args);
+    return new DataView(reply.buffer).getInt32(0, true);
+  }, title);
+}
+
+test('a title comes back as it was given, or is refused', async ({ page }) => {
+  // The page's store keeps JavaScript strings. Every title here either has bytes one cannot hold,
+  // or is one that decoding it carelessly would change.
+  const server = await serve();
+  try {
+    await page.goto(server.appUrl);
+    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    for (const bytes of [[0x61, 0, 0x62], [0], [0x61, 0x62, 0xf0], [0xf7, 0x80, 0x80, 0x80]]) {
+      expect(await createFromBytes(page, bytes), `title ${bytes}`)
+        .toBe(StatusCodeValues.indexOf('InvalidArgument'));
+    }
+    const kept = ['\ufeffa mark before more than sixteen bytes', 'sphère · 全景 😀'];
+    const listed = await page.evaluate(async (titles) => {
+      const { project } = window.sphanoramaCore;
+      for (const title of titles) await project.create(title);
+      return (await project.list()).value.map((each) => each.title);
+    }, kept);
+    expect(listed).toEqual(kept);
+  } finally {
+    await server.close();
+  }
+});
+
+test('a stored title that is not text loses only what is not', async ({ page }) => {
+  // Half a surrogate pair, which only something other than the core can have stored. It has no
+  // UTF-8 of its own, and what follows it is still the title.
+  const server = await serve();
+  try {
+    await page.goto(new URL('/not-the-app', server.appUrl).href);
+    await page.evaluate(() => new Promise((done, failed) => {
+      const request = indexedDB.open('sphanorama', 1);
+      request.onupgradeneeded = () => request.result.createObjectStore('documents');
+      request.onerror = () => failed(request.error);
+      request.onsuccess = () => {
+        const transaction = request.result.transaction('documents', 'readwrite');
+        transaction.objectStore('documents').put('\ud800全 \udec0', '7/title');
+        transaction.oncomplete = () => { request.result.close(); done(undefined); };
+        transaction.onerror = () => failed(transaction.error);
+      };
+    }));
+    await page.goto(server.appUrl);
+    await expect(page.locator('#stage')).toContainText('core ready', { timeout: 15000 });
+    const title = await page.evaluate(async () =>
+      (await window.sphanoramaCore.project.list()).value[0].title);
+    expect(title).toBe('\ufffd全 \ufffd');
   } finally {
     await server.close();
   }
