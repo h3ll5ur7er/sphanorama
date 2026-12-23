@@ -20,14 +20,11 @@ include(FetchContent)
 # depends on GIT_EXECUTABLE being set, and a variable that happens to be there is not a dependency.
 find_package(Git REQUIRED)
 
-# The commit, not the tag. A tag is a mutable ref that resolves through the remote at fetch time with
-# no hash to check the result against, so the same name can serve different bytes; a SHA cannot. The
-# tag is kept beside it because the SHA alone says nothing about which release this is, and because
-# a bump has to move both.
-set(SPHANORAMA_OPENCV_TAG "4.10.0"
-    CACHE STRING "OpenCV release this build tracks — documentation for the SHA below")
-set(SPHANORAMA_OPENCV_COMMIT "71d3237a093b60a27601c20e9ee6c3e52154e8b1"
-    CACHE STRING "Exact OpenCV commit to build against (must be the tip of SPHANORAMA_OPENCV_TAG)")
+# The commit, not the tag: a tag can move and a SHA cannot. The tag says which release it is, and a
+# bump moves both. Plain variables rather than cache ones, which an existing build tree would keep
+# at their old value after a bump.
+set(SPHANORAMA_OPENCV_TAG "4.10.0")
+set(SPHANORAMA_OPENCV_COMMIT "71d3237a093b60a27601c20e9ee6c3e52154e8b1")
 
 # ADR 0005's six modules, in one place. Everything below derives from this.
 set(SPHANORAMA_OPENCV_MODULES core imgproc features2d calib3d photo flann)
