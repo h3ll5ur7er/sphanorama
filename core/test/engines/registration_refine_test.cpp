@@ -273,13 +273,14 @@ double TurnBetween(FeatureRegistrationEngine& engine, const Claim& says30, const
 
 /**
  * A pair counts for how well its matches fix its rotation. Of two that disagree, a few matches over the
- * whole frame outweigh many in one corner of it, which say little of a turn about that corner. More
- * matches as well spread count for more, but not in proportion: what a lens a little wrong puts them
- * out by, it puts them all out by.
+ * whole frame outweigh many in one corner of it, which say little of a turn about that corner. So they
+ * do where both are in a corner. More matches as well spread count for more, but not in proportion:
+ * what a lens a little wrong puts them out by, it puts them all out by.
  */
 TEST_F(Refine, APairCountsForWhatItsMatchesFix) {
   EXPECT_NEAR(TurnBetween(engine_, {49, 1}, {49, 1}), 34, 0.01);
   EXPECT_LT(TurnBetween(engine_, {25, 1}, {225, 0.05}), 31);
+  EXPECT_LT(TurnBetween(engine_, {20, 0.04}, {20, 0.01}), 31);
   const double more = TurnBetween(engine_, {225, 1}, {9, 1});
   EXPECT_LT(more, 33);
   EXPECT_GT(more, 31);
@@ -417,23 +418,48 @@ TEST_F(Refine, AWrongPairNothingChecksIsKept) {
 }
 
 /**
- * A pair that is all that joins two pieces stays, however little it counts for. The two headings are five
- * degrees apart, as a drifting compass leaves them, so only the sensor contradicts it.
+ * Pairs that are all that joins two parts say how the parts lie, however little they count for, and are
+ * never left out for it. The two headings are five degrees apart, as a drifting compass leaves them, so
+ * only the sensor contradicts them.
  */
-TEST_F(Refine, ALightPairThatIsAllThatJoinsTwoPiecesIsKept) {
+TEST_F(Refine, LightPairsThatAloneJoinTwoPartsAreBelieved) {
   const std::vector<Quat> truth = TwoRings(40);
   std::vector<FramePrior> priors = PriorsOut(truth);
   for (size_t i = kFrames; i < truth.size(); ++i) {
     Quat& prior = priors[i].pose.orientation;
     prior = Normalize(Multiply(AboutY(5), prior));
   }
-  for (const Claim& claim : {Claim{8, 0.02}, Claim{20, 0.01}, Claim{60, 0.001}}) {
+  for (const Claim& claim : {Claim{20, 0.1}, Claim{8, 0.02}, Claim{20, 0.01}, Claim{60, 0.001}}) {
+    for (const int joins : {1, 2}) {
+      std::vector<PairwiseResult> pairs = CrossedRingPairs(truth);
+      for (int i = 0; i < joins; ++i) {
+        pairs.push_back(Backed(Pair(5 * i, kFrames + 5 * i, truth), claim));
+      }
+      const Result<GlobalSolution> solved = engine_.Refine(pairs, priors, Lens());
+      ASSERT_TRUE(solved.ok()) << solved.status.detail;
+      const std::string which = std::to_string(joins) + " of " + std::to_string(claim.count);
+      EXPECT_EQ(solved.value.pairsLeftOut, 0) << which;
+      EXPECT_EQ(solved.value.pieces, 1) << which;
+      EXPECT_TRUE(solved.value.converged) << which;
+      EXPECT_LT(test::ScoreRotations(solved.value.rotations, truth).maxDeg, 0.05) << which;
+    }
+  }
+}
+
+/** Two such pairs that disagree both stay, and the one that counts for more has its way, right or wrong. */
+TEST_F(Refine, OfTwoLightPairsAcrossOneJoinTheHeavierDecides) {
+  const std::vector<Quat> truth = TwoRings(40);
+  for (const double heavierOff : {0.0, 8.0}) {
     std::vector<PairwiseResult> pairs = CrossedRingPairs(truth);
-    pairs.push_back(Backed(Pair(0, kFrames, truth), claim));
-    const Result<GlobalSolution> solved = engine_.Refine(pairs, priors, Lens());
+    const PairwiseResult heavier = Turned(Pair(0, kFrames, truth), heavierOff);
+    pairs.push_back(Backed(heavier, {20, 0.04}));
+    pairs.push_back(Backed(Turned(Pair(5, kFrames + 5, truth), 8 - heavierOff), {20, 0.01}));
+    const Result<GlobalSolution> solved = engine_.Refine(pairs, PriorsOut(truth), Lens());
     ASSERT_TRUE(solved.ok()) << solved.status.detail;
-    EXPECT_EQ(solved.value.pairsLeftOut, 0) << claim.count;
-    EXPECT_EQ(solved.value.pieces, 1) << claim.count;
+    EXPECT_EQ(solved.value.pairsLeftOut, 0) << heavierOff;
+    const Quat across = Normalize(Multiply(Conjugate(solved.value.rotations.at(kFrames)),
+                                           solved.value.rotations.at(0)));
+    EXPECT_LT(SeparationDeg(across, heavier.relativeRotation), 1) << heavierOff;
   }
 }
 

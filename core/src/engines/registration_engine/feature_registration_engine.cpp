@@ -910,8 +910,9 @@ Result<PairwiseResult> FeatureRegistrationEngine::EstimatePairwise(const Feature
   }
 }
 
-// What a prior counts for, where a pair counts for up to five. It is there to say which way the whole
-// answer faces and must not bend its shape, which it begins to do at a hundredth.
+// What a prior counts for, where the pairs hold any two frames they join by one at the least. It is there
+// to say which way the whole answer faces and must not bend its shape, which it begins to do at a
+// hundredth.
 constexpr double kPriorWeight = 1e-3;
 
 namespace {
@@ -1451,9 +1452,24 @@ std::optional<std::string_view> AcceptedPairDefect(const PairwiseResult& pair, c
 
 // The accepted pairs that are still believed.
 struct BelievedPairs {
-  std::vector<RelativeRotation> edges;
-  std::vector<const PairwiseResult*> sources;  // parallel to `edges`
+  std::vector<RelativeRotation> edges;  // each weighing what the solve gives it
+  // Both parallel to `edges`: what each was read from, and what its own matches make it count for.
+  std::vector<const PairwiseResult*> sources;
+  std::vector<double> counts;
   size_t leftOut = 0;
+
+  void Add(const RelativeRotation& edge, const PairwiseResult* source, double count) {
+    edges.push_back(edge);
+    sources.push_back(source);
+    counts.push_back(count);
+  }
+
+  void Remove(size_t at) {
+    const auto place = static_cast<std::ptrdiff_t>(at);
+    edges.erase(edges.begin() + place);
+    sources.erase(sources.begin() + place);
+    counts.erase(counts.begin() + place);
+  }
 };
 
 Result<BelievedPairs> ReadPairs(std::span<const PairwiseResult> pairs, const PriorFrames& frames,
@@ -1480,12 +1496,30 @@ Result<BelievedPairs> ReadPairs(std::span<const PairwiseResult> pairs, const Pri
       return Err<BelievedPairs>(StatusCode::InvalidArgument, kComponent,
                                 "an accepted pair " + std::string(*defect));
     }
-    read.sources.push_back(&pair);
-    read.edges.push_back(
-        RelativeRotation{from->second, to->second, pair.relativeRotation,
-                         WhatAPairCounts(pair, LensForFrame(initial, b.width, b.height))});
+    const double count = WhatAPairCounts(pair, LensForFrame(initial, b.width, b.height));
+    read.Add(RelativeRotation{from->second, to->second, pair.relativeRotation, count}, &pair, count);
   }
   return Ok(std::move(read));
+}
+
+// The least that the pairs together hold any two paired frames by, on the scale of what one pair counts for.
+constexpr double kLeastHold = 1.0;
+
+// Solves for the frames. Each pair weighs what it counts for, or more where that would leave its two
+// frames loose.
+//
+// A few light pairs that alone join two parts turn them by so little a sweep that the solver runs out of
+// sweeps with the parts still where the sensor had them. Nothing else says how the parts lie, so all that
+// matters is what such pairs weigh beside each other, and one factor makes them all heavier.
+AveragedRotations SolvePairs(const std::vector<Quat>& anchors, BelievedPairs* pairs) {
+  for (size_t e = 0; e < pairs->edges.size(); ++e) pairs->edges[e].weight = pairs->counts[e];
+  const cv::Mat_<double> give = Give(pairs->edges, anchors.size());
+  if (!give.empty()) {
+    for (RelativeRotation& edge : pairs->edges) {
+      edge.weight *= std::max(1.0, kLeastHold * Parted(give, edge, edge));
+    }
+  }
+  return AverageRotations(pairs->edges, anchors, kPriorWeight);
 }
 
 // Leaves out the pairs the others contradict, and solves again without them. One at a time, because the
@@ -1501,21 +1535,19 @@ bool LeaveOutWrongPairs(const std::vector<Quat>& anchors, BelievedPairs* pairs,
   while (averaged->valid && pairs->leftOut + setAside.edges.size() < most) {
     const std::optional<Contradicted> worst = MostContradicted(pairs->edges, *averaged);
     if (!worst) break;
+    const size_t at = worst->edge;
     if (worst->orAnother) {
-      setAside.edges.push_back(pairs->edges[worst->edge]);
-      setAside.sources.push_back(pairs->sources[worst->edge]);
+      setAside.Add(pairs->edges[at], pairs->sources[at], pairs->counts[at]);
     } else {
       ++pairs->leftOut;
     }
-    pairs->edges.erase(pairs->edges.begin() + static_cast<std::ptrdiff_t>(worst->edge));
-    pairs->sources.erase(pairs->sources.begin() + static_cast<std::ptrdiff_t>(worst->edge));
-    *averaged = AverageRotations(pairs->edges, anchors, kPriorWeight);
+    pairs->Remove(at);
+    *averaged = SolvePairs(anchors, pairs);
   }
-  if (!setAside.edges.empty()) {
-    pairs->edges.insert(pairs->edges.end(), setAside.edges.begin(), setAside.edges.end());
-    pairs->sources.insert(pairs->sources.end(), setAside.sources.begin(), setAside.sources.end());
-    *averaged = AverageRotations(pairs->edges, anchors, kPriorWeight);
+  for (size_t i = 0; i < setAside.edges.size(); ++i) {
+    pairs->Add(setAside.edges[i], setAside.sources[i], setAside.counts[i]);
   }
+  if (!setAside.edges.empty()) *averaged = SolvePairs(anchors, pairs);
   return pairs->leftOut > before;
 }
 
@@ -1588,7 +1620,7 @@ Result<GlobalSolution> FeatureRegistrationEngine::Solve(std::span<const Pairwise
                                "reconstruction faces");
   }
 
-  AveragedRotations averaged = AverageRotations(believed.value.edges, frames.anchors, kPriorWeight);
+  AveragedRotations averaged = SolvePairs(frames.anchors, &believed.value);
   LeaveOutWrongPairs(frames.anchors, &believed.value, &averaged);
   // Everything the solver refuses is refused above with its reason.
   if (!averaged.valid) {
