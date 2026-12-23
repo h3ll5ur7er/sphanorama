@@ -12,7 +12,7 @@ import { decodeStatus, malformedResponse } from './facade';
 import * as codec from './codec.generated';
 
 /** What this side was generated from, compared with the core's own at boot. */
-export const CONTRACT_FINGERPRINT = 224588360;
+export const CONTRACT_FINGERPRINT = 1787346175;
 
 export function createCaptureSessionManagerProxy(call: FacadeCall) {
   return {

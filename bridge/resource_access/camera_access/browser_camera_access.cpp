@@ -81,8 +81,8 @@ EM_JS(void, host_camera_close, (), {
   if (host && host.closeCamera) host.closeCamera();
 });
 
-// The resident frame's shape, or zeroes when the page has not grabbed one yet. Read before the
-// allocation, because the allocation is sized from it.
+// The shape of the picture sent for this tick, or zeroes where there is none. The first of these reads
+// its pixels out of the browser's frame (ADR 0099). Before the allocation, which is sized from it.
 EM_JS(int32_t, host_preview_metric, (int32_t which), {
   const frame = Module.sphHost.previewFrame();
   if (!frame) return 0;
@@ -92,8 +92,8 @@ EM_JS(int32_t, host_preview_metric, (int32_t which), {
 // Copies the resident frame into the store's buffer.
 //
 // The one place in this port where pixels move, and it is a copy rather than a view on purpose:
-// the store owns its allocation and the page owns the transferred buffer, and the next grab
-// replaces the latter while the manager is still holding candidates that point at this one.
+// the store owns its allocation and the host owns its buffer, and the next picture replaces the
+// latter while the manager is still holding candidates that point at this one.
 //
 // `expected` is passed so the copy is bounded by what the *caller* allocated rather than by what
 // the page happens to be holding: the two are read at different moments, and a frame swapped in
@@ -194,11 +194,10 @@ Result<FrameRef> BrowserCameraAccess::PeekPreviewFrame() {
   const int32_t width = host_preview_metric(0);
   const int32_t height = host_preview_metric(1);
   if (width <= 0 || height <= 0) {
-    // The stream is open and has not produced a frame the page could grab — the first ticks
-    // after enabling the camera, and a backgrounded tab. Unavailable rather than a precondition
-    // failure: nothing was called out of order, there is simply nothing there yet.
+    // The stream is open and shows nothing: before its first frame, or while a phone call has the
+    // camera. Unavailable rather than a precondition failure: nothing was called out of order.
     return Err<FrameRef>(StatusCode::CameraUnavailable, kComponent,
-                         "the page has not grabbed a frame yet");
+                         "the page sent no picture for this tick");
   }
 
   // RGBA8 because that is what a canvas gives back, and no conversion happens on the way (ADR 0021).

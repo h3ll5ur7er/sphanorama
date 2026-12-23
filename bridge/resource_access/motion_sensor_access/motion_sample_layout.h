@@ -11,8 +11,7 @@ namespace sphanorama::bridge {
 // The layout capture-host.ts writes. Read in another layout, the doubles decode into plausible
 // values rather than failing, which is why the order is spelled out in both places rather than
 // implied by a struct — and why each side names its layout to the other before anything is read:
-// the page and the core are fetched and cached separately, so the first launch after a deploy can
-// pair one with the other's predecessor.
+// in a checkout the page and the core can come from different builds.
 //
 // Apart from the port because the port needs Emscripten, and this is the half a native test can
 // hold to the order.

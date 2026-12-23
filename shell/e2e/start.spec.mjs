@@ -3,8 +3,8 @@ import { expect } from '@playwright/test';
 import { existsSync } from 'node:fs';
 
 import {
-  aimAtACell, captureOneCell, countCandidates, dist, expectReadable, loseTheCamera, openPage, reload,
-  shootACell, startCapturing, test,
+  aimAtACell, beforeTheWorker, captureOneCell, countCandidates, dist, expectReadable, loseTheCamera, openPage,
+  reload, shootACell, startCapturing, test,
 } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
@@ -93,14 +93,7 @@ test('a capture this version cannot read is listed with the reason, and a new on
 
 test('a browser that keeps no photos asks before the open capture is given up',
   async ({ page, server }) => {
-  await page.route('**/assets/worker-*.js', async (route) => {
-    const answer = await route.fetch();
-    await route.fulfill({
-      response: answer,
-      body: `navigator.storage.getDirectory = () => Promise.reject(new Error('none here'));\n${
-        await answer.text()}`,
-    });
-  });
+  await beforeTheWorker(page, "navigator.storage.getDirectory = () => Promise.reject(new Error('none here'))");
   await openPage(page, server);
   await page.locator('#enable').click();
   await expect(page.locator('#ask-text')).toContainText('no place to keep photos');

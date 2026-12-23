@@ -93,7 +93,9 @@ def main(argv: list[str]) -> int:
         return 1
     failures = [r for r in results if not r.within_budget]
     if failures:
-        print(f"\n{len(failures)} artifact(s) outside budget", file=sys.stderr)
+        print(f"\n{len(failures)} artifact(s) outside budget. Make it smaller, or raise its budget in "
+              f"{BUDGET_FILE} in the same commit, and say in its message what the bytes buy.",
+              file=sys.stderr)
         return 1
     return 0
 

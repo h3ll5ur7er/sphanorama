@@ -1,6 +1,6 @@
 // The resident half of the camera and motion ports, in the worker the core runs in: state the page has
 // established and pushed across (ADR 0014, ADR 0019).
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   MOTION_BUFFER_LIMIT, MOTION_SAMPLE_DOUBLES, MOTION_SAMPLE_LAYOUT, coreReadsThisPagesMotion,
@@ -198,10 +198,9 @@ describe('the motion buffer the core drains', () => {
   });
 
   it('hands nothing to a core that reads another layout, and keeps the samples', () => {
-    // The page and the core are fetched separately and cached separately, so the first launch
-    // after a deploy can pair a new page with the core before it. Read in another layout, samples
-    // decode into plausible values rather than failing, wrong attitudes among them. A core that
-    // names no layout is one from before the layout said which it was.
+    // In a checkout the page and the core can come from different builds. Read in another layout,
+    // samples decode into plausible values rather than failing, wrong attitudes among them. A core
+    // that names no layout is one from before the layout said which it was.
     const host = createCaptureHost();
     host.pushMotion(flattenImuSamples([sample(1), sample(2)]));
     expect(host.motionDrain(8)).toEqual([]);
@@ -369,6 +368,81 @@ describe('the resident preview frame', () => {
     const host = createCaptureHost();
     host.setPreviewFrame({ width: 4, height: 3, bytes: new Uint8Array(4 * 3 * 4 - 1) });
 
+    expect(host.previewFrame()).toBeNull();
+  });
+});
+
+describe('a frame of the browser\'s own', () => {
+  function frames(read = vi.fn((frame: VideoFrame) => ({
+    width: frame.displayWidth, height: frame.displayHeight,
+    bytes: new Uint8Array(frame.displayWidth * frame.displayHeight * 4).fill(7),
+  }))) {
+    const onUnreadableFrame = vi.fn();
+    const host = createCaptureHost({ readVideoFrame: read, onUnreadableFrame });
+    const send = (displayWidth = 4, displayHeight = 3) => {
+      const frame = { displayWidth, displayHeight, close: vi.fn() };
+      host.setVideoFrame(frame as unknown as VideoFrame);
+      return frame;
+    };
+    return { host, read, send, onUnreadableFrame };
+  }
+
+  it('is read once, when the core asks, and is closed after that', () => {
+    const { host, read, send } = frames();
+    const frame = send();
+    expect(read).not.toHaveBeenCalled();
+    read.mockImplementationOnce((given) => {
+      expect(frame.close, 'closed before it was read').not.toHaveBeenCalled();
+      return { width: given.displayWidth, height: given.displayHeight, bytes: new Uint8Array(48).fill(9) };
+    });
+    // The core asks for the width, the height and the pixels.
+    const [first, , last] = [host.previewFrame(), host.previewFrame(), host.previewFrame()];
+    expect(first).toMatchObject({ width: 4, height: 3 });
+    expect(first!.bytes[0]).toBe(9);
+    expect(last).toBe(first);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(frame.close).toHaveBeenCalledTimes(1);
+  });
+
+  it.each<[string, (host: ReturnType<typeof createCaptureHost>) => void]>([
+    ['another picture comes', (host) => host.setPreviewFrame(
+      { width: 0, height: 0, bytes: new Uint8Array() })],
+    ['another frame comes', (host) => host.setVideoFrame({ close() {} } as unknown as VideoFrame)],
+    ['its tick is over', (host) => host.dropPreviewFrame()],
+    ['the core closes the camera', (host) => host.closeCamera()],
+    ['the page takes the camera away', (host) => host.clearCamera()],
+    ['another camera is opened', (host) => host.setCamera(host.cameraCapabilities())],
+  ])('is closed unread when %s', (_why, happens) => {
+    const { host, read, send } = frames();
+    const frame = send();
+    happens(host);
+    expect(frame.close).toHaveBeenCalledTimes(1);
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('that cannot be read is no picture, and does not reach the core as an error', () => {
+    // An error would end the core for good, and with it the capture.
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { host, read, send, onUnreadableFrame } = frames();
+    read.mockImplementationOnce(() => { throw new Error('the graphics process went away'); });
+    const frame = send();
+    expect(host.previewFrame()).toBeNull();
+    expect(frame.close).toHaveBeenCalledTimes(1);
+    expect(said).toHaveBeenCalledTimes(1);
+    // The page has another way to send the next one, and only it can take it.
+    expect(onUnreadableFrame).toHaveBeenCalledTimes(1);
+    send();
+    expect(host.previewFrame()).toMatchObject({ width: 4, height: 3 });
+    expect(onUnreadableFrame).toHaveBeenCalledTimes(1);
+    said.mockRestore();
+  });
+
+  it('leaves nothing for the tick after its own', () => {
+    // A tick that no picture was sent for would otherwise take the one before as a new photo.
+    const { host, send } = frames();
+    send();
+    expect(host.previewFrame()).not.toBeNull();
+    host.dropPreviewFrame();
     expect(host.previewFrame()).toBeNull();
   });
 });

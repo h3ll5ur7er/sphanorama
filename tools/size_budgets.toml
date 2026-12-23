@@ -1,9 +1,9 @@
-# Compressed-size budgets for the shipped WASM artifacts, in bytes.
+# The most that each file of the core may take, compressed, in bytes: what it took when the budget was
+# set, and a tenth more. Compressed, because that is what a phone downloads.
 #
-# Measured gzipped, because that is what crosses a mobile network. The wasm budget is the 8 MB
-# from docs/01: this is a page someone opens on a phone, possibly on cellular data, and a core
-# that takes a minute to arrive is a core nobody waits for.
+# A core past its budget raises the number in the same commit, whose message says what the bytes buy. One
+# that got much smaller lowers it, or the next growth goes unseen.
 
 [wasm-release]
-"sphanorama-core.wasm" = 8388608
-"sphanorama-core.js" = 262144
+"sphanorama-core.wasm" = 792000
+"sphanorama-core.js" = 6530

@@ -1,6 +1,6 @@
 # 0092 — A page and a core compare their contracts before either calls the other
 
-**Status:** accepted
+**Status:** accepted; amended by [0100](0100-the-core-is-named-by-its-content-and-its-worker-has-the-pages-policy.md)
 
 ## Context
 

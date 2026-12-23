@@ -10,7 +10,7 @@ It needs a camera and a motion sensor. One phone has captured full spheres with 
 Pro XL.
 
 It works today up to a preview: guided capture, picking a different photo from a burst, continuing
-after a reload, and a stitched panorama 2048 pixels wide that you can save. Seams between photos are
+after a reload, and a stitched panorama 2048 pixels wide that you can share or save. Seams between photos are
 visible, and there is no full-size export yet. [The roadmap](docs/06-roadmap.md) says what comes next.
 
 ## Why

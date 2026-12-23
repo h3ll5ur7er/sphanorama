@@ -46,25 +46,22 @@ test('the shell really works offline, not just registers a worker', async ({ bro
   }
 });
 
-test('a redeploy does not evict a cache that is still current', async ({ page }) => {
-  // The cache name is a hash of the built bytes, so an unchanged rebuild keeps its warm cache and
-  // any real change gets a new one. A fixed name — what this shipped with — meant the first build
-  // a user saw was served to them forever.
+test('the service worker names every file that a start without a network needs', async ({ request }) => {
   const server = await serve();
   try {
-    await page.goto(server.appUrl);
-    const worker = await page.request.get(new URL('sw.js', server.appUrl).href);
-    const source = await worker.text();
+    const source = await (await request.get(new URL('sw.js', server.appUrl).href)).text();
+    // The cache is named by the built bytes, so a build that changed nothing keeps a warm one.
     expect(source).toMatch(/const CACHE = 'sphanorama-shell-[0-9a-f]{16}'/);
-    expect(source).not.toContain('__BUILD_ID__');
-    expect(source).not.toContain('__PRECACHE__');
-    // And the core is on the precache list, not just the HTML.
-    expect(source).toContain('sphanorama-core.wasm');
-    // And the scope root, which is where the app is launched (`start_url` is `./`) and is a
-    // different URL from `index.html`. Off the list, a launch's navigation reads the HTTP cache,
-    // which can still hold the previous deploy's page beside this deploy's core (ADR 0074).
-    const precache = JSON.parse(source.match(/const PRECACHE = (\[[^\]]*\]);/)[1]);
-    expect(precache).toContain(new URL(server.appUrl).pathname);
+    const listed = (name) => JSON.parse(source.match(new RegExp(`const ${name} = (\\[[^\\]]*\\]);`))[1]);
+    const names = listed('NAMED_BY_CONTENT').join('\n');
+    for (const part of [/\/core\/\w+\/sphanorama-core\.js$/m, /\/core\/\w+\/sphanorama-core\.wasm$/m,
+      /\/assets\/index-.*\.css$/m]) {
+      expect(names).toMatch(part);
+    }
+    // Firefox asks the site, and not the service worker, for a script that the core's worker starts from.
+    // So the page's own script has to bring that one along.
+    expect(names.match(/\/assets\/.*\.js$/gm)).toEqual([expect.stringMatching(/\/index-[^/]*\.js$/)]);
+    expect(listed('SAME_NAME')).toContain(new URL('index.html', server.appUrl).pathname);
   } finally {
     await server.close();
   }

@@ -3,6 +3,7 @@
 import { openCaptureFiles, filesOf } from '../../shell/src/access/capture-files';
 import { createCaptureHost, flattenImuSamples } from '../../shell/src/access/capture-host';
 import { createDocumentHost } from '../../shell/src/access/document-host';
+import { createExportHost } from '../../shell/src/access/export-host';
 import { fakeDisk } from '../../shell/src/access/fake-files';
 import { parseIndex } from '../../shell/src/access/spill-host';
 
@@ -24,6 +25,7 @@ export function createPage(module, settle) {
     return answer.value;
   };
 
+  let exported;
   let device;
   let database;
   let disk;
@@ -119,6 +121,15 @@ export function createPage(module, settle) {
     openMotion() { module.sphHost = createCaptureHost(); },
     grantMotion: () => module.sphHost.setMotion('GyroAccel'),
     feed: (sample) => module.sphHost.pushMotion(flattenImuSamples([sample])),
+
+    openExports(canShare) {
+      exported = [];
+      module.sphHost = createExportHost((file) => { exported.push(file); });
+      module.sphHost.setCanShare(canShare);
+    },
+    files: () => exported,
+    textOf: (file, which) =>
+      new TextEncoder().encode(which === 0 ? exported[file].name : exported[file].type),
 
     openDocuments() {
       const saved = new Map();
