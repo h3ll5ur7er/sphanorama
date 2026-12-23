@@ -36,6 +36,7 @@ export class Writer {
     this.push(new Uint8Array(buffer));
   }
 
+  /** Half a surrogate pair crosses as U+FFFD, since UTF-8 has no form for it. */
   string(value: string): void {
     const encoded = UTF8.encoder.encode(value);
     this.i32(encoded.length);

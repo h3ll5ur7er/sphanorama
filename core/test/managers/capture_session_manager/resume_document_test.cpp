@@ -1206,6 +1206,29 @@ TEST_F(ResumedSession, RefusesAProjectThatWasNeverCaptured) {
   EXPECT_FALSE(fresh_camera.IsOpen());
 }
 
+TEST_F(ResumedSession, RefusesACaptureWhoseProjectHasNoTitle) {
+  // The list does not show it and no build is made of it (ADR 0094), so what was captured on would
+  // never be found again.
+  auto first_store = NewStore();
+  FakeCameraAccess first_camera(first_store);
+  CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
+  ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
+  const NodeId node = first.GetPlan().value.nodes.front().id;
+  ASSERT_TRUE(FireBurstOn(first, clock, node, BurstSpec{}).ok());
+  ASSERT_TRUE(first.End().ok());
+  const auto written = projects->ReadDocument(kProject, "session");
+  ASSERT_TRUE(written.ok());
+
+  FakeProjectStoreAccess untitled;
+  ASSERT_TRUE(untitled.WriteDocument(kProject, "session", written.value).ok());
+  auto second_store = NewStore();
+  FakeCameraAccess second_camera(second_store);
+  CaptureSessionManager second =
+      Manager({.camera = &second_camera, .frames = second_store.get(), .projects = &untitled});
+  EXPECT_EQ(second.Resume(kProject).status.code, StatusCode::NotFound);
+  EXPECT_EQ(second_camera.Opens(), 0);
+}
+
 TEST_F(ResumedSession, ACandidatePoseRefineWouldRefuseIsRestoredUnanchored) {
   // Restored as it stands, the pose would refuse every `Refine` built from the capture, and
   // refusing the document would cost the whole sphere. So the frame is kept and only the claim is
