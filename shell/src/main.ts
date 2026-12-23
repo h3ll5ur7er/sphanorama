@@ -13,6 +13,7 @@ import {
   canvasDrawTarget, createFrameGrabber, fitWithin, GRAB_MAX_EDGE,
 } from './access/preview-frame';
 import { createStorageRoom } from './access/storage-room';
+import { readStoredCapture } from './access/stored-capture';
 import { toImuSample } from './access/orientation';
 import { describeAttitude } from './clients/capture/attitude';
 import { createBurstArmer } from './clients/capture/burst-armer';
@@ -26,6 +27,7 @@ import {
   CORE_FROM_ANOTHER_UPDATE, describeDeleteRefusal, formatCapabilities, panelToggleLabel,
 } from './clients/capture/status';
 import { createLibrary } from './clients/library/library';
+import { saveRecording } from './clients/library/recording';
 import {
   captureNeedsCore, createBuildClient, savePreview, yieldWhile,
 } from './clients/panorama/build';
@@ -357,6 +359,15 @@ function wireLibrary(core: SphanoramaCore, remote: RemoteCore, session: Session)
           stage.textContent = `That capture was not deleted: ${String(cause)}`;
         }
       },
+      // For a developer: `?record` in the address (docs/05 §5.6).
+      ...(new URLSearchParams(location.search).has('record') && {
+        record(project: ProjectId) {
+          remote.flush()
+            .then(() => readStoredCapture(project))
+            .then((stored) => { stage.textContent = saveRecording(project, stored); })
+            .catch((cause) => { stage.textContent = `That capture was not saved: ${String(cause)}`; });
+        },
+      }),
     });
   return {
     read,

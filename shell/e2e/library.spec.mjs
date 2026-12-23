@@ -1,5 +1,6 @@
 // The list of captures: opening one, deleting one, and what a deleted one leaves behind.
 import { expect } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 
 import {
@@ -150,4 +151,23 @@ test('another capture is opened from the list in place of the one that is runnin
   await expect(page.locator('#build-status')).toContainText('Built', { timeout: 30000 });
   await expect(rows(page).nth(0)).toContainText(/open now, 1 of/);
   await expect(rows(page).nth(1)).toContainText(/^(?!open now).*2 of/);
+});
+
+test('a page asked to can save a capture as one file that tar reads', async ({ page, server }, info) => {
+  await openPage(page, server);
+  await captureOneCell(page);
+  await page.goto(new URL('?record', server.appUrl).href);
+  const saving = page.waitForEvent('download');
+  await rows(page).getByRole('button', { name: 'Save this session' }).click();
+  const path = info.outputPath('capture.tar');
+  await (await saving).saveAs(path);
+
+  const unpack = (...how) => execFileSync('tar', ['-f', path, ...how], { maxBuffer: 1e8 });
+  const session = unpack('-xO', 'documents/session').toString();
+  const taken = [...session.matchAll(/^candidate \d+ \d+ (\d+) \d+ 1 (\d+) (\d+) (\d+) /gm)]
+    .map(([, frame, , height, stride]) => ({ name: `photos/${frame}`, size: height * stride }));
+  expect(taken).toHaveLength(5);
+  expect(unpack('-t').toString().trim().split('\n').sort())
+    .toEqual(['documents/session', 'documents/title', ...taken.map((photo) => photo.name)].sort());
+  for (const { name, size } of taken) expect(unpack('-xO', name)).toHaveLength(size);
 });

@@ -18,6 +18,8 @@ export interface LibraryPorts {
   open(project: ProjectId): void;
   /** Deletes a capture and shows the list again, or says why not. Never rejects. */
   remove(project: ProjectId): Promise<void>;
+  /** Saves a capture's photos and session as a file. Only for a page that was asked to offer it. */
+  record?(project: ProjectId): void;
 }
 
 export interface Library {
@@ -78,6 +80,12 @@ export function createLibrary(ui: LibraryElements, ports: LibraryPorts): Library
     const buttons = add('div', item, 'capture-buttons');
     const open = button(buttons, 'Open');
     const remove = button(buttons, 'Delete');
+    const { record } = ports;
+    const save = record === undefined ? null : button(item, 'Save this session');
+    if (save !== null) {
+      save.className = 'capture-record';
+      save.onclick = () => record?.(project);
+    }
     const box = add('div', item, 'capture-ask');
     box.hidden = true;
     box.setAttribute('role', 'group');
@@ -104,6 +112,8 @@ export function createLibrary(ui: LibraryElements, ports: LibraryPorts): Library
         title.textContent = capture.title;
         state.textContent = line;
         open.hidden = !canOpen;
+        // Not while it is open: its files go on changing.
+        if (save !== null) save.hidden = !canOpen;
       },
     };
   };

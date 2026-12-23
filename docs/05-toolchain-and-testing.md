@@ -92,3 +92,22 @@ and can see a tenth of a degree (ADR 0068).
 **What the photograph ring does not have:** noise, motion blur, a rolling shutter, changes of exposure, things that
 move. The renderer can bend the picture as a real lens does (`--k1` to `--p2`), but the published numbers
 are for a perfect lens. A recorded capture from a real phone would have all of it, and there is none yet.
+
+## 5.6 A recording of a real capture
+
+Open the app with `?record` after its address. Each capture in the list that is not open then has a button,
+"Save this session", which saves the capture as `sphanorama-<project>.tar` in the browser's downloads. It
+goes nowhere else. The file is about as large as the photos are, so most of a gigabyte for a whole sphere.
+
+It is a plain `ustar` archive, which `tar -xf` and Python's `tarfile` read:
+
+| Name | What is in it |
+| --- | --- |
+| `documents/title` | The title, as text |
+| `documents/session` | The session document, byte for byte as the core wrote it ([04 §4.3](04-runtime-topology.md)). `core/src/utilities/session_document.cpp` reads it |
+| `documents/selection/<cell>` | The photo that the user picked for a cell, where there is one |
+| `photos/<frame>` | The pixels of one photo, from the top row down, without a header |
+
+A `candidate` line of the session says what a photo is: its third number is the `<frame>` above, its fifth
+the pixel format, where 1 is RGBA8, and the three after that are the width, the height and the bytes of a row.
+A frame that the session names and the archive lacks is one that the disk had no room for.

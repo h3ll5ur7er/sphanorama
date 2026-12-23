@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectId, ProjectSummary } from '../../../../contracts/ts/contracts';
-import { createLibrary, describeCapture } from './library';
+import { createLibrary, describeCapture, type LibraryPorts } from './library';
 
 function capture(id: number, over: Partial<ProjectSummary> = {}): ProjectSummary {
   return {
@@ -39,7 +39,7 @@ describe('what is said of a capture', () => {
   });
 });
 
-function rig() {
+function rig(more: Partial<LibraryPorts> = {}) {
   document.body.innerHTML = '<section id="s" hidden><h2 id="h" tabindex="-1"></h2><ul id="l"></ul></section>';
   const el = (id: string) => document.getElementById(id) as HTMLElement;
   const ui = { section: el('s'), heading: el('h'), list: el('l') };
@@ -48,6 +48,7 @@ function rig() {
   const library = createLibrary(ui, {
     open: (project) => { did.push(`open ${project}`); },
     remove: (project) => { did.push(`delete ${project}`); return world.remove(); },
+    ...more,
   });
   const rows = () => [...ui.list.children] as HTMLElement[];
   const button = (row: number, name: string) => {
@@ -92,6 +93,16 @@ describe('the list of captures', () => {
   it('offers to open only what can be, and to delete anything', () => {
     r.library.show([capture(3), capture(2, { sessionUnreadable: true }), capture(1)], 3 as ProjectId);
     expect([0, 1, 2].map(r.offered)).toEqual([['Delete'], ['Delete'], ['Open', 'Delete']]);
+  });
+
+  it('offers a recording only on a page asked to, and not of a capture whose files change', () => {
+    r.library.show([capture(3), capture(2)], 3 as ProjectId);
+    expect([0, 1].map(r.offered).flat()).not.toContain('Save this session');
+    r = rig({ record: (project) => { r.did.push(`record ${project}`); } });
+    r.library.show([capture(3), capture(2)], 3 as ProjectId);
+    expect([0, 1].map(r.offered)).toEqual([['Delete'], ['Open', 'Delete', 'Save this session']]);
+    r.button(1, 'Save this session').click();
+    expect(r.did).toEqual(['record 2']);
   });
 
   it('says which capture a button is for to somebody who cannot see the row', () => {

@@ -8,6 +8,7 @@
 .capture-title { font-weight: 500; }
 .capture-state { grid-column: 1; color: var(--muted); }
 .capture-buttons { grid-column: 2; grid-row: 1 / 3; align-self: center; display: flex; gap: 20px; }
+.capture-record { grid-column: 1 / 3; justify-self: start; margin-top: 12px; }
 .capture-ask { grid-column: 1 / 3; display: flex; flex-wrap: wrap; gap: 12px 32px; margin-top: 12px; }
 .capture-ask p { flex-basis: 100%; }
 /* The answer that costs nothing stands out, as it does before a start. */
