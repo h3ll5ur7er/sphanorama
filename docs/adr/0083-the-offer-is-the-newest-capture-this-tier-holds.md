@@ -2,7 +2,8 @@
 
 **Status:** accepted; amends [0036](0036-a-resumable-capture-is-visible-in-the-project-listing.md),
 whose offer was the newest capture anywhere, and closes the case
-[0081](0081-the-store-issues-project-ids.md) recorded as open
+[0081](0081-the-store-issues-project-ids.md) recorded as open; amended by
+[0094](0094-a-capture-is-read-in-one-place.md), which asks whose frames a tier holds in one place
 
 ## Context
 

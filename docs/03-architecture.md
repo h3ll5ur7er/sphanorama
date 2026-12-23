@@ -175,7 +175,7 @@ It never stitches and never blends.
 Owns a build. It takes a project's capture — the session document and each cell's pick — and today it
 builds a **preview** (ADR 0070).
 
-`Start` reads the document through `utilities/session_document`, one frame per cell, and refuses what
+`Start` reads the document through `utilities/saved_capture`, one frame per cell, and refuses what
 it can before a pixel is read. Each `Poll` then does one step, so the core's one thread is never held
 for a whole build: the features of one frame, one pair of neighbouring frames, the solve for all
 rotations and the focal length (`RegistrationEngine`), the gaps (`CoveragePlannerEngine`, asked where
@@ -188,7 +188,9 @@ not built. [04 §4.8](04-runtime-topology.md) says what was left room for.
 
 ### ProjectManager (V3)
 Owns projects across sessions: list, create, delete, and export. Not resume — picking a capture back
-up means holding a live session, and that is `CaptureSessionManager`'s (ADR 0029). It does report
+up means holding a live session, and that is `CaptureSessionManager`'s (ADR 0029). A project is one
+that has a title (ADR 0094), and `nodesSatisfied` of `nodesTotal` says how many of its capture's cells
+hold a photo. It does report
 *that* there is one: `ProjectSummary.hasSession` says a session document exists, which is metadata
 about a project rather than a session anybody can be handed, and it is what lets a client offer a
 resume instead of discovering one by attempting it (ADR 0036). `sessionInAnotherTier` says that
