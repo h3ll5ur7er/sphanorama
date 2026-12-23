@@ -124,6 +124,10 @@ struct FakeCameraAccessFactory {
   }
   static void HasNoPicture(ICameraAccess& camera) { Fake(camera).BeLateFor(1); }
   static void EndStream(ICameraAccess& camera) { Fake(camera).EndStream(); }
+  static bool IsOn(ICameraAccess& camera) { return Fake(camera).IsOpen(); }
+  static bool IsLocked(ICameraAccess& camera) {
+    return Fake(camera).Held() != FakeCameraAccess::Locks{};
+  }
 
  private:
   static FakeCameraAccess& Fake(ICameraAccess& camera) {

@@ -20,7 +20,8 @@ namespace sphanorama {
 namespace {
 
 // A `Factory` makes a camera that has a picture and takes every lock, and can change its mind:
-// `HoldsOnly`, `HasNoPicture` and `EndStream` are what the device does while a session runs.
+// `HoldsOnly`, `HasNoPicture` and `EndStream` are what the device does while a session runs. `IsOn` and
+// `IsLocked` ask the device rather than the port, which could say `Ok` and leave it as it was.
 template <typename Factory>
 class CameraAccessContract : public ::testing::Test {
  protected:
@@ -146,7 +147,9 @@ TYPED_TEST(CameraAccessContract, ALockTheCameraDoesNotHoldIsRefused) {
 TYPED_TEST(CameraAccessContract, LocksAreGivenBackHoweverManyAreHeld) {
   this->Open();
   ASSERT_TRUE(this->camera->SetLocks(true, true, true).ok());
+  ASSERT_TRUE(TypeParam::IsLocked(*this->camera));
   EXPECT_TRUE(this->camera->SetLocks(false, false, false).ok());
+  EXPECT_FALSE(TypeParam::IsLocked(*this->camera));
   EXPECT_TRUE(this->camera->SetLocks(false, false, false).ok());
 }
 
@@ -165,7 +168,9 @@ TYPED_TEST(CameraAccessContract, ACameraThatWentAnswersLikeOneThatIsNotOpen) {
 
 TYPED_TEST(CameraAccessContract, ClosingReturnsTheCameraToItsInitialState) {
   this->Preview();
+  ASSERT_TRUE(TypeParam::IsOn(*this->camera));
   ASSERT_TRUE(this->camera->Close().ok());
+  EXPECT_FALSE(TypeParam::IsOn(*this->camera)) << "the camera's light stays on";
   EXPECT_EQ(this->camera->PeekPreviewFrame().status.code, StatusCode::FailedPrecondition);
   EXPECT_EQ(this->camera->StartPreview().code, StatusCode::FailedPrecondition);
   EXPECT_EQ(this->camera->SetLocks(true, true, true).code, StatusCode::FailedPrecondition);
