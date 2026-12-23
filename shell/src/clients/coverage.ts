@@ -14,3 +14,13 @@ export function holesOf(coverage: CoverageState): Set<number> {
 export function isCovered(holes: Set<number>, node: NodeId): boolean {
   return !holes.has(node as number);
 }
+
+/** The coverage once this cell is done too, for as long as the core's own answer is on its way. */
+export function withCaptured(coverage: CoverageState, node: NodeId): CoverageState {
+  if (isCovered(holesOf(coverage), node)) return coverage;
+  return {
+    ...coverage,
+    nodesSatisfied: coverage.nodesSatisfied + 1,
+    holes: coverage.holes.filter((hole) => hole !== node),
+  };
+}
