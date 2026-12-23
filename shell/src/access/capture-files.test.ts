@@ -534,6 +534,55 @@ describe('a capture from the version before', () => {
     }
   });
 
+  it('is not said to be gone where its index does not answer, nor deleted, and is found once it does',
+    async () => {
+    const disk = withPair();
+    const real = disk.directory();
+    let silent = true;
+    const directory: CaptureDirectory = {
+      ...real,
+      async getFileHandle(name, options) {
+        if (silent && name === PAIR[1]) throw new Error('the disk is busy');
+        return real.getFileHandle(name, options);
+      },
+    };
+    const files = await after(disk, { directory });
+    const known = () => [KITCHEN, GARDEN].map((project) => files.sink.hasPhotosOf(project));
+    // The other one's document names no pair, so it is not kept in doubt.
+    expect(known()).toEqual([null, false]);
+    expect(await resume(files, KITCHEN)).toBe('failed');
+    expect(await remove(files, KITCHEN)).toBe('failed');
+    expect(known()).toEqual([null, false]);
+    expect(disk.names()).toEqual(expect.arrayContaining(PAIR));
+
+    silent = false;
+    expect(await resume(files, KITCHEN)).toBe('ok');
+    expect(known()).toEqual([true, false]);
+    expect(get(files, 1)).toBe(0xa1);
+  });
+
+  it('is known to be another\'s once an index that did not answer does', async () => {
+    const disk = withPair();
+    const real = disk.directory();
+    let silent = true;
+    const directory: CaptureDirectory = {
+      ...real,
+      async getFileHandle(name, options) {
+        if (silent && name === PAIR[1]) throw new Error('the disk is busy');
+        return real.getFileHandle(name, options);
+      },
+    };
+    const files = await openCaptureFiles({ directory, sleep: async () => {}, answerMs: 50 });
+    files.recognise(documents({ [KITCHEN]: `tier ${TOKEN}`, [GARDEN]: `tier ${TOKEN - 1}` }));
+    const known = () => [KITCHEN, GARDEN].map((project) => files.sink.hasPhotosOf(project));
+    expect(known()).toEqual([null, null]);
+    silent = false;
+    expect(await remove(files, GARDEN)).toBe('ok');
+    expect(known()).toEqual([true, false]);
+    expect(await resume(files, KITCHEN)).toBe('ok');
+    expect(get(files, 1)).toBe(0xa1);
+  });
+
   it('is deleted with its project', async () => {
     const disk = withPair();
     const files = await after(disk);

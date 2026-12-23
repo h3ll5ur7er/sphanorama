@@ -222,16 +222,28 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
     }
   }));
 
-  let old: { token: number; project: number | null } | null = null;
+  /** The number of the earlier version's pair, or null where no page could read its photos. */
+  const readOld = async (): Promise<number | null> => {
+    const file = await answered(OLD_INDEX, root.getFileHandle(OLD_INDEX));
+    const index = parseOldIndex(await answered(OLD_INDEX, file.getFile().then((one) => one.text())));
+    return index !== null && index.slots.length > 0 ? index.g : null;
+  };
+  let old: number | null = null;
+  // While it is, any capture that names a pair and has no photos of its own may be the one these are of.
+  let oldIsSilent = false;
   if (names.includes(OLD_PHOTOS) && names.includes(OLD_INDEX)) {
     try {
-      const file = await answered(OLD_INDEX, root.getFileHandle(OLD_INDEX));
-      const index = parseOldIndex(await answered(OLD_INDEX, file.getFile().then((one) => one.text())));
-      if (index !== null && index.slots.length > 0) old = { token: index.g, project: null };
+      old = await readOld();
     } catch (cause) {
+      oldIsSilent = true;
       console.warn('sphanorama files: the photos of an earlier version could not be read —', String(cause));
     }
   }
+  /** The number of the pair each of those captures names. */
+  const namesOld = new Map<number, number>();
+  const sayWhoseOldIs = () => {
+    for (const [project, token] of namesOld) hasPhotos.set(project, oldIsSilent ? null : token === old);
+  };
 
   let current: { project: number; host: SpillHost } | null = null;
   let ready: Ready | null = null;
@@ -278,8 +290,13 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
     const got: Ready = { project, said: 'ok', host: null, unlink: false };
     let handles: SyncAccessHandle[] = [];
     try {
-      if (old?.project === project) {
-        await adoptOld(old.token, project, create);
+      if (oldIsSilent && namesOld.has(project)) {
+        old = await readOld();
+        oldIsSilent = false;
+        sayWhoseOldIs();
+      }
+      if (old !== null && namesOld.get(project) === old) {
+        await adoptOld(old, project, create);
         old = null;
       }
       handles = await lockAll(filesOf(project), create);
@@ -359,12 +376,11 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
         const known = new Set(documents.projectIds());
         for (const project of projects) if (!known.has(project)) gone.push(filesOf(project));
         for (const project of known) {
-          const tier = /^tier (\d+)$/m.exec(documents.read(project, 'session') ?? '')?.[1];
-          if (old !== null && Number(tier) === old.token) {
-            old.project = project;
-            hasPhotos.set(project, true);
-          }
+          const token = Number(/^tier (\d+)$/m.exec(documents.read(project, 'session') ?? '')?.[1] ?? 0);
+          const own = hasPhotos.get(project);
+          if (token !== 0 && (own === undefined || own === false)) namesOld.set(project, token);
         }
+        sayWhoseOldIs();
       }
       for (const files of gone) void unlink(files);
     },
