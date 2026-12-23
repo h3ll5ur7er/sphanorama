@@ -67,8 +67,8 @@ class IFrameStoreAccess {
   //
   // Every frame held for another project is forgotten, with no stored byte of any project touched, so
   // one that was not spilled is gone. Opening the project that is open changes nothing. Refused, with
-  // nothing changed, while a frame is pinned, since Pin promises its mapping until Release; and `Busy`
-  // while another tab has this project open.
+  // nothing changed, while a frame is pinned, since Pin promises its mapping until Release; `Busy`
+  // while another tab has this project open; and `StorageQuotaExceeded` where not even an empty file fits.
   //
   // No frame identity is issued twice, by this store or by the store of another page: a `FrameRef` or a
   // document that outlives its frame then finds nothing, rather than a photo of another capture.

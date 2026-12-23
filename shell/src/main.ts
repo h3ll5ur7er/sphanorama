@@ -217,6 +217,7 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore,
   const { buildFor, endBuild } = wireBuild(core, remote, () => loop.canFill(), (plan) => session.grew(plan),
     () => captureNeedsCore({ stopped: !loop.running(), saving: loop.saving(), ...armer.state() }));
 
+  const emptyGuidance = () => view.write('');
   const session = createSession({
     core: {
       createProject: (title) => core.project.create(title),
@@ -276,11 +277,12 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore,
     },
     left() {
       photosKept = true;
-      view.write('');
+      emptyGuidance();
       openPanel(true);
       list.refresh();
     },
     openPanel,
+    emptyGuidance,
     starting: (now) => list.hold(now),
     pause: () => new Promise((resolve) => { setTimeout(resolve, 50); }),
     question,

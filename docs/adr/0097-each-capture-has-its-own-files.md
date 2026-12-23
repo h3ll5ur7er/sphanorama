@@ -35,7 +35,7 @@ counter and a checksum. A photo is on the disk before an index names it, and its
 an index has let it go.
 
 **Files that do not answer are not files that are gone.** Their capture is listed, but neither opened nor
-deleted: nothing would name the photos that stay.
+deleted: nothing would name the photos that stay. No room is a third thing. It is said, and deleting needs none.
 
 **A photo whose bytes do not match their hash is lost,** which is found when it is read.
 

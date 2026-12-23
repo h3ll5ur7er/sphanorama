@@ -440,11 +440,11 @@ void CaptureSessionManager::SaveSome() {
   if (backlog.document && (retry || !backlog.documentRefused)) {
     (void)Save();
   } else if (retry && !backlog.refused.empty()) {
-    // The document that says so, and then the next one, follow a tick each for as long as the tier takes
-    // them.
+    // The next one follows on the next tick for as long as the tier takes them. The document goes with each:
+    // it says which photos a later tab will find.
     if (Spill(backlog.refused.front()).ok()) {
       backlog.refused.pop_front();
-      backlog.document = true;
+      (void)Save();
     } else {
       backlog.retryNs = clock_.MonotonicNs() + kSaveRetryNs;
     }

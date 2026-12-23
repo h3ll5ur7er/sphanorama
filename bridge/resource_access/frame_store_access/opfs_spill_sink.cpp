@@ -47,17 +47,17 @@ EM_JS(int32_t, host_spill_drop, (double frame), {
   return Module.sphSpill.drop(frame) ? 1 : 0;
 });
 
-constexpr int32_t kNoFiles = 2;
+constexpr int32_t kNoFiles = 3;
 
-// 0 for done, 1 for a project another tab has open, `kNoFiles` for anything else.
+// 0 for done, 1 for a project another tab has open, 2 for no room, `kNoFiles` for anything else.
 EM_JS(int32_t, host_spill_open, (double project), {
   const said = Module.sphSpill.open(project);
-  return said === 'ok' ? 0 : said === 'busy' ? 1 : 2;
+  return said === 'ok' ? 0 : said === 'busy' ? 1 : said === 'full' ? 2 : 3;
 });
 
 EM_JS(int32_t, host_spill_remove, (double project), {
   const said = Module.sphSpill.remove(project);
-  return said === 'ok' ? 0 : said === 'busy' ? 1 : 2;
+  return said === 'ok' ? 0 : said === 'busy' ? 1 : said === 'full' ? 2 : 3;
 });
 
 EM_JS(int32_t, host_spill_has_photos_of, (double project), {
@@ -70,6 +70,9 @@ Status AsStatus(int32_t answered) {
   if (answered == 1) {
     return Fail(StatusCode::Busy, kComponent,
                 "This capture is open in another tab of this browser. Close that tab, then try again.");
+  }
+  if (answered == 2) {
+    return Fail(StatusCode::StorageQuotaExceeded, kComponent, "there is no room for the photos' files");
   }
   return Fail(StatusCode::Internal, kComponent,
               "This browser would not give the app the files for the photos of this capture. Reload, then "
