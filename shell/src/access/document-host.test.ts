@@ -315,6 +315,14 @@ describe('documents that another tab has changed since they were loaded', () => 
   });
 });
 
+describe('a project made on this page', () => {
+  it('is told from one that was on the disk', async () => {
+    const host = await createDocumentHost(fakeStore({ '1/title': 'kitchen' }));
+    const made = host.issueProjectId()!;
+    expect([made, 1].map((project) => host.madeHere(project))).toEqual([true, false]);
+  });
+});
+
 describe('reads and writes', () => {
   it('a write is visible to the very next read', async () => {
     const host = await createDocumentHost(fakeStore());

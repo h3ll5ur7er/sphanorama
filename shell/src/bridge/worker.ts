@@ -52,14 +52,14 @@ async function boot(seq: number, coreUrl: string): Promise<void> {
   // Before the module, because the core reads documents through a synchronous port and a store
   // that is still loading would answer "no such project" to a session it should resume.
   stores = await openStores();
-  const { files, documents } = stores;
+  const { files, sink, documents } = stores;
   documents.onPersistChange((failing) => scope.postMessage({ kind: 'persisting', failing }));
 
   // Imported at runtime rather than bundled: the module is an artifact of the C++ build. The page
   // resolved the URL, because it is the side that knows the base path.
   const factory = (await import(/* @vite-ignore */ coreUrl)).default;
   const host = { ...documents, ...captureHost };
-  runtime = await loadCoreRuntime(async () => factory({ sphHost: host, sphSpill: files?.sink ?? null }));
+  runtime = await loadCoreRuntime(async () => factory({ sphHost: host, sphSpill: sink }));
 
   scope.postMessage({
     kind: 'booted', seq, methods: runtime.methods(), spill: files !== null,

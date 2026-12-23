@@ -34,8 +34,8 @@ each with a counter and a checksum. A photo is on the disk before an index names
 reused before an index has let it go. Both copies take their room with the first photo, so that a full disk
 can be emptied.
 
-**A capture whose files do not answer is listed as if its photos were there,** and says why not when it is
-opened.
+**Files that do not answer are not files that are gone.** Their capture is listed as if its photos were
+there, says why not when it is opened, and is not deleted: the photos would stay, and nothing would name them.
 
 **A photo whose bytes do not match their hash is lost.** Only reading it finds that out: `Resume` would have to
 read the whole capture.

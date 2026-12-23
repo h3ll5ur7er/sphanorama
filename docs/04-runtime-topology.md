@@ -48,7 +48,8 @@ Frames are most of the memory, so one component decides where their bytes are: t
   does not refuse, because the browser's number is an estimate, and Chromium's does not go down as the app
   stores more (ADR 0104). It also asks the browser not to clear what is stored.
 - **A browser without that kind of file still captures and builds,** up to what fits in memory, and loses it
-  all when the tab closes. The native build is the same, with a fixed ceiling.
+  all when the tab closes. The native build is the same, with a fixed ceiling. A browser that has them and does
+  not answer is told from it: what was captured before is listed there, and neither opened nor deleted (ADR 0097).
 
 Where the bytes of a spilled frame go is a constructor argument of the store, `ISpillSink`, so the rules
 above exist once (ADR 0020).

@@ -76,7 +76,7 @@ class IFrameStoreAccess {
 
   // Deletes every photo stored for a project, and is a success where there is none. Where that project
   // is the open one its frames are forgotten too, and nothing can be spilled until the next `Open`.
-  // Refused as `Open` is.
+  // Refused as `Open` is, and where the storage does not answer, which is not to have none.
   virtual Status Remove(ProjectId project) = 0;
 
   // Whether this store has any photo of a project: stored on the device, whether or not the project is

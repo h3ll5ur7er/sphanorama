@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
-  openCaptureFiles, type CaptureDirectory, type CaptureFiles, type CaptureFilesOptions,
+  NoCaptureFiles, openCaptureFiles, sinkWithoutAnswers, type CaptureDirectory, type CaptureFiles,
+  type CaptureFilesOptions,
 } from './capture-files';
 import { fakeDisk, fromALaterVersion, hashOf, HELD_AS, photo, type FakeDisk } from './fake-files';
 
@@ -825,7 +826,39 @@ describe('a capture from the version before', () => {
   });
 });
 
+describe('a page whose browser does not answer about files', () => {
+  it('opens and deletes only what was made on it, and has no place for a photo', () => {
+    const sink = sinkWithoutAnswers((project) => project === KITCHEN);
+    expect([sink.open(KITCHEN), sink.hasPhotosOf(KITCHEN), sink.remove(KITCHEN)]).toEqual(['ok', false, 'ok']);
+    expect([sink.open(GARDEN), sink.hasPhotosOf(GARDEN), sink.remove(GARDEN)]).toEqual(['failed', null, 'failed']);
+    expect(sink.write(1, photo(1), hashOf(photo(1)))).toBe('nowhere');
+    expect([sink.has(1, 1), sink.read(1, new Uint8Array(1)), sink.drop(1)]).toEqual([false, null, true]);
+  });
+});
+
 describe('a browser', () => {
+  const refusal = async (storage: object, directory?: CaptureDirectory) => {
+    vi.stubGlobal('navigator', { storage });
+    try {
+      return await openCaptureFiles({ directory, answerMs: 1 }).then(() => null, (cause: unknown) => cause);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  };
+
+  it('that gives a page no files is told from one that does not answer', async () => {
+    const refuse = (name: string) => ({
+      getDirectory: async () => { throw Object.assign(new Error(name), { name }); },
+    });
+    expect(await refusal({})).toBeInstanceOf(NoCaptureFiles);
+    expect(await refusal(refuse('SecurityError'))).toBeInstanceOf(NoCaptureFiles);
+    for (const silent of [refuse('UnknownError'), { getDirectory: () => new Promise(() => {}) }]) {
+      const cause = await refusal(silent);
+      expect(cause).toBeInstanceOf(Error);
+      expect(cause).not.toBeInstanceOf(NoCaptureFiles);
+    }
+  });
+
   it('that has no such files is found out before a capture starts', async () => {
     const real = fakeDisk().directory();
     const directory: CaptureDirectory = {
@@ -833,7 +866,9 @@ describe('a browser', () => {
       getFileHandle: async (name, options) =>
         ({ ...await real.getFileHandle(name, options), createSyncAccessHandle: undefined }),
     };
-    await expect(openCaptureFiles({ directory })).rejects.toThrow('no synchronous access handles');
+    const cause = await refusal({}, directory);
+    expect(cause).toBeInstanceOf(NoCaptureFiles);
+    expect(String(cause)).toContain('no synchronous access handles');
   });
 
   it.each(HELD_AS)('that has them has them while another tab is finding that out (%s)', async (heldAs) => {

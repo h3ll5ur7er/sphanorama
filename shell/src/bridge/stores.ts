@@ -4,7 +4,9 @@
  * Apart from `worker.ts` because that file is a composition root with side effects on import, and a
  * test has to be able to reach these.
  */
-import { openCaptureFiles, type CaptureFiles } from '../access/capture-files';
+import {
+  NoCaptureFiles, openCaptureFiles, sinkWithoutAnswers, type CaptureFiles, type SpillSink,
+} from '../access/capture-files';
 import { createDocumentHost, type DocumentHost } from '../access/document-host';
 import { createIndexedDbStore } from '../access/indexeddb-store';
 import { Reader } from './wire';
@@ -12,6 +14,8 @@ import { Reader } from './wire';
 export interface Stores {
   /** Null where the browser gives this page no files: photos then stay in memory (ADR 0020). */
   files: CaptureFiles | null;
+  /** What the core asks about photos on the device. Null where there can be none. */
+  sink: SpillSink | null;
   documents: DocumentHost;
 }
 
@@ -27,16 +31,19 @@ const BROWSER: StoreOpeners = {
 
 export async function openStores(open: StoreOpeners = BROWSER): Promise<Stores> {
   let files: CaptureFiles | null = null;
+  let canHaveFiles = true;
   try {
     files = await open.files();
   } catch (cause) {
+    canHaveFiles = !(cause instanceof NoCaptureFiles);
     console.warn('sphanorama worker: no files for photos —', String(cause));
   }
   // The files first: a file found there whose project no document names is one nobody can reach, and
   // another tab writes a project down before it makes its files.
   const documents = await open.documents();
   files?.recognise(documents);
-  return { files, documents };
+  const sink = files?.sink ?? (canHaveFiles ? sinkWithoutAnswers(documents.madeHere) : null);
+  return { files, sink, documents };
 }
 
 /** The calls that open or delete a capture, and whether each makes files where there are none. */

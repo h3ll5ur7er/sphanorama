@@ -18,8 +18,8 @@ export type FilesAnswer = 'ok' | 'busy' | 'failed';
 
 /** What the core calls: the open project's photos, and which project that is. */
 export interface SpillSink extends Pick<SpillHost, 'read' | 'has' | 'drop'> {
-  /** As the host's, or null where no project is open. */
-  write(frame: number, bytes: Uint8Array, hash: number): boolean | null;
+  /** As the host's, or null where no project is open, or `'nowhere'` on a page that has no files at all. */
+  write(frame: number, bytes: Uint8Array, hash: number): boolean | null | 'nowhere';
   open(project: number): FilesAnswer;
   remove(project: number): FilesAnswer;
   /** `null` is "cannot tell": its file does not answer. */
@@ -147,11 +147,33 @@ function parseOldIndex(text: string): OldIndex | null {
   }
 }
 
+/** This browser has no files for a page, so that no capture can have any. */
+export class NoCaptureFiles extends Error {}
+
 async function originPrivateDirectory(): Promise<CaptureDirectory> {
   const storage = (navigator as unknown as { storage?: StorageManager }).storage;
-  if (!storage?.getDirectory) throw new Error('this browser has no origin private file system');
-  return (await storage.getDirectory()) as unknown as CaptureDirectory;
+  if (!storage?.getDirectory) throw new NoCaptureFiles('this browser has no origin private file system');
+  try {
+    return (await storage.getDirectory()) as unknown as CaptureDirectory;
+  } catch (cause) {
+    // What the standard has a browser say that keeps its files from this page, as a private window does.
+    throw nameOf(cause) === 'SecurityError' ? new NoCaptureFiles(String(cause)) : cause;
+  }
 }
+
+/**
+ * For a page that got no answer about files. Any capture that was there before may have photos that
+ * nobody here can see, so only one that was made on this page is opened, in memory, or deleted.
+ */
+export const sinkWithoutAnswers = (madeHere: (project: number) => boolean): SpillSink => ({
+  write: () => 'nowhere',
+  read: () => null,
+  has: () => false,
+  drop: () => true,
+  open: (project) => (madeHere(project) ? 'ok' : 'failed'),
+  remove: (project) => (madeHere(project) ? 'ok' : 'failed'),
+  hasPhotosOf: (project) => (madeHere(project) ? false : null),
+});
 
 /** What `around` got for the call it is about to make. */
 interface Ready {
@@ -162,7 +184,7 @@ interface Ready {
   unlink: boolean;
 }
 
-/** Fails where the browser gives a page no files that the core could use. */
+/** Fails with `NoCaptureFiles` where the browser has none that the core could use, or with anything else. */
 export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promise<CaptureFiles> {
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
   const answerMs = options.answerMs ?? ANSWER_MS;
@@ -173,7 +195,9 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
 
   const lock = async (name: string, create: boolean): Promise<SyncAccessHandle> => {
     const handle = await answered(name, root.getFileHandle(name, { create }));
-    if (!handle.createSyncAccessHandle) throw new Error('this browser has no synchronous access handles');
+    if (!handle.createSyncAccessHandle) {
+      throw new NoCaptureFiles('this browser has no synchronous access handles');
+    }
     return answered(name, handle.createSyncAccessHandle().catch(orHeld), letGo);
   };
 

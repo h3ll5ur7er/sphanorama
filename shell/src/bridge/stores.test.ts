@@ -1,39 +1,51 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { CaptureFiles } from '../access/capture-files';
+import { NoCaptureFiles, type CaptureFiles } from '../access/capture-files';
 import type { DocumentHost } from '../access/document-host';
 import type { CapturePlanSpec, NodeId, ProjectId } from '../../../contracts/ts/contracts';
 import { coreFrom, type CoreRuntime } from './core';
 import { callWithStores, openStores, type Stores } from './stores';
 
-const documents = { kind: 'documents' } as unknown as DocumentHost;
+const documents = { madeHere: () => false } as unknown as DocumentHost;
 
 describe('the stores a worker opens before the core', () => {
   it('are the files and then the documents, which say whose the files are', async () => {
     const order: string[] = [];
     const files = {
+      sink: {},
       recognise: (said: unknown) => { expect(said).toBe(documents); order.push('recognise'); },
     } as unknown as CaptureFiles;
     const stores = await openStores({
       files: async () => { order.push('files'); return files; },
       documents: async () => { order.push('documents'); return documents; },
     });
-    expect(stores).toEqual({ files, documents });
+    expect(stores).toEqual({ files, sink: files.sink, documents });
     expect(order).toEqual(['files', 'documents', 'recognise']);
   });
 
-  it('are the documents alone where the browser gives no files', async () => {
+  const withoutFiles = async (cause: Error) => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       const stores = await openStores({
-        files: async () => { throw new Error('no origin private file system'); },
+        files: async () => { throw cause; },
         documents: async () => documents,
       });
-      expect(stores).toEqual({ files: null, documents });
       expect(warn).toHaveBeenCalledWith('sphanorama worker: no files for photos —',
-                                        expect.stringContaining('no origin private'));
+                                        expect.stringContaining(cause.message));
+      return stores;
     } finally {
       warn.mockRestore();
     }
+  };
+
+  it('are the documents alone where the browser has no files', async () => {
+    expect(await withoutFiles(new NoCaptureFiles('no origin private file system')))
+      .toEqual({ files: null, sink: null, documents });
+  });
+
+  it('do not say that photos are gone where the browser did not answer', async () => {
+    const stores = await withoutFiles(new Error('did not answer in 5 seconds'));
+    expect(stores.files).toBeNull();
+    expect(stores.sink?.hasPhotosOf(7)).toBeNull();
   });
 });
 

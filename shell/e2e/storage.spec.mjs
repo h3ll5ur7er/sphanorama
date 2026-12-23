@@ -427,3 +427,86 @@ test('a photo that was damaged on the disk is not shown as if it were whole', as
     await server.close();
   }
 });
+
+test.describe('a browser that does not hand out its files', () => {
+  // The service worker would answer for the worker's script before the test can.
+  test.use({ serviceWorkers: 'block' });
+
+  /** Loads the app with a worker whose file system answers like this. */
+  async function openWith(page, server, getDirectory) {
+    await page.unrouteAll();
+    await page.route('**/assets/worker-*.js', async (route) => {
+      const script = await route.fetch();
+      await route.fulfill({
+        response: script, body: `navigator.storage.getDirectory = ${getDirectory};\n${await script.text()}`,
+      });
+    });
+    await openPage(page, server);
+  }
+  const SILENT = '() => new Promise(() => {})';
+  const REFUSED = "async () => { throw new DOMException('no', 'SecurityError'); }";
+
+  const rows = (page) => page.locator('#library-list li');
+  const deleteRow = async (row) => {
+    await row.getByRole('button', { name: 'Delete' }).click();
+    await row.locator('.capture-ask').getByRole('button', { name: 'Delete' }).click();
+  };
+
+  test('is not taken for one that has none: nothing is said to be lost, and nothing is deleted',
+    async ({ page }) => {
+    const server = await serve();
+    try {
+      await openPage(page, server);
+      await startCapturing(page);
+      await shootACell(page);
+      await untilSaved(page);
+      const kept = (await storedFiles(page)).filter(({ size }) => size > 0);
+
+      await openWith(page, server, SILENT);
+      await expect(rows(page)).toContainText('1 of');
+      await rows(page).getByRole('button', { name: 'Open' }).click();
+      await expect(page.locator('#stage')).toContainText('Reload, then try again', { timeout: 15000 });
+      await deleteRow(rows(page));
+      await expect(page.locator('#stage')).toContainText(/not deleted.*Reload, then try again/, { timeout: 15000 });
+      await expect(rows(page)).toContainText('1 of');
+
+      // A new one is as good here as in a browser with no files: in memory, and deleted at a word.
+      await page.locator('#enable').click();
+      await page.locator('#ask-go').click();
+      await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
+      await shootACell(page);
+      await untilSaved(page);
+      expect(await photosReadBack(page)).toEqual(Array(5).fill('ok'));
+      await page.locator('#panel-toggle').click();
+      await deleteRow(rows(page).nth(0));
+      await expect(rows(page)).toHaveCount(1);
+
+      expect((await storedFiles(page)).filter(({ size }) => size > 0)).toEqual(kept);
+      await page.unrouteAll();
+      await reload(page);
+      await page.locator('#resume').click();
+      await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+      expect(await photosReadBack(page)).toEqual(Array(5).fill('ok'));
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('because it has none lists what was captured in it as gone, and deletes it', async ({ page }) => {
+    const server = await serve();
+    try {
+      await openWith(page, server, REFUSED);
+      await page.locator('#enable').click();
+      await page.locator('#ask-go').click();
+      await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
+      await shootACell(page);
+      await untilSaved(page);
+      await reload(page);
+      await expect(rows(page)).toContainText('its photos are not on this phone');
+      await deleteRow(rows(page));
+      await expect(page.locator('#library')).toBeHidden();
+    } finally {
+      await server.close();
+    }
+  });
+});

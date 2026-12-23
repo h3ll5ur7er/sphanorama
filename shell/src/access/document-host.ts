@@ -44,6 +44,8 @@ export interface DocumentHost {
    * so a page's ids ascend however its clock moves (ADR 0081).
    */
   issueProjectId(): number | null;
+  /** Whether this host issued that project's id, so that no earlier page can have stored anything of it. */
+  madeHere(project: number): boolean;
   /**
    * Tries now to save everything waiting, once: whether it went through is `persistFailing()`. The
    * page asks for it when it is hidden or unloaded.
@@ -113,6 +115,7 @@ export async function createDocumentHost(
   // Boxed, so a value written while another is being put is told from it even when they are equal.
   const pending = new Map<string, { value: string }>();
   const removed = new Set<number>();
+  const issued = new Set<number>();
   let loadError: string | null = null;
   // The highest id issued, loaded or written, removed or not: what an issued id must be above.
   let highest = 0;
@@ -305,7 +308,12 @@ export async function createDocumentHost(
       if (id > Number.MAX_SAFE_INTEGER) id = highest + 1;
       if (id > Number.MAX_SAFE_INTEGER) return null;
       highest = id;
+      issued.add(id);
       return id;
+    },
+
+    madeHere(project: number): boolean {
+      return issued.has(project);
     },
 
     flush(): Promise<void> {
