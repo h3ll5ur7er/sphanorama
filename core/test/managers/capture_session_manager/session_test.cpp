@@ -99,6 +99,31 @@ TEST_F(CaptureSession, ACameraThatRefusesToOpenIsWhatBeginReports) {
   EXPECT_EQ(camera->Opens(), 1) << "the camera was never asked, so this proves nothing about it";
 }
 
+TEST_F(CaptureSession, ASensorThatWillNotStartIsWhatBeginReports) {
+  // Without readings nothing can be aimed, and the page would go on asking for the phone to be moved.
+  sensor->RefuseStart(StatusCode::SensorPermissionDenied);
+  EXPECT_EQ(manager->Begin(kProject, Spec()).status.code, StatusCode::SensorPermissionDenied);
+  EXPECT_FALSE(camera->IsOpen());
+  EXPECT_FALSE(manager->GetPlan().ok());
+
+  sensor->RefuseStart(StatusCode::Ok);
+  EXPECT_TRUE(manager->Begin(kProject, Spec()).ok()) << "asked again once it is allowed";
+}
+
+TEST_F(CaptureSession, APreviewThatWillNotStartIsWhatBeginReports) {
+  // Every burst would be dropped on its first frame.
+  camera->FailPreview(true);
+  EXPECT_EQ(manager->Begin(kProject, Spec()).status.code, StatusCode::CameraUnavailable);
+  EXPECT_FALSE(camera->IsOpen());
+  EXPECT_FALSE(sensor->Running());
+}
+
+TEST_F(CaptureSession, AProjectThatCouldNotBeReadIsNotReportedAsMissing) {
+  projects->RefuseReadsOf("title", StatusCode::StorageQuotaExceeded);
+  EXPECT_EQ(manager->Begin(kProject, Spec()).status.code, StatusCode::StorageQuotaExceeded);
+  EXPECT_EQ(camera->Opens(), 0);
+}
+
 TEST_F(CaptureSession, OnMotionTakesWhatTheSensorHolds) {
   Begin();
   sensor->Stream(false);

@@ -540,6 +540,54 @@ TEST_F(ResumedSession, AResumeThatFailsAfterTakingTheFramesCanStillBeTriedAgain)
   EXPECT_TRUE(second.Resume(kProject).ok());
 }
 
+TEST_F(ResumedSession, ASensorOrPreviewThatWillNotStartIsWhatAResumeReports) {
+  auto kept = NewStore();
+  FakeCameraAccess lens(kept);
+  CaptureSessionManager capture = Manager({.camera = &lens, .frames = kept.get()});
+  ASSERT_TRUE(capture.Begin(kProject, Spec()).ok());
+  ASSERT_TRUE(FireBurstOn(capture, clock, AimedNode(capture), BurstSpec{}).ok());
+  ASSERT_TRUE(capture.End().ok());
+
+  sensor->RefuseStart(StatusCode::SensorPermissionDenied);
+  EXPECT_EQ(capture.Resume(kProject).status.code, StatusCode::SensorPermissionDenied);
+  EXPECT_FALSE(lens.IsOpen());
+  sensor->RefuseStart(StatusCode::Ok);
+
+  lens.FailPreview(true);
+  EXPECT_EQ(capture.Resume(kProject).status.code, StatusCode::CameraUnavailable);
+  EXPECT_FALSE(lens.IsOpen());
+  EXPECT_FALSE(sensor->Running());
+  lens.FailPreview(false);
+
+  ASSERT_TRUE(capture.Resume(kProject).ok());
+  EXPECT_EQ(capture.Coverage().value.nodesSatisfied, 1);
+}
+
+TEST_F(ResumedSession, ABeginThatIsRefusedLeavesTheLastCaptureToResume) {
+  // Starting over ends the last capture, and only once the new one is certain to start.
+  auto kept = NewStore();
+  FakeCameraAccess lens(kept);
+  CaptureSessionManager capture = Manager({.camera = &lens, .frames = kept.get()});
+  ASSERT_TRUE(capture.Begin(kProject, Spec()).ok());
+  ASSERT_TRUE(FireBurstOn(capture, clock, AimedNode(capture), BurstSpec{}).ok());
+  ASSERT_TRUE(capture.End().ok());
+
+  UnwillingPoseEngine unwilling;
+  CaptureSessionManager poseless =
+      Manager({.pose = &unwilling, .camera = &lens, .frames = kept.get()});
+  EXPECT_FALSE(poseless.Begin(kProject, Spec()).ok());
+  EXPECT_FALSE(lens.IsOpen());
+  sensor->RefuseStart(StatusCode::SensorPermissionDenied);
+  EXPECT_FALSE(capture.Begin(kProject, Spec()).ok());
+  sensor->RefuseStart(StatusCode::Ok);
+  lens.FailPreview(true);
+  EXPECT_FALSE(capture.Begin(kProject, Spec()).ok());
+  lens.FailPreview(false);
+
+  ASSERT_TRUE(capture.Resume(kProject).ok());
+  EXPECT_EQ(capture.Coverage().value.nodesSatisfied, 1);
+}
+
 TEST_F(ResumedSession, DoesNotAskForTheCameraForAResumeThatCannotHappen) {
   // Everything a resume needs to know before it can succeed is on disk: the document, the plan
   // that comes out of it, and whether the store will take the frames back. None of it needs a

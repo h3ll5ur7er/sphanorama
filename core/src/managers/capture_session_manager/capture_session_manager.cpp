@@ -157,11 +157,16 @@ Result<SessionId> CaptureSessionManager::Begin(ProjectId project, const CaptureP
 
   // Before the camera, and because a write creates storage on demand: a session on an id nobody
   // created would leave an untitled project in the user's list.
-  if (!projects_.ReadDocument(project, "title").ok()) {
+  // A read that failed has not said the project is missing (ADR 0078).
+  if (const auto title = projects_.ReadDocument(project, "title"); !title.ok()) {
+    if (title.status.code != StatusCode::NotFound) {
+      return Err<SessionId>(title.status.code, kComponent,
+                            "this project could not be read: " + title.status.detail);
+    }
     return Err<SessionId>(StatusCode::NotFound, kComponent, "no such project");
   }
 
-  // Before the camera, whose opening lights the indicator (ADR 0044).
+  // Before the camera, which only a session that can be had should turn on (ADR 0044).
   SPH_TRY(const MotionCapability motion, RequireMotion());
 
   // Before the plan, which is sized from the lens.
@@ -206,15 +211,15 @@ Result<SessionId> CaptureSessionManager::Begin(ProjectId project, const CaptureP
     return next.status;
   }
 
-  // As late as it can be, since this destroys the last capture. It has to happen: frame identities
-  // restart at 1 in every process and the tier outlives one (ADR 0034).
-  if (auto cleared = frames_.Clear(); !cleared.ok()) {
-    (void)camera_.Close();
-    return cleared;
-  }
-
   auto initialPose = StartTracking(resolved.motion);
   if (!initialPose.ok()) return initialPose.status;
+
+  // Last, once nothing left can refuse, since this destroys the last capture. It has to happen:
+  // frame identities restart at 1 in every process and the tier outlives one (ADR 0034).
+  if (auto cleared = frames_.Clear(); !cleared.ok()) {
+    (void)StopDevices();
+    return cleared;
+  }
 
   // The spec asked for, since a planner may hand back another with its cells (ADR 0077).
   plan.value.spec = resolved;
@@ -254,13 +259,20 @@ Result<MotionCapability> CaptureSessionManager::RequireMotion() {
 Result<PoseState> CaptureSessionManager::StartTracking(MotionCapability motion) {
   // Always fused: `RequireMotion` has turned away every device with nothing to fuse.
   auto initial = pose_.Initial(PoseMode::Fused, motion);
-  if (!initial.ok()) {
-    (void)camera_.Close();
-    return initial.status;
+  Status started = initial.status;
+  if (started.ok()) started = sensor_.Start(60);
+  if (started.ok()) started = camera_.StartPreview();
+  if (!started.ok()) {
+    (void)StopDevices();
+    return started;
   }
-  (void)sensor_.Start(60);
-  (void)camera_.StartPreview();
   return initial;
+}
+
+Status CaptureSessionManager::StopDevices() {
+  (void)sensor_.Stop();
+  (void)camera_.StopPreview();
+  return camera_.Close();
 }
 
 Result<SessionId> CaptureSessionManager::Resume(ProjectId project) {
@@ -356,7 +368,7 @@ Result<SessionId> CaptureSessionManager::Resume(ProjectId project) {
     }
   }
 
-  // Last, once nothing left can refuse: this lights the indicator and raises the prompt.
+  // Last, once nothing left can refuse: the page has the camera open and this puts it to use.
   auto opened = camera_.Open(CameraOpenSpec{});
   if (!opened.ok()) return opened.status;
 

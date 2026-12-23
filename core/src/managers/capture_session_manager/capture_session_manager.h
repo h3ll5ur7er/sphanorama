@@ -82,9 +82,11 @@ class CaptureSessionManager final : public ICaptureSessionManager {
   Status RequireSession() const;
   // Refuses a device that cannot sense which way it points, or cannot say (ADR 0044).
   Result<MotionCapability> RequireMotion();
-  // The pose the session starts from, the sensor and the preview. Closes the camera, which is open
-  // by now, if the pose engine refuses.
+  // The pose the session starts from, the sensor and the preview. A refusal by any of them turns the
+  // camera, which is open by now, off again.
   Result<PoseState> StartTracking(MotionCapability motion);
+  // Turns the sensor, the preview and the camera off, and answers whether the camera closed.
+  Status StopDevices();
   Status WriteSessionDocument() const;
   // The same with nobody to tell. At every cell, so a tab that dies costs what came after the last.
   void Checkpoint() const;
