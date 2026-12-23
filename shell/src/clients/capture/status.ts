@@ -23,21 +23,10 @@ export const CORE_FROM_ANOTHER_UPDATE =
 const MESSAGES: Partial<Record<Status['code'], string>> = {
   SensorPermissionDenied:
     'Camera permission was declined. Allow the camera in your browser settings, then try again.',
-  // What a user without usable motion sees, and the only thing they see (ADR 0044). It has to
-  // carry three things — that this is a requirement rather than a fault, what the requirement is,
-  // and the one thing worth trying — because for an iPhone user who declined the motion prompt it
-  // is a choice they made and can unmake, and nothing else on the page will tell them so.
-  //
-  // Two causes reach it and the camera has been asked for in only one of them. A device with no
-  // sensors at all is turned away at the top of `enable`, before `getUserMedia`. An iPhone user
-  // who *declines* the prompt is not: the grant has to be requested inside the same gesture that
-  // opens the camera, so by the time the decline is known the camera has been asked for too.
-  // That is why the sentence names the permission first — for the reader who has just answered
-  // two prompts, the actionable one is theirs.
-  //
-  // A third reaches it from a page older than this one, booted against a newer core that cannot
-  // read its motion (ADR 0074). The sentence names the wrong cause there and cannot be fixed from
-  // here, since it is the old page's copy that is read; this page says `CORE_FROM_ANOTHER_UPDATE`.
+  // All that someone without a usable motion sensor sees (ADR 0044). The permission first: whoever
+  // declined it can still change that, and nothing else on the page says so. The camera has not been
+  // asked for by then. A page older than its core shows this too, for a core that cannot read its
+  // motion (ADR 0074).
   SensorUnavailable:
     'Capture needs motion sensors, and this browser reports none. If you declined the motion '
     + 'permission, allow motion sensors in this site\'s settings (the icon beside the address) and '

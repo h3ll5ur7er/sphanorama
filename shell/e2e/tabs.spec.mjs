@@ -17,7 +17,7 @@ test('a second tab says that its capture will not be kept and that another may b
   for (const tab of [page, second]) {
     await expect(tab.locator('#core-caps')).not.toContainText('no spill tier');
   }
-  await expect(second.locator('#stage')).toContainText('a capture may be waiting');
+  await expect(second.locator('#stage')).toContainText(/a capture may be waiting/i);
   await expect(second.locator('#resume')).toBeHidden();
 
   await second.locator('#enable').click();

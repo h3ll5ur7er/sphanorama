@@ -192,13 +192,16 @@ describe('photoStorage', () => {
   });
 });
 
+const NEW_ONLY = 'Start a new capture. Your phone may ask to use its camera and motion sensors.';
+const RESUME_OR_NEW = 'Resume the last capture, or start a new one.';
+
 describe('startOffer', () => {
   it('offers the newest capture with a session, and says both ways on', () => {
     const listed = { ok: true as const, value: [project(1, true), project(3, true)] };
     const offer = startOffer(listed, null, 'kept');
     expect(offer.resume).toBe(3);
     expect(offer.message).toBe(
-      'core ready — resume the last capture, or start a new one',
+      RESUME_OR_NEW,
     );
   });
 
@@ -213,9 +216,9 @@ describe('startOffer', () => {
     // "May": a capture in another tier can as well be one nobody will hold again — an older one
     // the resident tier no longer holds, or another fallback tier's — and the page cannot tell
     // which, so it says what a reload would find out rather than that it would resume.
-    expect(fallback.message).toContain('a capture may be waiting');
+    expect(fallback.message).toMatch(/a capture may be waiting/i);
     expect(fallback.message).toContain('reload');
-    expect(fallback.message).not.toBe('core ready — start a new capture');
+    expect(fallback.message).not.toBe(NEW_ONLY);
 
     // And where the only offer is a capture this build cannot read, which on a fallback page is
     // the only kind that can be offered: it stays on offer, and the line still says a reload may
@@ -226,29 +229,27 @@ describe('startOffer', () => {
     expect(unreadableOnly.message).toContain('may also be waiting');
     // Naming the offer as well, and apart from the hint: the line says which presses are on offer,
     // and the resume button is one of them.
-    expect(unreadableOnly.message).toContain('resume the last capture');
-    expect(unreadableOnly.message.indexOf('resume the last capture'))
-      .toBeLessThan(unreadableOnly.message.indexOf('may also be waiting'));
+    expect(unreadableOnly.message.startsWith(RESUME_OR_NEW)).toBe(true);
 
     // On the resident tier a capture in another tier is a fallback tier's, which nobody will
     // ever hold again, so there is nothing to say about it.
     const resident = startOffer({ ok: true, value: waiting }, null, 'kept');
-    expect(resident.message).toBe('core ready — start a new capture');
+    expect(resident.message).toBe(NEW_ONLY);
     // Nor where the fallback page has nothing in another tier.
     const nothing = startOffer({ ok: true, value: [project(1, false)] }, null, 'own');
-    expect(nothing.message).toBe('core ready — start a new capture');
+    expect(nothing.message).toBe(NEW_ONLY);
     // And an offer is an offer, whichever tier the page holds.
     const offered = startOffer({ ok: true, value: [project(2, true), elsewhere(3)] }, null, 'own');
     expect(offered.resume).toBe(2);
     expect(offered.message).toBe(
-      'core ready — resume the last capture, or start a new one',
+      RESUME_OR_NEW,
     );
   });
 
   it('offers a new capture alone when nothing was captured into', () => {
     const offer = startOffer({ ok: true, value: [project(1, false)] }, null, 'kept');
     expect(offer.resume).toBeNull();
-    expect(offer.message).toBe('core ready — start a new capture');
+    expect(offer.message).toBe(NEW_ONLY);
   });
 
   it('asks before a new capture erases a stored one, and only then', () => {
@@ -263,6 +264,14 @@ describe('startOffer', () => {
     expect(over([project(3, true)])?.text).toMatch(/erases the last one/);
     // One kept for a newer version is erased as surely as one this version can read.
     expect(over([unreadable(3)])?.go).toBe('Erase and start new');
+  });
+
+  it('erases a capture with no photos without asking', () => {
+    const counted = (nodesSatisfied: number) => startOffer(
+      { ok: true, value: [{ ...project(3, true), nodesTotal: 38, nodesSatisfied }] }, null, 'kept');
+    expect(counted(0).question).toBeNull();
+    expect(counted(0).resume).toBe(3);
+    expect(counted(1).question?.go).toBe('Erase and start new');
   });
 
   it('asks when the page could not tell whether a capture is stored', () => {
@@ -302,7 +311,7 @@ describe('startOffer', () => {
     }
     // And no hint of a capture that closing another tab would bring back.
     expect(startOffer({ ok: true, value: [elsewhere(3)] }, null, 'none').message)
-      .toBe('core ready — start a new capture');
+      .toBe(NEW_ONLY);
   });
 
   it('asks when nothing is being saved, on top of what a new capture erases', () => {
@@ -330,7 +339,7 @@ describe('startOffer', () => {
     expect(offer.message).toContain(describeFailure(status));
     expect(offer.message).not.toContain('StorageQuotaExceeded');
     expect(offer.message).toContain('reload');
-    expect(offer.message).not.toBe('core ready — start a new capture');
+    expect(offer.message).not.toBe(NEW_ONLY);
   });
 
   it('does not read a store that could not be loaded as one with nothing in it', () => {
@@ -343,6 +352,6 @@ describe('startOffer', () => {
     expect(offer.message).toContain('would not be saved');
     expect(offer.message).toContain('VersionError: the database is newer');
     expect(offer.message).toContain('reload');
-    expect(offer.message).not.toBe('core ready — start a new capture');
+    expect(offer.message).not.toBe(NEW_ONLY);
   });
 });
