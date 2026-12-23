@@ -58,19 +58,10 @@ ALLOWED = {
     "shared":          {"shared"},
 }
 
-# The one sanctioned exception (docs/03 §3.3 rule 5): compute placement and pixel residency are
-# properties of the device, not of the algorithm, so threading them through every engine
-# signature would invert the dependency for no gain.
-ENGINE_RESOURCE_EXCEPTIONS = {"compute_device_access", "frame_store_access"}
-
-# The same argument one layer down (ADR 0021). A port that produces pixels has to put them
-# somewhere, and `ICameraAccess::PeekPreviewFrame` returns a `FrameRef` — a handle into the frame
-# store — so reaching it is not an implementation's choice but the contract's requirement, for
-# every implementation including the fake. Where bytes live is V11's, universally.
-#
-# Narrow on purpose: the frame store is the only permitted target, so a port still may not reach
-# any other port. It is the pixel bar in the same sense that utilities is the utility bar.
-RESOURCE_ACCESS_EXCEPTIONS = {"frame_store_access"}
+# The one resource access an engine or another port may reach (docs/03 §3.3 rules 5 and 6): where
+# pixels live is a property of the device, so threading it through every signature gains nothing,
+# and a port that produces pixels has to put them somewhere (ADR 0021).
+FRAME_STORE = "frame_store_access"
 
 INCLUDE_RE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*(?:"([^"]+)"|<([^>]+)>)', re.MULTILINE)
 
@@ -197,6 +188,9 @@ def may_hold_the_composition_root(source: Unit, target: Path) -> bool:
 
 
 def judge(source: Unit, target: Unit, rel: Path, line: int, include: str) -> Violation | None:
+    if source.layer in ("engine", "resource_access") and target.component == FRAME_STORE:
+        return None
+
     if source.layer == target.layer:
         # A component may depend on itself — its own contract, its own private headers — and on
         # nothing else in its layer. This is what forbids manager-to-manager coupling.
@@ -204,18 +198,9 @@ def judge(source: Unit, target: Unit, rel: Path, line: int, include: str) -> Vio
             return None
         if source.layer == "utilities":
             return None   # the utilities bar is a bar, not a sequence; internal reuse is fine
-        if source.layer == "resource_access" and target.component in RESOURCE_ACCESS_EXCEPTIONS:
-            return None
         return Violation(rel.as_posix(), line, include, source, target,
                          f"{source.layer} '{source.component}' may not depend on "
                          f"'{target.component}' in the same layer")
-
-    if source.layer == "engine" and target.layer == "resource_access":
-        if target.component in ENGINE_RESOURCE_EXCEPTIONS:
-            return None
-        return Violation(rel.as_posix(), line, include, source, target,
-                         f"engines may use only {sorted(ENGINE_RESOURCE_EXCEPTIONS)}, "
-                         f"not '{target.component}'")
 
     if target.layer in ALLOWED[source.layer]:
         return None

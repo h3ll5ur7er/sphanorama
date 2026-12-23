@@ -32,7 +32,7 @@ class Repo:
             self.write(f"contracts/cpp/sphanorama/managers/{name}.h")
         for name in ("pose_engine", "registration_engine", "composition_engine"):
             self.write(f"contracts/cpp/sphanorama/engines/{name}.h")
-        for name in ("camera_access", "compute_device_access", "frame_store_access",
+        for name in ("camera_access", "frame_store_access", "motion_sensor_access",
                      "project_store_access"):
             self.write(f"contracts/cpp/sphanorama/resource_access/{name}.h")
         for name in ("logger", "arena", "clock"):
@@ -113,10 +113,9 @@ class LayerRuleTest(LayerFixture):
                         '#include "sphanorama/engines/registration_engine.h"\n')
         self.assertViolation(substring="registration_engine")
 
-    # -- the two sanctioned exceptions (docs/03 §3.3 rule 5) ---------------------------------
-    def test_engine_may_use_compute_and_frame_store(self):
+    # -- the one sanctioned exception (docs/03 §3.3 rule 5) ----------------------------------
+    def test_engine_may_use_the_frame_store(self):
         self.repo.write("core/src/engines/composition_engine.cpp",
-                        '#include "sphanorama/resource_access/compute_device_access.h"\n'
                         '#include "sphanorama/resource_access/frame_store_access.h"\n')
         self.assertClean()
 
