@@ -28,7 +28,9 @@ function header(name: string, size: number): Uint8Array<ArrayBuffer> {
   // The sum of this block, taken with spaces where the sum goes.
   put(148, ' '.repeat(8));
   put(156, '0');
-  put(257, 'ustar\0' + '00');
+  put(257, 'ustar');
+  // Its version, after the zero that ends the name.
+  put(263, '00');
   put(
     148,
     octal(

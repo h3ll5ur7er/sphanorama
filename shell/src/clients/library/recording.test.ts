@@ -13,6 +13,7 @@ async function unpack(archive: Blob): Promise<[name: string, text: string][]> {
   let at = 0;
   for (; text[at] !== '\0'; at += 512) {
     const size = parseInt(text.slice(at + 124, at + 135), 8);
+    expect(text.slice(at + 257, at + 265).split('\0')).toEqual(['ustar', '00']);
     found.push([text.slice(at, text.indexOf('\0', at)), text.slice(at + 512, at + 512 + size)]);
     at += Math.ceil(size / 512) * 512;
   }
