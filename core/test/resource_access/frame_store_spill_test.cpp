@@ -96,7 +96,7 @@ TEST_F(FrameStoreSpill, ASinkThatRefusesTheWriteLeavesTheFrameWhereItWas) {
   Fill(frame, 0x5E);
   sink.FailWrites(true);
 
-  EXPECT_EQ(store.Demote(frame, Residency::Spilled).code, StatusCode::FrameStoreExhausted);
+  EXPECT_EQ(store.Demote(frame, Residency::Spilled).code, StatusCode::StorageQuotaExceeded);
   auto residency = store.ResidencyOf(frame);
   ASSERT_TRUE(residency.ok());
   EXPECT_EQ(residency.value, Residency::HeapEncoded) << "the frame was demoted anyway";

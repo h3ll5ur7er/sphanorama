@@ -80,7 +80,7 @@ Status OpfsSpillSink::Write(uint64_t frame, std::span<const uint8_t> bytes, uint
     // The host does not say why, and the honest reason on a phone is almost always the same one:
     // there is no more room. A caller that could tell the two apart would do nothing different —
     // the store keeps the frame in the heap either way.
-    return Fail(StatusCode::FrameStoreExhausted, kComponent,
+    return Fail(StatusCode::StorageQuotaExceeded, kComponent,
                 "the spill file would not take this frame");
   }
   return Status::Ok();

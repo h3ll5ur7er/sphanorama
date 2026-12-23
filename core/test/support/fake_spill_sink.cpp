@@ -13,7 +13,7 @@ Status FakeSpillSink::Write(uint64_t frame, std::span<const uint8_t> bytes, uint
     // Refused *and* stored nothing, which is the case worth modelling: a sink that half-wrote and
     // reported failure would leave the store choosing between two wrong answers.
     if (lose_on_failed_write_) projects_[open_].erase(frame);
-    return Fail(StatusCode::FrameStoreExhausted, kComponent, write_refusal_);
+    return Fail(StatusCode::StorageQuotaExceeded, kComponent, write_refusal_);
   }
   projects_[open_][frame] = File{{bytes.begin(), bytes.end()}, hash};
   ++writes_;

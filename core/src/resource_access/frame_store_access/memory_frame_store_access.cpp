@@ -173,8 +173,7 @@ Status MemoryFrameStoreAccess::FaultIn(Entry& entry, uint64_t id) {
   }
   // A whole read is what vouches for the sink's copy: it holds exactly these bytes. Recorded so
   // that putting the frame back unchanged skips the write, which matters most for an adopted
-  // frame — its document carries no hash, and without this every frame of a resumed sphere would
-  // go through the rewrite that loses the only copy when the sink refuses it.
+  // frame: its document carries no hash.
   entry.spilledHash = hash;
   entry.sinkCopyIntact = true;
   entry.bytes = std::move(bytes);
@@ -242,8 +241,8 @@ Status MemoryFrameStoreAccess::Demote(const FrameRef& frame, Residency target) {
 
   if (target == Residency::Spilled && entry->residency != Residency::Spilled) {
     // A frame faulted in to be read and put back unchanged is already in the sink. Writing it
-    // again costs a write per read, and on the browser sink a rewrite that fails has already let
-    // the old copy go — so a caller that only read a frame could lose it to a full disk.
+    // again costs a write per read, and a sink may give up the old copy for a rewrite that it then
+    // refuses, so a caller that only read a frame could lose it to a full disk.
     const uint64_t hash = HashBytes(entry->bytes);
     if (!(entry->sinkCopyIntact && hash == entry->spilledHash)) {
       // The write comes first and the heap is freed only once it succeeds. A sink out of quota is

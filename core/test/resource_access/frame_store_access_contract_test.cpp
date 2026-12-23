@@ -398,8 +398,8 @@ TYPED_TEST(FrameStoreAccessContract, OpenAndRemoveAreRefusedWhileAFrameIsPinned)
   auto mapped = this->store->Pin(pinned);
   ASSERT_TRUE(mapped.ok()) << mapped.status.detail;
 
-  EXPECT_EQ(this->store->Open(kGarden).code, StatusCode::FailedPrecondition);
-  EXPECT_EQ(this->store->Remove(kKitchen).code, StatusCode::FailedPrecondition);
+  ASSERT_EQ(this->store->Open(kGarden).code, StatusCode::FailedPrecondition);
+  ASSERT_EQ(this->store->Remove(kKitchen).code, StatusCode::FailedPrecondition);
   EXPECT_TRUE(this->store->Remove(kGarden).ok()) << "no frame of it is here to be pinned";
 
   EXPECT_TRUE(this->store->Has(other).value) << "a refusal took a frame with it";

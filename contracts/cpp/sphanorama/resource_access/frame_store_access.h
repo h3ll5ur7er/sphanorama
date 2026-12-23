@@ -29,6 +29,8 @@ class IFrameStoreAccess {
   // `HeapPinned` is what Pin establishes and not something a store may assert on its own, and a
   // store with no GPU tier refuses `GpuTexture` rather than pretending. Taking any value would
   // have ResidencyOf reporting a state that was never true.
+  //
+  // `StorageQuotaExceeded` where the device has no room for a spilled frame, which then stays in memory.
   virtual Status Demote(const FrameRef&, Residency target) = 0;
   // Takes back a frame this store never allocated, whose bytes are already in the sink.
   //
