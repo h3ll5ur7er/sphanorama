@@ -20,20 +20,8 @@ const guidance = (over: Partial<CaptureGuidance> = {}): CaptureGuidance => ({
 
 describe('reticleRadius', () => {
   it('does not close on a cell whose cone is not a measurement', () => {
-    // The sixth copy of one rule, and the one the user actually looks at. `ICoveragePlannerEngine`
-    // requires an acceptance cone to be finite and positive; both engines' `Plan` refuse otherwise,
-    // both `Locate`s skip such a cell, and the capture session refuses to keep one. This function
-    // is the page's own reading of the same number, and it had no usability rule at all.
-    //
-    // What that looked like: on an `inf` or `NaN` cone `!(90 > cone)` is false, so the ring drew
-    // fully closed and took the `locked` class, ninety degrees off target, while the core said
-    // `Seek` and nothing ever fired. Which is the exact symptom the engine header names as the
-    // reason the guards must agree — "the reticle would close on a cell that then would not arm".
-    //
-    // `-Infinity` was a second defect wearing the first one's clothes: the interpolation produced
-    // `NaN`, `NaN.toFixed(1)` is the string "NaN", and an invalid SVG length either drops the
-    // circle or freezes it at its last radius. The same failure the overlay's `holding` clamp was
-    // given a guard for one file away, on the sibling number painted from the same tick.
+    // The core never keeps a cell with such a cone. Drawn closed, the ring would say "on target" over
+    // one that never arms.
     for (const cone of [Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NaN, 0, -5]) {
       const radius = reticleRadius(90, cone);
       expect(Number.isFinite(radius), `a cone of ${cone} produced a radius of ${radius}`).toBe(true);
@@ -63,20 +51,11 @@ describe('reticleRadius', () => {
     expect(Number.isFinite(radius)).toBe(true);
     expect(radius).toBeLessThanOrEqual(RETICLE_MAX_RADIUS);
   });
+
   it('parks the ring for an angle nobody measured, rather than closing it', () => {
-    // The same rule as the cone guard above, applied to the other unusable number. A NaN error is
-    // a sensor that reported nothing usable, and `!(NaN > cone)` is *true* — so the spelling
-    // chosen to keep NaN out of the growth arithmetic sent it to `RETICLE_LOCKED_RADIUS` instead:
-    // the fully-closed "you are on target" ring, drawn for a pose that does not exist. The comment
-    // beside it said it "parks the ring", which is what the widest radius does and what this now
-    // returns.
-    //
-    // Found by a reviewer noticing that the two guards two lines apart disagreed about the same
-    // class of input, and that neither spelling had a test.
+    // `NaN > cone` is false, so a comparison the wrong way round closes the ring on it.
     expect(reticleRadius(Number.NaN, 4)).toBe(RETICLE_MAX_RADIUS);
     expect(reticleRadius(Number.POSITIVE_INFINITY, 4)).toBe(RETICLE_MAX_RADIUS);
-    // And the ordinary cases still land where they did, since the guard has to be narrower than
-    // "anything that is not smaller than the cone".
     expect(reticleRadius(0, 4)).toBe(RETICLE_LOCKED_RADIUS);
     expect(reticleRadius(4, 4)).toBe(RETICLE_LOCKED_RADIUS);
     expect(reticleRadius(200, 4)).toBe(RETICLE_MAX_RADIUS);
