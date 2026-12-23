@@ -233,6 +233,34 @@ test('once a cell has its photos an arrow leads to the next one, on whichever si
   }
 });
 
+test('a phone held still leaves the page as it is', async ({ page, server }) => {
+  await openPage(page, server);
+  await startCapturing(page);
+  await listening(page);
+  const written = await page.evaluate(async () => {
+    // Between two cells, so that nothing counts down.
+    const reading = { alpha: 17, beta: 112, gamma: 0 };
+    const sending = setInterval(() => {
+      window.dispatchEvent(new DeviceOrientationEvent('deviceorientation', reading));
+    }, 16);
+    const wait = (ms) => new Promise((done) => { setTimeout(done, ms); });
+    await wait(500);
+    const seen = new Set();
+    const watch = new MutationObserver((changes) => {
+      for (const { target, attributeName } of changes) {
+        const on = target.id || target.parentElement?.id || target.getAttribute('class');
+        seen.add(`${on} ${attributeName ?? 'text'}`);
+      }
+    });
+    watch.observe(document.body,
+      { attributes: true, childList: true, characterData: true, subtree: true });
+    await wait(1000);
+    clearInterval(sending);
+    return [...seen];
+  });
+  expect(written).toEqual([]);
+});
+
 test('the guidance line can be read while capturing, and says when the sphere is done',
   async ({ page, server }) => {
   await page.setViewportSize({ width: 412, height: 838 });

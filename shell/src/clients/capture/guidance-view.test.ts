@@ -111,6 +111,35 @@ describe('the line beside the circle', () => {
   });
 });
 
+describe('a phone held still', () => {
+  it('leaves the page alone, though every reading is drawn', () => {
+    // The browser lays the page out again for a value that is already there.
+    const plan = planOf(1, 2);
+    plan.nodes[1].targetOrientation = { w: 0, x: 0, y: 1, z: 0 };
+    const tick = (over: Partial<CaptureGuidance> = {}, holding = 0) => {
+      r.show(over);
+      r.view.markers({ plan, coverage: covering(plan, 1), attitude: LEVEL, targetNode: 1 as NodeId, holding });
+    };
+    const wrote = (during: () => void) => {
+      const watch = new MutationObserver(() => {});
+      watch.observe(document.body,
+        { attributes: true, childList: true, characterData: true, subtree: true });
+      during();
+      return watch.takeRecords().map(({ target, attributeName }) =>
+        `${(target as Element).id || (target as Element).className.toString()} ${attributeName ?? 'text'}`);
+    };
+    tick();
+    expect(r.rings()).toBe(1);
+    expect(r.ui.arrow.hidden).toBe(false);
+    expect(wrote(() => tick())).toEqual([]);
+    expect(wrote(() => tick({ rollErrorDeg: 5 }))).toEqual(['horizon transform']);
+    r.view.clear();
+    expect(wrote(() => r.view.clear())).toEqual([]);
+    expect(wrote(() => tick())).not.toEqual([]);
+    expect(r.rings()).toBe(1);
+  });
+});
+
 describe('the markers', () => {
   const plan = planOf(1);
   const sighted = {

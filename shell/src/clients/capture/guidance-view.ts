@@ -10,6 +10,7 @@ import {
 } from './guidance';
 import { planOverlay } from './overlay';
 import { createOverlayPainter } from './painter';
+import { whenNew } from './when-new';
 
 export interface GuidanceElements {
   line: Element;
@@ -60,16 +61,20 @@ export function createGuidanceView(ui: GuidanceElements, now: () => number): Gui
   /** The cell the arrow points at, and the one guidance named when it was chosen. */
   let led: { from: NodeId; to: NodeId } | null = null;
 
-  const tilt = (deg: string) => ui.horizon.setAttribute('transform', `rotate(${deg} 50 50)`);
+  const tilt = whenNew((deg: string) => ui.horizon.setAttribute('transform', `rotate(${deg} 50 50)`));
+  const drawRadius = whenNew((radius: string) => ui.reticle.setAttribute('r', radius));
+  const drawLocked = whenNew((locked: boolean) => { ui.reticle.classList.toggle('locked', locked); });
   const ring = (radius: number, locked: boolean) => {
-    ui.reticle.setAttribute('r', radius.toFixed(1));
-    ui.reticle.classList.toggle('locked', locked);
+    drawRadius(radius.toFixed(1));
+    drawLocked(locked);
   };
-  // A line that has not changed is not written again: it is a live region, and a screen reader may
-  // read out any write to it. The angle changes on every tick, so it has an element of its own.
+  // A screen reader may read out any write to the line, also of what it says already. The angle
+  // changes on every tick, so it has an element of its own.
+  const writeLine = whenNew((line: string) => { ui.line.textContent = line; });
+  const writeAimOff = whenNew((aimOff: string) => { ui.aimOff.textContent = aimOff; });
   const write = (line: string, aimOff = '') => {
-    if (ui.line.textContent !== line) ui.line.textContent = line;
-    ui.aimOff.textContent = aimOff;
+    writeLine(line);
+    writeAimOff(aimOff);
   };
   const hold = (line: string, aimOff = '') => {
     write(line, aimOff);

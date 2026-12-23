@@ -116,9 +116,12 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore) {
   // The capability is the core's word and the source is the browser's, and it takes both to explain
   // a horizon that looks wrong (ADR 0017).
   let capability = 'unknown';
+  // Every tick writes these two rows, and the browser lays the page out again for the same words too.
+  const write = (row: Element, line: string) => {
+    if (row.textContent !== line) row.textContent = line;
+  };
   const showSensor = (lostReason = '') => {
-    motionState.textContent =
-      `${capability} · ${motion.source()}${lostReason ? ` · ${lostReason}` : ''}`;
+    write(motionState, `${capability} · ${motion.source()}${lostReason ? ` · ${lostReason}` : ''}`);
   };
 
   const callFailed = (reason: string) => { el('facade').textContent = `call failed: ${reason}`; };
@@ -149,7 +152,7 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore) {
     cameraTakenAway: () => camera.takenAway(),
     armer,
     view,
-    showAttitude: (attitude) => { orientation.textContent = describeAttitude(attitude); },
+    showAttitude: (attitude) => write(orientation, describeAttitude(attitude)),
     showSensor,
     showCoverage: (plan, coverage) => review?.show(plan, coverage),
     showPhotosKept(kept) {
