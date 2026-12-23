@@ -10,6 +10,7 @@
 #include <string>
 
 #include <algorithm>
+#include <initializer_list>
 #include <vector>
 
 #include "resource_access/frame_store_access/memory_frame_store_access.h"
@@ -178,6 +179,25 @@ TEST_F(FrameStoreSpill, AFrameChangedWhileResidentIsWrittenAgain) {
   ASSERT_TRUE(store.Demote(frame, Residency::Spilled).ok());
   EXPECT_EQ(sink.Writes(), 2);
   EXPECT_EQ(sink.Held(frame.id.value).front(), 0x4D);
+}
+
+// Whether a write can be skipped is decided by a hash, so a change the hash missed would be a change
+// the sink never got. Five pixels, so that the last bytes are not a whole word of eight.
+TEST_F(FrameStoreSpill, AChangeToAnyByteIsWrittenAgain) {
+  const FrameRef frame = store.Allocate(5, 1, PixelFormat::RGBA8).value;
+  ASSERT_TRUE(store.Demote(frame, Residency::Spilled).ok());
+  const auto writtenAfterFlipping = [&](std::initializer_list<size_t> bytes) {
+    auto pinned = store.Pin(frame);
+    EXPECT_TRUE(pinned.ok());
+    for (const size_t byte : bytes) pinned.value[byte] ^= 0x80;
+    const std::vector<uint8_t> now(pinned.value.begin(), pinned.value.end());
+    EXPECT_TRUE(store.Release(frame).ok());
+    EXPECT_TRUE(store.Demote(frame, Residency::Spilled).ok());
+    return sink.Held(frame.id.value) == now;
+  };
+  for (size_t byte = 0; byte < 20; ++byte) EXPECT_TRUE(writtenAfterFlipping({byte})) << byte;
+  // The top bits of two words, which a multiply alone never carries anywhere else.
+  EXPECT_TRUE(writtenAfterFlipping({7, 15})) << "two changes that cancel out";
 }
 
 // A frame changed and changed back is compared with what the sink holds now, not with the first

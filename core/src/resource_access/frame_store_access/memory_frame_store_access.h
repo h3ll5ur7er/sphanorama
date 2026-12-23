@@ -66,7 +66,8 @@ class MemoryFrameStoreAccess final : public IFrameStoreAccess {
     // The hash of the sink's copy, taken whenever the store learns what that copy is — a write, or
     // a whole read — and answered by ContentHash while the bytes are gone. While spilled it cannot
     // go stale, since nothing can pin the frame to write to it. While resident it can, on purpose:
-    // bytes that no longer hash to it are a frame changed since, and a put-back writes them.
+    // bytes that no longer hash to it are a frame changed since, and a put-back writes them. Zero for
+    // an adopted frame until it is read.
     uint64_t spilledHash = 0;
     // Whether the sink is holding a copy, which is not the same question as whether the frame is
     // spilled. A fault-in reads the bytes back and leaves the copy where it is — taking it away

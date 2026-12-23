@@ -1,5 +1,6 @@
 #include "resource_access/frame_store_access/memory_frame_store_access.h"
 
+#include <cstring>
 #include <limits>
 #include <string>
 #include <utility>
@@ -12,15 +13,27 @@ namespace {
 
 constexpr const char* kComponent = "MemoryFrameStoreAccess";
 
-// FNV-1a. What the contract asks of a content hash is only that it depends on the bytes and
-// nothing else — not that it is fast, and not that it is the same function the browser store
-// picks. Two stores that disagreed on the value would still both satisfy it; two stores that
-// disagreed on *whether equal bytes hash equally* would not.
-uint64_t HashBytes(const std::vector<uint8_t>& bytes) {
-  uint64_t hash = 1469598103934665603ull;
-  for (const uint8_t byte : bytes) {
-    hash ^= byte;
-    hash *= 1099511628211ull;
+// A word at a time, because every frame is hashed when it is spilled and again each time it is read.
+// Each step is one-to-one, so a change within one word always shows. The shift is there for changes in
+// two: a multiply only carries upwards, so without it their top bits could cancel.
+uint64_t HashBytes(std::span<const uint8_t> bytes) {
+  uint64_t hash = bytes.size();
+  const auto mix = [&hash](uint64_t word) {
+    hash = (hash ^ word) * 0x9E3779B97F4A7C15ull;
+    hash ^= hash >> 32;
+  };
+  size_t at = 0;
+  for (; bytes.size() - at >= sizeof(uint64_t); at += sizeof(uint64_t)) {
+    uint64_t word;
+    std::memcpy(&word, bytes.data() + at, sizeof(word));
+    mix(word);
+  }
+  // Apart from the loop: a copy whose length is not a constant is a call, and made this three times
+  // slower in WebAssembly.
+  if (at < bytes.size()) {
+    uint64_t rest = 0;
+    std::memcpy(&rest, bytes.data() + at, bytes.size() - at);
+    mix(rest);
   }
   return hash;
 }
@@ -289,10 +302,6 @@ Status MemoryFrameStoreAccess::Adopt(const FrameRef& frame) {
 
   Entry entry;
   entry.size = size;
-  // Carried from the handle rather than recomputed: ContentHash answers for a spilled frame out
-  // of this field, and the bytes are not here to hash. It was true when the document was written
-  // and a spilled frame cannot be written to, so it is true now.
-  entry.spilledHash = frame.contentHash;
   entry.inSink = true;
   entry.residency = Residency::Spilled;
   entries_.emplace(frame.id.value, std::move(entry));
