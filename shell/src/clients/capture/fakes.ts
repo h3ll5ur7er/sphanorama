@@ -115,5 +115,5 @@ export function covering(plan: CapturePlan, ...done: number[]): CoverageState {
 
 export const guidance = (over: Partial<CaptureGuidance> = {}): CaptureGuidance => ({
   targetNode: 1 as NodeId, angularErrorDeg: 12, rollErrorDeg: 0, stability: 1, action: 'Seek',
-  aimKnown: true, heldFraction: 0, cameraStillLocked: false, ...over,
+  aimKnown: true, heldFraction: 0, cameraStillLocked: false, saveState: 'Saved', ...over,
 });

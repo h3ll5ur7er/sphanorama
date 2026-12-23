@@ -66,10 +66,9 @@ class PanoramaBuildManager final : public IPanoramaBuildManager {
     std::vector<PairwiseResult> estimated;
     GlobalSolution solution;
     // What the capture was planned with: its cells, empty in a document that predates them, and
-    // the spec and lens to replan one from. And once the step after the solve has run, the gaps,
+    // the spec to replan one from. And once the step after the solve has run, the gaps,
     // or why there are none to give (ADR 0085).
     CapturePlan plan;
-    Intrinsics plannedLens;
     // Every candidate the capture wrote down, which the plan has to file to be this capture's.
     std::vector<Candidate> candidates;
     Result<std::vector<CoverageGap>> gaps;

@@ -86,7 +86,7 @@ class CaptureSessionManager final : public ICaptureSessionManager {
     // When the last reading reached the pose, which keeps its confidence after the sensor stops.
     int64_t lastSampleNs = 0;
     std::map<uint64_t, std::vector<Candidate>> candidates;
-    // What the plan was sized from, and never refreshed. `camera` is what the camera says now,
+    // The camera's largest picture, which the document has a line for. `camera` is what the camera says now,
     // asked again at every arm (ADR 0045).
     Intrinsics lens;
     CameraCapabilities camera;

@@ -341,11 +341,15 @@ sequenceDiagram
   end
   M->>Q: Rank(candidates, policy)
   Q-->>M: ranking
-  M->>F: Demote(every candidate this session captured, spilled)
   M->>C: SetLocks(released)
   M->>V: Evaluate(plan, candidates)
   V-->>M: CoverageState{satisfied, holes}
   M-->>U: Guidance{node, "cell done"} + updated coverage
+  loop one tick for each photo
+    M->>F: Demote(frame, spilled)
+    M-->>U: Guidance{saving}
+  end
+  M->>M: write the session document
 ```
 
 The burst rides on the tick the client was already making, because that is the only call made
@@ -357,14 +361,15 @@ frame taken immediately is one from mid-refocus (ADR 0032).
 
 Each frame is taken on the condition the burst was armed on, the camera inside the cell's cone,
 because a burst files whatever the camera sees under the cell it was armed at. A frame that falls
-due with the camera outside it drops the burst instead (ADR 0075).
+due with the camera outside it drops the burst instead (ADR 0075), and so does a sensor that has gone
+silent, since nothing then says where the camera points (ADR 0093).
 
 Note what the manager does *not* do: it does not decide what "best" means (V6), nor where a
 reticle sits (V4), nor how bytes are stored (V11). It decides *when* to ask each of them — and the
 demotion above is that rule rather than an exception to it. A ranked cell is finished, which is a
 fact about the session's sequence and knowable nowhere else; what "cheaper" costs, whether there
 is anywhere cheaper at all, and what happens when the frame is asked for again all stay inside
-`IFrameStoreAccess` (ADR 0023).
+`IFrameStoreAccess` (ADR 0023). A retake whose document cannot be written is refused and keeps its photos.
 
 ### UC-2 · Retake a cell
 

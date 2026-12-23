@@ -67,7 +67,7 @@ class WholeCapture : public ::testing::Test {
     CapturePlanSpec spec;
     spec.horizontalFovDeg = kAcrossDeg;
     spec.verticalFovDeg = kUpDeg;
-    const Result<CapturePlan> plan = RingsCoveragePlannerEngine{}.Plan(spec, Intrinsics{});
+    const Result<CapturePlan> plan = RingsCoveragePlannerEngine{}.Plan(spec);
     EXPECT_TRUE(plan.ok()) << plan.status.detail;
     Capture capture;
     std::mt19937 draws(3);

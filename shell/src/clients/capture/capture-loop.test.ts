@@ -17,7 +17,7 @@ function rig() {
   const seen = {
     /** What the loop did, in order, so that a test can say what came before what. */
     did: [] as string[],
-    line: '', cleared: 0, sensor: '', ended: [] as Ending[],
+    line: '', cleared: 0, kept: true, sensor: '', ended: [] as Ending[],
     map: null as { plan: CapturePlan; coverage: CoverageState } | null,
     markers: null as { coverage: CoverageState; targetNode: NodeId } | null,
     progress: null as { nodesSatisfied: number; nodesTotal: number } | null, failed: '',
@@ -65,6 +65,7 @@ function rig() {
     showAttitude: () => {},
     showSensor: (lost) => { seen.sensor = lost; },
     showCoverage: (plan, coverage) => { seen.map = { plan, coverage }; },
+    showPhotosKept: (kept) => { seen.kept = kept; },
     failed: (reason) => { seen.failed = reason; },
     ended: (why) => { seen.ended.push(why); },
     clock,
@@ -122,6 +123,30 @@ describe('what a tick does', () => {
     await clock.paint();
     await clock.paint();
     expect(seen.did).toEqual(['frame', 'ask', 'frame', 'ask']);
+  });
+
+  it('ticks on every paint while photos wait to be written', async () => {
+    const { loop, clock, world } = rig();
+    loop.start(PLAN);
+    world.onMotion = async () => ok(guidance({ saveState: 'Saving' }));
+    await clock.paint();
+    await clock.paint();
+    await clock.paint();
+    expect(world.asked).toBe(3);
+    world.onMotion = async () => ok(guidance());
+    await clock.paint();
+    await clock.paint();
+    expect(world.asked).toBe(4);
+  });
+
+  it('says when photos are not reaching the disk, also on the tick that ends the sphere', async () => {
+    const { loop, clock, seen, world } = rig();
+    world.coverage = async () => ok(covering(PLAN, 1, 2));
+    world.onMotion = async () => ok(guidance({ action: 'SphereDone', saveState: 'NotSaving' }));
+    loop.start(PLAN);
+    await clock.paint();
+    expect(seen.ended).toEqual(['done']);
+    expect(seen.kept).toBe(false);
   });
 
   it('takes no picture while nothing is being captured', async () => {

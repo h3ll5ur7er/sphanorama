@@ -43,7 +43,7 @@ double ElevationOf(const Quat& orientation) {
 
 CapturePlan Plan(const CapturePlanSpec& spec) {
   RingsCoveragePlannerEngine planner;
-  auto plan = planner.Plan(spec, Intrinsics{});
+  auto plan = planner.Plan(spec);
   EXPECT_TRUE(plan.ok()) << plan.status.detail;
   return plan.value;
 }
@@ -281,8 +281,8 @@ const double kWidestFovDeg = std::nextafter(180.0, 0.0);
 
 TEST(CoveragePlanner, RefusesALensNoFlatPictureCanHave) {
   RingsCoveragePlannerEngine planner;
-  EXPECT_EQ(planner.Plan(Spec(180.0, 90.0), Intrinsics{}).status.code, StatusCode::InvalidArgument);
-  EXPECT_EQ(planner.Plan(Spec(90.0, 180.0), Intrinsics{}).status.code, StatusCode::InvalidArgument);
+  EXPECT_EQ(planner.Plan(Spec(180.0, 90.0)).status.code, StatusCode::InvalidArgument);
+  EXPECT_EQ(planner.Plan(Spec(90.0, 180.0)).status.code, StatusCode::InvalidArgument);
 }
 
 TEST(CoveragePlanner, ABandWhoseLimitIsTheHorizonKeepsIt) {
@@ -316,7 +316,7 @@ TEST(CoveragePlanner, RefusesAConeThatWouldNeedMoreCellsThanACaptureCouldHold) {
   CapturePlanSpec lens = ThePagesSpec();
   lens.acceptanceConeDeg = 24.6;
   RingsCoveragePlannerEngine planner;
-  const Result<CapturePlan> plan = planner.Plan(lens, Intrinsics{});
+  const Result<CapturePlan> plan = planner.Plan(lens);
   EXPECT_EQ(plan.status.code, StatusCode::InvalidArgument);
   EXPECT_NE(plan.status.detail.find("cone"), std::string::npos) << plan.status.detail;
   // Refused by the bound, not by the line: 24.6 is short of too wide for this lens.
@@ -343,13 +343,13 @@ TEST(CoveragePlanner, TheBoundIsOnTheCellsLaid) {
   // needs 2001. Compared with a grid of full circles instead, half again the cells a plan lays,
   // the first was refused, and so was every plan above about 1300 cells (ADR 0076).
   RingsCoveragePlannerEngine planner;
-  const Result<CapturePlan> plan = planner.Plan(UprightSpec(20.7, 1.5), Intrinsics{});
+  const Result<CapturePlan> plan = planner.Plan(UprightSpec(20.7, 1.5));
   ASSERT_TRUE(plan.ok()) << plan.status.detail;
   EXPECT_EQ(plan.value.nodes.size(), 2000u);
 
   CapturePlanSpec oneMore = UprightSpec(20.7, 1.5, true);
   oneMore.overlapTarget = 0.0;
-  const Result<CapturePlan> refused = planner.Plan(oneMore, Intrinsics{});
+  const Result<CapturePlan> refused = planner.Plan(oneMore);
   EXPECT_EQ(refused.status.code, StatusCode::InvalidArgument);
   EXPECT_NE(refused.status.detail.find("more cells"), std::string::npos) << refused.status.detail;
 }
@@ -361,12 +361,12 @@ TEST(CoveragePlanner, RefusesAConeTooWideForItsLens) {
   RingsCoveragePlannerEngine planner;
   CapturePlanSpec spec = Spec(20.0, 15.0, 0.30);
   spec.acceptanceConeDeg = 6.5;
-  const Result<CapturePlan> plan = planner.Plan(spec, Intrinsics{});
+  const Result<CapturePlan> plan = planner.Plan(spec);
   EXPECT_EQ(plan.status.code, StatusCode::InvalidArgument);
   EXPECT_NE(plan.status.detail.find("too wide"), std::string::npos) << plan.status.detail;
   // And from the other side: 4.4 degrees plans, the widest cone this lens plans at all.
   spec.acceptanceConeDeg = 4.4;
-  EXPECT_TRUE(planner.Plan(spec, Intrinsics{}).ok()) << "a cone that leaves room still plans";
+  EXPECT_TRUE(planner.Plan(spec).ok()) << "a cone that leaves room still plans";
 }
 
 TEST(CoveragePlanner, TheFrameTestedIsTheRectangleACameraImages) {
@@ -520,23 +520,23 @@ TEST(CoveragePlanner, RefusesALensItWasNotToldAbout) {
   RingsCoveragePlannerEngine planner;
   CapturePlanSpec spec = Spec();
   spec.horizontalFovDeg = 0.0;
-  EXPECT_EQ(planner.Plan(spec, Intrinsics{}).status.code, StatusCode::InvalidArgument);
+  EXPECT_EQ(planner.Plan(spec).status.code, StatusCode::InvalidArgument);
 }
 
 TEST(CoveragePlanner, RefusesNonsenseOverlap) {
   RingsCoveragePlannerEngine planner;
   CapturePlanSpec spec = Spec();
   spec.overlapTarget = 1.0;   // a step of zero degrees: infinitely many cells
-  EXPECT_EQ(planner.Plan(spec, Intrinsics{}).status.code, StatusCode::InvalidArgument);
+  EXPECT_EQ(planner.Plan(spec).status.code, StatusCode::InvalidArgument);
   spec.overlapTarget = -0.5;
-  EXPECT_EQ(planner.Plan(spec, Intrinsics{}).status.code, StatusCode::InvalidArgument);
+  EXPECT_EQ(planner.Plan(spec).status.code, StatusCode::InvalidArgument);
 }
 
 TEST(CoveragePlanner, RefusesAnAcceptanceConeOfZero) {
   RingsCoveragePlannerEngine planner;
   CapturePlanSpec spec = Spec();
   spec.acceptanceConeDeg = 0.0;
-  EXPECT_EQ(planner.Plan(spec, Intrinsics{}).status.code, StatusCode::InvalidArgument);
+  EXPECT_EQ(planner.Plan(spec).status.code, StatusCode::InvalidArgument);
 }
 
 // A measured pose looking this way.
@@ -751,7 +751,7 @@ TEST(CoveragePlanner, AConeNobodyCouldMeasureAgainstIsRefusedRatherThanPlanned) 
     lens.height = 960;
 
     RingsCoveragePlannerEngine rings;
-    EXPECT_EQ(rings.Plan(spec, lens).status.code, StatusCode::InvalidArgument)
+    EXPECT_EQ(rings.Plan(spec).status.code, StatusCode::InvalidArgument)
         << "the rings planner accepted a cone of " << cone;
   }
 }
@@ -894,11 +894,11 @@ TEST(RingsCoveragePlanner, CoverPolesFalseLeavesTheCapsOut) {
   CapturePlanSpec spec = Spec();
   spec.coverPoles = false;
 
-  auto banded = engine.Plan(spec, Intrinsics{});
+  auto banded = engine.Plan(spec);
   ASSERT_TRUE(banded.ok()) << banded.status.detail;
 
   spec.coverPoles = true;
-  auto full = engine.Plan(spec, Intrinsics{});
+  auto full = engine.Plan(spec);
   ASSERT_TRUE(full.ok());
 
   EXPECT_LT(banded.value.nodes.size(), full.value.nodes.size());
@@ -916,7 +916,7 @@ TEST(RingsCoveragePlanner, ABandStillClosesAroundTheHorizon) {
   CapturePlanSpec spec = Spec();
   spec.coverPoles = false;
 
-  auto plan = engine.Plan(spec, Intrinsics{});
+  auto plan = engine.Plan(spec);
   ASSERT_TRUE(plan.ok());
   int onHorizon = 0;
   for (const auto& node : plan.value.nodes) {
@@ -935,10 +935,10 @@ TEST(RingsCoveragePlanner, RefusesAFieldOfViewThatIsNotAFiniteAngle) {
                            std::numeric_limits<double>::infinity()}) {
     CapturePlanSpec spec = Spec();
     spec.verticalFovDeg = bad;
-    EXPECT_EQ(engine.Plan(spec, Intrinsics{}).status.code, StatusCode::InvalidArgument);
+    EXPECT_EQ(engine.Plan(spec).status.code, StatusCode::InvalidArgument);
     spec = Spec();
     spec.horizontalFovDeg = bad;
-    EXPECT_EQ(engine.Plan(spec, Intrinsics{}).status.code, StatusCode::InvalidArgument);
+    EXPECT_EQ(engine.Plan(spec).status.code, StatusCode::InvalidArgument);
   }
 }
 
@@ -948,17 +948,17 @@ TEST(RingsCoveragePlanner, RefusesALensSoNarrowThePlanCouldNotBeHeld) {
   RingsCoveragePlannerEngine engine;
   CapturePlanSpec spec = Spec();
   spec.verticalFovDeg = 1e-300;
-  EXPECT_EQ(engine.Plan(spec, Intrinsics{}).status.code, StatusCode::InvalidArgument);
+  EXPECT_EQ(engine.Plan(spec).status.code, StatusCode::InvalidArgument);
 
   spec = Spec();
   spec.horizontalFovDeg = 1e-300;
-  EXPECT_EQ(engine.Plan(spec, Intrinsics{}).status.code, StatusCode::InvalidArgument);
+  EXPECT_EQ(engine.Plan(spec).status.code, StatusCode::InvalidArgument);
 
   // Both of those are refused first now as too narrow for their cone (ADR 0076), so the ring
   // count is reached by a step that is fine for another reason: an overlap a hair short of one.
   spec = Spec();
   spec.overlapTarget = 1.0 - 1e-12;
-  const Result<CapturePlan> plan = engine.Plan(spec, Intrinsics{});
+  const Result<CapturePlan> plan = engine.Plan(spec);
   EXPECT_EQ(plan.status.code, StatusCode::InvalidArgument);
   EXPECT_NE(plan.status.detail.find("more cells"), std::string::npos) << plan.status.detail;
 }
@@ -972,7 +972,7 @@ TEST(RingsCoveragePlanner, RefusesAStrategyItDoesNotImplement) {
   for (const auto strategy : {TessellationStrategy::Geodesic, TessellationStrategy::Adaptive}) {
     CapturePlanSpec spec = Spec();
     spec.strategy = strategy;
-    auto plan = engine.Plan(spec, Intrinsics{});
+    auto plan = engine.Plan(spec);
     EXPECT_EQ(plan.status.code, StatusCode::Unsupported);
   }
 }

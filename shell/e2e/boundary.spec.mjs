@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 
 import { MOTION_SAMPLE_LAYOUT } from '../src/access/capture-host.ts';
 import { StatusCodeValues } from '../src/bridge/codec.generated.ts';
-import { aimAtACell, dist, serve, viewfinderIsLive } from './support.mjs';
+import { aimAtACell, dist, serve, shoot, untilSaved, viewfinderIsLive } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
 
@@ -184,12 +184,12 @@ test('a core from another update is refused at boot, and a stored capture is not
     await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
     await page.locator('#enable').click();
     await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
-    await aimAtACell(page);
+    const aimed = await aimAtACell(page);
     await viewfinderIsLive(page);
-    expect(await page.evaluate(() => window.sphanoramaCapture())).toBe(true);
+    expect(await shoot(page, aimed)).toBe(true);
     await expect(page.locator('#guidance'))
       .toContainText(/captured|cell done/i, { timeout: 15000 });
-    await page.evaluate(() => window.sphanoramaHost.flush());
+    await untilSaved(page);
 
     await page.addInitScript(answerForTheCore, { layout: MOTION_SAMPLE_LAYOUT + 1 });
     await page.reload();

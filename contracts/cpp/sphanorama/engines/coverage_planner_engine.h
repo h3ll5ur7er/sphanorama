@@ -10,13 +10,13 @@ class ICoveragePlannerEngine {
  public:
   virtual ~ICoveragePlannerEngine() = default;
 
-  // Tessellates the sphere for this lens.
+  // Tessellates the sphere for the field of view in the spec.
   //
   // `spec.acceptanceConeDeg` must be finite and above zero, or this refuses with
   // `InvalidArgument`: guidance and `ArmBurst` both decide "inside this cell" by it, and one that
   // is not a measurement would have them disagree. The capture session checks the cells handed
   // back before it keeps them (ADR 0077).
-  virtual Result<CapturePlan> Plan(const CapturePlanSpec&, const Intrinsics& lens) = 0;
+  virtual Result<CapturePlan> Plan(const CapturePlanSpec&) = 0;
 
   // Which cell to go to from here, and how far off it is.
   //

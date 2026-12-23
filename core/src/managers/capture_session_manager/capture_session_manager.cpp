@@ -175,7 +175,7 @@ Result<SessionId> CaptureSessionManager::Begin(ProjectId project, const CaptureP
 
   // Every refusal from here on closes the camera, or its light stays on for a session that never
   // was.
-  auto plan = planner_.Plan(resolved, lens);
+  auto plan = planner_.Plan(resolved);
   if (!plan.ok()) {
     (void)camera_.Close();
     return plan.status;
@@ -325,7 +325,7 @@ Result<SessionId> CaptureSessionManager::Resume(ProjectId project) {
   // The stored cells, since a later planner may lay others under the same ids (ADR 0077). A
   // version-2 document has none and is replanned.
   if (stored.nodes.empty()) {
-    plan = planner_.Plan(stored.spec, stored.lens);
+    plan = planner_.Plan(stored.spec);
     if (!plan.ok()) {
       return Err<SessionId>(StatusCode::Unsupported, kComponent,
                             "this build's planner cannot plan this project's session: "

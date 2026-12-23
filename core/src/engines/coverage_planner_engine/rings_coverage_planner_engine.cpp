@@ -219,8 +219,7 @@ bool CompleteInTheWorstCase(const std::vector<CoverageNode>& nodes, const Captur
 
 }  // namespace
 
-Result<CapturePlan> RingsCoveragePlannerEngine::Plan(const CapturePlanSpec& spec,
-                                                     const Intrinsics&) {
+Result<CapturePlan> RingsCoveragePlannerEngine::Plan(const CapturePlanSpec& spec) {
   if (spec.strategy != TessellationStrategy::Rings) {
     // Refused rather than substituted, or the plan would claim a layout it does not have.
     return Err<CapturePlan>(StatusCode::Unsupported, kComponent,
@@ -440,8 +439,7 @@ Result<std::vector<CoverageGap>> RingsCoveragePlannerEngine::FindGaps(
         "apart");
   }
 
-  // Each frame is asked only of directions within the reach of its corners, where `Project`
-  // decides. A corner that does not unproject leaves its whole half-sphere to ask.
+  // Each frame is asked only of directions that it can reach, where `Project` decides.
   struct Seen {
     Quat rotation;
     Vec3 axis;
@@ -456,17 +454,8 @@ Result<std::vector<CoverageGap>> RingsCoveragePlannerEngine::FindGaps(
                                            "a placed frame needs a rotation and a lens");
     }
     const Quat rotation = Normalize(frame.rotation);
-    double corner = 0.0;
-    for (const Pixel& at : {Pixel{0.0, 0.0}, Pixel{frame.lens.width * 1.0, 0.0},
-                            Pixel{0.0, frame.lens.height * 1.0},
-                            Pixel{frame.lens.width * 1.0, frame.lens.height * 1.0}}) {
-      const UnprojectedDirection ray = Unproject(frame.lens, at);
-      corner = ray.valid ? std::max(corner, std::acos(std::clamp(-ray.direction.z, -1.0, 1.0)))
-                         : std::numbers::pi / 2.0;
-    }
-    seen.push_back(Seen{rotation, Direction(rotation), std::cos(std::min(corner + 0.01,
-                                                                         std::numbers::pi / 2.0)),
-                        &frame.lens});
+    const double reach = std::min(WidestAngleRad(frame.lens) + 0.01, std::numbers::pi / 2.0);
+    seen.push_back(Seen{rotation, Direction(rotation), std::cos(reach), &frame.lens});
   }
   const auto images = [](const Seen& frame, const Vec3& direction) {
     if (Dot(frame.axis, direction) < frame.nearEnough) return false;

@@ -21,7 +21,7 @@ namespace sphanorama {
 // (ADR 0076). So `Plan` also refuses a cone too wide for its lens, which no spacing could close.
 class RingsCoveragePlannerEngine final : public ICoveragePlannerEngine {
  public:
-  Result<CapturePlan> Plan(const CapturePlanSpec& spec, const Intrinsics& lens) override;
+  Result<CapturePlan> Plan(const CapturePlanSpec& spec) override;
   Result<CaptureGuidance> Locate(const PoseSample& current, const CapturePlan& plan,
                                  const CoverageState& coverage) override;
   Result<CoverageState> Evaluate(const CapturePlan& plan,

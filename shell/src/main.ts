@@ -47,10 +47,12 @@ const panel = el('panel');
 const panelToggle = el('panel-toggle');
 /** Whether this page's documents are being kept. Until the boot it has not said otherwise. */
 let saving = true;
+/** Whether the running capture's photos are reaching the disk, which can fill up while the documents still fit. */
+let photosKept = true;
 function openPanel(open: boolean) {
   panel.dataset.open = String(open);
   panelToggle.setAttribute('aria-expanded', String(open));
-  panelToggle.textContent = panelToggleLabel(open, saving);
+  panelToggle.textContent = panelToggleLabel(open, saving && photosKept);
 }
 openPanel(true);
 panelToggle.addEventListener('click', () => openPanel(panel.dataset.open !== 'true'));
@@ -150,6 +152,11 @@ function wireCapture(core: SphanoramaCore, remote: RemoteCore) {
     showAttitude: (attitude) => { orientation.textContent = describeAttitude(attitude); },
     showSensor,
     showCoverage: (plan, coverage) => review?.show(plan, coverage),
+    showPhotosKept(kept) {
+      if (kept === photosKept) return;
+      photosKept = kept;
+      openPanel(panel.dataset.open === 'true');
+    },
     failed: callFailed,
     ended: (why) => session.ended(why),
     clock: {

@@ -26,8 +26,8 @@ class ScatteredCoveragePlannerEngine final : public ICoveragePlannerEngine {
   static constexpr uint64_t kHighestId = 9;
   static constexpr int32_t kHighestRing = 3;
 
-  Result<CapturePlan> Plan(const CapturePlanSpec& spec, const Intrinsics& lens) override {
-    SPH_TRY(CapturePlan plan, inner_.Plan(spec, lens));
+  Result<CapturePlan> Plan(const CapturePlanSpec& spec) override {
+    SPH_TRY(CapturePlan plan, inner_.Plan(spec));
     const CoverageNode laid = plan.nodes.front();
     plan.nodes.clear();
     for (const auto& [id, ring, azimuth] : {std::tuple{uint64_t{4}, 0, 0.0},

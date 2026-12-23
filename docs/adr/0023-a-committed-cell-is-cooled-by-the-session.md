@@ -2,7 +2,8 @@
 
 **Status:** accepted; amended by [0089](0089-contracts-declare-only-what-is-called.md), which
 removed the frames a client could offer: every candidate comes from a burst; amended by
-[0096](0096-a-burst-is-ranked-as-a-whole.md): ranking no longer reads a stored frame
+[0096](0096-a-burst-is-ranked-as-a-whole.md): ranking no longer reads a stored frame;
+amended by [0093](0093-a-burst-needs-a-live-sensor-and-a-refused-spill-is-said.md): one photo a tick
 
 ## Context
 The spill tier has been a complete mechanism with nothing above it. `MemoryFrameStoreAccess` has

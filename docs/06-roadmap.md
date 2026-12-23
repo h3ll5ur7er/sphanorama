@@ -55,11 +55,7 @@ lists every other place that quotes them.
 In the [issue tracker](https://github.com/h3ll5ur7er/sphanorama/issues):
 [#81](https://github.com/h3ll5ur7er/sphanorama/issues/81), a capture on an iPhone and the peak memory of one,
 is what is left of the first phase;
-[#52](https://github.com/h3ll5ur7er/sphanorama/issues/52),
-[#53](https://github.com/h3ll5ur7er/sphanorama/issues/53),
-[#55](https://github.com/h3ll5ur7er/sphanorama/issues/55),
-[#56](https://github.com/h3ll5ur7er/sphanorama/issues/56) and
-[#59](https://github.com/h3ll5ur7er/sphanorama/issues/59) are defects.
+[#52](https://github.com/h3ll5ur7er/sphanorama/issues/52) is a defect.
 
 Only written down here:
 

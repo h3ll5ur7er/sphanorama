@@ -199,7 +199,7 @@ TEST_F(CaptureSession, OnMotionWithNoSamplesIsNotAnError) {
 // Refuses to plan, so the manager's cleanup after a planning failure can be tested.
 class RefusingCoveragePlannerEngine final : public ICoveragePlannerEngine {
  public:
-  Result<CapturePlan> Plan(const CapturePlanSpec&, const Intrinsics&) override {
+  Result<CapturePlan> Plan(const CapturePlanSpec&) override {
     return Err<CapturePlan>(StatusCode::Unsupported, "test", "cannot plan");
   }
   Result<CaptureGuidance> Locate(const PoseSample&, const CapturePlan&,

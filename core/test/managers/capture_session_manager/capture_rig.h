@@ -68,7 +68,7 @@ inline Status FireBurstOn(ICaptureSessionManager& manager, ManualClock& clock, N
 // need not aim. Everything asked of that plan is answered by the real planner.
 class OneCellCoveragePlannerEngine final : public ICoveragePlannerEngine {
  public:
-  Result<CapturePlan> Plan(const CapturePlanSpec& spec, const Intrinsics&) override {
+  Result<CapturePlan> Plan(const CapturePlanSpec& spec) override {
     CapturePlan plan;
     plan.spec = spec;
     CoverageNode node;
@@ -326,7 +326,7 @@ class CarelessCoveragePlannerEngine final : public ICoveragePlannerEngine {
  public:
   explicit CarelessCoveragePlannerEngine(double cone) : cone_(cone) {}
 
-  Result<CapturePlan> Plan(const CapturePlanSpec&, const Intrinsics&) override {
+  Result<CapturePlan> Plan(const CapturePlanSpec&) override {
     CapturePlan plan;
     CoverageNode node;
     node.id = id_;

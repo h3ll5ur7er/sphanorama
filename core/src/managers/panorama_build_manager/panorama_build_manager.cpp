@@ -172,7 +172,6 @@ Result<BuildId> PanoramaBuildManager::Start(ProjectId project, const BuildSpec& 
   // Kept for the step after the solve, which judges the gaps against them; a document without
   // cells is replanned there rather than here, since a tessellation is work and this is the checks.
   build.plan = CapturePlan{document.nodes, document.spec};
-  build.plannedLens = document.lens;
   build.candidates = document.candidates;
   build.judged.project = project;
   build.judged.session = SessionId{document.session};
@@ -357,7 +356,7 @@ Status PanoramaBuildManager::JudgeGaps(Build& build, size_t) {
   // before they were written down is replanned from what it carried, as `Resume` replans it.
   const bool replanning = build.plan.nodes.empty();
   if (replanning) {
-    Result<CapturePlan> replanned = planner_.Plan(build.plan.spec, build.plannedLens);
+    Result<CapturePlan> replanned = planner_.Plan(build.plan.spec);
     if (!replanned.ok()) {
       return refuse("this build's planner cannot plan this capture: " + replanned.status.detail);
     }

@@ -1,7 +1,9 @@
 # ADR 0029 — A session is resumed by the manager that owns one, and its frames are adopted back
 
 **Status:** accepted; amended by [0077](0077-a-capture-keeps-the-plan-it-was-begun-with.md), which
-stores the plan's cells rather than replanning from the spec
+stores the plan's cells rather than replanning from the spec; amended by
+[0093](0093-a-burst-needs-a-live-sensor-and-a-refused-spill-is-said.md), under which a resume
+reopens the cells whose photos are gone
 
 ## Context
 

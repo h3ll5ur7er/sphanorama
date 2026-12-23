@@ -215,10 +215,9 @@ class ScriptedCompositionEngine final : public ICompositionEngine {
 // predates its stored cells is replanned with (ADR 0077); nothing else here plans.
 class ScriptedCoveragePlannerEngine final : public ICoveragePlannerEngine {
  public:
-  Result<CapturePlan> Plan(const CapturePlanSpec& spec, const Intrinsics& lens) override {
+  Result<CapturePlan> Plan(const CapturePlanSpec& spec) override {
     ++plans;
     plannedSpec = spec;
-    plannedLens = lens;
     if (!planFailure.ok()) return planFailure;
     return Ok(replanned);
   }
@@ -242,7 +241,6 @@ class ScriptedCoveragePlannerEngine final : public ICoveragePlannerEngine {
 
   int plans = 0;
   CapturePlanSpec plannedSpec;
-  Intrinsics plannedLens;
   Status planFailure;
   CapturePlan replanned;
   int judged = 0;
@@ -2169,7 +2167,6 @@ TEST_F(PanoramaBuildManagerTest, ACaptureThatPredatesItsCellsIsReplannedToBeJudg
   EXPECT_EQ(plannedAt, judgedAt) << "the replan shared a poll with other work";
   EXPECT_NE(judgedAt, -1);
   EXPECT_EQ(planner_.plannedSpec.horizontalFovDeg, kHorizontalFovDeg);
-  EXPECT_EQ(planner_.plannedLens.width, document_.lens.width);
   ASSERT_EQ(planner_.judgedPlan.nodes.size(), 4u);
   EXPECT_EQ(planner_.judgedPlan.nodes[3].id, NodeId{40});
   EXPECT_EQ(planner_.judgedPlan.spec.verticalFovDeg, kVerticalFovDeg);

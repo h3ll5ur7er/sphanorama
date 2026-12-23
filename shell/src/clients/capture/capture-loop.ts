@@ -38,6 +38,8 @@ export interface LoopPorts<Sample extends { orientation: Quat }> {
   showSensor(lostReason: string): void;
   /** Draws the coverage map. */
   showCoverage(plan: CapturePlan, coverage: CoverageState): void;
+  /** Says whether the photos taken so far are reaching the disk. */
+  showPhotosKept(kept: boolean): void;
   /** Notes for Diagnostics what the core answered to a tick that failed. */
   failed(reason: string): void;
   /** The loop has stopped by itself. */
@@ -85,6 +87,8 @@ interface Run {
   holding: number;
   /** Whether the last tick produced a pose. The markers are drawn relative to one. */
   aimed: boolean;
+  /** Whether photos are waiting to be written, which the core does one a tick (ADR 0093). */
+  saving: boolean;
   /** When guidance was last asked for, or null before the first time. */
   askedAtMs: number | null;
   /** Ticks in a row whose call never reached the core. */
@@ -154,6 +158,8 @@ export function createCaptureLoop<Sample extends { orientation: Quat }>(
       run.unreached = 0;
       run.holding = guidance.heldFraction;
       run.target = guidance.targetNode;
+      run.saving = guidance.saveState === 'Saving';
+      ports.showPhotosKept(guidance.saveState !== 'NotSaving');
       armer.heard(guidance);
       const cells = run.plan.nodes;
       const cone = cells.find((cell) => cell.id === run.target)?.acceptanceConeDeg ?? 0;
@@ -225,9 +231,9 @@ export function createCaptureLoop<Sample extends { orientation: Quat }>(
       }
     }
     // Without a new sample guidance cannot have moved, so it is asked for only now and then, however
-    // the samples stopped. A burst is the exception: it advances here.
+    // the samples stopped. A burst and the photos it leaves are the exceptions: they advance here.
     const now = clock.now();
-    if (samples.length > 0 || bursting || run.askedAtMs === null
+    if (samples.length > 0 || bursting || run.saving || run.askedAtMs === null
         || now - run.askedAtMs > QUIET_MS) {
       run.askedAtMs = now;
       await guide(run, mine);
@@ -240,7 +246,7 @@ export function createCaptureLoop<Sample extends { orientation: Quat }>(
     start(plan) {
       const run: Run = {
         plan, covered: null, done: 0, attitude: null, target: null, holding: 0,
-        aimed: false, askedAtMs: null, unreached: 0,
+        aimed: false, saving: false, askedAtMs: null, unreached: 0,
         coverage: createCoverageRefresh<CoverageState>({
           read: async () => {
             const state = await core.coverage().catch(() => null);

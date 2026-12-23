@@ -2,7 +2,7 @@ import { test, expect } from './phone.mjs';
 import { existsSync } from 'node:fs';
 
 import { PREVIEW_MAX_EDGE } from '../src/clients/review/panel.ts';
-import { aimAtACell, dist, serve, viewfinderIsLive } from './support.mjs';
+import { aimAtACell, dist, serve, shoot, untilSaved, viewfinderIsLive } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
 
@@ -22,10 +22,12 @@ test('a pick survives the tab that made it', async ({ page }) => {
     await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
     await page.locator('#enable').click();
     await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
-    await aimAtACell(page);
+    const aimed = await aimAtACell(page);
     await viewfinderIsLive(page);
-    expect(await page.evaluate(() => window.sphanoramaCapture())).toBe(true);
+    expect(await shoot(page, aimed)).toBe(true);
     await expect(page.locator('#guidance')).toContainText(/captured|cell done/i, { timeout: 15000 });
+    // A pick is checked against the capture on disk.
+    await untilSaved(page);
 
     const openTheStrip = async () => {
       await page.locator('#panel-toggle').click();
@@ -70,9 +72,9 @@ test('the review strip shows the frames, not just their scores', async ({ page }
     await expect(page.locator('#enable')).toBeEnabled({ timeout: 15000 });
     await page.locator('#enable').click();
     await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
-    await aimAtACell(page);
+    const aimed = await aimAtACell(page);
     await viewfinderIsLive(page);
-    expect(await page.evaluate(() => window.sphanoramaCapture())).toBe(true);
+    expect(await shoot(page, aimed)).toBe(true);
     await expect(page.locator('#guidance')).toContainText(/captured|cell done/i, {
       timeout: 15000,
     });
@@ -134,11 +136,12 @@ test('the keyboard keeps its place through a pick and a cell completing', async 
     await page.locator('#enable').click();
     await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
     const shootACell = async (total) => {
-      await aimAtACell(page);
+      const aimed = await aimAtACell(page);
       await viewfinderIsLive(page);
-      expect(await page.evaluate(() => window.sphanoramaCapture())).toBe(true);
+      expect(await shoot(page, aimed)).toBe(true);
       await expect(page.locator('#coverage-map .cell[data-state="covered"]'))
         .toHaveCount(total, { timeout: 15000 });
+      await untilSaved(page);
     };
     await shootACell(1);
     await page.locator('#panel-toggle').click();

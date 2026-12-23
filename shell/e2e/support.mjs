@@ -52,11 +52,38 @@ export async function startCapturing(page) {
   await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
 }
 
-/** One reading of the sensor. */
+/** One reading of the sensor, in place of whatever `shoot` was still sending. */
 export async function hold(page, { alpha, beta, gamma }) {
   await page.evaluate((angles) => {
+    clearInterval(window.__steady);
     window.dispatchEvent(new DeviceOrientationEvent('deviceorientation', angles));
   }, { alpha, beta, gamma });
+}
+
+/**
+ * Arms a burst at the cell the phone is aimed at, and goes on sending that aim until the next `hold`:
+ * the core drops a burst when the sensor goes quiet (ADR 0093). Answers whether it armed.
+ */
+export async function shoot(page, { alpha, beta, gamma }) {
+  await page.evaluate((angles) => {
+    clearInterval(window.__steady);
+    window.__steady = setInterval(() => {
+      window.dispatchEvent(new DeviceOrientationEvent('deviceorientation', angles));
+    }, 50);
+  }, { alpha, beta, gamma });
+  // The core arms nothing on a reading older than 250 ms, and the dwell fires by itself after two
+  // seconds: time for the first few readings to arrive, and well short of that.
+  await page.waitForTimeout(200);
+  return page.evaluate(() => window.sphanoramaCapture());
+}
+
+/** Waits until what was shot is on disk: one photo a tick, and then the document (ADR 0093). */
+export async function untilSaved(page) {
+  await expect.poll(() => page.evaluate(async () => {
+    const said = await window.sphanoramaCore.captureSession.onMotion();
+    return said.ok ? said.value.saveState : said.status.code;
+  }), { timeout: 15000 }).toBe('Saved');
+  await page.evaluate(() => window.sphanoramaHost.flush());
 }
 
 /** Every candidate the session holds, over all cells: whether a capture kept anything at all. */
@@ -211,7 +238,7 @@ export async function commitNewerDatabase(page, server) {
 export async function shootACell(page, options) {
   const aimed = await aimAtACell(page, options);
   await viewfinderIsLive(page);
-  expect(await page.evaluate(() => window.sphanoramaCapture())).toBe(true);
+  expect(await shoot(page, aimed)).toBe(true);
   await expect(page.locator('#guidance')).toContainText(/captured/, { timeout: 15000 });
   return aimed;
 }
@@ -220,7 +247,7 @@ export async function shootACell(page, options) {
 export async function captureOneCell(page) {
   await startCapturing(page);
   const aimed = await shootACell(page);
-  await page.evaluate(() => window.sphanoramaHost.flush());
+  await untilSaved(page);
   return aimed;
 }
 

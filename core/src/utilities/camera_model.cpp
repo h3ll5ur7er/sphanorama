@@ -181,8 +181,7 @@ Intrinsics LensFromFieldOfView(double horizontalFovDeg, double verticalFovDeg, i
   Intrinsics lens;
   if (!std::isfinite(horizontalFovDeg) || !std::isfinite(verticalFovDeg)) return lens;
   if (horizontalFovDeg <= 0.0 || verticalFovDeg <= 0.0) return lens;
-  // At 180 degrees the half-angle's tangent is infinite. `RingsCoveragePlannerEngine` lets exactly
-  // 180 through and this does not.
+  // At 180 degrees the half-angle's tangent is infinite.
   if (horizontalFovDeg >= 180.0 || verticalFovDeg >= 180.0) return lens;
   if (width <= 0 || height <= 0) return lens;
 

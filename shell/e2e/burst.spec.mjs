@@ -2,8 +2,8 @@ import { expect } from '@playwright/test';
 import { existsSync } from 'node:fs';
 
 import {
-  aimAtACell, countCandidates, dist, expectReadable, hold, openPage, startCapturing, test,
-  viewfinderIsLive,
+  aimAtACell, countCandidates, dist, expectReadable, hold, openPage, shoot, startCapturing,
+  test, viewfinderIsLive,
 } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
@@ -86,8 +86,8 @@ test('a burst runs on a locked camera, paced by what the locks left it, and give
   });
   expect(await rateInCore()).toBe(30);
 
-  await aimAtACell(page);
-  expect(await page.evaluate(() => window.sphanoramaCapture())).toBe(true);
+  const aimed = await aimAtACell(page);
+  expect(await shoot(page, aimed)).toBe(true);
   expect(await rateInCore()).toBe(15);
   await expect(page.locator('#guidance')).toContainText(/captured/, { timeout: 15000 });
   expect(await countCandidates(page)).toBe(5);
@@ -106,7 +106,7 @@ test('a burst the phone turns away from keeps nothing, and the cell is still wan
   // Off the poles, where a turn of heading is a turn of aim rather than of roll.
   const aimed = await aimAtACell(page, { offAxis: true });
   await viewfinderIsLive(page);
-  expect(await page.evaluate(() => window.sphanoramaCapture())).toBe(true);
+  expect(await shoot(page, aimed)).toBe(true);
   // Past the settle, so that there is a frame to throw away, and short of the burst's end: five
   // frames take 470 ms at the least, and a slow machine only makes the first one later.
   await page.waitForTimeout(300);

@@ -34,7 +34,7 @@ Frames are most of the memory, so one component decides where their bytes are: t
   store stops well before. The ceiling is a sixteenth of the device's memory, between limits that
   `bridge/heap_budget.h` explains. Safari and Firefox do not report the device's memory and get 128 MB.
 - **What keeps a capture under the ceiling is the session, not the store.** `CaptureSessionManager`
-  moves a cell's frames to the spill file as soon as its burst is over (ADR 0023), and a cell keeps at
+  moves a cell's frames to the spill file once its burst is over, one a tick (ADR 0093), and a cell keeps at
   most eight candidates (ADR 0037). The memory a capture needs is about one burst, whatever the size of
   the sphere. Anyone who reads a frame again gets it back into memory by pinning it.
 - **The spill file survives a reload.** Beside it is an index that says where each frame is and which
@@ -59,8 +59,8 @@ A project has:
   `core/src/utilities/saved_capture` says whether a project exists and whose photos are stored (ADR 0094);
 - one **pick** for each cell where the user chose a photo.
 
-The session is written after every burst, not at the end, because a tab that the browser killed never
-reaches the end. So continuing after a reload means reading a document and finding the frames again as
+The session is written after every burst, once its photos are in the spill file, and not at the end,
+because a tab that the browser killed never reaches the end. So continuing after a reload means reading a document and finding the frames again as
 they are needed (ADR 0029). A document names the capture that was in the spill file when it was written,
 and one that names another capture is refused, not matched with somebody else's photos (ADR 0035).
 

@@ -24,7 +24,7 @@ enum class StatusCode : uint16_t {
   InsufficientCoverage,
   CodecFailure,
   Internal,
-  NotAimed,                     // no direction from the sensor, so there is nothing to aim with
+  NotAimed,                     // the sensor gives no direction, or the camera points off the cell
 };
 
 // Neither can be dropped without a cast to void, which says that it was meant. Marked here and not

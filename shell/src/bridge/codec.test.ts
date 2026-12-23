@@ -16,7 +16,7 @@ import type * as C from '../../../contracts/ts/contracts';
 
 const GOLDEN_CAPTURE_GUIDANCE =
   '0000000000001c4000000000000029400000000000000ac0000000000000e03f'
-  + '0100000000000000000000000001';
+  + '010000000000000000000000000102000000';
 
 // The one field kind that carries a length prefix, and the only one that carries pixels
 // (ADR 0038). A prefix the two halves disagreed about decodes into a plausible image of the wrong
@@ -44,6 +44,7 @@ describe('cross-language wire format', () => {
     // Every field is read here, the last one included: one that is skipped is one the two halves may
     // disagree about.
     expect(guidance.cameraStillLocked).toBe(true);
+    expect(guidance.saveState).toBe('NotSaving');
     expect(guidance.action).toBe('HoldStill');
   });
 
@@ -58,6 +59,7 @@ describe('cross-language wire format', () => {
       aimKnown: false,
       heldFraction: 0,
       cameraStillLocked: true,
+      saveState: 'NotSaving',
     });
     expect(toHex(writer.finish())).toBe(GOLDEN_CAPTURE_GUIDANCE);
   });
@@ -107,6 +109,7 @@ describe('round trips', () => {
       action: 'Seek',
       heldFraction: 0.75,
       cameraStillLocked: false,
+      saveState: 'Saved',
     };
     encodeCaptureGuidance(writer, original);
     expect(decodeCaptureGuidance(new Reader(writer.finish()))).toEqual(original);
@@ -174,6 +177,7 @@ describe('round trips', () => {
       aimKnown: true,
       heldFraction: 0,
       cameraStillLocked: false,
+      saveState: 'Saved',
     });
     const full = writer.finish();
     const reader = new Reader(full.subarray(0, full.length - 1));
@@ -188,6 +192,7 @@ describe('round trips', () => {
       aimKnown: true,
       heldFraction: 0,
       cameraStillLocked: false,
+      saveState: 'Saved',
     });
     const full = writer.finish();
     const reader = new Reader(full.subarray(0, full.length - 4));

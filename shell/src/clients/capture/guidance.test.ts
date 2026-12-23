@@ -14,6 +14,7 @@ const guidance = (over: Partial<CaptureGuidance> = {}): CaptureGuidance => ({
   aimKnown: true,
   heldFraction: 0,
   cameraStillLocked: false,
+  saveState: 'Saved',
   ...over,
 });
 

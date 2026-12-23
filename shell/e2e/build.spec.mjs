@@ -1,7 +1,7 @@
 import { test, expect } from './phone.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 
-import { aimAtACell, dist, rotate, serve, viewfinderIsLive } from './support.mjs';
+import { aimAtACell, dist, rotate, serve, shoot, untilSaved, viewfinderIsLive } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
 
@@ -27,10 +27,12 @@ test('a capture builds into a preview the page draws', async ({ page }) => {
     await expect(page.locator('#stage')).toContainText('capturing', { timeout: 15000 });
     const aimed = await aimAtACell(page, { offAxis: true });
     await viewfinderIsLive(page);
-    expect(await page.evaluate(() => window.sphanoramaCapture())).toBe(true);
+    expect(await shoot(page, aimed)).toBe(true);
     await expect(page.locator('#guidance')).toContainText(/captured|cell done/i, {
       timeout: 15000,
     });
+    // The build reads the capture from disk.
+    await untilSaved(page);
 
     await page.locator('#panel-toggle').click();
     // Nothing is shown before there is something to show. Asserted on the page rather than on the
@@ -154,15 +156,15 @@ test('a sphere from before the last capture cannot come back as this one', async
 
     // A cell, so the session has frames in the tier and a document that names them. Cooling
     // spills a committed cell (ADR 0023), which is what puts them in the OPFS file at all.
-    await aimAtACell(page);
+    const aimed = await aimAtACell(page);
     await viewfinderIsLive(page);
-    expect(await page.evaluate(() => window.sphanoramaCapture())).toBe(true);
+    expect(await shoot(page, aimed)).toBe(true);
     await expect(page.locator('#guidance')).toContainText(/captured|cell done/i, { timeout: 15000 });
 
+    // Durability is eventual by design (ADR 0014): ask for it rather than racing the timer.
+    await untilSaved(page);
     const first = await page.evaluate(async () => {
       const listed = await window.sphanoramaCore.project.list();
-      // Durability is eventual by design (ADR 0014): ask for it rather than racing the timer.
-      await window.sphanoramaHost.flush();
       return listed.ok && listed.value.length === 1 ? listed.value[0].id : null;
     });
     expect(first).not.toBeNull();

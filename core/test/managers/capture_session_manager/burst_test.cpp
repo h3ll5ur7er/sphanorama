@@ -147,8 +147,8 @@ class UnintegrablePoseEngine final : public IPoseEngine {
 // ever begins and no burst is ever armed.
 class UnlocatablePlannerEngine final : public ICoveragePlannerEngine {
  public:
-  Result<CapturePlan> Plan(const CapturePlanSpec& spec, const Intrinsics& lens) override {
-    return inner_.Plan(spec, lens);
+  Result<CapturePlan> Plan(const CapturePlanSpec& spec) override {
+    return inner_.Plan(spec);
   }
   Result<CaptureGuidance> Locate(const PoseSample&, const CapturePlan&,
                                  const CoverageState&) override {

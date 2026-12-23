@@ -177,8 +177,8 @@ class TurnedCoveragePlannerEngine final : public ICoveragePlannerEngine {
  public:
   explicit TurnedCoveragePlannerEngine(ICoveragePlannerEngine& inner) : inner_(inner) {}
 
-  Result<CapturePlan> Plan(const CapturePlanSpec& spec, const Intrinsics& lens) override {
-    auto plan = inner_.Plan(spec, lens);
+  Result<CapturePlan> Plan(const CapturePlanSpec& spec) override {
+    auto plan = inner_.Plan(spec);
     if (!plan.ok()) return plan;
     const Quat turn = FromAxisAngle(Vec3{0.0, 1.0, 0.0}, 0.2);
     for (CoverageNode& node : plan.value.nodes) {
@@ -551,7 +551,7 @@ TEST_F(ResumedSession, RefusesAStoredSpecNoPlanCouldHaveBeenLaidFrom) {
 // Plans nothing, and says it planned.
 class EmptyCoveragePlannerEngine final : public ICoveragePlannerEngine {
  public:
-  Result<CapturePlan> Plan(const CapturePlanSpec& spec, const Intrinsics&) override {
+  Result<CapturePlan> Plan(const CapturePlanSpec& spec) override {
     CapturePlan plan;
     plan.spec = spec;
     return Ok(std::move(plan));
@@ -727,8 +727,8 @@ TEST_F(ResumedSession, ABeginsPlannerSpeaksBeforeTheResumesRule) {
 class SpecRewritingCoveragePlannerEngine final : public ICoveragePlannerEngine {
  public:
   explicit SpecRewritingCoveragePlannerEngine(ICoveragePlannerEngine& inner) : inner_(inner) {}
-  Result<CapturePlan> Plan(const CapturePlanSpec& spec, const Intrinsics& lens) override {
-    auto plan = inner_.Plan(spec, lens);
+  Result<CapturePlan> Plan(const CapturePlanSpec& spec) override {
+    auto plan = inner_.Plan(spec);
     if (plan.ok()) plan.value.spec.horizontalFovDeg = 40.0;
     return plan;
   }
@@ -819,8 +819,8 @@ class WideningCoveragePlannerEngine final : public ICoveragePlannerEngine {
  public:
   WideningCoveragePlannerEngine(ICoveragePlannerEngine& inner, bool saysSo)
       : inner_(inner), says_so_(saysSo) {}
-  Result<CapturePlan> Plan(const CapturePlanSpec& spec, const Intrinsics& lens) override {
-    auto plan = inner_.Plan(spec, lens);
+  Result<CapturePlan> Plan(const CapturePlanSpec& spec) override {
+    auto plan = inner_.Plan(spec);
     if (!plan.ok()) return plan;
     for (CoverageNode& node : plan.value.nodes) node.acceptanceConeDeg += 1.0;
     if (says_so_) plan.value.spec.acceptanceConeDeg += 1.0;
@@ -1210,8 +1210,8 @@ TEST_F(ResumedSession, RefusesALineCarryingMoreThanItShould) {
 class RenumberingCoveragePlannerEngine final : public ICoveragePlannerEngine {
  public:
   explicit RenumberingCoveragePlannerEngine(ICoveragePlannerEngine& inner) : inner_(inner) {}
-  Result<CapturePlan> Plan(const CapturePlanSpec& spec, const Intrinsics& lens) override {
-    auto plan = inner_.Plan(spec, lens);
+  Result<CapturePlan> Plan(const CapturePlanSpec& spec) override {
+    auto plan = inner_.Plan(spec);
     if (!plan.ok()) return plan;
     for (CoverageNode& node : plan.value.nodes) node.id = NodeId{node.id.value + 1000};
     return plan;
