@@ -53,8 +53,8 @@ class PinCountingStore final : public IFrameStoreAccess {
   int64_t trimTailOfHandedIn = 0;
   bool refuseForgetOfAllocated = false;
   bool refuseResidency = false;
-  // A put-back the store will not make. The memory store writes nothing to put back a frame it
-  // only lent, so a failing sink no longer reaches this; a store that refuses is the way left.
+  // A put-back the store will not make. The memory store writes nothing to put back a frame it only
+  // lent, so a failing sink cannot stand in for this.
   bool refuseDemote = false;
   // Refused once each, so the refusal is the call under test's to report rather than permanent.
   Whose refuseRelease = Whose::Nobody;

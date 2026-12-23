@@ -95,14 +95,8 @@ TEST(AngleBetween, MeasuresATurnFarBelowAMillionthOfADegree) {
 
 // An angle that is not a measurement gives the identity, like an axis that is not one.
 //
-// This file's header promises that *every* function here is total — degenerate input yields the
-// identity rather than NaN — and the examples beside that promise are all about the axis, which is
-// how the angle came to be unguarded. `sin` and `cos` of a NaN are NaN, so every component came back
-// NaN and the promise was false for one of its two arguments.
-//
-// `IsUsableRotation` would have caught the result downstream, which is why nothing failed. That is
-// the difference between a defect and a crash, not between a defect and nothing: the header says
-// identity, and a caller that trusts it and skips the check gets four NaNs.
+// `sin` and `cos` of a NaN are NaN, and `IsUsableRotation` would refuse the result further on; but the
+// header says identity, and a caller that trusts it and skips the check would get four NaNs.
 TEST(FromAxisAngle, AnAngleThatIsNotAMeasurementGivesTheIdentity) {
   const double nan = std::numeric_limits<double>::quiet_NaN();
   const double infinity = std::numeric_limits<double>::infinity();
@@ -144,26 +138,10 @@ TEST(FromAxisAngle, ADegenerateAxisYieldsIdentityRatherThanNaN) {
   EXPECT_NEAR(Norm(q), 1.0, 1e-12);
 }
 
-/**
- * An axis whose components are finite and whose *length* is not.
- *
- * The declaration promises identity for "a degenerate axis — zero, or one whose length is not
- * finite", and only the first half had a test: deleting `!std::isfinite(length)` left the whole
- * suite green. The two halves are not the same guard. A zero axis fails `length > 1e-12` and is
- * caught by the other operand; an overflowing one passes it, divides by an infinity, and returns
- * `{cos(half), 0, 0, 0}`.
- *
- * **What makes that worse than the usual degradation is that it is a rotation.** `Norm` is
- * `|cos(half)|`, which for a 57-degree turn is 0.878 — comfortably past `IsUsableRotation`'s 1e-12,
- * so a caller asking "was this measured?" is told yes, and `Normalize` then answers the identity.
- * A caller that did everything right gets "straight ahead" where it asked for a turn. The
- * implementation comment beside the guard reaches for a half turn as its example, where `cos(half)`
- * is zero and the usability gate catches it; the ordinary angle is the dangerous one.
- *
- * Asserted on the norm rather than on the separation from identity, because the wrong answer
- * *normalises* to the identity — a test comparing rotations cannot tell the two apart, and that is
- * how this survived.
- */
+// An axis whose components are finite and whose *length* is not. Divided by an infinity it leaves
+// {cos(half), 0, 0, 0}, which `IsUsableRotation` accepts and `Normalize` answers with the identity: a
+// caller that did everything right would get "straight ahead" where it asked for a turn. Asserted on
+// the norm, because comparing rotations normalises the difference away.
 TEST(FromAxisAngle, AnAxisWhoseLengthOverflowsYieldsIdentityRatherThanAShortenedQuaternion) {
   const Quat q = FromAxisAngle(Vec3{1e200, 1e200, 0}, 1.0);
   EXPECT_TRUE(std::isfinite(Norm(q)));
@@ -172,11 +150,9 @@ TEST(FromAxisAngle, AnAxisWhoseLengthOverflowsYieldsIdentityRatherThanAShortened
 }
 
 // A quaternion the gate admits is one `Normalize` can derive a rotation from, at both ends of the
-// admissible range. Rounds 9, 10 and 11 on PR #80 each found a caller where the two disagreed under
-// `clang -O3 -ffp-contract=fast`: the gate's sum of squares compiled to a fused chain and
-// `Normalize`'s to a vectorised multiply and three plain adds, so within an ulp of 1e-12 or of
-// `sqrt(DBL_MAX)` an admitted quaternion came back as the identity. `Norm` fuses by hand now, and
-// this walks across both thresholds to hold it to that.
+// admissible range. A compiler free to fuse a sum of squares does so differently in different places,
+// and then a quaternion admitted within an ulp of a threshold comes back as the identity; `Norm`
+// leaves it no such freedom, and this walks across both thresholds to hold it to that.
 TEST(Quaternion, EveryQuaternionTheGateAdmitsNormalizesToItsOwnRotation) {
   std::mt19937_64 rng(0x5eed);
   std::normal_distribution<double> gauss(0.0, 1.0);
@@ -217,20 +193,7 @@ TEST(Quaternion, EveryQuaternionTheGateAdmitsNormalizesToItsOwnRotation) {
   }
 }
 
-/**
- * The three exceptions the totality promise names, asserted rather than asserted *about*.
- *
- * `quaternion.h`'s opening paragraph says the functions answering a question about orientations are
- * total, and then names three that are not: `Multiply`, which is algebra and answers the zero
- * quaternion; `Conjugate`, which normalises first and so answers the *identity* — the paragraph's
- * own example of a worse failure; and `Norm`, which propagates NaN and infinity because
- * `IsUsableRotation` is built on exactly that.
- *
- * All three were named in a commit whose argument was that a published claim gets an assertion
- * under it, and none of the three got one. The header is the specification and this is the copy
- * that runs — if the two ever disagree, something here fails rather than a reader believing the
- * wrong one.
- */
+// The three exceptions the header's promise of totality names, as they behave.
 TEST(Quaternion, TheTotalityPromiseNamesThreeExceptionsAndTheyBehaveAsNamed) {
   // `Multiply` is algebra: zero in, zero out. `IsUsableRotation` then refuses it, which is the
   // whole reason this is the *safer* of the two possible behaviours.
@@ -247,11 +210,8 @@ TEST(Quaternion, TheTotalityPromiseNamesThreeExceptionsAndTheyBehaveAsNamed) {
   const Quat conjugated = Conjugate(Quat{0, 0, 0, 0});
   EXPECT_NEAR(Norm(conjugated), 1.0, 1e-12) << "it is the identity, not the zero";
   EXPECT_TRUE(IsUsableRotation(conjugated));
-  // `Quat{}` by name — `w == 1` exactly — and not merely some representative of the identity
-  // rotation. An `AngleBetween(conjugated, Quat{})` arm stood here captioned "not the zero", and it
-  // was the one arm of the three that could not tell: `AngleBetween` normalises both inputs and
-  // `Normalize(Quat{0,0,0,0})` *is* `Quat{}`, so the zero, `{-1,0,0,0}` and `{2,0,0,0}` all read as
-  // zero degrees from it. The `Norm` arm above is what catches the zero; this one catches a sign.
+  // Component by component, since `AngleBetween` answers zero for what is not a rotation and for a
+  // sign.
   EXPECT_EQ(conjugated.w, 1.0);
   EXPECT_EQ(conjugated.x, 0.0);
   EXPECT_EQ(conjugated.y, 0.0);
@@ -471,27 +431,9 @@ TEST(AngleBetweenDirections, ADegenerateDirectionIsNotAnAngleEvenWhenItIsInfinit
   }
 }
 
-// Every degenerate *quaternion* comes back through `Direction` as something one of the two guards
-// above catches, so no caller has ever seen a NaN angle from one.
-//
-// **This test cannot fail on either guard alone, and that is worth stating rather than fixing.**
-// Delete `AngleBetweenDirections`'s degeneracy check and this stays green, because
-// `Normalize(Vec3)`'s own gate catches the same inputs one line earlier; delete that instead and
-// this guard catches them. Two independent holders of one guarantee, so no test can name which is
-// load-bearing here. `ADegenerateDirectionIsNotAnAngleEvenWhenItIsInfinite` above is the one that
-// pins `AngleBetweenDirections`'s guard: deleting it alone fails that test and nothing else.
-//
-// The *reason* it reaches the guard changed on this branch and this paragraph did not follow.
-// It used to be that `Normalize` turned an infinite component into NaN per element, which only
-// `!(Dot > 0.5)` could catch. `Normalize(Vec3)` now refuses a non-finite length outright, so the
-// same input arrives as the origin — still caught, by the same line, for a different reason.
-// `Vec3Maths.NormalizeIsTotal` pins that half; it had nothing before, which is how the stale
-// sentence survived.
-//
-// What this test is for, then, is the *guarantee* rather than a guard: that nothing arriving as a
-// quaternion can produce an unusable angle. `CaptureSessionManager::ArmBurst` no longer rests on
-// it — it checks both of its rotations first — but `Locate` and the reticle still measure angles
-// against directions, and this says what those measurements can be.
+// Every degenerate *quaternion* comes back through `Direction` as something that measures a finite
+// angle. The guarantee and not a guard: `Normalize(Vec3)` and `AngleBetweenDirections` each catch
+// these inputs, so removing either alone leaves this green, and each has a test of its own above.
 TEST(AngleBetweenDirections, EveryDegenerateQuaternionStillMeasuresAFiniteAngle) {
   const double inf = std::numeric_limits<double>::infinity();
   const double nan = std::numeric_limits<double>::quiet_NaN();
@@ -505,20 +447,9 @@ TEST(AngleBetweenDirections, EveryDegenerateQuaternionStillMeasuresAFiniteAngle)
 }
 
 TEST(IsUsableRotation, RefusesAQuaternionWhoseNormIsNotFinite) {
-  // Every component finite and the *norm* infinite, which is the case the finiteness check was
-  // written for and cannot see: `Norm` squares before it sums, so anything above about 1.34e154
-  // overflows on the way. `inf > 1e-12` is true, so the predicate said yes and `Normalize` then
-  // divided by infinity and answered `{0,0,0,0}` — neither the input's rotation nor the identity
-  // this header promises as the fallback.
-  //
-  // What that cost, run end to end by the reviewer who found it: `Quat{0, 1e200, 0, 0}` is a 180°
-  // flip about X whose real `Direction` is `(0,0,+1)`, and what came out was `(0,0,-1)` — straight
-  // ahead. `OrientationPoseEngine::Integrate` then anchored the pose at **confidence 1.0** on a
-  // direction 180 degrees from the sample, after which `ArmBurst`'s confidence guard, the cone
-  // check (`offBy` exactly 0) and the dwell all pass.
-  //
-  // `IsUsableRotation` had no test of its own at all. The nearest one, below, feeds `Quat{1e300,…}`
-  // through `Direction` and passes because it asserts only that the *angle* comes back finite.
+  // Every component finite and the *norm* infinite: `Norm` squares before it sums, so anything above
+  // about 1.34e154 overflows on the way. `Quat{0, 1e200, 0, 0}` is a half turn about X that looks
+  // backward; taken for usable it normalises to straight ahead, at whatever confidence it came with.
   for (const Quat overflowing : {Quat{0, 1e200, 0, 0}, Quat{1e300, 1e300, 1e300, 1e300},
                                  Quat{1e155, 0, 0, 0}, Quat{0, 0, -1e200, 0}}) {
     EXPECT_FALSE(IsUsableRotation(overflowing))
@@ -557,7 +488,7 @@ TEST(RollBetween, MeasuresRotationAboutTheViewingAxisAndIsSigned) {
 // A phone rolled by some angle about its own view reads that angle, wherever it looks relative to
 // the target: the roll is what is left once the shortest turn has carried one view onto the other.
 // Pure azimuth and pure elevation are both that shortest turn, so the roll put on comes back whole —
-// at ninety degrees of separation, where projecting an axis used to collapse, and either side of it.
+// at ninety degrees of separation, where projecting an axis would collapse, and either side of it.
 TEST(RollBetween, IsTheRollAboutTheCurrentViewWhereverTheTwoLook) {
   const Quat target = FromAzimuthElevation(0.0, 0.0);
   std::vector<Quat> places;
