@@ -39,7 +39,9 @@ export function sphereFileName(taken: Date | null): string {
 
 /** `write` has the core write the panorama of a build, and answers when the page has the file. */
 export function createExporter(
-  ui: ExportElements, write: (build: BuildId) => Promise<Answered<WrittenFile>>, shares: boolean,
+  ui: ExportElements,
+  write: (build: BuildId) => Promise<Answered<WrittenFile>>,
+  shares: boolean,
 ): Exporter {
   const label = shares ? 'Share' : 'Save';
   const about = ui.note.textContent;
@@ -71,7 +73,9 @@ export function createExporter(
         file = written.value;
         ui.note.textContent = about;
       }
-      setTimeout(() => { if (mine === turn) ui.button.disabled = false; }, SHEET_MS);
+      setTimeout(() => {
+        if (mine === turn) ui.button.disabled = false;
+      }, SHEET_MS);
       const { name } = file;
       const outcome = await file.handOver();
       if (mine === turn) ui.note.textContent = became[outcome](name);
@@ -87,7 +91,12 @@ export function createExporter(
     file = null;
     ui.box.hidden = build === null;
     ui.button.disabled = false;
-    ui.button.onclick = build === null ? null : () => { void press(build); };
+    ui.button.onclick =
+      build === null
+        ? null
+        : () => {
+            void press(build);
+          };
     ui.note.textContent = about;
   };
   put(null);

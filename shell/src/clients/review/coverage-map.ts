@@ -25,7 +25,7 @@ export function mapCoverage(plan: CapturePlan, coverage: CoverageState): MappedC
       // Ahead in the middle, so the seam falls behind the user. Counted *down* from 180 because
       // azimuth increases to the left in this project's convention: counting up draws the sphere
       // mirrored.
-      x: (((180 - azimuthDeg) % 360) + 360) % 360 / 360,
+      x: ((((180 - azimuthDeg) % 360) + 360) % 360) / 360,
       y: (90 - elevationDeg) / 180,
       state: isCovered(holes, node.id) ? 'covered' : 'hole',
     };

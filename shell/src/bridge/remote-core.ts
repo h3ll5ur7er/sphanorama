@@ -2,8 +2,13 @@
  * The core as the page has it: a `CoreRuntime` whose calls cross to a worker (ADR 0019). `coreFrom` types
  * it as it types a module in this context, so a client cannot tell the two apart.
  */
-import { coreFrom, type CoreRuntime, type HostState, type RuntimeCapabilities, type SphanoramaCore }
-  from './core';
+import {
+  coreFrom,
+  type CoreRuntime,
+  type HostState,
+  type RuntimeCapabilities,
+  type SphanoramaCore,
+} from './core';
 import type { ExportedFile } from '../access/export-host';
 import type { FrameTaker, GrabbedFrame } from '../access/preview-frame';
 import type { CameraOpening, FromWorker, LockReport, ToWorker } from './protocol';

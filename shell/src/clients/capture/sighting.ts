@@ -22,8 +22,11 @@ export interface Lens {
  */
 export type Sighting =
   | {
-      readonly onScreen: true; readonly x: number; readonly y: number;
-      readonly bearingDeg: number; readonly awayDeg: number;
+      readonly onScreen: true;
+      readonly x: number;
+      readonly y: number;
+      readonly bearingDeg: number;
+      readonly awayDeg: number;
     }
   | { readonly onScreen: false; readonly bearingDeg: number; readonly awayDeg: number };
 
@@ -48,7 +51,8 @@ export function lensAsHeld(planned: Lens, picture: Pick<ViewfinderFit, 'frameWid
   const { horizontalFovDeg, verticalFovDeg } = planned;
   const turned = (frameWidth - frameHeight) * (horizontalFovDeg - verticalFovDeg) < 0;
   return frameWidth > 0 && frameHeight > 0 && turned
-    ? { horizontalFovDeg: verticalFovDeg, verticalFovDeg: horizontalFovDeg } : planned;
+    ? { horizontalFovDeg: verticalFovDeg, verticalFovDeg: horizontalFovDeg }
+    : planned;
 }
 
 /**
@@ -56,8 +60,7 @@ export function lensAsHeld(planned: Lens, picture: Pick<ViewfinderFit, 'frameWid
  * yet: the first readings arrive before the video reports one, and before layout has run.
  */
 export function intoViewfinder(x: number, y: number, fit: ViewfinderFit): { x: number; y: number } {
-  const measured = fit.frameWidth > 0 && fit.frameHeight > 0
-                   && fit.boxWidth > 0 && fit.boxHeight > 0;
+  const measured = fit.frameWidth > 0 && fit.frameHeight > 0 && fit.boxWidth > 0 && fit.boxHeight > 0;
   if (!measured) return { x, y };
 
   // What `cover` does: the larger ratio, so that the frame fills the box on both axes.

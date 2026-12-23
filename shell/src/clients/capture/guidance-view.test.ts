@@ -13,17 +13,24 @@ function rig() {
     <div id="cells"></div>
     <div id="arrow" hidden><svg></svg><span class="arrow-away"></span></div>
     <p id="aim-off"></p><p id="line"></p>`;
-  const el = <T extends Element = HTMLElement>(id: string) =>
-    document.getElementById(id) as unknown as T;
+  const el = <T extends Element = HTMLElement>(id: string) => document.getElementById(id) as unknown as T;
   let nowMs = 0;
   const ui = {
-    line: el('line'), aimOff: el('aim-off'), reticle: el('reticle'), horizon: el('horizon'),
-    cells: el('cells'), arrow: el('arrow'), picture: el<HTMLVideoElement>('viewfinder'),
+    line: el('line'),
+    aimOff: el('aim-off'),
+    reticle: el('reticle'),
+    horizon: el('horizon'),
+    cells: el('cells'),
+    arrow: el('arrow'),
+    picture: el<HTMLVideoElement>('viewfinder'),
   };
   const view = createGuidanceView(ui, () => nowMs);
   return {
-    ui, view,
-    wait: (ms: number) => { nowMs += ms; },
+    ui,
+    view,
+    wait: (ms: number) => {
+      nowMs += ms;
+    },
     line: () => ui.line.textContent,
     ring: () => ({ r: ui.reticle.getAttribute('r'), locked: ui.reticle.classList.contains('locked') }),
     horizon: () => ui.horizon.getAttribute('transform'),
@@ -34,7 +41,9 @@ function rig() {
 }
 
 let r: ReturnType<typeof rig>;
-beforeEach(() => { r = rig(); });
+beforeEach(() => {
+  r = rig();
+});
 
 describe('the circle and the horizon', () => {
   it('closes on the target and turns with the hand', () => {
@@ -119,7 +128,8 @@ describe('the line beside the circle', () => {
 
 describe('what is said, beside the line', () => {
   const told = () => ({
-    action: r.ui.line.getAttribute('data-action'), cell: r.ui.line.getAttribute('data-cell'),
+    action: r.ui.line.getAttribute('data-action'),
+    cell: r.ui.line.getAttribute('data-cell'),
   });
 
   it('is the action and the cell of the line that is up, for as long as it is', () => {
@@ -147,15 +157,25 @@ describe('a phone held still', () => {
     plan.nodes[1].targetOrientation = { w: 0, x: 0, y: 1, z: 0 };
     const tick = (over: Partial<CaptureGuidance> = {}, holding = 0) => {
       r.show(over);
-      r.view.markers({ plan, coverage: covering(plan, 1), attitude: LEVEL, targetNode: 1 as NodeId, holding, asked: [] });
+      r.view.markers({
+        plan,
+        coverage: covering(plan, 1),
+        attitude: LEVEL,
+        targetNode: 1 as NodeId,
+        holding,
+        asked: [],
+      });
     };
     const wrote = (during: () => void) => {
       const watch = new MutationObserver(() => {});
-      watch.observe(document.body,
-        { attributes: true, childList: true, characterData: true, subtree: true });
+      watch.observe(document.body, { attributes: true, childList: true, characterData: true, subtree: true });
       during();
-      return watch.takeRecords().map(({ target, attributeName }) =>
-        `${(target as Element).id || (target as Element).className.toString()} ${attributeName ?? 'text'}`);
+      return watch
+        .takeRecords()
+        .map(
+          ({ target, attributeName }) =>
+            `${(target as Element).id || (target as Element).className.toString()} ${attributeName ?? 'text'}`,
+        );
     };
     tick();
     expect(r.rings()).toBe(1);
@@ -172,7 +192,12 @@ describe('a phone held still', () => {
 describe('the markers', () => {
   const plan = planOf(1);
   const sighted = {
-    plan, coverage: covering(plan), attitude: LEVEL, targetNode: 1 as NodeId, holding: 0, asked: [],
+    plan,
+    coverage: covering(plan),
+    attitude: LEVEL,
+    targetNode: 1 as NodeId,
+    holding: 0,
+    asked: [],
   };
 
   it('keep the arrow on one cell while the camera stays in one that is done', () => {
@@ -185,8 +210,14 @@ describe('the markers', () => {
     ring.nodes[1].targetOrientation = turned(60);
     ring.nodes[2].targetOrientation = turned(-60);
     const show = (deg: number, targetNode: number, ...done: number[]) => {
-      r.view.markers({ plan: ring, coverage: covering(ring, ...done), attitude: turned(deg),
-                       targetNode: targetNode as NodeId, holding: 0, asked });
+      r.view.markers({
+        plan: ring,
+        coverage: covering(ring, ...done),
+        attitude: turned(deg),
+        targetNode: targetNode as NodeId,
+        holding: 0,
+        asked,
+      });
       return r.ui.arrow.querySelector('svg')!.style.transform;
     };
     let asked: NodeId[] = [];

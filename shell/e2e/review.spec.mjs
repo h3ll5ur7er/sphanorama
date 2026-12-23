@@ -3,8 +3,20 @@ import { existsSync } from 'node:fs';
 
 import { PREVIEW_MAX_EDGE } from '../src/clients/review/panel.ts';
 import {
-  aimAtACell, captureOneCell, countCandidates, dist, openPage, reload, resume, serve, shoot, shootACell,
-  startCapturing, untilCaptured, untilSaved, viewfinderIsLive,
+  aimAtACell,
+  captureOneCell,
+  countCandidates,
+  dist,
+  openPage,
+  reload,
+  resume,
+  serve,
+  shoot,
+  shootACell,
+  startCapturing,
+  untilCaptured,
+  untilSaved,
+  viewfinderIsLive,
 } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
@@ -32,9 +44,12 @@ test('a pick survives the tab that made it', async ({ page }) => {
       await captured.click({ timeout: 5000 });
       await expect(page.locator('#strip button').first()).toBeVisible({ timeout: 15000 });
     };
-    const pressedIndex = async () => page.evaluate(() =>
-      [...document.querySelectorAll('#strip button')]
-        .findIndex((button) => button.getAttribute('aria-pressed') === 'true'));
+    const pressedIndex = async () =>
+      page.evaluate(() =>
+        [...document.querySelectorAll('#strip button')].findIndex(
+          (button) => button.getAttribute('aria-pressed') === 'true',
+        ),
+      );
 
     await openTheStrip();
     // The ranking's own pick is first, so choosing the last cannot be confused with the default.
@@ -75,11 +90,9 @@ test('the review strip shows the photos themselves', async ({ page }) => {
     const thumbnails = page.locator('#strip canvas.thumb[data-preview="ready"]');
     await expect(thumbnails).toHaveCount(5, { timeout: 15000 });
 
-    const drawn = await page.evaluate(() => Array.from(
-      document.querySelectorAll('#strip canvas.thumb'),
-      (canvas) => {
-        const pixels = canvas.getContext('2d')
-          .getImageData(0, 0, canvas.width, canvas.height).data;
+    const drawn = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('#strip canvas.thumb'), (canvas) => {
+        const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
         let lit = 0;
         let darkest = 255;
         let brightest = 0;
@@ -89,10 +102,15 @@ test('the review strip shows the photos themselves', async ({ page }) => {
           brightest = Math.max(brightest, pixels[at]);
         }
         return {
-          width: canvas.width, height: canvas.height, lit, darkest, brightest,
+          width: canvas.width,
+          height: canvas.height,
+          lit,
+          darkest,
+          brightest,
           opaque: pixels[3] === 255,
         };
-      }));
+      }),
+    );
 
     expect(drawn).toHaveLength(5);
     for (const thumbnail of drawn) {
@@ -120,22 +138,24 @@ test('the keyboard keeps its place through a pick and a cell completing', async 
       const aimed = await aimAtACell(page);
       await viewfinderIsLive(page);
       expect(await shoot(page, aimed)).toBe(true);
-      await expect(page.locator('#coverage-map .cell[data-state="covered"]'))
-        .toHaveCount(total, { timeout: 15000 });
+      await expect(page.locator('#coverage-map .cell[data-state="covered"]')).toHaveCount(total, {
+        timeout: 15000,
+      });
       await untilSaved(page);
     };
     await shootAnother(1);
     await page.locator('#panel-toggle').click();
 
-    const focused = () => page.evaluate(() => {
-      const held = document.activeElement;
-      return {
-        cell: held.closest('#coverage-map') === null ? null : held.getAttribute('aria-label'),
-        photo: [...document.querySelectorAll('#strip button')].indexOf(held),
-        pressed: held.getAttribute('aria-pressed'),
-        ring: getComputedStyle(held).outlineColor,
-      };
-    });
+    const focused = () =>
+      page.evaluate(() => {
+        const held = document.activeElement;
+        return {
+          cell: held.closest('#coverage-map') === null ? null : held.getAttribute('aria-label'),
+          photo: [...document.querySelectorAll('#strip button')].indexOf(held),
+          pressed: held.getAttribute('aria-pressed'),
+          ring: getComputedStyle(held).outlineColor,
+        };
+      });
     const tabTo = async (there) => {
       for (let press = 0; press < 80; press += 1) {
         await page.keyboard.press('Tab');
@@ -152,12 +172,15 @@ test('the keyboard keeps its place through a pick and a cell completing', async 
     expect(await focused()).toEqual({ cell, photo: -1, pressed: 'true', ring });
 
     await tabTo((at) => at.photo === 1);
-    await expect(page.locator('#coverage-map .cell[aria-pressed="true"]'))
-      .not.toHaveCSS('outline-color', ring);
+    await expect(page.locator('#coverage-map .cell[aria-pressed="true"]')).not.toHaveCSS(
+      'outline-color',
+      ring,
+    );
     expect(await focused()).toMatchObject({ pressed: 'false' });
     await page.keyboard.press('Enter');
-    await expect(page.locator('#strip button').nth(1))
-      .toHaveAttribute('aria-pressed', 'true', { timeout: 15000 });
+    await expect(page.locator('#strip button').nth(1)).toHaveAttribute('aria-pressed', 'true', {
+      timeout: 15000,
+    });
     expect(await focused()).toMatchObject({ photo: 1, pressed: 'true' });
 
     await page.locator('#coverage-map .cell[aria-pressed="true"]').focus();

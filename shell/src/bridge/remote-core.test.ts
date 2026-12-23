@@ -13,14 +13,21 @@ function fakeWorker() {
   let terminated = false;
 
   const worker: WorkerLike = {
-    postMessage(message, transfer) { sent.push({ message, transfer }); },
-    addEventListener(type: string, handler: (event: never) => void) { listeners.set(type, handler); },
-    terminate() { terminated = true; },
+    postMessage(message, transfer) {
+      sent.push({ message, transfer });
+    },
+    addEventListener(type: string, handler: (event: never) => void) {
+      listeners.set(type, handler);
+    },
+    terminate() {
+      terminated = true;
+    },
   } as WorkerLike;
 
   const reply = (message: FromWorker) =>
-    (listeners.get('message') as ((e: MessageEvent<FromWorker>) => void) | undefined)?.(
-      { data: message } as MessageEvent<FromWorker>);
+    (listeners.get('message') as ((e: MessageEvent<FromWorker>) => void) | undefined)?.({
+      data: message,
+    } as MessageEvent<FromWorker>);
   const raise = (type: 'error' | 'messageerror', event?: unknown) =>
     (listeners.get(type) as ((e: unknown) => void) | undefined)?.(event);
   const seqOf = (kind: ToWorker['kind']) => {
@@ -32,16 +39,23 @@ function fakeWorker() {
     const connecting = connectCore(worker, 'https://example.test/core.js');
     await Promise.resolve();
     reply({
-      kind: 'booted', seq: seqOf('boot'), methods: ['ProjectManager.list'], spill: true,
-      sameContracts: true, motionSampleLayout: null, storageError: null, readsVideoFrames: false, ...said,
+      kind: 'booted',
+      seq: seqOf('boot'),
+      methods: ['ProjectManager.list'],
+      spill: true,
+      sameContracts: true,
+      motionSampleLayout: null,
+      storageError: null,
+      readsVideoFrames: false,
+      ...said,
     });
     return connecting;
   };
   return { worker, sent, reply, raise, seqOf, boot, wasTerminated: () => terminated };
 }
 
-describe('the core\'s motion layout', () => {
-  it('reaches the page from the worker\'s boot, and that the core named none', async () => {
+describe("the core's motion layout", () => {
+  it("reaches the page from the worker's boot, and that the core named none", async () => {
     // Not this page's own layout, which a page that answered it for any other would pass.
     for (const motionSampleLayout of [7, null]) {
       const { remote } = await fakeWorker().boot({ motionSampleLayout });
@@ -50,7 +64,7 @@ describe('the core\'s motion layout', () => {
   });
 });
 
-describe('whether the core was made from this page\'s contracts', () => {
+describe("whether the core was made from this page's contracts", () => {
   it('reaches the page as the worker found it', async () => {
     for (const sameContracts of [true, false]) {
       const { core } = await fakeWorker().boot({ sameContracts });
@@ -59,7 +73,7 @@ describe('whether the core was made from this page\'s contracts', () => {
   });
 });
 
-describe('the document store\'s load', () => {
+describe("the document store's load", () => {
   it('reaches the page as the worker said it', async () => {
     // The core cannot say this: its store runs from memory when the database would not open, so
     // the listing is empty and nothing fails (ADR 0078).
@@ -141,8 +155,10 @@ describe('the pushes', () => {
     const w = fakeWorker();
     const { remote } = await w.boot();
     remote.setCamera(null);
-    expect(w.sent.find((entry) => entry.message.kind === 'camera')!.message)
-      .toMatchObject({ kind: 'camera', opened: null });
+    expect(w.sent.find((entry) => entry.message.kind === 'camera')!.message).toMatchObject({
+      kind: 'camera',
+      opened: null,
+    });
   });
 });
 
@@ -333,7 +349,7 @@ describe('pushing a frame', () => {
   });
 });
 
-describe('pushing a frame of the browser\'s own', () => {
+describe("pushing a frame of the browser's own", () => {
   it('hands it over by transfer, so that the camera waits for one owner', async () => {
     const w = fakeWorker();
     const { remote } = await w.boot();
@@ -363,11 +379,16 @@ describe('a file from the core', () => {
     const w = fakeWorker();
     const { remote } = await w.boot();
     const said: string[] = [];
-    remote.onFile((file) => { said.push(file.name); });
-    const written = remote.call('ProjectManager.export', new Uint8Array())
-      .then(() => { said.push('answered'); });
-    w.reply({ kind: 'file',
-      file: { name: 'sphere.jpg', type: 'image/jpeg', share: true, bytes: new Uint8Array(3) } });
+    remote.onFile((file) => {
+      said.push(file.name);
+    });
+    const written = remote.call('ProjectManager.export', new Uint8Array()).then(() => {
+      said.push('answered');
+    });
+    w.reply({
+      kind: 'file',
+      file: { name: 'sphere.jpg', type: 'image/jpeg', share: true, bytes: new Uint8Array(3) },
+    });
     w.reply({ kind: 'result', seq: w.seqOf('call'), bytes: new Uint8Array() });
     await written;
     expect(said).toEqual(['sphere.jpg', 'answered']);

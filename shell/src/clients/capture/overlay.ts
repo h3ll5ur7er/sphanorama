@@ -105,14 +105,22 @@ export function planOverlay(input: OverlayInput): Overlay {
   });
 
   const next = whereNext(
-    cells.filter((cell) => !cell.captured), targetNode, input.pointedAt, input.asked ?? []);
+    cells.filter((cell) => !cell.captured),
+    targetNode,
+    input.pointedAt,
+    input.asked ?? [],
+  );
   // A ring can be in the frame and still outside the part of it that the screen shows.
-  const inSight = rings.some((ring) => ring.node === next?.id
-    && Math.abs(ring.x - 0.5) <= 0.5 && Math.abs(ring.y - 0.5) <= 0.5);
+  const inSight = rings.some(
+    (ring) => ring.node === next?.id && Math.abs(ring.x - 0.5) <= 0.5 && Math.abs(ring.y - 0.5) <= 0.5,
+  );
   return { rings, arrow: next === null || inSight ? null : arrowTo(next.id, next.seen) };
 }
 
-interface Cell { id: NodeId; seen: Sighting }
+interface Cell {
+  id: NodeId;
+  seen: Sighting;
+}
 
 /**
  * The cell to go to, of those that are open: the one guidance names, and else the nearest, of the cells
@@ -120,21 +128,30 @@ interface Cell { id: NodeId; seen: Sighting }
  * in. Two can be as near as each other, so the arrow stays with the one it pointed at.
  */
 function whereNext(
-  open: Cell[], targetNode: NodeId, pointedAt: NodeId | undefined, asked: readonly NodeId[],
+  open: Cell[],
+  targetNode: NodeId,
+  pointedAt: NodeId | undefined,
+  asked: readonly NodeId[],
 ): Cell | null {
   const named = open.find(({ id }) => id === targetNode);
   if (named !== undefined) return named;
   const again = open.filter(({ id }) => asked.includes(id));
   const among = again.length > 0 ? again : open;
-  return among.find(({ id }) => id === pointedAt)
-    ?? among.reduce<Cell | null>((nearest, cell) => (
-      nearest === null || cell.seen.awayDeg < nearest.seen.awayDeg ? cell : nearest), null);
+  return (
+    among.find(({ id }) => id === pointedAt) ??
+    among.reduce<Cell | null>(
+      (nearest, cell) => (nearest === null || cell.seen.awayDeg < nearest.seen.awayDeg ? cell : nearest),
+      null,
+    )
+  );
 }
 
 function arrowTo(node: NodeId, { bearingDeg, awayDeg }: Sighting): ArrowMark {
   const radians = (bearingDeg * Math.PI) / 180;
   return {
-    node, bearingDeg, awayDeg,
+    node,
+    bearingDeg,
+    awayDeg,
     // Not put through the fit, as a ring is: it names no point of the frame, and following the crop
     // would take it off the screen.
     x: 0.5 + ARROW_REACH * Math.sin(radians),

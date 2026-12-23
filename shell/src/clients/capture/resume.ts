@@ -42,12 +42,18 @@ export interface ResumeRefusal {
  * the app reads the capture that this one could not, and has to offer it (ADR 0039).
  */
 export function describeResumeRefusal(status: Status): ResumeRefusal {
-  const refusal = (why: string, offerAgain: boolean, offerFresh = true): ResumeRefusal =>
-    ({ message: `Could not resume that capture. ${why}`, offerAgain, offerFresh });
+  const refusal = (why: string, offerAgain: boolean, offerFresh = true): ResumeRefusal => ({
+    message: `Could not resume that capture. ${why}`,
+    offerAgain,
+    offerFresh,
+  });
   switch (status.code) {
     case 'Unsupported':
-      return refusal('It was made by another version of this app, and this one cannot read it. It is '
-        + 'kept for one that can.', false);
+      return refusal(
+        'It was made by another version of this app, and this one cannot read it. It is ' +
+          'kept for one that can.',
+        false,
+      );
     case 'NotFound':
       return refusal('It is not on this phone any more.', false);
     case 'FailedPrecondition':
@@ -57,8 +63,7 @@ export function describeResumeRefusal(status: Status): ResumeRefusal {
     case 'SensorUnavailable':
       return refusal(`${describeFailure(status)} The capture is kept.`, false, false);
     default:
-      return refusal(`${describeFailure(status)} The capture is kept: try again, or start a new one.`,
-                     true);
+      return refusal(`${describeFailure(status)} The capture is kept: try again, or start a new one.`, true);
   }
 }
 
@@ -73,8 +78,9 @@ export function photoStorage(remote: { canSpill(): boolean }): PhotoStorage {
 function questionBeforeNew(photos: PhotoStorage): Question | null {
   if (photos === 'kept') return null;
   return {
-    text: 'The app has no place to keep photos here, so this capture will be lost when the page closes. '
-      + 'A reload can help, but not in a private window.',
+    text:
+      'The app has no place to keep photos here, so this capture will be lost when the page closes. ' +
+      'A reload can help, but not in a private window.',
     go: 'Start anyway',
     stay: 'Not now',
   };
@@ -86,7 +92,8 @@ function questionBeforeNew(photos: PhotoStorage): Question | null {
  */
 export function askWhileNotSaving(question: Question | null, isOpen: boolean): Question {
   const lost = `Nothing is being saved on this page, so a new capture will be lost when it closes. ${
-    isOpen ? 'Do not reload it: the last photos of the open one may be lost too.' : 'Reload first.'}`;
+    isOpen ? 'Do not reload it: the last photos of the open one may be lost too.' : 'Reload first.'
+  }`;
   return question === null
     ? { text: lost, go: 'Start anyway', stay: 'Not now' }
     : { ...question, text: `${lost} ${question.text}` };
@@ -100,8 +107,11 @@ const RESUME_OR_NEW = 'Resume the last capture, or start a new one.';
  *
  * A listing that failed is not one with nothing in it, and the line says so (ADR 0078).
  */
-export function startOffer(listed: Result<ProjectSummary[]>, storageError: string | null,
-                           photos: PhotoStorage): {
+export function startOffer(
+  listed: Result<ProjectSummary[]>,
+  storageError: string | null,
+  photos: PhotoStorage,
+): {
   resume: ProjectId | null;
   message: string;
   question: Question | null;
@@ -131,8 +141,9 @@ export function startOffer(listed: Result<ProjectSummary[]>, storageError: strin
   return {
     resume,
     question,
-    message: resume === null
-      ? 'Start a new capture. Your phone may ask to use its camera and motion sensors.'
-      : RESUME_OR_NEW,
+    message:
+      resume === null
+        ? 'Start a new capture. Your phone may ask to use its camera and motion sensors.'
+        : RESUME_OR_NEW,
   };
 }

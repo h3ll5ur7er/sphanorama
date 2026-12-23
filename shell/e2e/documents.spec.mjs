@@ -25,15 +25,20 @@ test('a pick made just before a reload is kept, every time', async ({ page, serv
     const pick = candidates[round % candidates.length];
     await Promise.all([
       page.waitForEvent('load'),
-      page.evaluate(async (chosen) => {
-        const answered = await window.sphanoramaCore.project.setSelection(...chosen);
-        if (!answered.ok) throw new Error(JSON.stringify(answered.status));
-        location.reload();
-      }, [project, node, pick]),
+      page.evaluate(
+        async (chosen) => {
+          const answered = await window.sphanoramaCore.project.setSelection(...chosen);
+          if (!answered.ok) throw new Error(JSON.stringify(answered.status));
+          location.reload();
+        },
+        [project, node, pick],
+      ),
     ]);
     await untilReady(page);
-    const read = await page.evaluate(async (cell) =>
-      (await window.sphanoramaCore.project.getSelection(...cell)).value, [project, node]);
+    const read = await page.evaluate(
+      async (cell) => (await window.sphanoramaCore.project.getSelection(...cell)).value,
+      [project, node],
+    );
     if (read === pick) kept += 1;
   }
   expect(kept).toBe(reloads);
@@ -52,12 +57,16 @@ test('a save that failed is tried again without another write', async ({ page, s
 
   await reload(page);
   const titles = await page.evaluate(async () =>
-    (await window.sphanoramaCore.project.list()).value.map((project) => project.title));
+    (await window.sphanoramaCore.project.list()).value.map((project) => project.title),
+  );
   expect(titles).toEqual(['last one']);
 });
 
-test('an open page lets a newer version upgrade the database, and says it stopped saving',
-     async ({ page, context, server }) => {
+test('an open page lets a newer version upgrade the database, and says it stopped saving', async ({
+  page,
+  context,
+  server,
+}) => {
   // The builds already on phones when the version moves are the ones that have to let go, so the
   // page that asks is a stand-in for one that does not exist yet.
   await openPage(page, server);
@@ -65,12 +74,20 @@ test('an open page lets a newer version upgrade the database, and says it stoppe
 
   const newer = await context.newPage();
   await newer.goto(new URL('/not-the-app', server.appUrl).href);
-  expect(await newer.evaluate(() => new Promise((resolve) => {
-    const request = indexedDB.open('sphanorama', 2);
-    request.onblocked = () => resolve('blocked');
-    request.onerror = () => resolve(String(request.error));
-    request.onsuccess = () => { request.result.close(); resolve('opened'); };
-  }))).toBe('opened');
+  expect(
+    await newer.evaluate(
+      () =>
+        new Promise((resolve) => {
+          const request = indexedDB.open('sphanorama', 2);
+          request.onblocked = () => resolve('blocked');
+          request.onerror = () => resolve(String(request.error));
+          request.onsuccess = () => {
+            request.result.close();
+            resolve('opened');
+          };
+        }),
+    ),
+  ).toBe('opened');
 
   await untilSaving(page, false);
   await expect(page.locator('#core-caps')).toContainText('not saving');

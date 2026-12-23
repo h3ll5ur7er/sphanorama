@@ -51,8 +51,11 @@ export function fitWithin(width: number, height: number, maxEdge: number) {
 }
 
 /** The one way from a picture to pixels, so that both sides reduce and convert it alike. */
-function readBack(target: DrawTarget, source: CanvasImageSource, from: { width: number; height: number }):
-  GrabbedFrame {
+function readBack(
+  target: DrawTarget,
+  source: CanvasImageSource,
+  from: { width: number; height: number },
+): GrabbedFrame {
   const { width, height } = fitWithin(from.width, from.height, GRAB_MAX_EDGE);
   target.draw(source, width, height);
   const pixels = target.read(width, height);
@@ -100,8 +103,9 @@ export function createFrameSender(taker: FrameTaker, target: DrawTarget) {
  * What reads the browser's frames in this context, or null where that does not work. One is made and
  * read to find out, because a browser can have each of the three parts without the others.
  */
-export function createVideoFrameReader(makeTarget: () => DrawTarget = offscreenTarget):
-  ((frame: VideoFrame) => GrabbedFrame) | null {
+export function createVideoFrameReader(
+  makeTarget: () => DrawTarget = offscreenTarget,
+): ((frame: VideoFrame) => GrabbedFrame) | null {
   let trial: VideoFrame | null = null;
   try {
     const target = makeTarget();
@@ -111,8 +115,12 @@ export function createVideoFrameReader(makeTarget: () => DrawTarget = offscreenT
       if (!grabbed.bytes.some((byte) => byte !== 0)) throw new Error('the browser drew nothing of a frame');
       return grabbed;
     };
-    trial = new VideoFrame(new Uint8Array(2 * 2 * 4).fill(255),
-      { format: 'RGBA', codedWidth: 2, codedHeight: 2, timestamp: 0 });
+    trial = new VideoFrame(new Uint8Array(2 * 2 * 4).fill(255), {
+      format: 'RGBA',
+      codedWidth: 2,
+      codedHeight: 2,
+      timestamp: 0,
+    });
     read(trial);
     return read;
   } catch {
@@ -127,7 +135,9 @@ const offscreenTarget = () => canvasDrawTarget(new OffscreenCanvas(1, 1));
 /** The real target: a 2D canvas kept for the session, resized as the frame size demands. */
 export function canvasDrawTarget(canvas: HTMLCanvasElement | OffscreenCanvas): DrawTarget {
   const context = canvas.getContext('2d', { willReadFrequently: true }) as
-    CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
+    | CanvasRenderingContext2D
+    | OffscreenCanvasRenderingContext2D
+    | null;
   if (context === null) throw new Error('this browser would not give a 2D canvas context');
   return {
     draw(source, width, height) {

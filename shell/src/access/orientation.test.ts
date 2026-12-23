@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { Quat } from '../../../contracts/ts/contracts';
 import {
   angularVelocityFromRotationRate,
-  quaternionFromDeviceOrientation, quaternionFromSensorReading, toImuSample,
+  quaternionFromDeviceOrientation,
+  quaternionFromSensorReading,
+  toImuSample,
 } from './orientation';
 
 /**
@@ -91,7 +93,11 @@ describe('quaternionFromDeviceOrientation', () => {
   });
 
   it('stays a unit quaternion for arbitrary attitudes', () => {
-    for (const [a, b, g] of [[37, 12, -83], [-140, 61, 44], [359, -179, 89]]) {
+    for (const [a, b, g] of [
+      [37, 12, -83],
+      [-140, 61, 44],
+      [359, -179, 89],
+    ]) {
       for (const screen of [0, 90, 180, 270]) {
         const q = quaternionFromDeviceOrientation(a, b, g, screen);
         near(Math.hypot(q.w, q.x, q.y, q.z), 1);
@@ -100,7 +106,10 @@ describe('quaternionFromDeviceOrientation', () => {
   });
 
   it('is a rotation, so the looking direction is always a unit vector', () => {
-    for (const [a, b, g] of [[0, 45, 30], [200, -60, 170]]) {
+    for (const [a, b, g] of [
+      [0, 45, 30],
+      [200, -60, 170],
+    ]) {
       const d = look(quaternionFromDeviceOrientation(a, b, g, 0));
       near(Math.hypot(d.x, d.y, d.z), 1);
     }
@@ -128,7 +137,11 @@ describe('the screen the user is holding, not the chassis', () => {
   it('turns the viewfinder about the camera without moving where the camera looks', () => {
     // The screen turns about the axis the camera looks along. It may change the horizon and never the aim,
     // or turning the phone would lead to another cell.
-    for (const [a, b, g] of [[0, 90, 0], [37, 12, -83], [200, -60, 170]]) {
+    for (const [a, b, g] of [
+      [0, 90, 0],
+      [37, 12, -83],
+      [200, -60, 170],
+    ]) {
       const aim = look(quaternionFromDeviceOrientation(a, b, g, 0));
       for (const screen of [90, 180, 270]) {
         pointsAt(look(quaternionFromDeviceOrientation(a, b, g, screen)), aim.x, aim.y, aim.z);
@@ -149,7 +162,13 @@ describe('quaternionFromSensorReading', () => {
   it('agrees with the Euler path on every attitude, which is what makes them interchangeable', () => {
     // Two sources, one frame: guidance must not jump when the adapter falls back from the sensor to the
     // event in the middle of a session.
-    for (const [a, b, g] of [[0, 0, 0], [0, 90, 0], [37, 12, -83], [-140, 61, 44], [90, 0, -90]]) {
+    for (const [a, b, g] of [
+      [0, 0, 0],
+      [0, 90, 0],
+      [37, 12, -83],
+      [-140, 61, 44],
+      [90, 0, -90],
+    ]) {
       for (const screen of [0, 90, 180, 270]) {
         const fromSensor = quaternionFromSensorReading(sensorReading(a, b, g), screen);
         const fromEuler = quaternionFromDeviceOrientation(a, b, g, screen);
@@ -186,7 +205,8 @@ describe('toImuSample', () => {
     // Converted already, so the core applies nothing; it needs the angle to notice the frame
     // change and carry its estimate across (ADR 0074).
     const sample = toImuSample({
-      timestampNs: 0, orientation: quaternionFromDeviceOrientation(10, 20, 30, 90),
+      timestampNs: 0,
+      orientation: quaternionFromDeviceOrientation(10, 20, 30, 90),
       screenAngleDeg: 90,
     });
     expect(sample.screenAngleDeg).toBe(90);
@@ -194,7 +214,8 @@ describe('toImuSample', () => {
 
   it('reports no rates and no magnetometer rather than inventing zeros that read as measured', () => {
     const sample = toImuSample({
-      timestampNs: 0, orientation: quaternionFromDeviceOrientation(10, 20, 30, 0),
+      timestampNs: 0,
+      orientation: quaternionFromDeviceOrientation(10, 20, 30, 0),
       screenAngleDeg: 0,
     });
     expect(sample.hasMagnetometer).toBe(false);
@@ -256,17 +277,16 @@ describe('angularVelocityFromRotationRate', () => {
    * Turns the phone about one of its axes at a known rate, and compares the rate as converted with the
    * attitudes on either side of it.
    */
-  function agreesWithTheAttitudes(
-    axis: 'alpha' | 'beta' | 'gamma', screenAngleDeg: number,
-  ): void {
+  function agreesWithTheAttitudes(axis: 'alpha' | 'beta' | 'gamma', screenAngleDeg: number): void {
     const rateDegPerSec = 12;
     const seconds = 0.25;
-    const at = (t: number) => quaternionFromDeviceOrientation(
-      axis === 'alpha' ? rateDegPerSec * t : 0,
-      axis === 'beta' ? rateDegPerSec * t : 0,
-      axis === 'gamma' ? rateDegPerSec * t : 0,
-      screenAngleDeg,
-    );
+    const at = (t: number) =>
+      quaternionFromDeviceOrientation(
+        axis === 'alpha' ? rateDegPerSec * t : 0,
+        axis === 'beta' ? rateDegPerSec * t : 0,
+        axis === 'gamma' ? rateDegPerSec * t : 0,
+        screenAngleDeg,
+      );
 
     const measured = rotationBetween(at(0), at(seconds));
     const converted = angularVelocityFromRotationRate(

@@ -8,8 +8,10 @@
 
 import type { LockState } from './camera';
 import type { GrabbedFrame } from './preview-frame';
-import type { CameraCapabilities as CoreCameraCapabilities, ImuSample }
-  from '../../../contracts/ts/contracts';
+import type {
+  CameraCapabilities as CoreCameraCapabilities,
+  ImuSample,
+} from '../../../contracts/ts/contracts';
 
 /**
  * What this host answers `host_camera_metric` with. It extends the generated mirror of the core's
@@ -136,8 +138,7 @@ export function deriveFieldOfView(width: number, height: number, longEdgeFovDeg:
   const short = known ? Math.min(width, height) : 1 / FALLBACK_ASPECT;
   const toRad = Math.PI / 180;
   // By the tangent. Scaling the angle itself would overstate the narrow one and leave gaps.
-  const shortEdgeFovDeg =
-    (2 * Math.atan(Math.tan((longEdgeFovDeg * toRad) / 2) * (short / long))) / toRad;
+  const shortEdgeFovDeg = (2 * Math.atan(Math.tan((longEdgeFovDeg * toRad) / 2) * (short / long))) / toRad;
   // Named back onto the frame's own axes at the end, because that is what the planner reasons in.
   const portrait = known && height > width;
   return {
@@ -153,17 +154,29 @@ export function flattenImuSamples(samples: ImuSample[]): Float64Array {
     // Each optional group is preceded by the flag that says whether it was measured, so a reader
     // cannot take a zero for a reading. The order is the wire format: it is spelled out again in
     // motion_sample_layout.cpp, and any change to it bumps MOTION_SAMPLE_LAYOUT on both sides.
-    flat.set([
-      sample.timestampNs,
-      sample.hasAngularVelocity ? 1 : 0,
-      sample.angularVelocity.x, sample.angularVelocity.y, sample.angularVelocity.z,
-      sample.acceleration.x, sample.acceleration.y, sample.acceleration.z,
-      sample.hasMagnetometer ? 1 : 0,
-      sample.magneticField.x, sample.magneticField.y, sample.magneticField.z,
-      sample.hasOrientation ? 1 : 0,
-      sample.orientation.w, sample.orientation.x, sample.orientation.y, sample.orientation.z,
-      sample.screenAngleDeg,
-    ], index * MOTION_SAMPLE_DOUBLES);
+    flat.set(
+      [
+        sample.timestampNs,
+        sample.hasAngularVelocity ? 1 : 0,
+        sample.angularVelocity.x,
+        sample.angularVelocity.y,
+        sample.angularVelocity.z,
+        sample.acceleration.x,
+        sample.acceleration.y,
+        sample.acceleration.z,
+        sample.hasMagnetometer ? 1 : 0,
+        sample.magneticField.x,
+        sample.magneticField.y,
+        sample.magneticField.z,
+        sample.hasOrientation ? 1 : 0,
+        sample.orientation.w,
+        sample.orientation.x,
+        sample.orientation.y,
+        sample.orientation.z,
+        sample.screenAngleDeg,
+      ],
+      index * MOTION_SAMPLE_DOUBLES,
+    );
   });
   return flat;
 }
@@ -220,11 +233,19 @@ export function createCaptureHost(options: CaptureHostOptions = {}): CaptureHost
     cameraOpen: () => camera !== null,
 
     cameraCapabilities(): CameraCapabilities {
-      return camera ?? {
-        maxWidth: 0, maxHeight: 0, horizontalFovDeg: 0, verticalFovDeg: 0, maxBurstFps: 0,
-        supportsTorch: false,
-        supportsExposureLock: false, supportsWhiteBalanceLock: false, supportsFocusLock: false,
-      };
+      return (
+        camera ?? {
+          maxWidth: 0,
+          maxHeight: 0,
+          horizontalFovDeg: 0,
+          verticalFovDeg: 0,
+          maxBurstFps: 0,
+          supportsTorch: false,
+          supportsExposureLock: false,
+          supportsWhiteBalanceLock: false,
+          supportsFocusLock: false,
+        }
+      );
     },
 
     cameraLocks: () => locks,

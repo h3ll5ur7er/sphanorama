@@ -4,15 +4,20 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  decodeCaptureGuidance, decodeCapturePlan, decodeFoundGaps, decodeFramePreview,
-  encodeCaptureGuidance, encodeCapturePlan, encodeFoundGaps, encodeFramePreview,
+  decodeCaptureGuidance,
+  decodeCapturePlan,
+  decodeFoundGaps,
+  decodeFramePreview,
+  encodeCaptureGuidance,
+  encodeCapturePlan,
+  encodeFoundGaps,
+  encodeFramePreview,
 } from './codec.generated';
 import { Reader, Writer } from './wire';
 import type * as C from '../../../contracts/ts/contracts';
 
 const GOLDEN_CAPTURE_GUIDANCE =
-  '0000000000001c4000000000000029400000000000000ac0000000000000e03f'
-  + '010000000000000000000000000102000000';
+  '0000000000001c4000000000000029400000000000000ac0000000000000e03f010000000000000000000000000102000000';
 
 // Pixels cross with their length in front (ADR 0038). Two halves that disagreed about it would decode a
 // picture of the wrong size, and not fail.
@@ -114,8 +119,18 @@ describe('round trips', () => {
     const writer = new Writer();
     const plan: C.CapturePlan = {
       nodes: [
-        { id: 1 as C.NodeId, targetOrientation: { w: 1, x: 0, y: 0, z: 0 }, acceptanceConeDeg: 4, ringIndex: 0 },
-        { id: 2 as C.NodeId, targetOrientation: { w: 0, x: 1, y: 0, z: 0 }, acceptanceConeDeg: 5, ringIndex: 1 },
+        {
+          id: 1 as C.NodeId,
+          targetOrientation: { w: 1, x: 0, y: 0, z: 0 },
+          acceptanceConeDeg: 4,
+          ringIndex: 0,
+        },
+        {
+          id: 2 as C.NodeId,
+          targetOrientation: { w: 0, x: 1, y: 0, z: 0 },
+          acceptanceConeDeg: 5,
+          ringIndex: 1,
+        },
       ],
       spec: {
         strategy: 'Geodesic',
@@ -131,14 +146,16 @@ describe('round trips', () => {
     expect(decodeCapturePlan(new Reader(writer.finish()))).toEqual(plan);
   });
 
-  it('round-trips a capture\'s counter past what a double holds', () => {
+  it("round-trips a capture's counter past what a double holds", () => {
     // A document's counter is a `uint64_t`, and crosses as eight raw bytes rather than a double so
     // that comparing it for equality needs no argument about its range (ADR 0086).
     const writer = new Writer();
     const found: C.FoundGaps = {
       gaps: [{ target: { w: 0.5, x: 0.5, y: -0.5, z: 0.5 }, solidAngleFraction: 0.125 }],
       judged: {
-        project: 4 as C.ProjectId, session: 7 as C.SessionId, nextCandidate: 2n ** 53n + 1n,
+        project: 4 as C.ProjectId,
+        session: 7 as C.SessionId,
+        nextCandidate: 2n ** 53n + 1n,
       },
     };
     encodeFoundGaps(writer, found);
@@ -152,8 +169,13 @@ describe('round trips', () => {
     const plan: C.CapturePlan = {
       nodes: [],
       spec: {
-        strategy: 'Rings', horizontalFovDeg: 0, verticalFovDeg: 0, overlapTarget: 0,
-        acceptanceConeDeg: 4, coverPoles: false, motion: 'None',
+        strategy: 'Rings',
+        horizontalFovDeg: 0,
+        verticalFovDeg: 0,
+        overlapTarget: 0,
+        acceptanceConeDeg: 4,
+        coverPoles: false,
+        motion: 'None',
       },
     };
     encodePlan(writer, plan);
@@ -164,7 +186,11 @@ describe('round trips', () => {
     // One byte short, so every field before the last one is read as it should be.
     const writer = new Writer();
     encodeCaptureGuidance(writer, {
-      targetNode: 1 as C.NodeId, angularErrorDeg: 1, rollErrorDeg: 1, stability: 1, action: 'Seek',
+      targetNode: 1 as C.NodeId,
+      angularErrorDeg: 1,
+      rollErrorDeg: 1,
+      stability: 1,
+      action: 'Seek',
       aimKnown: true,
       heldFraction: 0,
       cameraStillLocked: false,
@@ -179,7 +205,11 @@ describe('round trips', () => {
   it('rejects a truncated payload rather than half-decoding it', () => {
     const writer = new Writer();
     encodeCaptureGuidance(writer, {
-      targetNode: 1 as C.NodeId, angularErrorDeg: 1, rollErrorDeg: 1, stability: 1, action: 'Seek',
+      targetNode: 1 as C.NodeId,
+      angularErrorDeg: 1,
+      rollErrorDeg: 1,
+      stability: 1,
+      action: 'Seek',
       aimKnown: true,
       heldFraction: 0,
       cameraStillLocked: false,

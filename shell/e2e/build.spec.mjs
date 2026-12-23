@@ -2,7 +2,17 @@ import { test, expect } from './phone.mjs';
 import { existsSync } from 'node:fs';
 
 import {
-  aimAtACell, dist, hold, openPage, rotate, serve, shoot, shootACell, startCapturing, untilBuilt, untilSaved,
+  aimAtACell,
+  dist,
+  hold,
+  openPage,
+  rotate,
+  serve,
+  shoot,
+  shootACell,
+  startCapturing,
+  untilBuilt,
+  untilSaved,
 } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
@@ -37,8 +47,9 @@ test('a capture builds into a preview the page draws', async ({ page }) => {
     const open = /About [\d.]+% of the sphere is still open\. Capture the cells that are left/;
     await expect(page.locator('#build-status')).toContainText(open, { timeout: 15000 });
     // One frame has no neighbour to be matched with, so only the sensor placed it.
-    await expect(page.locator('#build-status'))
-      .toContainText('1 of 1 frames could not be matched and was placed by the sensor.');
+    await expect(page.locator('#build-status')).toContainText(
+      '1 of 1 frames could not be matched and was placed by the sensor.',
+    );
 
     // Where the cell's centre lands, and the point opposite it, by `utilities/equirect`'s
     // convention: the camera looks down -Z, longitude 0 is -Z and grows toward +X, +Y is up.
@@ -46,33 +57,40 @@ test('a capture builds into a preview the page draws', async ({ page }) => {
     const opposite = equirectPixelOf(rotate(aimed.orientation, { x: 0, y: 0, z: 1 }), 2048, 1024);
     const beside = { column: (centre.column + 512) % 2048, row: centre.row };
     const mirrored = { column: centre.column, row: 1023 - centre.row };
-    const drawn = await page.evaluate(({ centre: c, opposite: o, beside: b, mirrored: m }) => {
-      const target = document.getElementById('build-canvas');
-      const pixels = target.getContext('2d').getImageData(0, 0, target.width, target.height).data;
-      const isLit = (at) => pixels[at] !== 0 || pixels[at + 1] !== 0 || pixels[at + 2] !== 0;
-      let lit = 0;
-      for (let at = 0; at < pixels.length; at += 4) if (isLit(at)) lit += 1;
-      const litAt = ({ column, row }) => isLit((row * target.width + column) * 4);
-      return {
-        width: target.width, height: target.height, lit,
-        centreLit: litAt(c), oppositeLit: litAt(o), besideLit: litAt(b), mirroredLit: litAt(m),
-      };
-    }, { centre, opposite, beside, mirrored });
+    const drawn = await page.evaluate(
+      ({ centre: c, opposite: o, beside: b, mirrored: m }) => {
+        const target = document.getElementById('build-canvas');
+        const pixels = target.getContext('2d').getImageData(0, 0, target.width, target.height).data;
+        const isLit = (at) => pixels[at] !== 0 || pixels[at + 1] !== 0 || pixels[at + 2] !== 0;
+        let lit = 0;
+        for (let at = 0; at < pixels.length; at += 4) if (isLit(at)) lit += 1;
+        const litAt = ({ column, row }) => isLit((row * target.width + column) * 4);
+        return {
+          width: target.width,
+          height: target.height,
+          lit,
+          centreLit: litAt(c),
+          oppositeLit: litAt(o),
+          besideLit: litAt(b),
+          mirroredLit: litAt(m),
+        };
+      },
+      { centre, opposite, beside, mirrored },
+    );
     // The width the page asked for, and the equirectangular shape.
     expect(drawn.width).toBe(2048);
     expect(drawn.height).toBe(1024);
     // One cell's frame covers some of the sphere. A preview that was never drawn is dark, and one smeared
     // over the sphere is lit all over.
     expect(drawn.lit).toBeGreaterThan(0);
-    expect(drawn.lit).toBeLessThan(drawn.width * drawn.height / 2);
+    expect(drawn.lit).toBeLessThan((drawn.width * drawn.height) / 2);
     // And in its place: lit where the cell looks, and dark behind it, a quarter turn beside it and at its
     // reflection in the horizon, all of them further off than the edge of any lens. A frame that is
     // flipped, turned or not projected is lit somewhere else.
     expect(drawn.centreLit, `the cell's centre, ${JSON.stringify(centre)}`).toBe(true);
     expect(drawn.oppositeLit, `opposite the cell, ${JSON.stringify(opposite)}`).toBe(false);
     expect(drawn.besideLit, `a quarter turn beside it, ${JSON.stringify(beside)}`).toBe(false);
-    expect(drawn.mirroredLit, `its reflection in the horizon, ${JSON.stringify(mirrored)}`)
-      .toBe(false);
+    expect(drawn.mirroredLit, `its reflection in the horizon, ${JSON.stringify(mirrored)}`).toBe(false);
 
     // A fill is not offered, because the guide leads to the rest of the cells already (ADR 0086). The core
     // refuses one for the same reason, whatever gaps it is given.

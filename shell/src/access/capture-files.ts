@@ -27,8 +27,10 @@ export interface SpillSink extends Pick<SpillHost, 'read' | 'has' | 'drop'> {
   hasPhotosOf(project: number): boolean | null;
 }
 
-export type Documents =
-  Pick<DocumentHost, 'projectIds' | 'read' | 'loadError' | 'refresh' | 'saved' | 'remove'>;
+export type Documents = Pick<
+  DocumentHost,
+  'projectIds' | 'read' | 'loadError' | 'refresh' | 'saved' | 'remove'
+>;
 
 export interface CaptureFiles {
   sink: SpillSink;
@@ -198,7 +200,7 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
   const answered = <T>(what: string, promise: Promise<T>, late?: (value: T) => void) =>
     within(answerMs, what, promise, late);
 
-  const root = options.directory ?? await answered('the file system', originPrivateDirectory());
+  const root = options.directory ?? (await answered('the file system', originPrivateDirectory()));
 
   const lock = async (name: string, create: boolean): Promise<SyncAccessHandle> => {
     const handle = await answered(name, root.getFileHandle(name, { create }));
@@ -215,7 +217,7 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
   const lockAll = async (names: string[], create: boolean): Promise<SyncAccessHandle[]> => {
     const got: SyncAccessHandle[] = [];
     try {
-      for (let attempt = 1; got.length < names.length;) {
+      for (let attempt = 1; got.length < names.length; ) {
         try {
           got.push(await lock(names[got.length], create));
         } catch (cause) {
@@ -255,23 +257,30 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
   /** Every name there is, and which projects they are of. */
   const lookAround = async () => {
     const names: string[] = [];
-    await answered('the directory', (async () => {
-      for await (const name of root.keys()) names.push(name);
-    })());
-    const projects = new Set(names.flatMap((name) => {
-      const project = OF_A_CAPTURE.exec(name)?.[1];
-      return project === undefined ? [] : [Number(project)];
-    }));
+    await answered(
+      'the directory',
+      (async () => {
+        for await (const name of root.keys()) names.push(name);
+      })(),
+    );
+    const projects = new Set(
+      names.flatMap((name) => {
+        const project = OF_A_CAPTURE.exec(name)?.[1];
+        return project === undefined ? [] : [Number(project)];
+      }),
+    );
     for (const project of hasPhotos.keys()) if (!projects.has(project)) hasPhotos.delete(project);
-    await Promise.all([...projects].map(async (project) => {
-      try {
-        const file = await answered('a file', root.getFileHandle(filesOf(project)[0]));
-        hasPhotos.set(project, (await answered('a file', file.getFile())).size > 0);
-      } catch (cause) {
-        // Without its photos the rest is worth nothing.
-        hasPhotos.set(project, isMissing(cause) ? false : null);
-      }
-    }));
+    await Promise.all(
+      [...projects].map(async (project) => {
+        try {
+          const file = await answered('a file', root.getFileHandle(filesOf(project)[0]));
+          hasPhotos.set(project, (await answered('a file', file.getFile())).size > 0);
+        } catch (cause) {
+          // Without its photos the rest is worth nothing.
+          hasPhotos.set(project, isMissing(cause) ? false : null);
+        }
+      }),
+    );
     return { names, projects };
   };
   const { names, projects } = await lookAround();
@@ -281,7 +290,12 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
   /** The number of the earlier version's pair, or null where no page could read its photos. */
   const readOld = async (): Promise<number | null> => {
     const file = await answered(OLD_INDEX, root.getFileHandle(OLD_INDEX));
-    const index = parseOldIndex(await answered(OLD_INDEX, file.getFile().then((one) => one.text())));
+    const index = parseOldIndex(
+      await answered(
+        OLD_INDEX,
+        file.getFile().then((one) => one.text()),
+      ),
+    );
     return index !== null && index.slots.length > 0 ? index.g : null;
   };
   let old: number | null = null;
@@ -312,7 +326,10 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
   let queue: Promise<void> = Promise.resolve();
   const inTurn = <T>(task: () => Promise<T>): Promise<T> => {
     const done = queue.then(task);
-    queue = done.then(() => {}, () => {});
+    queue = done.then(
+      () => {},
+      () => {},
+    );
     return done;
   };
 
@@ -322,13 +339,15 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
    */
   const letGoOf = (project: number, host: SpillHost, isGone: boolean): void => {
     leaving.set(project, host);
-    void documents.saved(project).then(() => inTurn(async () => {
-      // Opened again since.
-      if (leaving.get(project) !== host) return;
-      leaving.delete(project);
-      host.close();
-      if (isGone) await unlink(filesOf(project));
-    }));
+    void documents.saved(project).then(() =>
+      inTurn(async () => {
+        // Opened again since.
+        if (leaving.get(project) !== host) return;
+        leaving.delete(project);
+        host.close();
+        if (isGone) await unlink(filesOf(project));
+      }),
+    );
   };
 
   /** The old pair, locked, and what its index says. Null where it is not the one with this number any more. */
@@ -358,10 +377,12 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
     try {
       const copies = await lockAll(indexNames, true);
       try {
-        const slots = old.index.slots.map(([frame, offset, length]) =>
-          [frame, offset, length, 0] as [number, number, number, number]);
+        const slots = old.index.slots.map(
+          ([frame, offset, length]) => [frame, offset, length, 0] as [number, number, number, number],
+        );
         const free = old.index.free.flatMap(([length, offsets]) =>
-          offsets.map((offset) => [offset, length] as [number, number]));
+          offsets.map((offset) => [offset, length] as [number, number]),
+        );
         if (!copies.every((copy) => writeFirstIndex(fileOver(copy), old.index.end, slots, free))) {
           throw new Full('no room for the index of an earlier capture');
         }
@@ -379,7 +400,11 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
 
   const prepare = async (project: number, create: boolean): Promise<Ready> => {
     const got: Ready = {
-      project, said: 'ok', host: leaving.get(project) ?? null, oldPair: [], unlink: false,
+      project,
+      said: 'ok',
+      host: leaving.get(project) ?? null,
+      oldPair: [],
+      unlink: false,
     };
     if (leaving.delete(project)) return got;
     let handles: SyncAccessHandle[] = [];
@@ -447,7 +472,9 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
     if (oldPair.length > 0 && isGone) old = null;
     if (host) letGoOf(project, host, isGone || host.empty());
     else if (isGone) {
-      void inTurn(() => unlink([...(oldPair.length > 0 ? [OLD_PHOTOS, OLD_INDEX] : []), ...filesOf(project)]));
+      void inTurn(() =>
+        unlink([...(oldPair.length > 0 ? [OLD_PHOTOS, OLD_INDEX] : []), ...filesOf(project)]),
+      );
     }
   };
 
@@ -510,7 +537,8 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
       const known = documents.projectIds();
       const pair = [OLD_PHOTOS, OLD_INDEX].filter((name) => names.includes(name));
       // Nobody can reach these. One that is open, in a tab on the version that made it, refuses.
-      const gone = names.filter((name) => name.startsWith(OLD_PREFIX) && !pair.includes(name))
+      const gone = names
+        .filter((name) => name.startsWith(OLD_PREFIX) && !pair.includes(name))
         .map((name) => [name]);
       if (isRead && old === null && !oldIsSilent) gone.push(pair);
       for (const files of gone) void unlink(files);
@@ -527,28 +555,30 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
       sayWhoseOldIs();
     },
 
-    look: () => inTurn(async () => {
-      try {
-        await lookAround();
-        others = false;
-        // The one it was of has made it its own.
-        for (const project of namesOld.keys()) if (hasPhotos.get(project)) namesOld.delete(project);
-        sayWhoseOldIs();
-      } catch (cause) {
-        others = null;
-        console.warn('sphanorama files: which captures have photos could not be read —', String(cause));
-      }
-    }),
+    look: () =>
+      inTurn(async () => {
+        try {
+          await lookAround();
+          others = false;
+          // The one it was of has made it its own.
+          for (const project of namesOld.keys()) if (hasPhotos.get(project)) namesOld.delete(project);
+          sayWhoseOldIs();
+        } catch (cause) {
+          others = null;
+          console.warn('sphanorama files: which captures have photos could not be read —', String(cause));
+        }
+      }),
 
-    around: (project, create, call) => inTurn(async () => {
-      try {
-        ready = current?.project === project ? null : await prepare(project, create);
-        return await call();
-      } finally {
-        const left = ready;
-        ready = null;
-        if (left) tidy(left);
-      }
-    }),
+    around: (project, create, call) =>
+      inTurn(async () => {
+        try {
+          ready = current?.project === project ? null : await prepare(project, create);
+          return await call();
+        } finally {
+          const left = ready;
+          ready = null;
+          if (left) tidy(left);
+        }
+      }),
   };
 }

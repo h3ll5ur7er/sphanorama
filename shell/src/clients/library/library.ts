@@ -41,8 +41,10 @@ const DELETE: Question = {
 };
 
 /** How far a capture is, or why it cannot be opened. */
-export function describeCapture(capture: ProjectSummary, isOpen: boolean):
-  { line: string; canOpen: boolean } {
+export function describeCapture(
+  capture: ProjectSummary,
+  isOpen: boolean,
+): { line: string; canOpen: boolean } {
   if (!capture.hasSession) return { line: 'nothing captured yet', canOpen: false };
   if (capture.sessionUnreadable) {
     return { line: 'made by another version of this app, and kept for it', canOpen: false };
@@ -52,9 +54,12 @@ export function describeCapture(capture: ProjectSummary, isOpen: boolean):
   }
   const { nodesTotal, nodesSatisfied } = capture;
   // A document from before captures kept their cells has none to count.
-  const line = nodesTotal === 0 ? 'started'
-    : nodesSatisfied >= nodesTotal ? `complete, ${nodesTotal} cells`
-      : `${nodesSatisfied} of ${nodesTotal} cells done`;
+  const line =
+    nodesTotal === 0
+      ? 'started'
+      : nodesSatisfied >= nodesTotal
+        ? `complete, ${nodesTotal} cells`
+        : `${nodesSatisfied} of ${nodesTotal} cells done`;
   return { line: isOpen ? `open now, ${line}` : line, canOpen: !isOpen };
 }
 
@@ -101,7 +106,11 @@ export function createLibrary(ui: LibraryElements, ports: LibraryPorts): Library
     box.setAttribute('role', 'group');
     const text = add('p', box);
     const question = createQuestion({
-      instead: buttons, box, text, stay: button(box, DELETE.stay), go: button(box, DELETE.go),
+      instead: buttons,
+      box,
+      text,
+      stay: button(box, DELETE.stay),
+      go: button(box, DELETE.go),
     });
 
     let removing = false;
@@ -112,17 +121,22 @@ export function createLibrary(ui: LibraryElements, ports: LibraryPorts): Library
     enable();
 
     open.onclick = () => ports.open(project, open);
-    remove.onclick = () => question.ask(DELETE, () => {
-      removing = true;
-      enable();
-      void ports.remove(project).then(() => {
-        removing = false;
-        enable();
-        if (rows.has(project)) remove.focus();
-        else if (rows.size > 0) ui.heading.focus();
-        else ports.leaveFocus();
-      });
-    }, () => remove.focus());
+    remove.onclick = () =>
+      question.ask(
+        DELETE,
+        () => {
+          removing = true;
+          enable();
+          void ports.remove(project).then(() => {
+            removing = false;
+            enable();
+            if (rows.has(project)) remove.focus();
+            else if (rows.size > 0) ui.heading.focus();
+            else ports.leaveFocus();
+          });
+        },
+        () => remove.focus(),
+      );
 
     return {
       item,

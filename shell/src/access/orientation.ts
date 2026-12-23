@@ -53,7 +53,10 @@ function rotate(q: Quat, v: Vec3): Vec3 {
  * `EARTH_TO_CORE` changes the world's frame, which a body rate does not see.
  */
 export function angularVelocityFromRotationRate(
-  alphaDegPerSec: number, betaDegPerSec: number, gammaDegPerSec: number, screenAngleDeg: number,
+  alphaDegPerSec: number,
+  betaDegPerSec: number,
+  gammaDegPerSec: number,
+  screenAngleDeg: number,
 ): Vec3 {
   const device: Vec3 = {
     x: betaDegPerSec * DEG_TO_RAD,
@@ -72,15 +75,21 @@ export function angularVelocityFromRotationRate(
  * only the horizon is a quarter turn out.
  */
 export function quaternionFromDeviceOrientation(
-  alphaDeg: number, betaDeg: number, gammaDeg: number, screenAngleDeg: number,
+  alphaDeg: number,
+  betaDeg: number,
+  gammaDeg: number,
+  screenAngleDeg: number,
 ): Quat {
   const z = (alphaDeg * DEG_TO_RAD) / 2;
   const x = (betaDeg * DEG_TO_RAD) / 2;
   const y = (gammaDeg * DEG_TO_RAD) / 2;
 
-  const cX = Math.cos(x), sX = Math.sin(x);
-  const cY = Math.cos(y), sY = Math.sin(y);
-  const cZ = Math.cos(z), sZ = Math.sin(z);
+  const cX = Math.cos(x),
+    sX = Math.sin(x);
+  const cY = Math.cos(y),
+    sY = Math.sin(y);
+  const cZ = Math.cos(z),
+    sZ = Math.sin(z);
 
   // Z ⊗ X ⊗ Y, expanded — the composition the DeviceOrientation spec defines. Composing three
   // axis-angle quaternions would be clearer and is measurably slower at sensor rate.
@@ -95,11 +104,12 @@ export function quaternionFromDeviceOrientation(
 }
 
 /** The same from an `OrientationSensor.quaternion`, which is `[x, y, z, w]` in the device's frame. */
-export function quaternionFromSensorReading(
-  reading: ArrayLike<number>, screenAngleDeg: number,
-): Quat {
+export function quaternionFromSensorReading(reading: ArrayLike<number>, screenAngleDeg: number): Quat {
   const device: Quat = {
-    w: reading[3], x: reading[0], y: reading[1], z: reading[2],
+    w: reading[3],
+    x: reading[0],
+    y: reading[1],
+    z: reading[2],
   };
   return toCoreFrame(device, screenAngleDeg);
 }

@@ -76,8 +76,11 @@ export const untilGuided = (page, action) =>
 
 /** Waits until the phone is held on this cell, which is open. */
 export async function untilHeldOn(page, cell) {
-  await expect(page.locator(`#guidance[data-cell="${cell}"]`))
-    .toHaveAttribute('data-action', 'HoldStill', SOON);
+  await expect(page.locator(`#guidance[data-cell="${cell}"]`)).toHaveAttribute(
+    'data-action',
+    'HoldStill',
+    SOON,
+  );
 }
 
 /** Waits until the cell that the phone is held on has its photos. */
@@ -114,10 +117,13 @@ export async function resume(page) {
 
 /** One reading of the sensor, in place of whatever `shoot` was still sending. */
 export async function hold(page, { alpha, beta, gamma }) {
-  await page.evaluate((angles) => {
-    clearInterval(window.__steady);
-    window.dispatchEvent(new DeviceOrientationEvent('deviceorientation', angles));
-  }, { alpha, beta, gamma });
+  await page.evaluate(
+    (angles) => {
+      clearInterval(window.__steady);
+      window.dispatchEvent(new DeviceOrientationEvent('deviceorientation', angles));
+    },
+    { alpha, beta, gamma },
+  );
 }
 
 /**
@@ -125,12 +131,15 @@ export async function hold(page, { alpha, beta, gamma }) {
  * the core drops a burst when the sensor goes quiet (ADR 0093). Answers whether it armed.
  */
 export async function shoot(page, { alpha, beta, gamma }) {
-  await page.evaluate((angles) => {
-    clearInterval(window.__steady);
-    window.__steady = setInterval(() => {
-      window.dispatchEvent(new DeviceOrientationEvent('deviceorientation', angles));
-    }, 50);
-  }, { alpha, beta, gamma });
+  await page.evaluate(
+    (angles) => {
+      clearInterval(window.__steady);
+      window.__steady = setInterval(() => {
+        window.dispatchEvent(new DeviceOrientationEvent('deviceorientation', angles));
+      }, 50);
+    },
+    { alpha, beta, gamma },
+  );
   // The core arms nothing on a reading older than 250 ms, and the dwell fires by itself after two
   // seconds: time for the first few readings to arrive, and well short of that.
   await page.waitForTimeout(200);
@@ -139,10 +148,16 @@ export async function shoot(page, { alpha, beta, gamma }) {
 
 /** Waits until what was shot is on disk: one photo a tick, and then the document (ADR 0093). */
 export async function untilSaved(page) {
-  await expect.poll(() => page.evaluate(async () => {
-    const said = await window.sphanoramaCore.captureSession.onMotion();
-    return said.ok ? said.value.saveState : said.status.code;
-  }), { timeout: 15000 }).toBe('Saved');
+  await expect
+    .poll(
+      () =>
+        page.evaluate(async () => {
+          const said = await window.sphanoramaCore.captureSession.onMotion();
+          return said.ok ? said.value.saveState : said.status.code;
+        }),
+      { timeout: 15000 },
+    )
+    .toBe('Saved');
   await page.evaluate(() => window.sphanoramaHost.flush());
 }
 
@@ -173,18 +188,19 @@ export async function countCandidates(page) {
  * Runs `script` in the core's worker before anything of the app does, at every load until another one is
  * given. The page starts that worker from a blob, so this puts the script in front of what goes into it.
  */
-export const beforeTheWorker = (page, script) => page.addInitScript((first) => {
-  if (window.firstInTheWorker === undefined) {
-    const Real = Blob;
-    window.Blob = class extends Real {
-      constructor(parts, options) {
-        const isScript = options?.type?.startsWith('text/javascript');
-        super(isScript ? [window.firstInTheWorker, ';\n', ...parts] : parts, options);
-      }
-    };
-  }
-  window.firstInTheWorker = first;
-}, script);
+export const beforeTheWorker = (page, script) =>
+  page.addInitScript((first) => {
+    if (window.firstInTheWorker === undefined) {
+      const Real = Blob;
+      window.Blob = class extends Real {
+        constructor(parts, options) {
+          const isScript = options?.type?.startsWith('text/javascript');
+          super(isScript ? [window.firstInTheWorker, ';\n', ...parts] : parts, options);
+        }
+      };
+    }
+    window.firstInTheWorker = first;
+  }, script);
 
 /** Every file the app keeps on the device, with its size. */
 export async function storedFiles(page) {
@@ -200,17 +216,18 @@ export async function storedFiles(page) {
 }
 
 /** What reading each photo of the capture answers: 'ok', or why it cannot be read. */
-export const photosReadBack = (page) => page.evaluate(async () => {
-  const { captureSession } = window.sphanoramaCore;
-  const said = [];
-  for (const node of (await captureSession.getPlan()).value.nodes) {
-    for (const candidate of (await captureSession.candidates(node.id)).value) {
-      const drawn = await captureSession.candidatePreview(node.id, candidate.id, 64);
-      said.push(drawn.ok ? 'ok' : drawn.status.detail);
+export const photosReadBack = (page) =>
+  page.evaluate(async () => {
+    const { captureSession } = window.sphanoramaCore;
+    const said = [];
+    for (const node of (await captureSession.getPlan()).value.nodes) {
+      for (const candidate of (await captureSession.candidates(node.id)).value) {
+        const drawn = await captureSession.candidatePreview(node.id, candidate.id, 64);
+        said.push(drawn.ok ? 'ok' : drawn.status.detail);
+      }
     }
-  }
-  return said;
-});
+    return said;
+  });
 
 export const RAD_TO_DEG = 180 / Math.PI;
 
@@ -290,8 +307,11 @@ export async function aimAtACell(page, { offAxis = false } = {}) {
   const { alpha, beta, gamma } = deviceOrientationLookingAt(target.orientation);
   // Against the adapter's own conversion: a wrong sign here would show as a timeout somewhere else.
   const round = quaternionFromDeviceOrientation(alpha, beta, gamma, 0);
-  const dot = round.w * target.orientation.w + round.x * target.orientation.x
-    + round.y * target.orientation.y + round.z * target.orientation.z;
+  const dot =
+    round.w * target.orientation.w +
+    round.x * target.orientation.x +
+    round.y * target.orientation.y +
+    round.z * target.orientation.z;
   expect(Math.abs(dot), `aimed at ${JSON.stringify(target.orientation)}`).toBeGreaterThan(0.9999);
 
   await hold(page, { alpha, beta, gamma });
@@ -303,7 +323,9 @@ export async function aimAtACell(page, { offAxis = false } = {}) {
 export function rotate(q, v) {
   // v + 2w(u x v) + 2 u x (u x v), for the unit quaternion (w, u).
   const t = {
-    x: 2 * (q.y * v.z - q.z * v.y), y: 2 * (q.z * v.x - q.x * v.z), z: 2 * (q.x * v.y - q.y * v.x),
+    x: 2 * (q.y * v.z - q.z * v.y),
+    y: 2 * (q.z * v.x - q.x * v.z),
+    z: 2 * (q.x * v.y - q.y * v.x),
   };
   return {
     x: v.x + q.w * t.x + (q.y * t.z - q.z * t.y),
@@ -317,11 +339,14 @@ export function rotate(q, v) {
  * armed before that waits out its settle and then fails for want of a frame.
  */
 export async function viewfinderIsLive(page) {
-  await page.waitForFunction(() => {
-    const video = document.querySelector('video');
-    return video !== null && video.readyState >= 2
-      && video.videoWidth > 0 && video.videoHeight > 0;
-  }, null, { timeout: 15000 });
+  await page.waitForFunction(
+    () => {
+      const video = document.querySelector('video');
+      return video !== null && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0;
+    },
+    null,
+    { timeout: 15000 },
+  );
 }
 
 /**
@@ -330,11 +355,17 @@ export async function viewfinderIsLive(page) {
  */
 export async function commitNewerDatabase(page, server) {
   await page.goto(new URL('/not-the-app', server.appUrl).href);
-  await page.evaluate(() => new Promise((resolve, reject) => {
-    const request = indexedDB.open('sphanorama', 999);
-    request.onsuccess = () => { request.result.close(); resolve(undefined); };
-    request.onerror = () => reject(request.error);
-  }));
+  await page.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const request = indexedDB.open('sphanorama', 999);
+        request.onsuccess = () => {
+          request.result.close();
+          resolve(undefined);
+        };
+        request.onerror = () => reject(request.error);
+      }),
+  );
 }
 
 /** Shoots one cell of a running capture, and returns where it was aimed. */
@@ -366,7 +397,13 @@ export async function expectReadable(locator) {
     solid.replaceSync('* { pointer-events: auto !important; }');
     document.adoptedStyleSheets.push(solid);
     const box = element.getBoundingClientRect();
-    const covered = [[0.1, 0.5], [0.5, 0.2], [0.5, 0.5], [0.5, 0.8], [0.9, 0.5]].some(([x, y]) => {
+    const covered = [
+      [0.1, 0.5],
+      [0.5, 0.2],
+      [0.5, 0.5],
+      [0.5, 0.8],
+      [0.9, 0.5],
+    ].some(([x, y]) => {
       const top = document.elementFromPoint(box.left + x * box.width, box.top + y * box.height);
       return top === null || !element.contains(top);
     });

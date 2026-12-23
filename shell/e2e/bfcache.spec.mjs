@@ -5,7 +5,14 @@ import { existsSync } from 'node:fs';
 
 import { expect } from './phone.mjs';
 import {
-  captureOneCell, dist, openPage, photosReadBack, resume, shootACell, test, untilSaved,
+  captureOneCell,
+  dist,
+  openPage,
+  photosReadBack,
+  resume,
+  shootACell,
+  test,
+  untilSaved,
 } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
@@ -37,7 +44,10 @@ async function leaveAndComeBack(page, server, meanwhile = async () => {}, open =
   await page.goBack({ waitUntil: 'commit' });
 }
 
-test('a page restored from the back/forward cache still has its photos and keeps the next', async ({ page, server }) => {
+test('a page restored from the back/forward cache still has its photos and keeps the next', async ({
+  page,
+  server,
+}) => {
   // It comes back with its worker, whose files stayed open.
   await leaveAndComeBack(page, server);
   await expect.poll(() => page.evaluate(() => window.__shows)).toEqual([false, true]);
@@ -47,18 +57,26 @@ test('a page restored from the back/forward cache still has its photos and keeps
   expect(await photosReadBack(page)).toEqual(Array(10).fill('ok'));
 });
 
-test('a page restored from the cache lists and opens a capture as another tab has left it',
-  async ({ page, context, server }) => {
+test('a page restored from the cache lists and opens a capture as another tab has left it', async ({
+  page,
+  context,
+  server,
+}) => {
   await openPage(page, server);
   await captureOneCell(page);
-  await leaveAndComeBack(page, server, async () => {
-    const other = await context.newPage();
-    await openPage(other, server);
-    await resume(other);
-    await shootACell(other);
-    await untilSaved(other);
-    await other.close();
-  }, openPage);
+  await leaveAndComeBack(
+    page,
+    server,
+    async () => {
+      const other = await context.newPage();
+      await openPage(other, server);
+      await resume(other);
+      await shootACell(other);
+      await untilSaved(other);
+      await other.close();
+    },
+    openPage,
+  );
   await expect.poll(() => page.evaluate(() => window.__shows)).toEqual([false, true]);
   await expect(page.locator('#library-list li')).toContainText('2 of');
   await resume(page);

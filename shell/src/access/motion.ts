@@ -12,7 +12,9 @@
 import type { Quat, Vec3 } from '../../../contracts/ts/contracts';
 import { err, ok, type Result, type Status } from './result';
 import {
-  angularVelocityFromRotationRate, quaternionFromDeviceOrientation, quaternionFromSensorReading,
+  angularVelocityFromRotationRate,
+  quaternionFromDeviceOrientation,
+  quaternionFromSensorReading,
 } from './orientation';
 
 const COMPONENT = 'MotionSensorAccess';
@@ -89,8 +91,10 @@ interface OrientationSensorLike {
   stop(): void;
 }
 
-type OrientationSensorCtor =
-  new (options: { frequency: number; referenceFrame: string }) => OrientationSensorLike;
+type OrientationSensorCtor = new (options: {
+  frequency: number;
+  referenceFrame: string;
+}) => OrientationSensorLike;
 
 function permissionGate(candidate: unknown): PermissionGate | null {
   return typeof (candidate as PermissionGate | undefined)?.requestPermission === 'function'
@@ -121,8 +125,7 @@ export function createMotionSensorAccess(host: MotionWindow): MotionSensorAccess
    * during a session. A host with no Screen Orientation API is unrotated.
    */
   function screenAngleDeg(): number {
-    const orientation = (host.screen as { orientation?: { angle?: number } } | undefined)
-      ?.orientation;
+    const orientation = (host.screen as { orientation?: { angle?: number } } | undefined)?.orientation;
     return typeof orientation?.angle === 'number' ? orientation.angle : 0;
   }
 
@@ -135,13 +138,18 @@ export function createMotionSensorAccess(host: MotionWindow): MotionSensorAccess
     const skewMs = Math.abs(timestampNs / 1e6 - latestRate.atMs);
     if (skewMs > MAX_RATE_SKEW_MS) return undefined;
     return angularVelocityFromRotationRate(
-      latestRate.alpha, latestRate.beta, latestRate.gamma, screenAngleDeg);
+      latestRate.alpha,
+      latestRate.beta,
+      latestRate.gamma,
+      screenAngleDeg,
+    );
   }
 
   function push(sample: Omit<OrientationSample, 'screenAngleDeg'>, screenAngleDeg: number) {
     const rate = rateFor(sample.timestampNs, screenAngleDeg);
-    buffered.push(rate ? { ...sample, angularVelocity: rate, screenAngleDeg }
-      : { ...sample, screenAngleDeg });
+    buffered.push(
+      rate ? { ...sample, angularVelocity: rate, screenAngleDeg } : { ...sample, screenAngleDeg },
+    );
     if (buffered.length > MAX_BUFFERED_SAMPLES) {
       buffered = buffered.slice(-MAX_BUFFERED_SAMPLES);
     }
@@ -167,7 +175,7 @@ export function createMotionSensorAccess(host: MotionWindow): MotionSensorAccess
     const gate = permissionGate(host.DeviceMotionEvent);
     if (!gate) return true;
     try {
-      return await gate.requestPermission() === 'granted';
+      return (await gate.requestPermission()) === 'granted';
     } catch {
       // Rejected where the call did not follow a press, which comes to the same as a no.
       return false;
@@ -180,14 +188,24 @@ export function createMotionSensorAccess(host: MotionWindow): MotionSensorAccess
       const rate = event.rotationRate;
       // Null is what a device without a gyroscope sends. Zero is a real rate, so a missing axis is not
       // filled in with one.
-      if (!rate || rate.alpha === null || rate.beta === null || rate.gamma === null ||
-          rate.alpha === undefined || rate.beta === undefined || rate.gamma === undefined) {
+      if (
+        !rate ||
+        rate.alpha === null ||
+        rate.beta === null ||
+        rate.gamma === null ||
+        rate.alpha === undefined ||
+        rate.beta === undefined ||
+        rate.gamma === undefined
+      ) {
         // The platform has stopped measuring, so the last rate is no longer one.
         latestRate = null;
         return;
       }
       latestRate = {
-        alpha: rate.alpha, beta: rate.beta, gamma: rate.gamma, atMs: event.timeStamp ?? 0,
+        alpha: rate.alpha,
+        beta: rate.beta,
+        gamma: rate.gamma,
+        atMs: event.timeStamp ?? 0,
       };
     };
     host.addEventListener('devicemotion', motionListener);
@@ -227,7 +245,11 @@ export function createMotionSensorAccess(host: MotionWindow): MotionSensorAccess
   function stopSensor() {
     live = 'none';
     if (!sensor) return;
-    try { sensor.stop(); } catch { /* already dead; nothing here can act on it */ }
+    try {
+      sensor.stop();
+    } catch {
+      /* already dead; nothing here can act on it */
+    }
     sensor = null;
   }
 
@@ -254,10 +276,13 @@ export function createMotionSensorAccess(host: MotionWindow): MotionSensorAccess
         // A reading event with no quaternion is what a sensor fires before its first fix.
         if (!reading || reading.length < 4) return;
         const screen = screenAngleDeg();
-        push({
-          timestampNs: Math.round((started.timestamp ?? 0) * 1e6),
-          orientation: quaternionFromSensorReading(reading, screen),
-        }, screen);
+        push(
+          {
+            timestampNs: Math.round((started.timestamp ?? 0) * 1e6),
+            orientation: quaternionFromSensorReading(reading, screen),
+          },
+          screen,
+        );
       });
       started.addEventListener('error', () => {
         if (sensor !== started) return;
@@ -283,7 +308,8 @@ export function createMotionSensorAccess(host: MotionWindow): MotionSensorAccess
   function listenForAttitude(): void {
     if (!host.DeviceOrientationEvent) {
       lost = {
-        code: 'SensorUnavailable', component: COMPONENT,
+        code: 'SensorUnavailable',
+        component: COMPONENT,
         detail: 'no orientation events on this device',
       };
       answerStart(err(lost.code, lost.component, lost.detail));
@@ -296,15 +322,24 @@ export function createMotionSensorAccess(host: MotionWindow): MotionSensorAccess
       // Null is how a browser says that it has no attitude. Read as zero it would be a level phone facing
       // north, with a measurement's confidence (ADR 0015); a missing sample is a dropout, which the pose
       // engine handles. Zero itself is a real angle.
-      if (alpha === null || beta === null || gamma === null ||
-          alpha === undefined || beta === undefined || gamma === undefined) {
+      if (
+        alpha === null ||
+        beta === null ||
+        gamma === null ||
+        alpha === undefined ||
+        beta === undefined ||
+        gamma === undefined
+      ) {
         return;
       }
       const screen = screenAngleDeg();
-      push({
-        timestampNs: Math.round((event.timeStamp ?? 0) * 1e6),
-        orientation: quaternionFromDeviceOrientation(alpha, beta, gamma, screen),
-      }, screen);
+      push(
+        {
+          timestampNs: Math.round((event.timeStamp ?? 0) * 1e6),
+          orientation: quaternionFromDeviceOrientation(alpha, beta, gamma, screen),
+        },
+        screen,
+      );
     };
 
     host.addEventListener('deviceorientation', listener);
@@ -342,13 +377,18 @@ export function createMotionSensorAccess(host: MotionWindow): MotionSensorAccess
       if (superseded()) return err('Cancelled', COMPONENT, 'stopped before permission was given');
       if (!permitted.ok) return permitted;
 
-      const first = new Promise<Result<void>>((resolve) => { answerStart = resolve; });
+      const first = new Promise<Result<void>>((resolve) => {
+        answerStart = resolve;
+      });
       if (!startSensor(requestedHz)) listenForAttitude();
-      void rates.then((granted) => { if (granted && !superseded()) listenForRates(); });
+      void rates.then((granted) => {
+        if (granted && !superseded()) listenForRates();
+      });
 
-      const deadline = setTimeout(() => answerStart(
-        err('SensorUnavailable', COMPONENT, 'the motion sensor sent no reading')),
-        FIRST_READING_DEADLINE_MS);
+      const deadline = setTimeout(
+        () => answerStart(err('SensorUnavailable', COMPONENT, 'the motion sensor sent no reading')),
+        FIRST_READING_DEADLINE_MS,
+      );
       const started = await first;
       clearTimeout(deadline);
       if (!started.ok && !superseded()) teardown();

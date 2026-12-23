@@ -3,9 +3,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { mapCoverage } from './coverage-map';
-import type {
-  CapturePlan, CoverageNode, CoverageState, NodeId,
-} from '../../../../contracts/ts/contracts';
+import type { CapturePlan, CoverageNode, CoverageState, NodeId } from '../../../../contracts/ts/contracts';
 
 /** A cell aimed by azimuth and elevation, built the way the core's FromAzimuthElevation builds. */
 function cell(id: NodeId, azimuthDeg: number, elevationDeg: number): CoverageNode {
@@ -13,8 +11,10 @@ function cell(id: NodeId, azimuthDeg: number, elevationDeg: number): CoverageNod
   const el = (elevationDeg * Math.PI) / 360;
   // Yaw about +Y then pitch about +X, the composition the core plans in, with the terms that are
   // zero left out.
-  const cosAz = Math.cos(az), sinAz = Math.sin(az);
-  const cosEl = Math.cos(el), sinEl = Math.sin(el);
+  const cosAz = Math.cos(az),
+    sinAz = Math.sin(az);
+  const cosEl = Math.cos(el),
+    sinEl = Math.sin(el);
   return {
     id,
     targetOrientation: {
@@ -34,8 +34,11 @@ function plan(...nodes: CoverageNode[]): CapturePlan {
 
 function coverage(...holes: number[]): CoverageState {
   return {
-    nodesTotal: 0, nodesSatisfied: 0, coveredSolidAngleFraction: 0,
-    holes: holes as NodeId[], underOverlapped: [],
+    nodesTotal: 0,
+    nodesSatisfied: 0,
+    coveredSolidAngleFraction: 0,
+    holes: holes as NodeId[],
+    underOverlapped: [],
   };
 }
 
@@ -59,7 +62,9 @@ describe('mapCoverage', () => {
     // Turning the phone right swings the looking direction toward +X, which is *decreasing* azimuth
     // in this project's convention. A mirrored map passes every test about spacing or symmetry.
     const [right, left] = mapCoverage(
-      plan(cell(1 as NodeId, -45, 0), cell(2 as NodeId, 45, 0)), nothingCovered);
+      plan(cell(1 as NodeId, -45, 0), cell(2 as NodeId, 45, 0)),
+      nothingCovered,
+    );
     expect(right.x).toBeGreaterThan(0.5);
     expect(left.x).toBeLessThan(0.5);
   });
@@ -67,7 +72,9 @@ describe('mapCoverage', () => {
   it('spreads a full turn across the whole width', () => {
     // Which way round as well as how far apart, since a mirror keeps the spacing.
     const cells = mapCoverage(
-      plan(cell(1 as NodeId, -90, 0), cell(2 as NodeId, 0, 0), cell(3 as NodeId, 90, 0)), nothingCovered);
+      plan(cell(1 as NodeId, -90, 0), cell(2 as NodeId, 0, 0), cell(3 as NodeId, 90, 0)),
+      nothingCovered,
+    );
     expect(cells[0].x).toBeCloseTo(0.75, 6);
     expect(cells[1].x).toBeCloseTo(0.5, 6);
     expect(cells[2].x).toBeCloseTo(0.25, 6);
@@ -82,7 +89,7 @@ describe('mapCoverage', () => {
     }
   });
 
-  it('puts the wrap seam at the map\'s edge, not down its middle', () => {
+  it("puts the wrap seam at the map's edge, not down its middle", () => {
     // The panel marks straight ahead down the middle, and leaves the seam to the map's own border.
     for (const azimuth of [180, -180]) {
       const [behind] = mapCoverage(plan(cell(1 as NodeId, azimuth, 0)), nothingCovered);
@@ -92,9 +99,7 @@ describe('mapCoverage', () => {
 
   it('marks the cells the core called holes and no others', () => {
     // Which cells are holes is the planner's answer, not a threshold worked out here.
-    const covered = mapCoverage(
-      plan(cell(1 as NodeId, 0, 0), cell(2 as NodeId, 30, 0)),
-      coverage(2));
+    const covered = mapCoverage(plan(cell(1 as NodeId, 0, 0), cell(2 as NodeId, 30, 0)), coverage(2));
     expect(covered.find((c) => c.node === 1)?.state).toBe('covered');
     expect(covered.find((c) => c.node === 2)?.state).toBe('hole');
   });

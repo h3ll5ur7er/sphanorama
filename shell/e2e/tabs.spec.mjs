@@ -2,36 +2,58 @@ import { expect } from '@playwright/test';
 import { existsSync } from 'node:fs';
 
 import {
-  captureOneCell, countCandidates, dist, lookAt, loseTheCamera, openPage, reload, resume, shootACell,
-  startCapturing, storedFiles, test, untilResumed, untilSaved,
+  captureOneCell,
+  countCandidates,
+  dist,
+  lookAt,
+  loseTheCamera,
+  openPage,
+  reload,
+  resume,
+  shootACell,
+  startCapturing,
+  storedFiles,
+  test,
+  untilResumed,
+  untilSaved,
 } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
 
 const rows = (page) => page.locator('#library-list li');
 
-const lastProject = (page) => page.evaluate(async () =>
-  Math.max(...(await window.sphanoramaCore.project.list()).value.map((project) => project.id)));
+const lastProject = (page) =>
+  page.evaluate(async () =>
+    Math.max(...(await window.sphanoramaCore.project.list()).value.map((project) => project.id)),
+  );
 
 /** Has a worker of another page hold a capture's photos, as a tab that is slow to end does. */
 async function holdPhotosOf(context, server, project) {
   const holder = await context.newPage();
   await holder.goto(new URL('/not-the-app', server.appUrl).href);
-  await holder.evaluate((name) => new Promise((resolve, reject) => {
-    const source = `onmessage = async ({ data }) => {
+  await holder.evaluate(
+    (name) =>
+      new Promise((resolve, reject) => {
+        const source = `onmessage = async ({ data }) => {
       const directory = await navigator.storage.getDirectory();
       const handle = await (await directory.getFileHandle(data)).createSyncAccessHandle();
       postMessage(handle.getSize());
     };`;
-    window.__holder = new Worker(URL.createObjectURL(new Blob([source])));
-    window.__holder.onmessage = resolve;
-    window.__holder.onerror = (event) => reject(new Error(event.message));
-    window.__holder.postMessage(name);
-  }), `sphanorama-capture-${project}`);
+        window.__holder = new Worker(URL.createObjectURL(new Blob([source])));
+        window.__holder.onmessage = resolve;
+        window.__holder.onerror = (event) => reject(new Error(event.message));
+        window.__holder.postMessage(name);
+      }),
+    `sphanorama-capture-${project}`,
+  );
   return { letGo: () => holder.evaluate(() => window.__holder.terminate()) };
 }
 
-test('two tabs capture side by side, and each capture has its own photos', async ({ page, context, server }) => {
+test('two tabs capture side by side, and each capture has its own photos', async ({
+  page,
+  context,
+  server,
+}) => {
   await openPage(page, server);
   await captureOneCell(page);
   const first = await lastProject(page);
@@ -67,8 +89,11 @@ test('two tabs capture side by side, and each capture has its own photos', async
   expect(await countCandidates(page)).toBe(15);
 });
 
-test('a capture that another tab has open is neither resumed nor deleted, and says why',
-  async ({ page, context, server }) => {
+test('a capture that another tab has open is neither resumed nor deleted, and says why', async ({
+  page,
+  context,
+  server,
+}) => {
   await openPage(page, server);
   await captureOneCell(page);
   const project = await lastProject(page);
@@ -90,8 +115,11 @@ test('a capture that another tab has open is neither resumed nor deleted, and sa
   expect(await countCandidates(second)).toBe(10);
 });
 
-test('a tab lists what another has captured since, and leaves it so when it opens it and starts another',
-  async ({ page, context, server }) => {
+test('a tab lists what another has captured since, and leaves it so when it opens it and starts another', async ({
+  page,
+  context,
+  server,
+}) => {
   await openPage(page, server);
   await captureOneCell(page);
   const older = await context.newPage();
@@ -114,8 +142,11 @@ test('a tab lists what another has captured since, and leaves it so when it open
   await expect(rows(older).nth(1)).toContainText('2 of');
 });
 
-test('a tab that opens a capture again has what another added to it meanwhile',
-  async ({ page, context, server }) => {
+test('a tab that opens a capture again has what another added to it meanwhile', async ({
+  page,
+  context,
+  server,
+}) => {
   await openPage(page, server);
   await captureOneCell(page);
   await reload(page);
@@ -134,27 +165,38 @@ test('a tab that opens a capture again has what another added to it meanwhile',
   expect(await countCandidates(page)).toBe(10);
 });
 
-test('a capture that another tab has deleted is not opened from what this one remembers',
-  async ({ page, context, server }) => {
+test('a capture that another tab has deleted is not opened from what this one remembers', async ({
+  page,
+  context,
+  server,
+}) => {
   await openPage(page, server);
   await captureOneCell(page);
   const second = await context.newPage();
   await openPage(second, server);
-  await page.evaluate(async (id) => {
-    await window.sphanoramaCore.captureSession.end();
-    await window.sphanoramaCore.project.delete(id);
-    await window.sphanoramaHost.flush();
-  }, await lastProject(page));
+  await page.evaluate(
+    async (id) => {
+      await window.sphanoramaCore.captureSession.end();
+      await window.sphanoramaCore.project.delete(id);
+      await window.sphanoramaHost.flush();
+    },
+    await lastProject(page),
+  );
 
   await second.locator('#resume').click();
   await expect(second.locator('#stage')).toContainText('not on this phone any more', { timeout: 15000 });
   await lookAt(second);
   await expect(second.locator('#library')).toBeHidden();
-  await expect.poll(async () => (await storedFiles(second)).map(({ name }) => name))
+  await expect
+    .poll(async () => (await storedFiles(second)).map(({ name }) => name))
     .toEqual(['sphanorama-probe']);
 });
 
-test('a reload waits for a worker that is slow to let go of the photos', async ({ page, context, server }) => {
+test('a reload waits for a worker that is slow to let go of the photos', async ({
+  page,
+  context,
+  server,
+}) => {
   await openPage(page, server);
   await captureOneCell(page);
   const project = await lastProject(page);

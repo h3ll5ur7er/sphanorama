@@ -25,7 +25,7 @@ async function walk(directory) {
   const found = [];
   for (const entry of await readdir(directory)) {
     const full = join(directory, entry);
-    if ((await stat(full)).isDirectory()) found.push(...await walk(full));
+    if ((await stat(full)).isDirectory()) found.push(...(await walk(full)));
     else found.push(full);
   }
   return found;
@@ -63,7 +63,9 @@ const url = (name) => `${base}${name}`.replace(/\/{2,}/g, '/');
 
 const filled = {
   __BUILD_ID__: buildId,
-  __PAGE_HASH__: createHash('sha256').update(await readFile(join(dist, 'index.html'))).digest('hex'),
+  __PAGE_HASH__: createHash('sha256')
+    .update(await readFile(join(dist, 'index.html')))
+    .digest('hex'),
   __NAMED_BY_CONTENT__: JSON.stringify(files.filter(namedByContent).map(url), null, 2),
   __SAME_NAME__: JSON.stringify(files.filter((name) => !namedByContent(name)).map(url), null, 2),
 };

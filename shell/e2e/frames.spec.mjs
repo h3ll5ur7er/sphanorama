@@ -9,15 +9,29 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import {
-  aimAtACell, countCandidates, dist, hold, openPage, shoot, shootACell, startCapturing,
-  test as phone, untilGuided, viewfinderIsLive,
+  aimAtACell,
+  countCandidates,
+  dist,
+  hold,
+  openPage,
+  shoot,
+  shootACell,
+  startCapturing,
+  test as phone,
+  untilGuided,
+  viewfinderIsLive,
 } from './support.mjs';
 
 const WIDTH = 1280;
 const HEIGHT = 960;
 
 /** Brightness and the two colours of each quarter: black, white, a red and a blue. */
-const QUARTERS = [[16, 128, 128], [235, 128, 128], [90, 100, 200], [60, 200, 100]];
+const QUARTERS = [
+  [16, 128, 128],
+  [235, 128, 128],
+  [90, 100, 200],
+  [60, 200, 100],
+];
 
 /** One picture as a Y4M film, in quarters that are all different, so that none of its turns looks right. */
 function film() {
@@ -38,75 +52,89 @@ function film() {
 }
 
 const test = phone.extend({
-  launchOptions: [async ({ launchOptions }, use, info) => {
-    const file = path.join(tmpdir(), `sphanorama-film-${process.pid}-${info.workerIndex}.y4m`);
-    writeFileSync(file, film());
-    await use({ ...launchOptions,
-      args: [...launchOptions.args, `--use-file-for-fake-video-capture=${file}`] });
-  }, { scope: 'worker' }],
+  launchOptions: [
+    async ({ launchOptions }, use, info) => {
+      const file = path.join(tmpdir(), `sphanorama-film-${process.pid}-${info.workerIndex}.y4m`);
+      writeFileSync(file, film());
+      await use({
+        ...launchOptions,
+        args: [...launchOptions.args, `--use-file-for-fake-video-capture=${file}`],
+      });
+    },
+    { scope: 'worker' },
+  ],
 });
 
 test.skip(!existsSync(dist), 'run: npm run build');
 
 /** Counts, on the page, what it reads back itself, and keeps every frame it makes of the video. */
-const watchThePage = (page) => page.addInitScript(() => {
-  window.__reads = 0;
-  window.__frames = [];
-  const read = CanvasRenderingContext2D.prototype.getImageData;
-  CanvasRenderingContext2D.prototype.getImageData = function (...args) {
-    window.__reads += 1;
-    return read.apply(this, args);
-  };
-  if (!window.VideoFrame) return;
-  window.VideoFrame = new Proxy(window.VideoFrame, {
-    construct(Real, args) {
-      const frame = new Real(...args);
-      window.__frames.push(frame);
-      return frame;
-    },
+const watchThePage = (page) =>
+  page.addInitScript(() => {
+    window.__reads = 0;
+    window.__frames = [];
+    const read = CanvasRenderingContext2D.prototype.getImageData;
+    CanvasRenderingContext2D.prototype.getImageData = function (...args) {
+      window.__reads += 1;
+      return read.apply(this, args);
+    };
+    if (!window.VideoFrame) return;
+    window.VideoFrame = new Proxy(window.VideoFrame, {
+      construct(Real, args) {
+        const frame = new Real(...args);
+        window.__frames.push(frame);
+        return frame;
+      },
+    });
   });
-});
 
 /** The same in the worker. A second listener gets the very frames that the worker's own code gets. */
-const watchTheWorker = (worker) => worker.evaluate(() => {
-  self.__reads = 0;
-  self.__frames = [];
-  const read = OffscreenCanvasRenderingContext2D.prototype.getImageData;
-  OffscreenCanvasRenderingContext2D.prototype.getImageData = function (...args) {
-    self.__reads += 1;
-    return read.apply(this, args);
-  };
-  self.addEventListener('message', ({ data }) => {
-    if (data.kind === 'video-frame') self.__frames.push(data.frame);
+const watchTheWorker = (worker) =>
+  worker.evaluate(() => {
+    self.__reads = 0;
+    self.__frames = [];
+    const read = OffscreenCanvasRenderingContext2D.prototype.getImageData;
+    OffscreenCanvasRenderingContext2D.prototype.getImageData = function (...args) {
+      self.__reads += 1;
+      return read.apply(this, args);
+    };
+    self.addEventListener('message', ({ data }) => {
+      if (data.kind === 'video-frame') self.__frames.push(data.frame);
+    });
   });
-});
 
 /** What was read back on one side, and of the frames it had, how many it had and how many are open. */
-const seenBy = (side) => side.evaluate(() => ({
-  reads: self.__reads,
-  frames: self.__frames.length,
-  // A closed frame has no format.
-  open: self.__frames.filter((frame) => frame.format !== null).length,
-}));
+const seenBy = (side) =>
+  side.evaluate(() => ({
+    reads: self.__reads,
+    frames: self.__frames.length,
+    // A closed frame has no format.
+    open: self.__frames.filter((frame) => frame.format !== null).length,
+  }));
 
 /** The first photo that the core kept: its size, and it drawn small. */
-const firstPhoto = (page, node) => page.evaluate(async (id) => {
-  const { captureSession } = window.sphanoramaCore;
-  const [first] = (await captureSession.candidates(id)).value;
-  const drawn = await captureSession.candidatePreview(id, first.id, 128);
-  return {
-    size: [first.frame.width, first.frame.height],
-    drawn: [drawn.value.width, drawn.value.height],
-    pixels: [...drawn.value.pixels],
-  };
-}, node);
+const firstPhoto = (page, node) =>
+  page.evaluate(async (id) => {
+    const { captureSession } = window.sphanoramaCore;
+    const [first] = (await captureSession.candidates(id)).value;
+    const drawn = await captureSession.candidatePreview(id, first.id, 128);
+    return {
+      size: [first.frame.width, first.frame.height],
+      drawn: [drawn.value.width, drawn.value.height],
+      pixels: [...drawn.value.pixels],
+    };
+  }, node);
 
-test('the core gets the same picture from the browser\'s own frames as from the page\'s canvas',
-  async ({ browser, server }) => {
+test("the core gets the same picture from the browser's own frames as from the page's canvas", async ({
+  browser,
+  server,
+}) => {
   const capture = async (withFrames) => {
     const context = await browser.newContext();
     const page = await context.newPage();
-    if (!withFrames) await page.addInitScript(() => { delete window.VideoFrame; });
+    if (!withFrames)
+      await page.addInitScript(() => {
+        delete window.VideoFrame;
+      });
     await watchThePage(page);
     await openPage(page, server);
     await startCapturing(page);
@@ -130,7 +158,10 @@ test('the core gets the same picture from the browser\'s own frames as from the 
   expect(Math.max(...apart)).toBeLessThanOrEqual(2);
 
   // And it is the film's: each quarter where it was, black and white all the way.
-  const { pixels, drawn: [width, height] } = byFrame.photo;
+  const {
+    pixels,
+    drawn: [width, height],
+  } = byFrame.photo;
   const at = (x, y) => {
     const from = (Math.floor(y * height) * width + Math.floor(x * width)) * 4;
     return pixels.slice(from, from + 3);
@@ -143,8 +174,10 @@ test('the core gets the same picture from the browser\'s own frames as from the 
   expect(blue).toBeGreaterThan(redOfBlue + 60);
 });
 
-test('only the pictures that the core takes are read, and every frame is closed',
-  async ({ page, server }) => {
+test('only the pictures that the core takes are read, and every frame is closed', async ({
+  page,
+  server,
+}) => {
   await watchThePage(page);
   await openPage(page, server);
   const [worker] = page.workers();
@@ -170,8 +203,14 @@ test('only the pictures that the core takes are read, and every frame is closed'
   expect((await seenBy(page)).open).toBe(0);
 });
 
-for (const [how, fails] of [['fails', true], ['draws nothing and does not say so', false]]) {
-  test(`where the worker's reading of a frame ${how}, the page's canvas takes over`, async ({ page, server }) => {
+for (const [how, fails] of [
+  ['fails', true],
+  ['draws nothing and does not say so', false],
+]) {
+  test(`where the worker's reading of a frame ${how}, the page's canvas takes over`, async ({
+    page,
+    server,
+  }) => {
     await watchThePage(page);
     await openPage(page, server);
     const [worker] = page.workers();

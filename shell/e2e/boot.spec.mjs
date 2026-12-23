@@ -24,16 +24,25 @@ test('the page says which build it is', async ({ page, server }) => {
 });
 
 withAnyPage('a page has the hooks of these tests only where a test asks for them', async ({ page }) => {
-  const hooks = () => page.evaluate(() =>
-    Object.keys(window).filter((name) => /sphanorama/i.test(name)).sort());
+  const hooks = () =>
+    page.evaluate(() =>
+      Object.keys(window)
+        .filter((name) => /sphanorama/i.test(name))
+        .sort(),
+    );
   const server = await serve();
   try {
     await openPage(page, server);
     expect(await hooks()).toEqual([]);
     await askForHooks(page);
     await reload(page);
-    expect(await hooks()).toEqual(['sphanoramaCameraCapabilities', 'sphanoramaCapture', 'sphanoramaCore',
-      'sphanoramaHooks', 'sphanoramaHost']);
+    expect(await hooks()).toEqual([
+      'sphanoramaCameraCapabilities',
+      'sphanoramaCapture',
+      'sphanoramaCore',
+      'sphanoramaHooks',
+      'sphanoramaHost',
+    ]);
   } finally {
     await server.close();
   }
@@ -41,11 +50,16 @@ withAnyPage('a page has the hooks of these tests only where a test asks for them
 
 test('leaving the page after the core has stopped raises no error', async ({ page, server }) => {
   const errors = [];
-  page.on('pageerror', (error) => { errors.push(error.message); });
+  page.on('pageerror', (error) => {
+    errors.push(error.message);
+  });
   await page.addInitScript(() => {
     const Real = window.Worker;
     window.Worker = class extends Real {
-      constructor(...args) { super(...args); window.__worker = this; }
+      constructor(...args) {
+        super(...args);
+        window.__worker = this;
+      }
     };
   });
   await openPage(page, server);
@@ -53,7 +67,9 @@ test('leaving the page after the core has stopped raises no error', async ({ pag
     window.__worker.dispatchEvent(new ErrorEvent('error', { message: 'out of memory' }));
     window.dispatchEvent(new Event('pagehide'));
     document.dispatchEvent(new Event('visibilitychange'));
-    await new Promise((done) => { setTimeout(done, 100); });
+    await new Promise((done) => {
+      setTimeout(done, 100);
+    });
   });
   expect(errors).toEqual([]);
 });

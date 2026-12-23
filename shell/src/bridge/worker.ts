@@ -27,8 +27,7 @@ const captureHost = createCaptureHost({
   onUnreadableFrame: () => scope.postMessage({ kind: 'unreadableFrame' }),
 });
 
-const exportHost = createExportHost(
-  (file) => scope.postMessage({ kind: 'file', file }, [file.bytes.buffer]));
+const exportHost = createExportHost((file) => scope.postMessage({ kind: 'file', file }, [file.bytes.buffer]));
 
 /** The call that a picture is sent for, straight before it. */
 const TICK = 'CaptureSessionManager.onMotion';
@@ -66,7 +65,10 @@ async function boot(seq: number, coreUrl: string): Promise<void> {
   runtime = await loadCoreRuntime(async () => factory({ sphHost: host, sphSpill: sink }));
 
   scope.postMessage({
-    kind: 'booted', seq, methods: runtime.methods(), spill: files !== null,
+    kind: 'booted',
+    seq,
+    methods: runtime.methods(),
+    spill: files !== null,
     motionSampleLayout: runtime.motionSampleLayout(),
     sameContracts: runtime.sameContracts(),
     storageError: documents.loadError(),
@@ -87,8 +89,11 @@ scope.onmessage = (event: MessageEvent<ToWorker>) => {
           const core = runtime;
           if (!core || !stores) throw new Error('the core is not loaded');
           const { method, args } = message;
-          const bytes = await callWithStores(stores, method, args, () => core.call(method, args))
-            .finally(() => { if (method === TICK) captureHost.dropPreviewFrame(); });
+          const bytes = await callWithStores(stores, method, args, () => core.call(method, args)).finally(
+            () => {
+              if (method === TICK) captureHost.dropPreviewFrame();
+            },
+          );
           // Transferred: the buffer was made by the call path and nothing here reads it again.
           scope.postMessage({ kind: 'result', seq: message.seq, bytes }, [bytes.buffer]);
           return;
@@ -112,7 +117,7 @@ scope.onmessage = (event: MessageEvent<ToWorker>) => {
             seq: message.seq,
             // What is true now: a flush after a recovery has saved everything, and one after a failed load
             // saves nothing (ADR 0079).
-            failing: documents ? documents.loadError() ?? documents.persistFailing() : null,
+            failing: documents ? (documents.loadError() ?? documents.persistFailing()) : null,
           });
           return;
         }

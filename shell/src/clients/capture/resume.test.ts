@@ -3,12 +3,21 @@ import { describe, expect, it } from 'vitest';
 
 import type { ProjectId, ProjectSummary, StatusCode } from '../../../../contracts/ts/contracts';
 import {
-  askWhileNotSaving, describeResumeRefusal, photoStorage, resumableProject, startOffer,
+  askWhileNotSaving,
+  describeResumeRefusal,
+  photoStorage,
+  resumableProject,
+  startOffer,
 } from './resume';
 import { describeFailure } from './status';
 
-function project(id: number, hasSession: boolean, title = `sphere ${id}`,
-                 photosMissing = false, sessionUnreadable = false): ProjectSummary {
+function project(
+  id: number,
+  hasSession: boolean,
+  title = `sphere ${id}`,
+  photosMissing = false,
+  sessionUnreadable = false,
+): ProjectSummary {
   return {
     id: id as ProjectId,
     title,
@@ -116,9 +125,7 @@ describe('startOffer', () => {
     const listed = { ok: true as const, value: [project(1, true), project(3, true)] };
     const offer = startOffer(listed, null, 'kept');
     expect(offer.resume).toBe(3);
-    expect(offer.message).toBe(
-      RESUME_OR_NEW,
-    );
+    expect(offer.message).toBe(RESUME_OR_NEW);
   });
 
   it('offers a new capture alone when nothing was captured into', () => {
@@ -146,11 +153,11 @@ describe('startOffer', () => {
       expect(question?.text).not.toMatch(/other tab/i);
     }
     // Files that do not answer look the same from here, and there a reload helps.
-    expect(startOffer({ ok: true, value: [] }, null, 'none').question?.text)
-      .toMatch(/reload.*private window/i);
+    expect(startOffer({ ok: true, value: [] }, null, 'none').question?.text).toMatch(
+      /reload.*private window/i,
+    );
     // And no hint of a capture that closing another tab would bring back.
-    expect(startOffer({ ok: true, value: [photosGone(3)] }, null, 'none').message)
-      .toBe(NEW_ONLY);
+    expect(startOffer({ ok: true, value: [photosGone(3)] }, null, 'none').message).toBe(NEW_ONLY);
   });
 
   it('asks when nothing is being saved, on top of what there is to ask anyway', () => {
@@ -159,13 +166,17 @@ describe('startOffer', () => {
     expect(asked.text).toMatch(/nothing is being saved.*reload first/i);
     expect(askWhileNotSaving(null, true).text).toMatch(/do not reload.*open one may be lost/i);
     const { question } = startOffer({ ok: true, value: [] }, null, 'none');
-    expect(askWhileNotSaving(question, false).text).toMatch(/nothing is being saved.*no place to keep photos/i);
+    expect(askWhileNotSaving(question, false).text).toMatch(
+      /nothing is being saved.*no place to keep photos/i,
+    );
   });
 
   it('does not read a listing that failed as one with nothing to resume', () => {
     // The line says that it could not tell, instead of "start a new capture" (ADR 0078).
     const status = {
-      code: 'StorageQuotaExceeded', component: 'ProjectManager', detail: 'full',
+      code: 'StorageQuotaExceeded',
+      component: 'ProjectManager',
+      detail: 'full',
     } as const;
     const offer = startOffer({ ok: false, status }, null, 'kept');
     expect(offer.resume).toBeNull();

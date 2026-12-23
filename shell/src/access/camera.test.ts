@@ -4,10 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { createCameraAccess } from './camera';
 
-function fakeMedia(behaviour: {
-  stream?: unknown;
-  error?: { name: string; message?: string };
-}) {
+function fakeMedia(behaviour: { stream?: unknown; error?: { name: string; message?: string } }) {
   return {
     getUserMedia: vi.fn(async () => {
       if (behaviour.error) {
@@ -15,14 +12,18 @@ function fakeMedia(behaviour: {
         error.name = behaviour.error.name;
         throw error;
       }
-      return behaviour.stream ?? {
-        getVideoTracks: () => [{
-          getSettings: () => ({ width: 1920, height: 1080 }),
-          getCapabilities: () => ({ torch: true }),
-          stop: vi.fn(),
-        }],
-        getTracks: () => [{ stop: vi.fn() }],
-      };
+      return (
+        behaviour.stream ?? {
+          getVideoTracks: () => [
+            {
+              getSettings: () => ({ width: 1920, height: 1080 }),
+              getCapabilities: () => ({ torch: true }),
+              stop: vi.fn(),
+            },
+          ],
+          getTracks: () => [{ stop: vi.fn() }],
+        }
+      );
     }),
   };
 }
@@ -42,16 +43,20 @@ describe('opening the camera', () => {
   it('reports the track frame rate, so the core has a camera-rate floor to apply', async () => {
     // The core floors a burst's pace with it (ADR 0018, ADR 0032). Frames asked for faster than the camera
     // makes them are copies of one exposure, and selection would rank a frame against itself.
-    const camera = createCameraAccess(fakeMedia({
-      stream: {
-        getVideoTracks: () => [{
-          getSettings: () => ({ width: 1280, height: 720, frameRate: 30 }),
-          getCapabilities: () => ({}),
-          stop: vi.fn(),
-        }],
-        getTracks: () => [{ stop: vi.fn() }],
-      },
-    }) as never);
+    const camera = createCameraAccess(
+      fakeMedia({
+        stream: {
+          getVideoTracks: () => [
+            {
+              getSettings: () => ({ width: 1280, height: 720, frameRate: 30 }),
+              getCapabilities: () => ({}),
+              stop: vi.fn(),
+            },
+          ],
+          getTracks: () => [{ stop: vi.fn() }],
+        },
+      }) as never,
+    );
     const result = await camera.open({ preferRearCamera: true });
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.value.maxBurstFps).toBe(30);
@@ -61,16 +66,20 @@ describe('opening the camera', () => {
     // The core's camera port answers from what this page last pushed (ADR 0045), and this app changes the
     // camera itself: one whose exposure has just been pinned long drops from 30 frames a second to 15.
     const settings = { width: 1280, height: 720, frameRate: 30 };
-    const camera = createCameraAccess(fakeMedia({
-      stream: {
-        getVideoTracks: () => [{
-          getSettings: () => settings,
-          getCapabilities: () => ({}),
-          stop: vi.fn(),
-        }],
-        getTracks: () => [{ stop: vi.fn() }],
-      },
-    }) as never);
+    const camera = createCameraAccess(
+      fakeMedia({
+        stream: {
+          getVideoTracks: () => [
+            {
+              getSettings: () => settings,
+              getCapabilities: () => ({}),
+              stop: vi.fn(),
+            },
+          ],
+          getTracks: () => [{ stop: vi.fn() }],
+        },
+      }) as never,
+    );
     const opened = await camera.open({ preferRearCamera: true });
     expect(opened.ok && opened.value.maxBurstFps).toBe(30);
 
@@ -78,8 +87,7 @@ describe('opening the camera', () => {
     settings.frameRate = 15;
 
     const now = camera.capabilities();
-    expect(now.maxBurstFps, 'the adapter answered from what open() saw, not from the track')
-      .toBe(15);
+    expect(now.maxBurstFps, 'the adapter answered from what open() saw, not from the track').toBe(15);
     expect(now.maxWidth).toBe(1280);
     expect(now.maxHeight).toBe(720);
   });
@@ -106,29 +114,31 @@ describe('opening the camera', () => {
     const now = camera.capabilities();
     expect(now.maxWidth, 'geometry').toBe(0);
     expect(now.maxBurstFps, 'rate').toBe(0);
-    expect(now.supportsExposureLock,
-      'a dead track was still promising an exposure lock').toBe(false);
+    expect(now.supportsExposureLock, 'a dead track was still promising an exposure lock').toBe(false);
     expect(now.supportsTorch, 'and a torch').toBe(false);
   });
 
   it('treats a rate that is not a measurement as no answer at all', async () => {
     // Zero is the contract's word for "the platform will not say".
     for (const frameRate of [Number.NaN, Number.POSITIVE_INFINITY, 0, -30, '30' as unknown]) {
-      const camera = createCameraAccess(fakeMedia({
-        stream: {
-          getVideoTracks: () => [{
-            getSettings: () => ({ width: 1280, height: 720, frameRate }),
-            getCapabilities: () => ({}),
-            stop: vi.fn(),
-          }],
-          getTracks: () => [{ stop: vi.fn() }],
-        },
-      }) as never);
+      const camera = createCameraAccess(
+        fakeMedia({
+          stream: {
+            getVideoTracks: () => [
+              {
+                getSettings: () => ({ width: 1280, height: 720, frameRate }),
+                getCapabilities: () => ({}),
+                stop: vi.fn(),
+              },
+            ],
+            getTracks: () => [{ stop: vi.fn() }],
+          },
+        }) as never,
+      );
       const result = await camera.open({ preferRearCamera: true });
       expect(result.ok).toBe(true);
       if (result.ok) {
-        expect(result.value.maxBurstFps, `a frameRate of ${String(frameRate)} became a real rate`)
-          .toBe(0);
+        expect(result.value.maxBurstFps, `a frameRate of ${String(frameRate)} became a real rate`).toBe(0);
       }
     }
   });
@@ -165,11 +175,13 @@ describe('opening the camera', () => {
           throw error;
         }
         return {
-          getVideoTracks: () => [{
-            getSettings: () => ({ width: 1280, height: 720 }),
-            getCapabilities: () => ({}),
-            stop: vi.fn(),
-          }],
+          getVideoTracks: () => [
+            {
+              getSettings: () => ({ width: 1280, height: 720 }),
+              getCapabilities: () => ({}),
+              stop: vi.fn(),
+            },
+          ],
           getTracks: () => [{ stop: vi.fn() }],
         };
       }),
@@ -188,7 +200,9 @@ describe('opening the camera', () => {
     const media = fakeMedia({});
     const camera = createCameraAccess(media as never);
     await camera.open({ preferRearCamera: true, preferredWidth: 1280 });
-    const video = (media.getUserMedia.mock.calls as unknown as Array<[{ video: Record<string, unknown> }]>)[0]?.[0].video;
+    const video = (
+      media.getUserMedia.mock.calls as unknown as Array<[{ video: Record<string, unknown> }]>
+    )[0]?.[0].video;
     expect(video?.width).toEqual({ ideal: 1280 });
   });
 
@@ -197,7 +211,9 @@ describe('opening the camera', () => {
     const media = fakeMedia({});
     const camera = createCameraAccess(media as never);
     await camera.open({ preferRearCamera: true, preferredWidth: 1280 });
-    const video = (media.getUserMedia.mock.calls as unknown as Array<[{ video: Record<string, unknown> }]>)[0]?.[0].video;
+    const video = (
+      media.getUserMedia.mock.calls as unknown as Array<[{ video: Record<string, unknown> }]>
+    )[0]?.[0].video;
     expect(video?.height).toBeUndefined();
   });
 
@@ -205,7 +221,9 @@ describe('opening the camera', () => {
     const media = fakeMedia({});
     const camera = createCameraAccess(media as never);
     await camera.open({ preferRearCamera: true, preferredWidth: 1280, preferredHeight: 960 });
-    const video = (media.getUserMedia.mock.calls as unknown as Array<[{ video: Record<string, unknown> }]>)[0]?.[0].video;
+    const video = (
+      media.getUserMedia.mock.calls as unknown as Array<[{ video: Record<string, unknown> }]>
+    )[0]?.[0].video;
     expect(video?.height).toEqual({ ideal: 960 });
   });
   it('maps a declined camera onto a permission failure', async () => {
@@ -230,7 +248,8 @@ describe('opening the camera', () => {
 
   it('keeps the underlying error text for diagnosis', async () => {
     const camera = createCameraAccess(
-      fakeMedia({ error: { name: 'NotAllowedError', message: 'user gesture required' } }) as never);
+      fakeMedia({ error: { name: 'NotAllowedError', message: 'user gesture required' } }) as never,
+    );
     const result = await camera.open({ preferRearCamera: true });
     if (!result.ok) expect(result.status.detail).toContain('user gesture required');
   });
@@ -271,28 +290,30 @@ describe('lifecycle', () => {
     expect(camera.capabilities().maxWidth).toBe(1920);
 
     await camera.open({ preferRearCamera: true });
-    expect(camera.muted(), 'the new camera was reported by the old one\'s state').toBe(false);
+    expect(camera.muted(), "the new camera was reported by the old one's state").toBe(false);
   });
 });
 
 /** A track that records what it was asked for, and reports the modes that the test says it settled on. */
-function fakeTrack(options: {
-  capabilities?: Record<string, unknown>;
-  /** What getSettings() reports after applyConstraints resolves. Defaults to what was asked. */
-  settleAs?: Record<string, string>;
-  rejectWith?: string;
-  /**
-   * Whether this camera can satisfy one advanced constraint set. One that it cannot is skipped as a whole,
-   * and that is no error (the spec): the track says nothing of it.
-   */
-  refuses?: (set: Record<string, unknown>) => boolean;
-  /** Settings the camera reports before anything is asked of it. */
-  initial?: Record<string, unknown>;
-  /** A track with no `getCapabilities` at all, which is optional. */
-  omitCapabilitiesApi?: boolean;
-  /** A `getCapabilities` that throws instead of answering. */
-  capabilitiesThrow?: string;
-} = {}) {
+function fakeTrack(
+  options: {
+    capabilities?: Record<string, unknown>;
+    /** What getSettings() reports after applyConstraints resolves. Defaults to what was asked. */
+    settleAs?: Record<string, string>;
+    rejectWith?: string;
+    /**
+     * Whether this camera can satisfy one advanced constraint set. One that it cannot is skipped as a whole,
+     * and that is no error (the spec): the track says nothing of it.
+     */
+    refuses?: (set: Record<string, unknown>) => boolean;
+    /** Settings the camera reports before anything is asked of it. */
+    initial?: Record<string, unknown>;
+    /** A track with no `getCapabilities` at all, which is optional. */
+    omitCapabilitiesApi?: boolean;
+    /** A `getCapabilities` that throws instead of answering. */
+    capabilitiesThrow?: string;
+  } = {},
+) {
   const applied: unknown[] = [];
   let settings: Record<string, unknown> = { width: 1920, height: 1080, ...options.initial };
   // Live until a test ends it. An ended track is not a missing one: its settings lose the size and keep the
@@ -306,9 +327,12 @@ function fakeTrack(options: {
     end() {
       readyState = 'ended';
       settings = Object.fromEntries(
-        Object.entries(settings).filter(([key]) => !['width', 'height', 'frameRate'].includes(key)));
+        Object.entries(settings).filter(([key]) => !['width', 'height', 'frameRate'].includes(key)),
+      );
     },
-    get readyState() { return readyState; },
+    get readyState() {
+      return readyState;
+    },
     getSettings: () => settings,
     getCapabilities: () => {
       if (options.capabilitiesThrow) {
@@ -316,14 +340,18 @@ function fakeTrack(options: {
         error.name = options.capabilitiesThrow;
         throw error;
       }
-      return options.capabilities ?? {
-        exposureMode: ['continuous', 'manual'],
-        whiteBalanceMode: ['continuous', 'manual'],
-        focusMode: ['continuous', 'manual'],
-      };
+      return (
+        options.capabilities ?? {
+          exposureMode: ['continuous', 'manual'],
+          whiteBalanceMode: ['continuous', 'manual'],
+          focusMode: ['continuous', 'manual'],
+        }
+      );
     },
     // Ends as the next constraint reaches it, as a track that is pulled away in the middle of a write does.
-    endOnNextConstraint() { endOnWrite = true; },
+    endOnNextConstraint() {
+      endOnWrite = true;
+    },
     async applyConstraints(constraints: unknown) {
       applied.push(constraints);
       if (endOnWrite) this.end();
@@ -410,11 +438,13 @@ describe('what the camera says it offers', () => {
   // Reported, and never used to decide what to ask for (ADR 0033), which the end of the next block tests.
   it('reports the modes the track lists, control by control', async () => {
     // Three different lists, or an adapter that read `focusMode` into all three would pass.
-    const track = fakeTrack({ capabilities: {
-      exposureMode: ['continuous', 'manual'],
-      whiteBalanceMode: ['continuous'],
-      focusMode: ['manual', 'single-shot'],
-    } });
+    const track = fakeTrack({
+      capabilities: {
+        exposureMode: ['continuous', 'manual'],
+        whiteBalanceMode: ['continuous'],
+        focusMode: ['manual', 'single-shot'],
+      },
+    });
     const camera = createCameraAccess(mediaWith(track) as never);
     await camera.open({ preferRearCamera: true });
 
@@ -442,8 +472,7 @@ describe('what the camera says it offers', () => {
     const opened = await camera.open({ preferRearCamera: true });
 
     expect(opened.ok).toBe(true);
-    expect(camera.offeredModes())
-      .toEqual({ exposure: null, whiteBalance: null, focus: null });
+    expect(camera.offeredModes()).toEqual({ exposure: null, whiteBalance: null, focus: null });
   });
 
   it('survives a getCapabilities that throws, rather than failing the open', async () => {
@@ -454,8 +483,7 @@ describe('what the camera says it offers', () => {
 
     expect(opened.ok).toBe(true);
     if (opened.ok) expect(opened.value.maxWidth).toBe(1920);
-    expect(camera.offeredModes())
-      .toEqual({ exposure: null, whiteBalance: null, focus: null });
+    expect(camera.offeredModes()).toEqual({ exposure: null, whiteBalance: null, focus: null });
   });
 
   it('treats a key that is not a list of modes as nothing reported', async () => {
@@ -482,8 +510,12 @@ describe('what the camera says it offers', () => {
 
     const modes = camera.offeredModes();
     // In a module, a write to a frozen object throws, and whoever does this hears of it.
-    expect(() => { (modes as { exposure: unknown }).exposure = ['nonsense']; }).toThrow();
-    expect(() => { (modes.exposure as string[]).push('nonsense'); }).toThrow();
+    expect(() => {
+      (modes as { exposure: unknown }).exposure = ['nonsense'];
+    }).toThrow();
+    expect(() => {
+      (modes.exposure as string[]).push('nonsense');
+    }).toThrow();
 
     expect(camera.offeredModes().exposure).toEqual(['continuous', 'manual']);
   });
@@ -494,7 +526,9 @@ describe('what the camera says it offers', () => {
     const camera = createCameraAccess(mediaWith(fakeTrack({ capabilities: {} })) as never);
 
     const silence = camera.offeredModes();
-    expect(() => { (silence as { exposure: unknown }).exposure = ['manual']; }).toThrow();
+    expect(() => {
+      (silence as { exposure: unknown }).exposure = ['manual'];
+    }).toThrow();
 
     await camera.open({ preferRearCamera: true });
     expect(camera.offeredModes().exposure).toBeNull();
@@ -554,8 +588,7 @@ describe('applying the locks', () => {
     track.endOnNextConstraint();
 
     const released = await camera.setLocks({ exposure: false, whiteBalance: false, focus: false });
-    expect(released.ok, 'a track that died mid-write reported the locks it used to hold')
-      .toBe(false);
+    expect(released.ok, 'a track that died mid-write reported the locks it used to hold').toBe(false);
     if (!released.ok) expect(released.status.detail).toContain('while its locks were being written');
   });
 

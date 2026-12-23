@@ -39,14 +39,22 @@ export function createQuestion(ui: QuestionElements): Asking {
       ui.text.textContent = question.text;
       ui.go.textContent = question.go;
       ui.stay.textContent = question.stay;
-      ui.go.onclick = () => { drop(); go(); };
-      ui.stay.onclick = () => { drop(); stay(); };
+      ui.go.onclick = () => {
+        drop();
+        go();
+      };
+      ui.stay.onclick = () => {
+        drop();
+        stay();
+      };
       ui.instead.hidden = true;
       ui.box.hidden = false;
       ui.stay.focus();
       ui.go.disabled = true;
       clearTimeout(timer);
-      timer = setTimeout(() => { ui.go.disabled = false; }, ANSWER_WAIT_MS);
+      timer = setTimeout(() => {
+        ui.go.disabled = false;
+      }, ANSWER_WAIT_MS);
     },
     drop,
   };

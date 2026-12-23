@@ -1,55 +1,143 @@
-:root { color-scheme: dark; --ink: #e3edeb; --muted: #93a6a3; --accent: #3ecdbb; --bg: #0d1514;
+:root {
+  color-scheme: dark;
+  --ink: #e3edeb;
+  --muted: #93a6a3;
+  --accent: #3ecdbb;
+  --bg: #0d1514;
   /* Captured cells, a hue away from the accent rather than a shade of it: the two states have
      to survive a bright screen outdoors, which is where this app is used. */
-  --captured: #8ee06a; }
-* { box-sizing: border-box; }
-html, body { height: 100%; margin: 0; background: var(--bg); color: var(--ink);
-  font: 14px/1.5 ui-sans-serif, system-ui, sans-serif; }
-#app { position: relative; height: 100dvh; overflow: hidden; }
+  --captured: #8ee06a;
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  height: 100%;
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font:
+    14px / 1.5 ui-sans-serif,
+    system-ui,
+    sans-serif;
+}
+#app {
+  position: relative;
+  height: 100dvh;
+  overflow: hidden;
+}
 
-#viewfinder { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
-  background: #000; }
+#viewfinder {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #000;
+}
 
-#horizon { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-#horizon line, #horizon circle { stroke: var(--accent); stroke-width: 1.2; fill: none;
-  vector-effect: non-scaling-stroke; opacity: .9; }
+#horizon {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+#horizon line,
+#horizon circle {
+  stroke: var(--accent);
+  stroke-width: 1.2;
+  fill: none;
+  vector-effect: non-scaling-stroke;
+  opacity: 0.9;
+}
 /*
  * The client writes `rotate(deg 50 50)`, which has the centre in it. With one from here the two would add
  * up to a turn about (100,100), and the horizon would sail across the viewfinder. Written down because 0 0
  * is the default only in SVG.
  */
-#horizon-group { transition: transform 80ms linear; transform-origin: 0 0; }
+#horizon-group {
+  transition: transform 80ms linear;
+  transform-origin: 0 0;
+}
 /* The ring chases the aim, so it is animated; a jump per sensor sample would read as a fault. */
-#reticle { transition: r 120ms linear; opacity: .55; stroke-dasharray: 4 3; }
-#reticle.locked { opacity: 1; stroke-dasharray: none; stroke-width: 2; }
+#reticle {
+  transition: r 120ms linear;
+  opacity: 0.55;
+  stroke-dasharray: 4 3;
+}
+#reticle.locked {
+  opacity: 1;
+  stroke-dasharray: none;
+  stroke-width: 2;
+}
 @media (prefers-reduced-motion: reduce) {
-  #horizon-group, #reticle { transition: none; }
+  #horizon-group,
+  #reticle {
+    transition: none;
+  }
 }
 
 /*
  * The cells, in exactly the box the video is painted into, since each is placed as a fraction of the
  * camera's frame (ADR 0028). Elements and not shapes in #horizon: see painter.ts.
  */
-#cell-layer { position: absolute; inset: 0; pointer-events: none; }
-.cell-ring { position: absolute; width: 26px; height: 26px; margin: -13px 0 0 -13px; }
-.cell-ring svg { width: 100%; height: 100%; overflow: visible; }
-.ring-track { fill: none; stroke: var(--accent); stroke-width: 1.5; opacity: .35; }
-.ring-fill { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linecap: round;
-  transition: stroke-dashoffset 120ms linear; }
+#cell-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.cell-ring {
+  position: absolute;
+  width: 26px;
+  height: 26px;
+  margin: -13px 0 0 -13px;
+}
+.cell-ring svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.ring-track {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  opacity: 0.35;
+}
+.ring-fill {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 120ms linear;
+}
 /* The cell being aimed at, so the one that matters is findable among the rest. */
-.cell-ring[data-target='true'] .ring-track { opacity: .9; stroke-width: 2; }
+.cell-ring[data-target="true"] .ring-track {
+  opacity: 0.9;
+  stroke-width: 2;
+}
 /*
  * Captured, by colour as well as by the fill: a ring that has been held on long enough to fire is
  * full too, and aim can rest on a captured cell to shoot it again (ADR 0041).
  */
-.cell-ring[data-captured='true'] .ring-fill { stroke: var(--captured); opacity: .85; }
-.cell-ring[data-captured='true'] .ring-track { stroke: var(--captured); opacity: .3; }
+.cell-ring[data-captured="true"] .ring-fill {
+  stroke: var(--captured);
+  opacity: 0.85;
+}
+.cell-ring[data-captured="true"] .ring-track {
+  stroke: var(--captured);
+  opacity: 0.3;
+}
 /*
  * A captured cell being aimed at takes its colour from the one and its weight from the other. Left
  * to the order of the rules above it would be the faintest ring on screen.
  */
-.cell-ring[data-captured='true'][data-target='true'] .ring-track {
-  stroke: var(--captured); opacity: .9; stroke-width: 2; }
+.cell-ring[data-captured="true"][data-target="true"] .ring-track {
+  stroke: var(--captured);
+  opacity: 0.9;
+  stroke-width: 2;
+}
 
 /*
  * The signpost to the cell to go to, on the side it is on. It stops short of the top edge and of the folded
@@ -57,18 +145,37 @@ html, body { height: 100%; margin: 0; background: var(--bg); color: var(--ink);
  *
  * No transition on the rotation: the bearing wraps at 360, and there an animation goes the long way round.
  */
-#target-arrow { position: absolute; display: grid; justify-items: center; gap: 2px;
-  left: var(--x); top: clamp(44px + env(safe-area-inset-top), var(--y),
-    100% - 140px - env(safe-area-inset-bottom));
-  transform: translate(-50%, -50%); pointer-events: none; }
+#target-arrow {
+  position: absolute;
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  left: var(--x);
+  top: clamp(44px + env(safe-area-inset-top), var(--y), 100% - 140px - env(safe-area-inset-bottom));
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
 /* Restated, because the `display` above outranks the browser's own rule for `hidden`. */
-#target-arrow[hidden] { display: none; }
-#target-arrow svg { width: 54px; height: 54px; fill: var(--accent); opacity: .85;
-  filter: drop-shadow(0 0 6px rgba(13, 21, 20, .8)); }
-.arrow-away { color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums;
-  text-shadow: 0 0 6px rgba(13, 21, 20, .95); }
+#target-arrow[hidden] {
+  display: none;
+}
+#target-arrow svg {
+  width: 54px;
+  height: 54px;
+  fill: var(--accent);
+  opacity: 0.85;
+  filter: drop-shadow(0 0 6px rgba(13, 21, 20, 0.8));
+}
+.arrow-away {
+  color: var(--accent);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 0 6px rgba(13, 21, 20, 0.95);
+}
 @media (prefers-reduced-motion: reduce) {
-  .ring-fill { transition: none; }
+  .ring-fill {
+    transition: none;
+  }
 }
 
 /*
@@ -76,45 +183,145 @@ html, body { height: 100%; margin: 0; background: var(--bg); color: var(--ink);
  * it. `vmin` because the circle is drawn to the shorter side. On a background of its own, since what
  * is behind it is whatever the camera sees.
  */
-#guidance-line { position: absolute; left: 50%; bottom: calc(50% + 11vmin);
-  transform: translateX(-50%); width: max-content; max-width: calc(100% - 36px);
-  display: grid; justify-items: center; gap: 4px; text-align: center; font-weight: 600; }
+#guidance-line {
+  position: absolute;
+  left: 50%;
+  bottom: calc(50% + 11vmin);
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 36px);
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  text-align: center;
+  font-weight: 600;
+}
 /* Above the open panel too, which on an upright phone reaches past the circle. */
-main:has(#panel[data-open='true']) #guidance-line { bottom: max(50% + 11vmin, 62% + 8px); }
-#guidance-line p { margin: 0; padding: 4px 12px; border-radius: 3px; background: var(--bg); }
-#guidance { font-size: 1.05rem; }
+main:has(#panel[data-open="true"]) #guidance-line {
+  bottom: max(50% + 11vmin, 62% + 8px);
+}
+#guidance-line p {
+  margin: 0;
+  padding: 4px 12px;
+  border-radius: 3px;
+  background: var(--bg);
+}
+#guidance {
+  font-size: 1.05rem;
+}
 /* Still in the page while empty, since a live region that appears with its text is not read out. */
-#guidance-line p:empty { padding: 0; }
+#guidance-line p:empty {
+  padding: 0;
+}
 
 /*
  * Capped, because it grows past the height of a phone, and the part that grows scrolls inside it.
  * Solid, because the text has to be read over whatever the camera sees.
  */
-#panel { position: absolute; left: 0; right: 0; bottom: 0; max-height: 62%;
-  padding: 12px 18px calc(12px + env(safe-area-inset-bottom)); background: var(--bg);
-  display: flex; flex-direction: column; gap: 8px; }
-#panel-bar { display: flex; align-items: center; justify-content: space-between; }
+#panel {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-height: 62%;
+  padding: 12px 18px calc(12px + env(safe-area-inset-bottom));
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+#panel-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
 /* The panel's side padding is inside the part that scrolls, which cuts off what hangs over its edge:
    focus outlines, and the coverage map's outermost dots. */
-#panel-details { overflow-y: auto; overscroll-behavior: contain; min-height: 0;
-  padding: 4px 18px; margin: 0 -18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
-#panel[data-open='false'] #panel-details { display: none; }
-h1 { margin: 0; font-size: 1rem; letter-spacing: .02em; }
-#stage { margin: 0; color: var(--accent); font-weight: 500; }
-#intro, #ask-text { margin: 0; }
+#panel-details {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+  padding: 4px 18px;
+  margin: 0 -18px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+#panel[data-open="false"] #panel-details {
+  display: none;
+}
+h1 {
+  margin: 0;
+  font-size: 1rem;
+  letter-spacing: 0.02em;
+}
+#stage {
+  margin: 0;
+  color: var(--accent);
+  font-weight: 500;
+}
+#intro,
+#ask-text {
+  margin: 0;
+}
 /* Far enough apart that reaching for one does not press the other. */
-#offers, #ask { display: flex; flex-wrap: wrap; gap: 20px 32px; }
-#ask-text { flex-basis: 100%; }
-#offers[hidden], #ask[hidden] { display: none; }
-dl { margin: 8px 0 0; display: grid; grid-template-columns: max-content 1fr; gap: 2px 14px;
-  font-family: ui-monospace, monospace; font-size: .78rem; }
-dt { color: var(--muted); }
-dd { margin: 0; }
-summary, footer { color: var(--muted); font-size: .85rem; }
-footer a { color: inherit; }
-button { padding: 10px 16px; border-radius: 3px; border: 1px solid var(--accent);
-  background: transparent; color: var(--accent); font: inherit; font-weight: 500; cursor: pointer; }
+#offers,
+#ask {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px 32px;
+}
+#ask-text {
+  flex-basis: 100%;
+}
+#offers[hidden],
+#ask[hidden] {
+  display: none;
+}
+dl {
+  margin: 8px 0 0;
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px 14px;
+  font-family: ui-monospace, monospace;
+  font-size: 0.78rem;
+}
+dt {
+  color: var(--muted);
+}
+dd {
+  margin: 0;
+}
+summary,
+footer {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+footer a {
+  color: inherit;
+}
+button {
+  padding: 10px 16px;
+  border-radius: 3px;
+  border: 1px solid var(--accent);
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
 /* The press most likely meant: going on with a capture where there is one, starting where not. */
-#resume, #resume[hidden] ~ #enable, #ask-stay { background: var(--accent); color: var(--bg); }
-button:disabled { opacity: .45; cursor: default; }
-:is(button, summary, a):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#resume,
+#resume[hidden] ~ #enable,
+#ask-stay {
+  background: var(--accent);
+  color: var(--bg);
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+:is(button, summary, a):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

@@ -5,8 +5,13 @@ import type { BuildId, Status } from '../../../../contracts/ts/contracts';
 import { createExporter, sphereFileName, type WrittenFile } from './export';
 import type { Answered } from './refusals';
 
-beforeEach(() => { vi.useFakeTimers(); });
-afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 type Outcome = Awaited<ReturnType<WrittenFile['handOver']>>;
 
@@ -18,29 +23,41 @@ const SECOND = 2 as BuildId;
 function awaited<T>() {
   let answer!: (value: T) => void;
   let fail!: (reason: unknown) => void;
-  const promise = new Promise<T>((resolve, reject) => { answer = resolve; fail = reject; });
+  const promise = new Promise<T>((resolve, reject) => {
+    answer = resolve;
+    fail = reject;
+  });
   return { promise, answer, fail };
 }
 
 function setUp(shares = true) {
   const ui = {
-    box: document.createElement('div'), button: document.createElement('button'),
+    box: document.createElement('div'),
+    button: document.createElement('button'),
     note: document.createElement('p'),
   };
   ui.note.textContent = ABOUT;
   const handOver = vi.fn<() => Promise<Outcome>>(async () => 'saved');
   const file: WrittenFile = { name: 'sphere.jpg', handOver };
-  const write = vi.fn<(build: BuildId) => Promise<Answered<WrittenFile>>>(
-    async () => ({ ok: true, value: file }));
+  const write = vi.fn<(build: BuildId) => Promise<Answered<WrittenFile>>>(async () => ({
+    ok: true,
+    value: file,
+  }));
   const exporter = createExporter(ui, write, shares);
   const settle = () => vi.advanceTimersByTimeAsync(0);
-  const press = async () => { ui.button.click(); await settle(); };
+  const press = async () => {
+    ui.button.click();
+    await settle();
+  };
   return { ui, write, handOver, file, exporter, press, settle, note: () => ui.note.textContent };
 }
 
 describe('handing the panorama over', () => {
   it('is on screen for a build that has one, under what the phone does with a file', () => {
-    for (const [shares, label] of [[true, 'Share'], [false, 'Save']] as const) {
+    for (const [shares, label] of [
+      [true, 'Share'],
+      [false, 'Save'],
+    ] as const) {
       const { ui, exporter } = setUp(shares);
       expect(ui.box.hidden).toBe(true);
       exporter.offer(FIRST);
@@ -77,8 +94,7 @@ describe('handing the panorama over', () => {
     expect(write).toHaveBeenCalledTimes(1);
   });
 
-  it('takes no second press while the file is made, and one after a while if a sheet says nothing',
-     async () => {
+  it('takes no second press while the file is made, and one after a while if a sheet says nothing', async () => {
     const { ui, exporter, handOver, press, write, note } = setUp();
     const written = awaited<Answered<WrittenFile>>();
     write.mockReturnValueOnce(written.promise);
@@ -107,8 +123,10 @@ describe('handing the panorama over', () => {
   it('says what to do where the panorama is gone, and asks again on the next press', async () => {
     const said = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { ui, exporter, write, handOver, press, note } = setUp();
-    write.mockResolvedValueOnce({ ok: false,
-      status: { code: 'NotFound', component: 'PanoramaBuildManager', detail: 'no such build' } as Status });
+    write.mockResolvedValueOnce({
+      ok: false,
+      status: { code: 'NotFound', component: 'PanoramaBuildManager', detail: 'no such build' } as Status,
+    });
     exporter.offer(FIRST);
     await press();
     expect(note()).toBe('The file was not made. This build is not in the app any more. Build again.');
@@ -150,7 +168,7 @@ describe('handing the panorama over', () => {
 });
 
 describe('what the file is called', () => {
-  it('says what it is and when it was taken, by the phone\'s own clock', () => {
+  it("says what it is and when it was taken, by the phone's own clock", () => {
     expect(sphereFileName(new Date(2026, 11, 3, 9, 5))).toBe('sphere-2026-12-03-0905.jpg');
     expect(sphereFileName(null)).toBe('sphere.jpg');
   });

@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { CaptureGuidance, NodeId } from '../../../../contracts/ts/contracts';
 import {
-  RETICLE_LOCKED_RADIUS, RETICLE_MAX_RADIUS, describeGuidance, reticleRadius,
+  RETICLE_LOCKED_RADIUS,
+  RETICLE_MAX_RADIUS,
+  describeGuidance,
+  reticleRadius,
   unwrapDegrees,
 } from './guidance';
 
@@ -25,8 +28,9 @@ describe('reticleRadius', () => {
     for (const cone of [Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NaN, 0, -5]) {
       const radius = reticleRadius(90, cone);
       expect(Number.isFinite(radius), `a cone of ${cone} produced a radius of ${radius}`).toBe(true);
-      expect(radius, `the reticle locked onto a cell 90 degrees away, on a cone of ${cone}`)
-        .toBe(RETICLE_MAX_RADIUS);
+      expect(radius, `the reticle locked onto a cell 90 degrees away, on a cone of ${cone}`).toBe(
+        RETICLE_MAX_RADIUS,
+      );
     }
   });
 
@@ -59,7 +63,6 @@ describe('reticleRadius', () => {
     expect(reticleRadius(4, 4)).toBe(RETICLE_LOCKED_RADIUS);
     expect(reticleRadius(200, 4)).toBe(RETICLE_MAX_RADIUS);
   });
-
 });
 
 describe('describeGuidance', () => {
@@ -75,8 +78,10 @@ describe('describeGuidance', () => {
     ['AlreadyCaptured', 'cell 7 · already captured · 5/32 done'],
     // Neither of these is about one cell. The first is still shown when guidance has moved on.
     ['TooFast', 'moved while capturing, nothing kept · 5/32 done'],
-    ['SensorSilent',
-      'the motion sensor stopped reporting, nothing kept · hold the phone in your hand · 5/32 done'],
+    [
+      'SensorSilent',
+      'the motion sensor stopped reporting, nothing kept · hold the phone in your hand · 5/32 done',
+    ],
     ['SphereDone', 'sphere complete · 5/32 done'],
   ] as const)('says %s in words', (action, line) => {
     expect(says({ action }).line).toBe(line);
@@ -88,8 +93,7 @@ describe('describeGuidance', () => {
     expect(line('Seek', 7)).toBe('retake cell 7 · 5/32 done');
     expect(line('Seek', 2)).toBe('cell 7 · 5/32 done');
     expect(line('AlreadyCaptured', 2)).toBe('cell 7 · already captured · retake cell 2 · 5/32 done');
-    expect(line('AlreadyCaptured', 2, 9))
-      .toBe('cell 7 · already captured · retake cells 2, 9 · 5/32 done');
+    expect(line('AlreadyCaptured', 2, 9)).toBe('cell 7 · already captured · retake cells 2, 9 · 5/32 done');
     // In front of a cell it says what to do there.
     expect(line('HoldStill', 7)).toBe('cell 7 · hold still · 5/32 done');
     expect(line('CellDone', 2)).toBe('cell 7 · captured · 5/32 done');
@@ -107,8 +111,9 @@ describe('describeGuidance', () => {
   });
 
   it('notes that the camera kept its settings locked, whatever else there is to say', () => {
-    expect(says({ action: 'CellDone', cameraStillLocked: true }).line)
-      .toBe('cell 7 · captured · 5/32 done · camera settings still locked, trying again');
+    expect(says({ action: 'CellDone', cameraStillLocked: true }).line).toBe(
+      'cell 7 · captured · 5/32 done · camera settings still locked, trying again',
+    );
   });
 });
 

@@ -7,12 +7,16 @@
  * call each other, so a client is between them (ADR 0086).
  */
 import type {
-  BuildId, BuildProgress, BuildStage, CapturePlan, CoverageGap, FoundGaps, FramePreview,
+  BuildId,
+  BuildProgress,
+  BuildStage,
+  CapturePlan,
+  CoverageGap,
+  FoundGaps,
+  FramePreview,
 } from '../../../../contracts/ts/contracts';
 import type { Exporter } from './export';
-import {
-  BUILDING, FILLING, READING, refused, STARTING, unanswered, type Answered,
-} from './refusals';
+import { BUILDING, FILLING, READING, refused, STARTING, unanswered, type Answered } from './refusals';
 
 export interface BuildCore {
   start(): Promise<Answered<BuildId>>;
@@ -56,13 +60,13 @@ const doing: Partial<Record<BuildStage, string>> = {
  * picture does not: a frame that the sensor placed is degrees out, and looks like a bad stitch. Each of
  * those is a piece of its own in the core's count.
  */
-export function describePlacement(
-  { framesTotal, framesPlacedBySensor, pieces }: BuildProgress,
-): string {
+export function describePlacement({ framesTotal, framesPlacedBySensor, pieces }: BuildProgress): string {
   const said: string[] = [];
   if (framesPlacedBySensor > 0) {
-    said.push(`${framesPlacedBySensor} of ${framesTotal} frames could not be matched and`
-      + ` ${framesPlacedBySensor === 1 ? 'was' : 'were'} placed by the sensor.`);
+    said.push(
+      `${framesPlacedBySensor} of ${framesTotal} frames could not be matched and` +
+        ` ${framesPlacedBySensor === 1 ? 'was' : 'were'} placed by the sensor.`,
+    );
   }
   const matched = pieces - framesPlacedBySensor;
   if (matched > 1) {
@@ -77,9 +81,7 @@ export function describePlacement(
  * `wasWhole` is whether every planned cell was shot when the build read the capture, and `canFill`
  * whether the capture could take more cells now. One gap is one cell to shoot, not one hole (ADR 0084).
  */
-export function describeGaps(
-  gaps: readonly CoverageGap[], wasWhole: boolean, canFill: boolean,
-): string {
+export function describeGaps(gaps: readonly CoverageGap[], wasWhole: boolean, canFill: boolean): string {
   if (gaps.length === 0) return 'Nothing the capture planned is missing.';
   if (!wasWhole && canFill) {
     return 'It has none of the cells you captured since it started. Build again to add them.';
@@ -88,8 +90,10 @@ export function describeGaps(
   // A seam a few directions wide is open all the same, and "0%" would read as nothing.
   const share = percent < 0.05 ? 'under 0.1%' : `about ${percent.toFixed(1)}%`;
   if (!wasWhole) {
-    return `${share[0].toUpperCase()}${share.slice(1)} of the sphere is still open.`
-      + ' Capture the cells that are left, then build again.';
+    return (
+      `${share[0].toUpperCase()}${share.slice(1)} of the sphere is still open.` +
+      ' Capture the cells that are left, then build again.'
+    );
   }
   const open = `Your photos leave ${share} of the sphere open.`;
   const cells = gaps.length === 1 ? '1 cell' : `${gaps.length} cells`;
@@ -105,10 +109,14 @@ export function describeGaps(
  * page to paint the progress.
  */
 export function yieldWhile(busy: () => boolean, retryMs = 50): () => Promise<void> {
-  return () => new Promise((resolve) => {
-    const check = () => { if (busy()) setTimeout(check, retryMs); else resolve(); };
-    setTimeout(check, 0);
-  });
+  return () =>
+    new Promise((resolve) => {
+      const check = () => {
+        if (busy()) setTimeout(check, retryMs);
+        else resolve();
+      };
+      setTimeout(check, 0);
+    });
 }
 
 /** Where the capture is, as far as whether a build may take the core's thread. */
@@ -128,8 +136,7 @@ export interface CaptureState {
  * would leave their cell out (ADR 0093).
  */
 export function captureNeedsCore(capture: CaptureState): boolean {
-  return capture.saving
-    || (!capture.stopped && (capture.arming || capture.armed || capture.firing));
+  return capture.saving || (!capture.stopped && (capture.arming || capture.armed || capture.firing));
 }
 
 /** How far the build is. What a fill came to is said of one that is built. */
@@ -140,7 +147,9 @@ type Stand = 'building' | 'built' | 'failed';
  * held for one step of the build at a time (ADR 0070): see `yieldWhile`.
  */
 export function createBuildClient(
-  ui: BuildElements, core: BuildCore, paint: PaintPanorama,
+  ui: BuildElements,
+  core: BuildCore,
+  paint: PaintPanorama,
   yieldToPage: () => Promise<void> = yieldWhile(() => false),
   filled: (plan: CapturePlan) => void = () => {},
   // Whether the capture could act on a fill now: the core still answers, so a fill starts a capture
@@ -213,8 +222,7 @@ export function createBuildClient(
     await yieldToPage();
     const preview = await core.preview(started.value);
     if (!preview.ok) {
-      say('failed',
-          refused('The build finished, but its picture cannot be shown.', preview.status, READING));
+      say('failed', refused('The build finished, but its picture cannot be shown.', preview.status, READING));
       return;
     }
     paint(ui.canvas, preview.value);
@@ -229,7 +237,8 @@ export function createBuildClient(
     await yieldToPage();
     // Caught here rather than by `build`: the panorama is on screen, and a worker that goes away
     // now takes only this sentence with it, as a refused judgement does (ADR 0085).
-    const gaps = await core.gaps(started.value)
+    const gaps = await core
+      .gaps(started.value)
       .catch((reason: unknown) => ({ ok: false, status: reason }) as const);
     if (!gaps.ok) {
       console.error('sphanorama: the gaps of a build could not be judged', gaps.status);
@@ -256,8 +265,7 @@ export function createBuildClient(
     if (!answer.ok && !canFill()) {
       // Withdrawn for good, because the photos of the retake will be newer than these gaps.
       withdraw();
-      say('built', 'The cell you are retaking has to be captured first. Then press '
-        + '"Build a preview" again.');
+      say('built', 'The cell you are retaking has to be captured first. Then press "Build a preview" again.');
       return;
     }
     if (!answer.ok) {

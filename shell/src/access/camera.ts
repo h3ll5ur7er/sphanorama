@@ -55,8 +55,7 @@ export interface LockModes {
 }
 
 // Frozen because every camera that reports nothing hands out this same value.
-const NOTHING_REPORTED: LockModes =
-  Object.freeze({ exposure: null, whiteBalance: null, focus: null });
+const NOTHING_REPORTED: LockModes = Object.freeze({ exposure: null, whiteBalance: null, focus: null });
 
 export interface CameraAccess {
   open(spec: CameraOpenSpec): Promise<Result<CameraCapabilities>>;
@@ -121,15 +120,18 @@ const MODE_OF: Record<keyof LockState, string> = {
 
 /** Whether the settings this track reports say the camera has stopped moving this control. */
 function holding(settings: Record<string, unknown>, key: keyof LockState): boolean {
-  return HOLDING_MODES.includes(settings[MODE_OF[key]] as typeof HOLDING_MODES[number]);
+  return HOLDING_MODES.includes(settings[MODE_OF[key]] as (typeof HOLDING_MODES)[number]);
 }
 
 /**
  * One constraint set: this lock, this mode, and whatever that mode needs. One lock to a set, because a
  * set is applied only if all of it can be: with the three in one, a refused exposure loses the focus.
  */
-function constraintFor(key: keyof LockState, mode: string,
-                       settings: Record<string, unknown>): Record<string, unknown> {
+function constraintFor(
+  key: keyof LockState,
+  mode: string,
+  settings: Record<string, unknown>,
+): Record<string, unknown> {
   const set: Record<string, unknown> = { [MODE_OF[key]]: mode };
   // What the camera is metering at now, which is the exposure the cell was framed at.
   if (key === 'exposure' && mode === 'manual' && typeof settings.exposureTime === 'number') {
@@ -147,7 +149,7 @@ function statusFor(name: string) {
     case 'NotFoundError':
     case 'OverconstrainedError':
       return 'CameraUnavailable' as const;
-    case 'NotReadableError':   // the camera exists but another app holds it
+    case 'NotReadableError': // the camera exists but another app holds it
       return 'Busy' as const;
     default:
       return 'Internal' as const;
@@ -155,8 +157,10 @@ function statusFor(name: string) {
 }
 
 /** One reading of a track, so `open` and `capabilities` cannot answer differently about a camera. */
-function describe(settings: Record<string, unknown>,
-                  capabilities: Record<string, unknown>): CameraCapabilities {
+function describe(
+  settings: Record<string, unknown>,
+  capabilities: Record<string, unknown>,
+): CameraCapabilities {
   const rate = settings.frameRate;
   return {
     maxWidth: (settings.width as number | undefined) ?? 0,
@@ -182,8 +186,11 @@ export function createCameraAccess(media: MediaDevices | undefined): CameraAcces
     async open(spec: CameraOpenSpec) {
       if (!media?.getUserMedia) {
         // No mediaDevices means an insecure origin far more often than a device without a camera.
-        return err<CameraCapabilities>('Unsupported', COMPONENT,
-          'no media devices — the page must be served over https');
+        return err<CameraCapabilities>(
+          'Unsupported',
+          COMPONENT,
+          'no media devices — the page must be served over https',
+        );
       }
 
       // `ideal` is scored rather than obeyed: getUserMedia picks the device with the best combined score.
@@ -237,8 +244,11 @@ export function createCameraAccess(media: MediaDevices | undefined): CameraAcces
         return ok(describe(settings as unknown as Record<string, unknown>, capabilities));
       } catch (cause) {
         const error = cause as { name?: string; message?: string };
-        return err<CameraCapabilities>(statusFor(error.name ?? ''), COMPONENT,
-          `${error.name ?? 'Error'}: ${error.message ?? String(cause)}`);
+        return err<CameraCapabilities>(
+          statusFor(error.name ?? ''),
+          COMPONENT,
+          `${error.name ?? 'Error'}: ${error.message ?? String(cause)}`,
+        );
       }
     },
 
@@ -249,9 +259,11 @@ export function createCameraAccess(media: MediaDevices | undefined): CameraAcces
       if (!track || !stillLive(track)) return describe({}, {});
       let offered: Record<string, unknown> = {};
       try {
-        offered = ((track as MediaStreamTrack & {
-          getCapabilities?: () => MediaTrackCapabilities;
-        }).getCapabilities?.() ?? {}) as Record<string, unknown>;
+        offered = ((
+          track as MediaStreamTrack & {
+            getCapabilities?: () => MediaTrackCapabilities;
+          }
+        ).getCapabilities?.() ?? {}) as Record<string, unknown>;
       } catch {
         // Nothing reported, as in `open`.
       }
@@ -272,9 +284,11 @@ export function createCameraAccess(media: MediaDevices | undefined): CameraAcces
     },
 
     async setLocks(wanted: LockState) {
-      const track = active?.getVideoTracks()[0] as (MediaStreamTrack & {
-        applyConstraints?(constraints: unknown): Promise<void>;
-      }) | undefined;
+      const track = active?.getVideoTracks()[0] as
+        | (MediaStreamTrack & {
+            applyConstraints?(constraints: unknown): Promise<void>;
+          })
+        | undefined;
       // The core asks for its locks back without knowing whether the camera is still there.
       if (!track || !stillLive(track)) {
         return err<LockState>('CameraUnavailable', COMPONENT, 'no live camera track');
@@ -308,8 +322,11 @@ export function createCameraAccess(media: MediaDevices | undefined): CameraAcces
       // of a second, and a track that ends meanwhile keeps the last lock's modes in its settings, so it
       // would report locks held by a camera that is gone.
       if (!stillLive(track)) {
-        return err<LockState>('CameraUnavailable', COMPONENT,
-                              'the camera went away while its locks were being written');
+        return err<LockState>(
+          'CameraUnavailable',
+          COMPONENT,
+          'the camera went away while its locks were being written',
+        );
       }
       const settled = track.getSettings() as Record<string, unknown>;
       return ok<LockState>({

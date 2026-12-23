@@ -22,21 +22,33 @@ function createRing(layer: HTMLElement, node: NodeId): (ring: RingMark | null) =
   // For the tests, which could not otherwise see one cell's element handed to another.
   host.dataset.node = String(node);
   host.innerHTML =
-    `<svg viewBox="0 0 24 24" aria-hidden="true">`
-    + `<circle class="ring-track" cx="12" cy="12" r="${RADIUS}"></circle>`
+    `<svg viewBox="0 0 24 24" aria-hidden="true">` +
+    `<circle class="ring-track" cx="12" cy="12" r="${RADIUS}"></circle>` +
     // Turned so that the fill starts at the top, as a clock does, and not at three o'clock.
-    + `<circle class="ring-fill" cx="12" cy="12" r="${RADIUS}" transform="rotate(-90 12 12)"></circle>`
-    + `</svg>`;
+    `<circle class="ring-fill" cx="12" cy="12" r="${RADIUS}" transform="rotate(-90 12 12)"></circle>` +
+    `</svg>`;
   const arc = host.querySelector('.ring-fill') as SVGCircleElement;
   // One dash as long as the circumference, slid back by what is not filled yet.
   arc.style.strokeDasharray = CIRCUMFERENCE.toFixed(3);
 
-  const hidden = whenNew((now: boolean) => { host.hidden = now; });
-  const left = whenNew((now: string) => { host.style.left = now; });
-  const top = whenNew((now: string) => { host.style.top = now; });
-  const target = whenNew((now: string) => { host.dataset.target = now; });
-  const captured = whenNew((now: string) => { host.dataset.captured = now; });
-  const unfilled = whenNew((now: string) => { arc.style.strokeDashoffset = now; });
+  const hidden = whenNew((now: boolean) => {
+    host.hidden = now;
+  });
+  const left = whenNew((now: string) => {
+    host.style.left = now;
+  });
+  const top = whenNew((now: string) => {
+    host.style.top = now;
+  });
+  const target = whenNew((now: string) => {
+    host.dataset.target = now;
+  });
+  const captured = whenNew((now: string) => {
+    host.dataset.captured = now;
+  });
+  const unfilled = whenNew((now: string) => {
+    arc.style.strokeDashoffset = now;
+  });
   layer.append(host);
 
   return (ring) => {
@@ -54,13 +66,19 @@ function createRing(layer: HTMLElement, node: NodeId): (ring: RingMark | null) =
 function createArrow(host: HTMLElement): (arrow: ArrowMark | null) => void {
   const glyph = host.querySelector<SVGElement>('svg');
   const away = host.querySelector<HTMLElement>('.arrow-away');
-  const hidden = whenNew((now: boolean) => { host.hidden = now; });
+  const hidden = whenNew((now: boolean) => {
+    host.hidden = now;
+  });
   // Where it is wanted. The stylesheet knows what else is on the screen, and keeps it clear.
   const x = whenNew((now: string) => host.style.setProperty('--x', now));
   const y = whenNew((now: string) => host.style.setProperty('--y', now));
   // The glyph alone is turned, or the distance under it would stand on its head.
-  const turn = whenNew((now: string) => { if (glyph !== null) glyph.style.transform = now; });
-  const distance = whenNew((now: string) => { if (away !== null) away.textContent = now; });
+  const turn = whenNew((now: string) => {
+    if (glyph !== null) glyph.style.transform = now;
+  });
+  const distance = whenNew((now: string) => {
+    if (away !== null) away.textContent = now;
+  });
 
   return (arrow) => {
     hidden(arrow === null);

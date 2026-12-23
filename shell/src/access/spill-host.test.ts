@@ -29,7 +29,9 @@ const get = (host: ReturnType<typeof hostOn>, frame: number, length = 16) => {
   return into[0];
 };
 
-const spoil = (disk: FakeDisk, name: string) => { disk.bytes(name)[20] ^= 0xff; };
+const spoil = (disk: FakeDisk, name: string) => {
+  disk.bytes(name)[20] ^= 0xff;
+};
 
 /** The copy written last, going by the counter in it. */
 const newest = (disk: FakeDisk) => {
@@ -161,10 +163,22 @@ describe('the photos of a project, on the disk', () => {
 describe('a tab that dies while it writes', () => {
   // Every kind of change: a first photo, one beside it, one written again, one in a hole, and the last.
   const steps: Array<{ frame: number; fill: number | null }> = [
-    { frame: 1, fill: 11 }, { frame: 2, fill: 22 }, { frame: 3, fill: 33 }, { frame: 1, fill: 44 },
-    { frame: 2, fill: null }, { frame: 4, fill: 55 }, { frame: 5, fill: 66 }, { frame: 3, fill: null },
-    { frame: 4, fill: null }, { frame: 6, fill: 77 }, { frame: 1, fill: null }, { frame: 7, fill: 88 },
-    { frame: 5, fill: null }, { frame: 7, fill: null }, { frame: 6, fill: null }, { frame: 8, fill: 99 },
+    { frame: 1, fill: 11 },
+    { frame: 2, fill: 22 },
+    { frame: 3, fill: 33 },
+    { frame: 1, fill: 44 },
+    { frame: 2, fill: null },
+    { frame: 4, fill: 55 },
+    { frame: 5, fill: 66 },
+    { frame: 3, fill: null },
+    { frame: 4, fill: null },
+    { frame: 6, fill: 77 },
+    { frame: 1, fill: null },
+    { frame: 7, fill: 88 },
+    { frame: 5, fill: null },
+    { frame: 7, fill: null },
+    { frame: 6, fill: null },
+    { frame: 8, fill: 99 },
   ];
 
   /** Runs the steps until one is refused. Answers what was kept before that one, and what it was. */
@@ -199,8 +213,9 @@ describe('a tab that dies while it writes', () => {
           expect(get(after, frame), `photo ${frame} after change ${at}`).toBe(fill);
         }
         // The one it was at is as it was or as it was to be, and never anything else.
-        expect([kept.get(cut!.frame) ?? null, cut!.fill], `after change ${at}`)
-          .toContain(get(after, cut!.frame));
+        expect([kept.get(cut!.frame) ?? null, cut!.fill], `after change ${at}`).toContain(
+          get(after, cut!.frame),
+        );
         // And the capture goes on without damage to it.
         expect(put(after, 99, photo(99))).toBe(true);
         for (const [frame, fill] of kept) if (frame !== cut!.frame) expect(get(after, frame)).toBe(fill);
@@ -273,8 +288,14 @@ describe('a tab that dies while it writes', () => {
     let asked = 0;
     const enormous: SpillFile = {
       write: (bytes) => bytes.length,
-      read: (into) => { asked = Math.max(asked, into.length); return 0; },
-      truncate: () => {}, size: () => 8 * 2 ** 30, flush: () => {}, close: () => {},
+      read: (into) => {
+        asked = Math.max(asked, into.length);
+        return 0;
+      },
+      truncate: () => {},
+      size: () => 8 * 2 ** 30,
+      flush: () => {},
+      close: () => {},
     };
     createSpillHost(fakeDisk().open(PHOTOS), [enormous, enormous]);
     expect(asked).toBeLessThan(64 * 2 ** 20);
@@ -441,8 +462,15 @@ describe('closing', () => {
     const disk = fakeDisk();
     const photos = disk.open(PHOTOS);
     const host = createSpillHost(
-      { ...photos, close() { photos.close(); throw new Error('the handle is gone'); } },
-      [disk.open(COPIES[0]), disk.open(COPIES[1])]);
+      {
+        ...photos,
+        close() {
+          photos.close();
+          throw new Error('the handle is gone');
+        },
+      },
+      [disk.open(COPIES[0]), disk.open(COPIES[1])],
+    );
     expect(disk.held()).toHaveLength(3);
     host.close();
     expect(disk.held()).toEqual([]);

@@ -3,21 +3,41 @@ import { expect } from '@playwright/test';
 import { existsSync } from 'node:fs';
 
 import {
-  aimAtACell, beforeTheWorker, captureOneCell, countCandidates, dist, expectReadable, loseTheCamera, openPage,
-  reload, resume, shootACell, startCapturing, test, untilCapturing,
+  aimAtACell,
+  beforeTheWorker,
+  captureOneCell,
+  countCandidates,
+  dist,
+  expectReadable,
+  loseTheCamera,
+  openPage,
+  reload,
+  resume,
+  shootACell,
+  startCapturing,
+  test,
+  untilCapturing,
 } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
 
-const cellsDone = (page) => page.evaluate(async () => {
-  const state = await window.sphanoramaCore.captureSession.coverage();
-  return state.ok ? state.value.nodesSatisfied : -1;
-});
+const cellsDone = (page) =>
+  page.evaluate(async () => {
+    const state = await window.sphanoramaCore.captureSession.coverage();
+    return state.ok ? state.value.nodesSatisfied : -1;
+  });
 
-test('the first screen shows how to start without scrolling, however the phone is held',
-  async ({ page, server }) => {
+test('the first screen shows how to start without scrolling, however the phone is held', async ({
+  page,
+  server,
+}) => {
   await openPage(page, server);
-  for (const [width, height] of [[915, 412], [667, 375], [412, 838], [320, 568]]) {
+  for (const [width, height] of [
+    [915, 412],
+    [667, 375],
+    [412, 838],
+    [320, 568],
+  ]) {
     await page.setViewportSize({ width, height });
     await expectReadable(page.locator('#enable'));
     await expectReadable(page.locator('#intro'));
@@ -28,8 +48,7 @@ test('the first screen shows how to start without scrolling, however the phone i
   await expect(page.locator('#core-caps')).toBeVisible();
 });
 
-test('a capture is offered back after a reload, and a new one starts beside it',
-  async ({ page, server }) => {
+test('a capture is offered back after a reload, and a new one starts beside it', async ({ page, server }) => {
   await page.setViewportSize({ width: 915, height: 412 });
   await openPage(page, server);
   await captureOneCell(page);
@@ -57,8 +76,10 @@ test('a capture is offered back after a reload, and a new one starts beside it',
   await expect(page.locator('#library-list li')).toHaveCount(2);
 });
 
-test('a capture this version cannot read is listed with the reason, and a new one can start',
-  async ({ page, server }) => {
+test('a capture this version cannot read is listed with the reason, and a new one can start', async ({
+  page,
+  server,
+}) => {
   await openPage(page, server);
   // Written underneath the core, which has no way to write a document of this shape, and before the
   // reload, because the worker reads its store once.
@@ -72,8 +93,7 @@ test('a capture this version cannot read is listed with the reason, and a new on
     });
     await new Promise((resolve, reject) => {
       const transaction = db.transaction('documents', 'readwrite');
-      transaction.objectStore('documents')
-        .put('sphanorama-session 99\n', `${created.value}/session`);
+      transaction.objectStore('documents').put('sphanorama-session 99\n', `${created.value}/session`);
       transaction.oncomplete = resolve;
       transaction.onerror = () => reject(transaction.error);
     });
@@ -90,9 +110,11 @@ test('a capture this version cannot read is listed with the reason, and a new on
   await aimAtACell(page);
 });
 
-test('a browser that keeps no photos asks before the open capture is given up',
-  async ({ page, server }) => {
-  await beforeTheWorker(page, "navigator.storage.getDirectory = () => Promise.reject(new Error('none here'))");
+test('a browser that keeps no photos asks before the open capture is given up', async ({ page, server }) => {
+  await beforeTheWorker(
+    page,
+    "navigator.storage.getDirectory = () => Promise.reject(new Error('none here'))",
+  );
   await openPage(page, server);
   await page.locator('#enable').click();
   await expect(page.locator('#ask-text')).toContainText('no place to keep photos');
@@ -107,8 +129,10 @@ test('a browser that keeps no photos asks before the open capture is given up',
   expect(await countCandidates(page)).toBe(5);
 });
 
-test('a new capture says how much room is missing first, and starts all the same if told to',
-  async ({ page, server }) => {
+test('a new capture says how much room is missing first, and starts all the same if told to', async ({
+  page,
+  server,
+}) => {
   await page.addInitScript(() => {
     navigator.storage.estimate = async () => ({ quota: 200e6, usage: 100e6 });
   });
@@ -119,11 +143,13 @@ test('a new capture says how much room is missing first, and starts all the same
   });
   await expectReadable(page.locator('#ask-text'));
   // Nothing waits with it: no light on the camera, no session and no project.
-  expect(await page.evaluate(async () => ({
-    camera: document.querySelector('video').srcObject,
-    plan: (await window.sphanoramaCore.captureSession.getPlan()).ok,
-    projects: (await window.sphanoramaCore.project.list()).value,
-  }))).toEqual({ camera: null, plan: false, projects: [] });
+  expect(
+    await page.evaluate(async () => ({
+      camera: document.querySelector('video').srcObject,
+      plan: (await window.sphanoramaCore.captureSession.getPlan()).ok,
+      projects: (await window.sphanoramaCore.project.list()).value,
+    })),
+  ).toEqual({ camera: null, plan: false, projects: [] });
   await page.locator('#ask-go').click();
   await untilCapturing(page);
 });
@@ -140,7 +166,9 @@ test('a new capture that finds no room leaves the open one as it was', async ({ 
   await loseTheCamera(page);
   await page.locator('#build-button').click();
   await expect(page.locator('#build-canvas')).toBeVisible({ timeout: 60000 });
-  await page.evaluate(() => { window.__free = 100e6; });
+  await page.evaluate(() => {
+    window.__free = 100e6;
+  });
   await page.locator('#enable').click();
   // Worked out from the camera of that capture, which is off by now.
   await expect(page.locator('#ask-text')).toContainText(/\d+ MB are missing/, { timeout: 15000 });
@@ -156,6 +184,8 @@ test('a layer that lets presses through still counts as painted over', async ({ 
   // none of them covers the text.
   await openPage(page, server);
   await expectReadable(page.locator('#enable'));
-  await page.evaluate(() => { document.getElementById('cell-layer').style.zIndex = '1'; });
+  await page.evaluate(() => {
+    document.getElementById('cell-layer').style.zIndex = '1';
+  });
   await expect(expectReadable(page.locator('#enable'))).rejects.toThrow(/"covered": true/);
 });

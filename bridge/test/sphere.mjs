@@ -94,8 +94,8 @@ function photograph(room, orientation, draw) {
       const inX = across - left;
       const inY = down - top;
       const level =
-        (room.luma[upper + (left % room.width)] * (1 - inX) + room.luma[upper + next] * inX) * (1 - inY)
-        + (room.luma[lower + (left % room.width)] * (1 - inX) + room.luma[lower + next] * inX) * inY;
+        (room.luma[upper + (left % room.width)] * (1 - inX) + room.luma[upper + next] * inX) * (1 - inY) +
+        (room.luma[lower + (left % room.width)] * (1 - inX) + room.luma[lower + next] * inX) * inY;
       bytes[at] = bytes[at + 1] = bytes[at + 2] = level + 6 * (draw() - 0.5);
       bytes[at + 3] = 255;
       at += 4;
@@ -111,10 +111,18 @@ function answered(result, what) {
 
 /** A photo in every cell the core plans, through its own guidance. */
 async function takeEveryCell(core, host, clock, project) {
-  answered(await core.captureSession.begin(project, {
-    strategy: 'Rings', horizontalFovDeg: 0, verticalFovDeg: 0, overlapTarget: 0.3,
-    acceptanceConeDeg: 4, coverPoles: true, motion: 'None',
-  }), 'begin');
+  answered(
+    await core.captureSession.begin(project, {
+      strategy: 'Rings',
+      horizontalFovDeg: 0,
+      verticalFovDeg: 0,
+      overlapTarget: 0.3,
+      acceptanceConeDeg: 4,
+      coverPoles: true,
+      motion: 'None',
+    }),
+    'begin',
+  );
   const { nodes } = answered(await core.captureSession.getPlan(), 'the plan');
   const room = drawRoom();
   const draw = draws(2);
@@ -123,9 +131,15 @@ async function takeEveryCell(core, host, clock, project) {
     const tickUntil = async (what, seen) => {
       for (let tick = 0; tick < MOST_TICKS; tick += 1) {
         clock.ms += TICK_MS;
-        host.pushMotion(flattenImuSamples([toImuSample({
-          timestampNs: clock.ms * 1e6, orientation: node.targetOrientation, screenAngleDeg: 0,
-        })]));
+        host.pushMotion(
+          flattenImuSamples([
+            toImuSample({
+              timestampNs: clock.ms * 1e6,
+              orientation: node.targetOrientation,
+              screenAngleDeg: 0,
+            }),
+          ]),
+        );
         if (seen(answered(await core.captureSession.onMotion(), 'guidance'))) return;
       }
       throw new Error(`cell ${node.id} was never ${what}`);
@@ -134,16 +148,31 @@ async function takeEveryCell(core, host, clock, project) {
     const half = radians(SENSOR_ERROR_DEG * draw()) / 2;
     const about = 2 * Math.PI * draw();
     host.setPreviewFrame({
-      width: WIDTH, height: HEIGHT,
-      bytes: photograph(room, turned(node.targetOrientation, {
-        w: Math.cos(half), x: Math.sin(half) * Math.cos(about), y: Math.sin(half) * Math.sin(about), z: 0,
-      }), draw),
+      width: WIDTH,
+      height: HEIGHT,
+      bytes: photograph(
+        room,
+        turned(node.targetOrientation, {
+          w: Math.cos(half),
+          x: Math.sin(half) * Math.cos(about),
+          y: Math.sin(half) * Math.sin(about),
+          z: 0,
+        }),
+        draw,
+      ),
     });
     await tickUntil('aimed at', (seen) => seen.targetNode === node.id && seen.aimKnown);
-    answered(await core.captureSession.armBurst(node.id, {
-      frameCount: 1, intervalMs: 0, settleMs: 0,
-      lockExposure: false, lockWhiteBalance: false, lockFocus: false,
-    }), `the burst of cell ${node.id}`);
+    answered(
+      await core.captureSession.armBurst(node.id, {
+        frameCount: 1,
+        intervalMs: 0,
+        settleMs: 0,
+        lockExposure: false,
+        lockWhiteBalance: false,
+        lockFocus: false,
+      }),
+      `the burst of cell ${node.id}`,
+    );
     // A build reads what was written down, which is a few ticks behind the photo.
     let taken = false;
     await tickUntil('saved', (seen) => {
@@ -167,23 +196,35 @@ export async function takeSphere(factory, instantiate) {
   const saved = new Map();
   const stores = await openStores({
     files: () => openCaptureFiles({ directory: fakeDisk().directory() }),
-    documents: () => createDocumentHost({
-      loadAll: async () => Object.fromEntries(saved),
-      put: async (key, value) => { saved.set(key, value); },
-      remove: async (prefix) => {
-        for (const key of saved.keys()) if (key.startsWith(prefix)) saved.delete(key);
-      },
-    }),
+    documents: () =>
+      createDocumentHost({
+        loadAll: async () => Object.fromEntries(saved),
+        put: async (key, value) => {
+          saved.set(key, value);
+        },
+        remove: async (prefix) => {
+          for (const key of saved.keys()) if (key.startsWith(prefix)) saved.delete(key);
+        },
+      }),
   });
   const host = createCaptureHost();
   host.setCamera({
-    maxWidth: WIDTH, maxHeight: HEIGHT, maxBurstFps: 30, supportsTorch: false,
-    supportsExposureLock: false, supportsWhiteBalanceLock: false, supportsFocusLock: false,
+    maxWidth: WIDTH,
+    maxHeight: HEIGHT,
+    maxBurstFps: 30,
+    supportsTorch: false,
+    supportsExposureLock: false,
+    supportsWhiteBalanceLock: false,
+    supportsFocusLock: false,
   });
   host.setMotion('GyroAccel');
-  const runtime = await loadCoreRuntime(() => factory({
-    sphHost: { ...stores.documents, ...host }, sphSpill: stores.sink, instantiateWasm: instantiate,
-  }));
+  const runtime = await loadCoreRuntime(() =>
+    factory({
+      sphHost: { ...stores.documents, ...host },
+      sphSpill: stores.sink,
+      instantiateWasm: instantiate,
+    }),
+  );
   if (!runtime.sameContracts()) throw new Error('this core is older than the contracts: build it again');
   const core = coreFrom({
     ...runtime,
@@ -195,9 +236,15 @@ export async function takeSphere(factory, instantiate) {
   return {
     cells,
     async build(step) {
-      const id = answered(await core.panoramaBuild.start(project, {
-        tier: 'Preview', projection: 'Equirectangular', outputWidth: 2048, ghostAware: false,
-      }), 'the build');
+      const id = answered(
+        await core.panoramaBuild.start(project, {
+          tier: 'Preview',
+          projection: 'Equirectangular',
+          outputWidth: 2048,
+          ghostAware: false,
+        }),
+        'the build',
+      );
       // A poll says which stage the next one works on, and the first begins with the features.
       let progress = answered(await step('Features', () => core.panoramaBuild.poll(id)), 'a step');
       while (progress.stage !== 'Complete') {

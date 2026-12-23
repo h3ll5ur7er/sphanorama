@@ -32,8 +32,7 @@ function automaticPick(ranked: readonly Candidate[]): Candidate | undefined {
  * retake forgets a cell's frames, and the build then falls back to its own pick. Nothing is marked
  * when the selection could not be read: the panel's heading says so.
  */
-function honouredId(
-  ranked: readonly Candidate[], selected: Recorded): CandidateId | undefined {
+function honouredId(ranked: readonly Candidate[], selected: Recorded): CandidateId | undefined {
   if (selected === 'unreadable') return undefined;
   // Before the membership test, because the wire lets a candidate with id 0 through, and zero would
   // then select it instead of meaning that nobody has chosen.
@@ -42,9 +41,7 @@ function honouredId(
   return automaticPick(ranked)?.id;
 }
 
-export function candidateStrip(
-  ranked: readonly Candidate[], selected: Recorded,
-): StripEntry[] {
+export function candidateStrip(ranked: readonly Candidate[], selected: Recorded): StripEntry[] {
   const honoured = honouredId(ranked, selected);
   const automatic = automaticPick(ranked);
 

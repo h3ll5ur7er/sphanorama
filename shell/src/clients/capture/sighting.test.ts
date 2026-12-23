@@ -132,8 +132,9 @@ describe('fitting the frame into the box it is painted in', () => {
     // zero would send every mark to infinity.
     const unmeasured = { frameWidth: 0, frameHeight: 0, boxWidth: 900, boxHeight: 1650 };
     expect(intoViewfinder(0.3, 0.4, unmeasured)).toEqual({ x: 0.3, y: 0.4 });
-    expect(intoViewfinder(0.3, 0.4, { frameWidth: 960, frameHeight: 1280, boxWidth: 0, boxHeight: 0 }))
-      .toEqual({ x: 0.3, y: 0.4 });
+    expect(
+      intoViewfinder(0.3, 0.4, { frameWidth: 960, frameHeight: 1280, boxWidth: 0, boxHeight: 0 }),
+    ).toEqual({ x: 0.3, y: 0.4 });
   });
 });
 

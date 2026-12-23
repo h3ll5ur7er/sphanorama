@@ -25,12 +25,16 @@ function save(file: File): void {
   link.download = file.name;
   link.click();
   // The browser goes on reading the file after the click returns, and says nothing when done.
-  setTimeout(() => { URL.revokeObjectURL(link.href); }, 60_000);
+  setTimeout(() => {
+    URL.revokeObjectURL(link.href);
+  }, 60_000);
 }
 
 /** One file to hand over, as often as it is asked for. Call what this answers inside the press. */
-export function createHandOver({ name, type, share, bytes }: ExportedFile, browser: Browser = navigator):
-  () => Promise<HandedOver> {
+export function createHandOver(
+  { name, type, share, bytes }: ExportedFile,
+  browser: Browser = navigator,
+): () => Promise<HandedOver> {
   const file = new File([bytes], name, { type });
   let refused = false;
   return async () => {

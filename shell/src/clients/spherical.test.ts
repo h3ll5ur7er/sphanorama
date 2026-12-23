@@ -13,7 +13,7 @@ function attitude(azimuthDeg: number, elevationDeg: number): Quat {
 }
 
 describe('rotateInto', () => {
-  it('brings the camera\'s own forward axis back to straight ahead', () => {
+  it("brings the camera's own forward axis back to straight ahead", () => {
     // In the camera's own frame, the direction the camera looks is straight ahead, whatever the attitude.
     // Only this fails for a conjugate with the wrong sign.
     for (let azimuth = -180; azimuth <= 180; azimuth += 30) {

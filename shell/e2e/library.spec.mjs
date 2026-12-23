@@ -4,8 +4,20 @@ import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 
 import {
-  aimAtACell, captureOneCell, countCandidates, dist, expectReadable, openPage, reload, shootACell, startCapturing,
-  test, untilBuilt, untilResumed, untilSaved, untilSaving,
+  aimAtACell,
+  captureOneCell,
+  countCandidates,
+  dist,
+  expectReadable,
+  openPage,
+  reload,
+  shootACell,
+  startCapturing,
+  test,
+  untilBuilt,
+  untilResumed,
+  untilSaved,
+  untilSaving,
 } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
@@ -13,21 +25,22 @@ test.skip(!existsSync(dist), 'run: npm run build');
 const rows = (page) => page.locator('#library-list li');
 
 /** Every document in the browser's store, by its key. */
-const storedKeys = (page) => page.evaluate(async () => {
-  await window.sphanoramaHost.flush();
-  const db = await new Promise((resolve, reject) => {
-    const request = indexedDB.open('sphanorama', 1);
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
+const storedKeys = (page) =>
+  page.evaluate(async () => {
+    await window.sphanoramaHost.flush();
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open('sphanorama', 1);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const keys = await new Promise((resolve, reject) => {
+      const request = db.transaction('documents').objectStore('documents').getAllKeys();
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    db.close();
+    return keys;
   });
-  const keys = await new Promise((resolve, reject) => {
-    const request = db.transaction('documents').objectStore('documents').getAllKeys();
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-  db.close();
-  return keys;
-});
 
 /** Presses Delete and then Delete again, once the question takes an answer. */
 async function deleteRow(row) {
@@ -77,13 +90,11 @@ test('deleting a capture takes back the question that it answers', async ({ page
   await expect(page.locator('#enable')).toBeEnabled();
 });
 
-test('deleting the capture that is running ends it, and nothing writes it back',
-  async ({ page, server }) => {
+test('deleting the capture that is running ends it, and nothing writes it back', async ({ page, server }) => {
   await openPage(page, server);
   await startCapturing(page);
   await shootACell(page);
-  const tracks = await page.evaluateHandle(
-    () => document.querySelector('video').srcObject.getTracks());
+  const tracks = await page.evaluateHandle(() => document.querySelector('video').srcObject.getTracks());
   await page.locator('#panel-toggle').click();
   await expect(rows(page)).toContainText('open now');
 
@@ -119,7 +130,9 @@ test('the line beside the circle goes with the capture it is about', async ({ pa
   await page.evaluate(() => {
     const capture = window.sphanoramaCore.captureSession;
     const arm = capture.armBurst;
-    const late = new Promise((answer) => { window.__answer = answer; });
+    const late = new Promise((answer) => {
+      window.__answer = answer;
+    });
     capture.armBurst = (...asked) => arm.call(capture, ...asked).finally(() => late);
     window.__armed = window.sphanoramaCapture();
   });
@@ -129,12 +142,20 @@ test('the line beside the circle goes with the capture it is about', async ({ pa
   await expect(running).toHaveCount(0);
   await expect(line).toHaveText('');
   // What became of a burst that was still being asked for then is nobody's business any more.
-  expect(await page.evaluate(() => { window.__answer(); return window.__armed; })).toBe(false);
+  expect(
+    await page.evaluate(() => {
+      window.__answer();
+      return window.__armed;
+    }),
+  ).toBe(false);
   await expect(line).toHaveText('');
 });
 
-test('a capture that another tab has open is neither opened nor deleted, and the page says why',
-  async ({ page, context, server }) => {
+test('a capture that another tab has open is neither opened nor deleted, and the page says why', async ({
+  page,
+  context,
+  server,
+}) => {
   await openPage(page, server);
   await captureOneCell(page);
   const second = await context.newPage();
@@ -145,12 +166,16 @@ test('a capture that another tab has open is neither opened nor deleted, and the
   await expect(second.locator('#stage')).toContainText('open in another tab', { timeout: 15000 });
   await expect(open).toBeFocused();
   await deleteRow(rows(second));
-  await expect(second.locator('#stage')).toContainText(/not deleted.*open in another tab/, { timeout: 15000 });
+  await expect(second.locator('#stage')).toContainText(/not deleted.*open in another tab/, {
+    timeout: 15000,
+  });
   await expect(rows(second)).toContainText('1 of');
 });
 
-test('another capture is opened from the list in place of the one that is running',
-  async ({ page, server }) => {
+test('another capture is opened from the list in place of the one that is running', async ({
+  page,
+  server,
+}) => {
   await openPage(page, server);
   await captureOneCell(page);
   await reload(page);
@@ -163,7 +188,9 @@ test('another capture is opened from the list in place of the one that is runnin
   await page.evaluate(() => {
     const devices = navigator.mediaDevices;
     const real = devices.getUserMedia.bind(devices);
-    const agreed = new Promise((agree) => { window.__openCamera = agree; });
+    const agreed = new Promise((agree) => {
+      window.__openCamera = agree;
+    });
     devices.getUserMedia = async (...asked) => {
       await agreed;
       return real(...asked);
@@ -204,8 +231,10 @@ test('another capture is opened from the list in place of the one that is runnin
   await expect(rows(page).nth(1)).toContainText(/^(?!open now).*2 of/);
 });
 
-test('staying with photos that are not saved goes back to the button that was pressed',
-  async ({ page, server }) => {
+test('staying with photos that are not saved goes back to the button that was pressed', async ({
+  page,
+  server,
+}) => {
   await openPage(page, server);
   await captureOneCell(page);
   await reload(page);
@@ -222,8 +251,10 @@ test('staying with photos that are not saved goes back to the button that was pr
   await expect(open).toBeFocused();
 });
 
-test('a phone that can start nothing keeps the keyboard on the page when its last capture is deleted',
-  async ({ page, server }) => {
+test('a phone that can start nothing keeps the keyboard on the page when its last capture is deleted', async ({
+  page,
+  server,
+}) => {
   await openPage(page, server);
   await captureOneCell(page);
   await page.addInitScript(() => {
@@ -252,9 +283,10 @@ test('a page asked to can save a capture as one file that tar reads', async ({ p
   const session = unpack('-xO', 'documents/session').toString();
   const taken = [...session.matchAll(/^candidate \d+ \d+ (\d+) \d+ 1 (\d+) (\d+) (\d+) /gm)]
     // Three eighths of what it takes in memory (docs/05 §5.6).
-    .map(([, frame, , height, stride]) => ({ name: `photos/${frame}`, size: height * stride * 3 / 8 }));
+    .map(([, frame, , height, stride]) => ({ name: `photos/${frame}`, size: (height * stride * 3) / 8 }));
   expect(taken).toHaveLength(5);
-  expect(unpack('-t').toString().trim().split('\n').sort())
-    .toEqual(['documents/session', 'documents/title', ...taken.map((photo) => photo.name)].sort());
+  expect(unpack('-t').toString().trim().split('\n').sort()).toEqual(
+    ['documents/session', 'documents/title', ...taken.map((photo) => photo.name)].sort(),
+  );
   for (const { name, size } of taken) expect(unpack('-xO', name)).toHaveLength(size);
 });

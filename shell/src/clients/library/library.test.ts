@@ -4,20 +4,29 @@ import { createLibrary, describeCapture, type LibraryPorts } from './library';
 
 function capture(id: number, over: Partial<ProjectSummary> = {}): ProjectSummary {
   return {
-    id: id as ProjectId, title: `sphere ${id}`, nodesTotal: 38, nodesSatisfied: 12,
-    hasSession: true, photosMissing: false, sessionUnreadable: false, ...over,
+    id: id as ProjectId,
+    title: `sphere ${id}`,
+    nodesTotal: 38,
+    nodesSatisfied: 12,
+    hasSession: true,
+    photosMissing: false,
+    sessionUnreadable: false,
+    ...over,
   };
 }
 
 describe('what is said of a capture', () => {
   it('is how much of it is done, and whether it can go on', () => {
-    expect(describeCapture(capture(1), false))
-      .toEqual({ line: '12 of 38 cells done', canOpen: true });
-    expect(describeCapture(capture(1, { nodesSatisfied: 38 }), false))
-      .toEqual({ line: 'complete, 38 cells', canOpen: true });
+    expect(describeCapture(capture(1), false)).toEqual({ line: '12 of 38 cells done', canOpen: true });
+    expect(describeCapture(capture(1, { nodesSatisfied: 38 }), false)).toEqual({
+      line: 'complete, 38 cells',
+      canOpen: true,
+    });
     // Zero is a listing that could not count, and not a sphere without cells.
-    expect(describeCapture(capture(1, { nodesTotal: 0, nodesSatisfied: 0 }), false))
-      .toEqual({ line: 'started', canOpen: true });
+    expect(describeCapture(capture(1, { nodesTotal: 0, nodesSatisfied: 0 }), false)).toEqual({
+      line: 'started',
+      canOpen: true,
+    });
   });
 
   it('is why it cannot be opened, where it cannot', () => {
@@ -34,42 +43,58 @@ describe('what is said of a capture', () => {
   });
 
   it('is that it is open, for the one that is', () => {
-    expect(describeCapture(capture(1), true))
-      .toEqual({ line: 'open now, 12 of 38 cells done', canOpen: false });
+    expect(describeCapture(capture(1), true)).toEqual({
+      line: 'open now, 12 of 38 cells done',
+      canOpen: false,
+    });
   });
 });
 
 function rig(more: Partial<LibraryPorts> = {}) {
-  document.body.innerHTML = '<section id="s" hidden><h2 id="h" tabindex="-1"></h2><ul id="l"></ul></section>'
-    + '<button id="e"></button>';
+  document.body.innerHTML =
+    '<section id="s" hidden><h2 id="h" tabindex="-1"></h2><ul id="l"></ul></section>' +
+    '<button id="e"></button>';
   const el = (id: string) => document.getElementById(id) as HTMLElement;
   const ui = { section: el('s'), heading: el('h'), list: el('l') };
   const did: string[] = [];
   const world = { remove: async () => {}, from: null as HTMLElement | null };
   const elsewhere = el('e');
   const library = createLibrary(ui, {
-    open: (project, from) => { did.push(`open ${project}`); world.from = from; },
-    remove: (project) => { did.push(`delete ${project}`); return world.remove(); },
+    open: (project, from) => {
+      did.push(`open ${project}`);
+      world.from = from;
+    },
+    remove: (project) => {
+      did.push(`delete ${project}`);
+      return world.remove();
+    },
     leaveFocus: () => elsewhere.focus(),
     ...more,
   });
   const rows = () => [...ui.list.children] as HTMLElement[];
   const button = (row: number, name: string) => {
-    const found = [...rows()[row].querySelectorAll('button')]
-      .find((one) => one.textContent === name && one.closest('[hidden]') === null);
+    const found = [...rows()[row].querySelectorAll('button')].find(
+      (one) => one.textContent === name && one.closest('[hidden]') === null,
+    );
     if (found === undefined) throw new Error(`no ${name} in row ${row}`);
     return found;
   };
   /** What could be pressed in a row now. */
-  const offered = (row: number) => [...rows()[row].querySelectorAll('button')]
-    .filter((one) => !one.disabled && one.closest('[hidden]') === null)
-    .map((one) => one.textContent);
+  const offered = (row: number) =>
+    [...rows()[row].querySelectorAll('button')]
+      .filter((one) => !one.disabled && one.closest('[hidden]') === null)
+      .map((one) => one.textContent);
   return { ui, did, world, library, rows, button, offered, elsewhere };
 }
 
 let r: ReturnType<typeof rig>;
-beforeEach(() => { vi.useFakeTimers(); r = rig(); });
-afterEach(() => { vi.useRealTimers(); });
+beforeEach(() => {
+  vi.useFakeTimers();
+  r = rig();
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe('the list of captures', () => {
   it('is not there until there is one', () => {
@@ -83,8 +108,11 @@ describe('the list of captures', () => {
 
   it('has the newest first, whatever order the store lists them in', () => {
     r.library.show([capture(2), capture(7), capture(5)], null);
-    expect(r.rows().map((row) => row.querySelector('.capture-title')?.textContent))
-      .toEqual(['sphere 7', 'sphere 5', 'sphere 2']);
+    expect(r.rows().map((row) => row.querySelector('.capture-title')?.textContent)).toEqual([
+      'sphere 7',
+      'sphere 5',
+      'sphere 2',
+    ]);
   });
 
   it('opens a capture inside the press, which the browser asks for the camera in', () => {
@@ -102,7 +130,11 @@ describe('the list of captures', () => {
   it('offers a recording only on a page asked to, and not of a capture whose files change', () => {
     r.library.show([capture(3), capture(2)], 3 as ProjectId);
     expect([0, 1].flatMap(r.offered)).not.toContain('Save this session');
-    r = rig({ record: (project) => { r.did.push(`record ${project}`); } });
+    r = rig({
+      record: (project) => {
+        r.did.push(`record ${project}`);
+      },
+    });
     r.library.show([capture(3), capture(2)], 3 as ProjectId);
     expect([0, 1].map(r.offered)).toEqual([['Delete'], ['Open', 'Delete', 'Save this session']]);
     r.button(1, 'Save this session').click();
@@ -111,8 +143,9 @@ describe('the list of captures', () => {
 
   it('says which capture a button is for to somebody who cannot see the row', () => {
     r.library.show([capture(2)], null);
-    expect(r.button(0, 'Delete').getAttribute('aria-describedby'))
-      .toBe(r.rows()[0].querySelector('.capture-title')?.id);
+    expect(r.button(0, 'Delete').getAttribute('aria-describedby')).toBe(
+      r.rows()[0].querySelector('.capture-title')?.id,
+    );
   });
 
   it('keeps the focus and an open question while it is read again', () => {
@@ -136,12 +169,18 @@ describe('while something else is starting', () => {
     r.library.show([capture(2), capture(1)], null);
     expect([0, 1].map(r.offered)).toEqual([['Delete'], ['Delete']]);
     r.library.hold(false);
-    expect([0, 1].map(r.offered)).toEqual([['Open', 'Delete'], ['Open', 'Delete']]);
+    expect([0, 1].map(r.offered)).toEqual([
+      ['Open', 'Delete'],
+      ['Open', 'Delete'],
+    ]);
   });
 
   it('does not give back a button that waits for its own capture to be deleted', async () => {
     let done = () => {};
-    r.world.remove = () => new Promise((resolve) => { done = resolve; });
+    r.world.remove = () =>
+      new Promise((resolve) => {
+        done = resolve;
+      });
     r.library.show([capture(1)], null);
     r.button(0, 'Delete').click();
     vi.advanceTimersByTime(600);
@@ -171,7 +210,10 @@ describe('deleting a capture', () => {
 
   it('is done once, and leaves the focus in the list', async () => {
     let done = () => {};
-    r.world.remove = () => new Promise((resolve) => { done = resolve; });
+    r.world.remove = () =>
+      new Promise((resolve) => {
+        done = resolve;
+      });
     r.library.show([capture(2), capture(1)], null);
     r.button(0, 'Delete').click();
     vi.advanceTimersByTime(600);

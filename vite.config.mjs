@@ -34,13 +34,14 @@ function nameTheCore() {
   let base;
   return {
     name: 'name-the-core',
-    configResolved(config) { base = config.base; },
+    configResolved(config) {
+      base = config.base;
+    },
     transformIndexHtml: {
       order: 'post',
       handler() {
         const staged = new URL('shell/public/core/', import.meta.url);
-        const core = existsSync(staged)
-          && readdirSync(staged).find((name) => /^[0-9a-f]{16}$/.test(name));
+        const core = existsSync(staged) && readdirSync(staged).find((name) => /^[0-9a-f]{16}$/.test(name));
         if (!core) throw new Error('there is no core to load: npm run build:core');
         const href = `${base}core/${core}/sphanorama-core.js`;
         return [{ tag: 'link', attrs: { rel: 'modulepreload', id: 'core-module', href }, injectTo: 'head' }];
@@ -65,12 +66,17 @@ export default defineConfig({
   },
   // The kind that `vite dev` starts.
   worker: { format: 'es' },
-  plugins: [nameTheCore(), {
-    name: 'licences',
-    async generateBundle() {
-      this.emitFile({
-        type: 'asset', fileName: 'licences.txt', source: await licences(import.meta.dirname),
-      });
+  plugins: [
+    nameTheCore(),
+    {
+      name: 'licences',
+      async generateBundle() {
+        this.emitFile({
+          type: 'asset',
+          fileName: 'licences.txt',
+          source: await licences(import.meta.dirname),
+        });
+      },
     },
-  }],
+  ],
 });

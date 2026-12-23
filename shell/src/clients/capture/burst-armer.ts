@@ -5,17 +5,16 @@
  * comes on the very next tick and the core reads the lock state through a port that cannot wait for
  * the camera (ADR 0022).
  */
-import type {
-  BurstSpec, CaptureGuidance, NodeId, Result,
-} from '../../../../contracts/ts/contracts';
+import type { BurstSpec, CaptureGuidance, NodeId, Result } from '../../../../contracts/ts/contracts';
 import type { LockReport } from '../../bridge/protocol';
 import type { CameraHold, HeldLocks } from './camera-hold';
 import { describeStatus } from './status';
 
 export interface ArmerPorts {
-  camera: Pick<CameraHold,
-    'held' | 'takenAway' | 'muted' | 'current' | 'lockable' | 'lock' | 'confirm' | 'record'
-    | 'release'>;
+  camera: Pick<
+    CameraHold,
+    'held' | 'takenAway' | 'muted' | 'current' | 'lockable' | 'lock' | 'confirm' | 'record' | 'release'
+  >;
   arm(node: NodeId, burst: BurstSpec): Promise<Result<void>>;
   /** Whether the core stopped answering, which no tick or press changes any more. */
   coreGone(): boolean;
@@ -45,10 +44,15 @@ export interface BurstArmer {
 }
 
 /** Why nothing is captured: the line on the screen, and the locks row in Diagnostics. */
-interface Reason { say: string; row: string }
+interface Reason {
+  say: string;
+  row: string;
+}
 
 const LOCK_WORDS: [keyof LockReport, string][] = [
-  ['exposure', 'exposure'], ['whiteBalance', 'white balance'], ['focus', 'focus'],
+  ['exposure', 'exposure'],
+  ['whiteBalance', 'white balance'],
+  ['focus', 'focus'],
 ];
 
 export function createBurstArmer(ports: ArmerPorts): BurstArmer {
@@ -86,10 +90,14 @@ export function createBurstArmer(ports: ArmerPorts): BurstArmer {
    * Why an arm on this camera must not go ahead, or null when it may. A muted camera leaves its last
    * picture on the screen, and a burst would keep that one five times.
    */
-  const cannotArm = (on: MediaStream | null): Reason | null => whatWent(on) ?? (camera.muted() ? {
-    say: 'no picture is coming from the camera — end a phone call, or close other apps that use it',
-    row: 'the camera sent no picture mid-arm',
-  } : null);
+  const cannotArm = (on: MediaStream | null): Reason | null =>
+    whatWent(on) ??
+    (camera.muted()
+      ? {
+          say: 'no picture is coming from the camera — end a phone call, or close other apps that use it',
+          row: 'the camera sent no picture mid-arm',
+        }
+      : null);
 
   /**
    * An arm that came to nothing. The core releases the locks when a burst ends, and here there was
@@ -120,23 +128,29 @@ export function createBurstArmer(ports: ArmerPorts): BurstArmer {
       if (!write.answered) {
         // The write is still on its way to the track, so a burst now would straddle whatever it
         // changes, and the core would have been told that nothing was locked.
-        return giveUp('the camera is not answering — not capturing',
-                      'the camera did not answer the lock request');
+        return giveUp(
+          'the camera is not answering — not capturing',
+          'the camera did not answer the lock request',
+        );
       }
       held = write.done;
       camera.confirm(wanted, held);
       const got = held.ok ? held.value : { exposure: false, whiteBalance: false, focus: false };
       answer = await ports.arm(node, {
-        frameCount: 5, intervalMs: 80,
+        frameCount: 5,
+        intervalMs: 80,
         // A camera that has just taken a focus lock focuses again to honour it (ADR 0032).
         settleMs: 150,
         // What came back held, never what was asked for: a burst that believes in a lock it does not
         // have compares frames on sharpness while the exposure moves under them (ADR 0022).
-        lockExposure: got.exposure, lockWhiteBalance: got.whiteBalance, lockFocus: got.focus,
+        lockExposure: got.exposure,
+        lockWhiteBalance: got.whiteBalance,
+        lockFocus: got.focus,
       });
     } catch (cause) {
       const gone = whatWent(on);
-      return gone !== null ? giveUp(gone.say, gone.row)
+      return gone !== null
+        ? giveUp(gone.say, gone.row)
         : refused(cause instanceof Error ? cause.message : String(cause));
     }
     // The core has the burst, and no tick is coming that would finish it or release its locks. One is
@@ -183,7 +197,9 @@ export function createBurstArmer(ports: ArmerPorts): BurstArmer {
       // once at a time, because this comes on every tick.
       if (!cameraStillLocked || releasing || now.arming || now.armed || now.firing) return;
       releasing = true;
-      void camera.release().finally(() => { releasing = false; });
+      void camera.release().finally(() => {
+        releasing = false;
+      });
     },
     over() {
       now.armed = false;

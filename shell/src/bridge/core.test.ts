@@ -6,14 +6,16 @@ import { CONTRACT_FINGERPRINT } from './facade.generated';
 import type { EmscriptenModule } from './core';
 
 /** A stand-in for the compiled module, laid out the way the real one describes itself. */
-function fakeModule(options: {
-  fields?: string[];
-  values?: Record<string, number>;
-  probeStatus?: number;
-  motionSampleLayout?: number;
-  contractFingerprint?: number;
-  photoBytesPerMegapixel?: number;
-} = {}): EmscriptenModule & { freed: number[]; allocated: number[] } {
+function fakeModule(
+  options: {
+    fields?: string[];
+    values?: Record<string, number>;
+    probeStatus?: number;
+    motionSampleLayout?: number;
+    contractFingerprint?: number;
+    photoBytesPerMegapixel?: number;
+  } = {},
+): EmscriptenModule & { freed: number[]; allocated: number[] } {
   const fields = options.fields ?? ['simd', 'threads', 'sharedMemory', 'hardwareConcurrency'];
   const values = options.values ?? { simd: 1, threads: 0, sharedMemory: 0, hardwareConcurrency: 0 };
   const heap = new Int32Array(256);
@@ -39,11 +41,14 @@ function fakeModule(options: {
       });
       return 0;
     },
-    ...(options.motionSampleLayout === undefined ? {}
+    ...(options.motionSampleLayout === undefined
+      ? {}
       : { _sph_motion_sample_layout: () => options.motionSampleLayout as number }),
-    ...(options.contractFingerprint === undefined ? {}
+    ...(options.contractFingerprint === undefined
+      ? {}
       : { _sph_contract_fingerprint: () => options.contractFingerprint as number }),
-    ...(options.photoBytesPerMegapixel === undefined ? {}
+    ...(options.photoBytesPerMegapixel === undefined
+      ? {}
       : { _sph_photo_bytes_per_megapixel: () => options.photoBytesPerMegapixel as number }),
     _malloc: (bytes: number) => {
       const pointer = next;
@@ -71,7 +76,7 @@ describe('the motion layout the core reads', () => {
   });
 });
 
-describe('whether the core was made from this page\'s contracts', () => {
+describe("whether the core was made from this page's contracts", () => {
   it('is only where the core says the same number', async () => {
     const same = async (contractFingerprint?: number) =>
       (await loadCore(async () => fakeModule({ contractFingerprint }))).sameContracts();
@@ -84,10 +89,12 @@ describe('whether the core was made from this page\'s contracts', () => {
 
 describe('loadCore', () => {
   it('reports the capabilities the module writes', async () => {
-    const core = await loadCore(async () => fakeModule({
-      values: { simd: 1, threads: 1, sharedMemory: 1, hardwareConcurrency: 8 },
-      photoBytesPerMegapixel: 1_500_000,
-    }));
+    const core = await loadCore(async () =>
+      fakeModule({
+        values: { simd: 1, threads: 1, sharedMemory: 1, hardwareConcurrency: 8 },
+        photoBytesPerMegapixel: 1_500_000,
+      }),
+    );
     await expect(core.capabilities({ hardwareConcurrency: 8, crossOriginIsolated: true })).resolves.toEqual({
       simd: true,
       threads: true,
@@ -126,8 +133,9 @@ describe('loadCore', () => {
   it('frees its scratch buffer even when the probe fails', async () => {
     const module = fakeModule({ probeStatus: 7 });
     const core = await loadCore(async () => module);
-    await expect(core.capabilities({ hardwareConcurrency: 1, crossOriginIsolated: false }))
-      .rejects.toThrow(/status 7/);
+    await expect(core.capabilities({ hardwareConcurrency: 1, crossOriginIsolated: false })).rejects.toThrow(
+      /status 7/,
+    );
     expect(module.freed).toEqual(module.allocated);
   });
 
@@ -141,13 +149,15 @@ describe('loadCore', () => {
   it('rejects a module that publishes no fields', async () => {
     // An empty layout means that the exports were stripped, which would show much later, as capabilities
     // that are all false.
-    await expect(loadCore(async () => fakeModule({ fields: [] })))
-      .rejects.toThrow(/no probe fields/i);
+    await expect(loadCore(async () => fakeModule({ fields: [] }))).rejects.toThrow(/no probe fields/i);
   });
 
   it('surfaces a module that fails to instantiate', async () => {
-    await expect(loadCore(async () => { throw new Error('wasm fetch failed'); }))
-      .rejects.toThrow(/wasm fetch failed/);
+    await expect(
+      loadCore(async () => {
+        throw new Error('wasm fetch failed');
+      }),
+    ).rejects.toThrow(/wasm fetch failed/);
   });
 });
 
@@ -158,11 +168,14 @@ describe('an allocation the core cannot satisfy', () => {
     const module = fakeModule();
     module._malloc = () => 0;
     const freed: number[] = [];
-    module._free = (pointer: number) => { freed.push(pointer); };
+    module._free = (pointer: number) => {
+      freed.push(pointer);
+    };
 
     const core = await loadCore(async () => module);
-    await expect(core.capabilities({ hardwareConcurrency: 4, crossOriginIsolated: false }))
-      .rejects.toThrow(/allocate/i);
+    await expect(core.capabilities({ hardwareConcurrency: 4, crossOriginIsolated: false })).rejects.toThrow(
+      /allocate/i,
+    );
     // Nothing was freed that was never allocated.
     expect(freed).toEqual([]);
   });

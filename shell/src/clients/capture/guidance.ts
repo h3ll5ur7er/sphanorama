@@ -41,7 +41,8 @@ export function unwrapDegrees(previous: number, target: number): number {
  * the cells that were asked for again and are not captured yet.
  */
 export function describeGuidance(
-  guidance: CaptureGuidance, coverage: Pick<CoverageState, 'nodesSatisfied' | 'nodesTotal'>,
+  guidance: CaptureGuidance,
+  coverage: Pick<CoverageState, 'nodesSatisfied' | 'nodesTotal'>,
   asked: readonly NodeId[] = [],
 ): { line: string; aimOff: string } {
   const progress = `${coverage.nodesSatisfied}/${coverage.nodesTotal} done`;
@@ -50,8 +51,8 @@ export function describeGuidance(
     line: `${describeAction(guidance, asked)} · ${progress}${locked}`,
     // Without an aim the angle is measured from a pose nobody estimated, and `0° off` reads as
     // perfectly aimed at a cell the app cannot place.
-    aimOff: guidance.action === 'Seek' && guidance.aimKnown
-      ? `${guidance.angularErrorDeg.toFixed(0)}° off` : '',
+    aimOff:
+      guidance.action === 'Seek' && guidance.aimKnown ? `${guidance.angularErrorDeg.toFixed(0)}° off` : '',
   };
 }
 
@@ -77,8 +78,8 @@ function describeAction({ action, targetNode }: CaptureGuidance, asked: readonly
       return `${cell} · captured`;
     // Not worded as something to do: a cell that is captured fires no second burst.
     case 'AlreadyCaptured': {
-      const again = asked.length === 0 ? ''
-        : ` · retake ${asked.length === 1 ? 'cell' : 'cells'} ${asked.join(', ')}`;
+      const again =
+        asked.length === 0 ? '' : ` · retake ${asked.length === 1 ? 'cell' : 'cells'} ${asked.join(', ')}`;
       return `${cell} · already captured${again}`;
     }
     default:

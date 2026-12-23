@@ -3,17 +3,26 @@ import { describe, expect, it } from 'vitest';
 
 import type { Result, Status, StatusCode } from '../../../../contracts/ts/contracts';
 import {
-  CORE_FROM_ANOTHER_UPDATE, describeCameraRefusal, describeDeleteRefusal, describeFailure,
-  describeGuidanceFailure, describeLocks, describeMotionRefusal, describeStatus, formatCapabilities, NO_MOTION_SENSOR,
+  CORE_FROM_ANOTHER_UPDATE,
+  describeCameraRefusal,
+  describeDeleteRefusal,
+  describeFailure,
+  describeGuidanceFailure,
+  describeLocks,
+  describeMotionRefusal,
+  describeStatus,
+  formatCapabilities,
+  NO_MOTION_SENSOR,
   panelToggleLabel,
 } from './status';
 
 const ok = <T>(value: T): Result<T> => ({ ok: true, value });
-const err = <T>(code: StatusCode, component: string, detail = ''): Result<T> =>
-  ({ ok: false, status: { code, component, detail } });
+const err = <T>(code: StatusCode, component: string, detail = ''): Result<T> => ({
+  ok: false,
+  status: { code, component, detail },
+});
 
-const refusal = (code: StatusCode, detail = 'the raw detail'): Status =>
-  ({ code, component: 'X', detail });
+const refusal = (code: StatusCode, detail = 'the raw detail'): Status => ({ code, component: 'X', detail });
 
 describe('describeFailure', () => {
   it('asks for room where there is none, and never for a reload, which loses unsaved photos', () => {
@@ -24,7 +33,7 @@ describe('describeFailure', () => {
     }
   });
 
-  it('gives the core\'s own reason for what no press can mend', () => {
+  it("gives the core's own reason for what no press can mend", () => {
     expect(describeFailure(refusal('Internal', 'boom'))).toBe('Something in the app failed: boom.');
     expect(describeFailure(refusal('Internal', ''))).toBe('Something in the app failed: X (Internal).');
   });
@@ -32,16 +41,18 @@ describe('describeFailure', () => {
   it('reads the code and not who sent it', () => {
     // A name is not a contract: a component that is renamed would change what the page says.
     for (const code of ['Unsupported', 'FailedPrecondition', 'SensorUnavailable'] as const) {
-      expect(describeFailure({ code, component: 'CameraAccess', detail: 'why' }))
-        .toBe(describeFailure({ code, component: 'PanoramaBuildManager', detail: 'why' }));
+      expect(describeFailure({ code, component: 'CameraAccess', detail: 'why' })).toBe(
+        describeFailure({ code, component: 'PanoramaBuildManager', detail: 'why' }),
+      );
     }
   });
 });
 
 describe('describeCameraRefusal', () => {
   it('says what to do about each refusal a person can mend', () => {
-    expect(describeCameraRefusal(refusal('SensorPermissionDenied')))
-      .toMatch(/permission.*settings.*try again/i);
+    expect(describeCameraRefusal(refusal('SensorPermissionDenied'))).toMatch(
+      /permission.*settings.*try again/i,
+    );
     expect(describeCameraRefusal(refusal('CameraUnavailable'))).toMatch(/no camera facing that way/i);
     expect(describeCameraRefusal(refusal('CameraUnavailable'))).not.toMatch(/another/i);
     expect(describeCameraRefusal(refusal('Busy'))).toMatch(/is using the camera.*try again/i);
@@ -53,8 +64,9 @@ describe('describeCameraRefusal', () => {
 describe('describeDeleteRefusal', () => {
   it('says that the capture is still there, and which tab to close where that is why', () => {
     expect(describeDeleteRefusal(refusal('Busy'))).toMatch(/not deleted.*another tab.*try again/i);
-    expect(describeDeleteRefusal(refusal('Internal')))
-      .toBe(`That capture was not deleted. ${describeFailure(refusal('Internal'))}`);
+    expect(describeDeleteRefusal(refusal('Internal'))).toBe(
+      `That capture was not deleted. ${describeFailure(refusal('Internal'))}`,
+    );
   });
 });
 
@@ -81,23 +93,47 @@ describe('a page and a core from different updates', () => {
 
 describe('formatCapabilities', () => {
   it('says plainly when the core is running single-threaded', () => {
-    const text = formatCapabilities({
-      simd: true, threads: false, sharedMemory: false, hardwareConcurrency: 0, photoBytesPerMegapixel: 0,
-    }, true, true);
+    const text = formatCapabilities(
+      {
+        simd: true,
+        threads: false,
+        sharedMemory: false,
+        hardwareConcurrency: 0,
+        photoBytesPerMegapixel: 0,
+      },
+      true,
+      true,
+    );
     expect(text).toMatch(/single-threaded/i);
   });
 
   it('reports the thread count when there is one', () => {
-    const text = formatCapabilities({
-      simd: true, threads: true, sharedMemory: true, hardwareConcurrency: 8, photoBytesPerMegapixel: 0,
-    }, true, true);
+    const text = formatCapabilities(
+      {
+        simd: true,
+        threads: true,
+        sharedMemory: true,
+        hardwareConcurrency: 8,
+        photoBytesPerMegapixel: 0,
+      },
+      true,
+      true,
+    );
     expect(text).toMatch(/8/);
   });
 
   it('calls out missing SIMD, which is a build mistake rather than a device limit', () => {
-    const text = formatCapabilities({
-      simd: false, threads: false, sharedMemory: false, hardwareConcurrency: 0, photoBytesPerMegapixel: 0,
-    }, true, true);
+    const text = formatCapabilities(
+      {
+        simd: false,
+        threads: false,
+        sharedMemory: false,
+        hardwareConcurrency: 0,
+        photoBytesPerMegapixel: 0,
+      },
+      true,
+      true,
+    );
     expect(text).toMatch(/no simd/i);
   });
 
@@ -105,7 +141,11 @@ describe('formatCapabilities', () => {
     // A store that would not load leaves the app running from memory (ADR 0078). The line at the top says
     // so once, and a capture writes over it. This one it does not.
     const caps = {
-      simd: true, threads: false, sharedMemory: false, hardwareConcurrency: 0, photoBytesPerMegapixel: 0,
+      simd: true,
+      threads: false,
+      sharedMemory: false,
+      hardwareConcurrency: 0,
+      photoBytesPerMegapixel: 0,
     };
     expect(formatCapabilities(caps, true, false)).toMatch(/not saving/i);
     expect(formatCapabilities(caps, true, true)).not.toMatch(/sav/i);
@@ -115,7 +155,11 @@ describe('formatCapabilities', () => {
     // Without files for its photos a capture ends at what fits in memory (ADR 0020). This is on the screen
     // before that happens, and in a report of it.
     const capabilities = {
-      simd: true, threads: false, sharedMemory: false, hardwareConcurrency: 0, photoBytesPerMegapixel: 0,
+      simd: true,
+      threads: false,
+      sharedMemory: false,
+      hardwareConcurrency: 0,
+      photoBytesPerMegapixel: 0,
     };
     expect(formatCapabilities(capabilities, false, true)).toMatch(/no spill/i);
     expect(formatCapabilities(capabilities, true, true)).not.toMatch(/spill/i);
@@ -140,9 +184,13 @@ describe('what the camera let the burst lock', () => {
   it('says outright when the camera offers no manual modes at all', () => {
     // With nothing locked, the camera goes on focusing and metering during a burst, and its photos differ
     // by more than the scene does.
-    expect(describeLocks(none, ok(none), {
-      exposure: ['continuous'], whiteBalance: ['continuous'], focus: ['continuous'],
-    })).toMatch(/no manual modes/i);
+    expect(
+      describeLocks(none, ok(none), {
+        exposure: ['continuous'],
+        whiteBalance: ['continuous'],
+        focus: ['continuous'],
+      }),
+    ).toMatch(/no manual modes/i);
   });
 
   it('separates a lock that was refused from one that was never asked for', () => {
@@ -158,8 +206,10 @@ describe('what the camera let the burst lock', () => {
 
   it('names what the camera does offer when it refuses a lock', () => {
     // A camera that lists a manual mode and does not take it contradicts itself (ADR 0022).
-    const line = describeLocks({ exposure: true, whiteBalance: false, focus: false },
-      ok(none), { ...unlisted, exposure: ['continuous', 'manual'] });
+    const line = describeLocks({ exposure: true, whiteBalance: false, focus: false }, ok(none), {
+      ...unlisted,
+      exposure: ['continuous', 'manual'],
+    });
 
     expect(line).toMatch(/exposure refused/i);
     expect(line).toContain('continuous, manual');
@@ -167,8 +217,10 @@ describe('what the camera let the burst lock', () => {
 
   it('says a camera that lists only continuous has nothing to give', () => {
     // Nothing was withheld: there is no lock here.
-    const line = describeLocks({ exposure: true, whiteBalance: false, focus: false },
-      ok(none), { ...unlisted, exposure: ['continuous'] });
+    const line = describeLocks({ exposure: true, whiteBalance: false, focus: false }, ok(none), {
+      ...unlisted,
+      exposure: ['continuous'],
+    });
 
     expect(line).toMatch(/exposure refused/i);
     expect(line).toContain('continuous');
@@ -178,8 +230,7 @@ describe('what the camera let the burst lock', () => {
   it('does not pass off a browser that said nothing as a camera that offers nothing', () => {
     // A browser that said nothing of the three. The keys are optional: Chromium's fake camera leaves out
     // `whiteBalanceMode`. "Offers continuous" would be made up.
-    const line = describeLocks({ exposure: true, whiteBalance: false, focus: false },
-      ok(none), unlisted);
+    const line = describeLocks({ exposure: true, whiteBalance: false, focus: false }, ok(none), unlisted);
 
     expect(line).toMatch(/exposure refused/i);
     expect(line).toMatch(/not reported/i);
@@ -188,8 +239,7 @@ describe('what the camera let the burst lock', () => {
 
   it('leaves a lock that is holding to speak for itself', () => {
     // The row is read at a glance between cells.
-    const line = describeLocks(all, ok({ exposure: true, whiteBalance: true, focus: false }),
-      listed);
+    const line = describeLocks(all, ok({ exposure: true, whiteBalance: true, focus: false }), listed);
 
     expect(line).toContain('exposure · white balance');
     expect(line).toMatch(/focus refused \(/);
@@ -206,8 +256,11 @@ describe('what the camera let the burst lock', () => {
 
   it('reports per control when the browser answered for some of them', () => {
     // A browser can answer for one control and not for another.
-    const line = describeLocks(none, ok(none),
-      { exposure: ['continuous'], whiteBalance: null, focus: ['continuous'] });
+    const line = describeLocks(none, ok(none), {
+      exposure: ['continuous'],
+      whiteBalance: null,
+      focus: ['continuous'],
+    });
 
     expect(line).toContain('exposure offers continuous');
     expect(line).toMatch(/white balance not reported/i);
@@ -216,15 +269,15 @@ describe('what the camera let the burst lock', () => {
   it('says when the camera took a lock nothing asked it for', () => {
     // `advanced` constraints are best effort, and a camera can settle on manual by itself. The line says
     // what holds, and not what was asked for.
-    expect(describeLocks(none, ok({ exposure: true, whiteBalance: false, focus: false }), listed))
-      .toContain('exposure');
+    expect(describeLocks(none, ok({ exposure: true, whiteBalance: false, focus: false }), listed)).toContain(
+      'exposure',
+    );
   });
 
   it('does not blame the locks when asking about them is what failed', () => {
     // `setLocks` fails where there is no camera to ask. Shown as three locks that are off, it would say
     // that this camera has none to give.
-    const line = describeLocks(all, err('CameraUnavailable', 'CameraAccess', 'no camera open'),
-      unlisted);
+    const line = describeLocks(all, err('CameraUnavailable', 'CameraAccess', 'no camera open'), unlisted);
 
     expect(line).not.toMatch(/no manual modes/i);
     expect(line).not.toMatch(/refused/i);
@@ -233,14 +286,18 @@ describe('what the camera let the burst lock', () => {
 
   it('falls back to the code when the failure carried no words', () => {
     // A status can come without a detail, and an empty tail would read as nothing to say.
-    expect(describeLocks(all, err('CameraUnavailable', 'CameraAccess'), unlisted))
-      .toContain('CameraUnavailable');
+    expect(describeLocks(all, err('CameraUnavailable', 'CameraAccess'), unlisted)).toContain(
+      'CameraUnavailable',
+    );
   });
 });
 
 describe('a tick that failed', () => {
-  const failed = (code: Status['code'], detail = 'the raw detail'): Status =>
-    ({ code, component: 'X', detail });
+  const failed = (code: Status['code'], detail = 'the raw detail'): Status => ({
+    code,
+    component: 'X',
+    detail,
+  });
 
   it('says beside the circle what to do, in words', () => {
     expect(describeGuidanceFailure(failed('CameraUnavailable'))).toMatch(/camera.*try again/i);
@@ -254,8 +311,9 @@ describe('a tick that failed', () => {
   it('keeps the code and the reason for Diagnostics', () => {
     // The store says in the reason which of two opposite problems it was: a sphere too large for
     // the device, or a disk that would not take a frame.
-    expect(describeStatus(failed('FrameStoreExhausted', 'the spill sink last refused a frame')))
-      .toBe('FrameStoreExhausted — the spill sink last refused a frame');
+    expect(describeStatus(failed('FrameStoreExhausted', 'the spill sink last refused a frame'))).toBe(
+      'FrameStoreExhausted — the spill sink last refused a frame',
+    );
     expect(describeStatus(failed('Internal', ''))).toBe('Internal');
   });
 });

@@ -6,11 +6,13 @@ import { CoreStopped, createFacadeCall, decodeStatus, type FacadeModule } from '
 import { Reader, Writer } from './wire';
 
 /** A module that echoes a scripted response and records what it was handed. */
-function fakeModule(options: {
-  methods?: string[];
-  respond?: (id: number, args: Uint8Array<ArrayBufferLike>) => Uint8Array<ArrayBufferLike>;
-  growHeapOnCall?: boolean;
-} = {}) {
+function fakeModule(
+  options: {
+    methods?: string[];
+    respond?: (id: number, args: Uint8Array<ArrayBufferLike>) => Uint8Array<ArrayBufferLike>;
+    growHeapOnCall?: boolean;
+  } = {},
+) {
   const methods = options.methods ?? ['ProjectManager.create', 'ProjectManager.list'];
   let heap = new Uint8Array(4096);
   const nameOffsets = new Map<number, string>();
@@ -56,7 +58,7 @@ function fakeModule(options: {
 
 function okStatus(): Uint8Array {
   const w = new Writer();
-  w.i32(0);          // StatusCode.Ok
+  w.i32(0); // StatusCode.Ok
   w.string('');
   w.string('');
   return w.finish();
@@ -89,8 +91,7 @@ describe('createFacadeCall', () => {
   it('rejects a method the core does not have', async () => {
     // The page and the core can be from different builds, and the failure names the method.
     const call = createFacadeCall(fakeModule());
-    await expect(call('ProjectManager.nope', new Uint8Array(0)))
-      .rejects.toThrow(/ProjectManager\.nope/);
+    await expect(call('ProjectManager.nope', new Uint8Array(0))).rejects.toThrow(/ProjectManager\.nope/);
   });
 
   it('frees the argument buffer it allocated', async () => {
@@ -128,8 +129,7 @@ describe('an allocation the core cannot satisfy', () => {
     module._malloc = () => 0;
 
     const call = createFacadeCall(module);
-    await expect(call('ProjectManager.list', new Uint8Array([1, 2, 3])))
-      .rejects.toThrow(/allocate/i);
+    await expect(call('ProjectManager.list', new Uint8Array([1, 2, 3]))).rejects.toThrow(/allocate/i);
     expect(module.calls).toHaveLength(0);
     expect(module.freed).toHaveLength(0);
   });
@@ -142,7 +142,10 @@ describe('something thrown out of the core', () => {
     // its own statics.
     let throws = true;
     const module = fakeModule({
-      respond: () => { if (throws) throw new TypeError('the host threw'); return okStatus(); },
+      respond: () => {
+        if (throws) throw new TypeError('the host threw');
+        return okStatus();
+      },
     });
     const call = createFacadeCall(module);
 
@@ -179,7 +182,7 @@ describe('decodeStatus', () => {
 
   it('reads a failure with its component and detail', () => {
     const w = new Writer();
-    w.i32(1);                        // InvalidArgument
+    w.i32(1); // InvalidArgument
     w.string('ProjectManager');
     w.string('a project needs a title');
     const status = decodeStatus(new Reader(w.finish()));

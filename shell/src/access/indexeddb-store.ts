@@ -40,10 +40,8 @@ function promisify<T>(request: IDBRequest<T>): Promise<T> {
 function committed(transaction: IDBTransaction): Promise<void> {
   return new Promise((resolve, reject) => {
     transaction.oncomplete = () => resolve();
-    transaction.onabort = () =>
-      reject(transaction.error ?? new Error('indexedDB transaction aborted'));
-    transaction.onerror = () =>
-      reject(transaction.error ?? new Error('indexedDB transaction failed'));
+    transaction.onabort = () => reject(transaction.error ?? new Error('indexedDB transaction aborted'));
+    transaction.onerror = () => reject(transaction.error ?? new Error('indexedDB transaction failed'));
   });
 }
 
@@ -52,16 +50,17 @@ export function createIndexedDbStore(): DocumentStore {
   let lost: (reason: string) => void = () => {};
   // Opened once, and kept closed once closed: a reconnect after a clear would save the writes since
   // and say "saving" of a disk that has lost the rest (ADR 0079).
-  const connection = () => (database ??= open().then((db) => {
-    db.onclose = () => lost('the database was closed under the page, as a clear of site data does');
-    // An upgrade waits until every open connection is gone, and this page may stay open for days.
-    // `onclose` is not fired for a close the page makes itself.
-    db.onversionchange = () => {
-      db.close();
-      lost('another tab opened a newer version of this app, or deleted the database');
-    };
-    return db;
-  }));
+  const connection = () =>
+    (database ??= open().then((db) => {
+      db.onclose = () => lost('the database was closed under the page, as a clear of site data does');
+      // An upgrade waits until every open connection is gone, and this page may stay open for days.
+      // `onclose` is not fired for a close the page makes itself.
+      db.onversionchange = () => {
+        db.close();
+        lost('another tab opened a newer version of this app, or deleted the database');
+      };
+      return db;
+    }));
 
   return {
     onLost(listener: (reason: string) => void): void {
@@ -72,10 +71,7 @@ export function createIndexedDbStore(): DocumentStore {
       const db = await connection();
       const transaction = db.transaction(STORE, 'readonly');
       const store = transaction.objectStore(STORE);
-      const [keys, values] = await Promise.all([
-        promisify(store.getAllKeys()),
-        promisify(store.getAll()),
-      ]);
+      const [keys, values] = await Promise.all([promisify(store.getAllKeys()), promisify(store.getAll())]);
       const out: Record<string, string> = {};
       keys.forEach((key, index) => {
         out[String(key)] = String(values[index]);

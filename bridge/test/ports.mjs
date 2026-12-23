@@ -15,7 +15,11 @@ process.exitCode = 1;
 const [build = 'build/wasm-release', ...flags] = process.argv.slice(2);
 const program = pathToFileURL(resolve(build, 'bin/sphanorama_port_tests.mjs')).href;
 
-const [{ output: [page] }] = await bundle({
+const [
+  {
+    output: [page],
+  },
+] = await bundle({
   configFile: false,
   logLevel: 'warn',
   build: {

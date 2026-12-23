@@ -84,20 +84,19 @@ export async function loadCoreRuntime(factory: ModuleFactory): Promise<CoreRunti
 
   const fieldCount = module._sph_probe_field_count();
   if (fieldCount <= 0) {
-    throw new Error(
-      'core published no probe fields — the export table was probably stripped at link time',
-    );
+    throw new Error('core published no probe fields — the export table was probably stripped at link time');
   }
   const fields = Array.from({ length: fieldCount }, (_unused, index) =>
-    module.UTF8ToString(module._sph_probe_field_name(index)));
+    module.UTF8ToString(module._sph_probe_field_name(index)),
+  );
 
   const call = createFacadeCall(module);
-  const methodNames = Array.from(
-    { length: module._sph_facade_method_count() },
-    (_unused, id) => module.UTF8ToString(module._sph_facade_method_name(id)));
+  const methodNames = Array.from({ length: module._sph_facade_method_count() }, (_unused, id) =>
+    module.UTF8ToString(module._sph_facade_method_name(id)),
+  );
 
-  const motionSampleLayout = typeof module._sph_motion_sample_layout === 'function'
-    ? module._sph_motion_sample_layout() : null;
+  const motionSampleLayout =
+    typeof module._sph_motion_sample_layout === 'function' ? module._sph_motion_sample_layout() : null;
 
   return {
     methods: () => methodNames,

@@ -3,12 +3,18 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
-  MOTION_BUFFER_LIMIT, MOTION_SAMPLE_DOUBLES, MOTION_SAMPLE_LAYOUT, coreReadsThisPagesMotion,
-  createCaptureHost, deriveFieldOfView, flattenImuSamples, stopCameraStream,
+  MOTION_BUFFER_LIMIT,
+  MOTION_SAMPLE_DOUBLES,
+  MOTION_SAMPLE_LAYOUT,
+  coreReadsThisPagesMotion,
+  createCaptureHost,
+  deriveFieldOfView,
+  flattenImuSamples,
+  stopCameraStream,
 } from './capture-host';
 
 describe('deriveFieldOfView', () => {
-  it('puts the assumed angle on the frame\'s long edge, whichever edge that is', () => {
+  it("puts the assumed angle on the frame's long edge, whichever edge that is", () => {
     // The 66 degrees belongs to the longer edge: on the shorter one, an upright phone would seem to see
     // 81.8 degrees up and down.
     const landscape = deriveFieldOfView(1280, 960, 66);
@@ -30,7 +36,13 @@ describe('deriveFieldOfView', () => {
   it('never derives an angle wider than the one it assumed', () => {
     // The assumption is the widest thing the lens sees. Anything derived from it is across a
     // shorter edge, so an answer above it means the assumption landed on the wrong axis.
-    for (const [width, height] of [[1280, 960], [960, 1280], [1920, 1080], [1080, 1920], [640, 640]]) {
+    for (const [width, height] of [
+      [1280, 960],
+      [960, 1280],
+      [1920, 1080],
+      [1080, 1920],
+      [640, 640],
+    ]) {
       const fov = deriveFieldOfView(width, height, 66);
       expect(Math.max(fov.horizontalFovDeg, fov.verticalFovDeg)).toBeLessThanOrEqual(66 + 1e-9);
     }
@@ -62,7 +74,11 @@ describe('deriveFieldOfView', () => {
   });
 
   it('never reports an angle at or past a half turn', () => {
-    for (const [w, h] of [[1, 10000], [10000, 1], [640, 480]]) {
+    for (const [w, h] of [
+      [1, 10000],
+      [10000, 1],
+      [640, 480],
+    ]) {
       const fov = deriveFieldOfView(w, h, 66);
       expect(fov.verticalFovDeg).toBeGreaterThan(0);
       expect(fov.verticalFovDeg).toBeLessThan(180);
@@ -80,8 +96,12 @@ describe('capture host', () => {
   it('reports what the page opened', () => {
     const host = createCaptureHost();
     host.setCamera({
-      maxWidth: 1920, maxHeight: 1080, maxBurstFps: 30, supportsTorch: true,
-      supportsExposureLock: false, supportsWhiteBalanceLock: false,
+      maxWidth: 1920,
+      maxHeight: 1080,
+      maxBurstFps: 30,
+      supportsTorch: true,
+      supportsExposureLock: false,
+      supportsWhiteBalanceLock: false,
       supportsFocusLock: false,
     });
     expect(host.cameraOpen()).toBe(true);
@@ -95,8 +115,13 @@ describe('capture host', () => {
     // A pushed fact can arrive late: the core closes the camera from inside this worker, and what the page
     // read just before would open it again on a dead track. The next `Begin` would plan from that.
     const opened = {
-      maxWidth: 1920, maxHeight: 1080, maxBurstFps: 30, supportsTorch: false,
-      supportsExposureLock: true, supportsWhiteBalanceLock: true, supportsFocusLock: true,
+      maxWidth: 1920,
+      maxHeight: 1080,
+      maxBurstFps: 30,
+      supportsTorch: false,
+      supportsExposureLock: true,
+      supportsWhiteBalanceLock: true,
+      supportsFocusLock: true,
     };
     const host = createCaptureHost();
 
@@ -118,8 +143,12 @@ describe('capture host', () => {
     // way as a browser that will not say.
     const host = createCaptureHost();
     host.setCamera({
-      maxWidth: 1920, maxHeight: 1080, maxBurstFps: 30, supportsTorch: false,
-      supportsExposureLock: false, supportsWhiteBalanceLock: false,
+      maxWidth: 1920,
+      maxHeight: 1080,
+      maxBurstFps: 30,
+      supportsTorch: false,
+      supportsExposureLock: false,
+      supportsWhiteBalanceLock: false,
       supportsFocusLock: false,
     });
     expect(host.cameraCapabilities().maxBurstFps).toBe(30);
@@ -134,8 +163,12 @@ describe('capture host', () => {
     // A stale capability set would let the core plan a capture against a camera that is gone.
     const host = createCaptureHost();
     host.setCamera({
-      maxWidth: 1920, maxHeight: 1080, maxBurstFps: 30, supportsTorch: false,
-      supportsExposureLock: false, supportsWhiteBalanceLock: false,
+      maxWidth: 1920,
+      maxHeight: 1080,
+      maxBurstFps: 30,
+      supportsTorch: false,
+      supportsExposureLock: false,
+      supportsWhiteBalanceLock: false,
       supportsFocusLock: false,
     });
     host.clearCamera();
@@ -232,11 +265,12 @@ describe('the motion buffer the core drains', () => {
   it('drops the oldest rather than growing without bound', () => {
     // A capture loop that stalls must not be able to kill the tab, and an old orientation is worth nothing.
     const host = createCaptureHost();
-    host.pushMotion(flattenImuSamples(
-      Array.from({ length: MOTION_BUFFER_LIMIT + 10 }, (_u, i) => sample(i))));
+    host.pushMotion(
+      flattenImuSamples(Array.from({ length: MOTION_BUFFER_LIMIT + 10 }, (_u, i) => sample(i))),
+    );
     const drained = host.motionDrain(MOTION_BUFFER_LIMIT + 10, MOTION_SAMPLE_LAYOUT);
     expect(drained).toHaveLength(MOTION_BUFFER_LIMIT * MOTION_SAMPLE_DOUBLES);
-    expect(drained[0]).toBe(10);   // the first ten were dropped, not the last ten
+    expect(drained[0]).toBe(10); // the first ten were dropped, not the last ten
   });
 });
 
@@ -255,10 +289,18 @@ describe('closing and resetting', () => {
     // A worker cannot stop a `MediaStream`, so the page is asked to. The capabilities go at once, or the
     // core could plan a capture for a camera that is gone.
     let asked = 0;
-    const host = createCaptureHost({ onCloseCamera: () => { asked += 1; } });
+    const host = createCaptureHost({
+      onCloseCamera: () => {
+        asked += 1;
+      },
+    });
     host.setCamera({
-      maxWidth: 640, maxHeight: 480, maxBurstFps: 0, supportsTorch: false,
-      supportsExposureLock: false, supportsWhiteBalanceLock: false,
+      maxWidth: 640,
+      maxHeight: 480,
+      maxBurstFps: 0,
+      supportsTorch: false,
+      supportsExposureLock: false,
+      supportsWhiteBalanceLock: false,
       supportsFocusLock: false,
     });
     expect(host.cameraOpen()).toBe(true);
@@ -276,12 +318,21 @@ describe('closing and resetting', () => {
   it('drops buffered samples when the sensor stops', () => {
     // The next session would start with where the phone looked in the last one.
     const host = createCaptureHost();
-    host.pushMotion(flattenImuSamples([{
-      timestampNs: 1, hasAngularVelocity: false,
-      angularVelocity: { x: 0, y: 0, z: 0 }, acceleration: { x: 0, y: 0, z: 0 },
-      hasMagnetometer: false, magneticField: { x: 0, y: 0, z: 0 },
-      hasOrientation: true, orientation: { w: 1, x: 0, y: 0, z: 0 }, screenAngleDeg: 0,
-    }]));
+    host.pushMotion(
+      flattenImuSamples([
+        {
+          timestampNs: 1,
+          hasAngularVelocity: false,
+          angularVelocity: { x: 0, y: 0, z: 0 },
+          acceleration: { x: 0, y: 0, z: 0 },
+          hasMagnetometer: false,
+          magneticField: { x: 0, y: 0, z: 0 },
+          hasOrientation: true,
+          orientation: { w: 1, x: 0, y: 0, z: 0 },
+          screenAngleDeg: 0,
+        },
+      ]),
+    );
     host.resetMotion();
     expect(host.motionDrain(8, MOTION_SAMPLE_LAYOUT)).toEqual([]);
   });
@@ -289,7 +340,9 @@ describe('closing and resetting', () => {
 
 describe('the resident preview frame', () => {
   const frame = (width: number, height: number, fill = 1) => ({
-    width, height, bytes: new Uint8Array(width * height * 4).fill(fill),
+    width,
+    height,
+    bytes: new Uint8Array(width * height * 4).fill(fill),
   });
 
   it('reports no frame until one has been pushed', () => {
@@ -300,13 +353,13 @@ describe('the resident preview frame', () => {
 
   it('holds the latest frame for the core to read', () => {
     const host = createCaptureHost();
-    host.setPreviewFrame(frame(4, 3, 0xAB));
+    host.setPreviewFrame(frame(4, 3, 0xab));
 
     const held = host.previewFrame();
     expect(held).not.toBeNull();
     expect(held!.width).toBe(4);
     expect(held!.height).toBe(3);
-    expect(held!.bytes[0]).toBe(0xAB);
+    expect(held!.bytes[0]).toBe(0xab);
   });
 
   it('replaces the previous frame rather than queueing', () => {
@@ -340,8 +393,13 @@ describe('the resident preview frame', () => {
   it('forgets the frame when another camera takes over without a close between', () => {
     // A burst can be armed before the new camera's first frame, and would file the old one's.
     const opened = {
-      maxWidth: 1280, maxHeight: 960, maxBurstFps: 30, supportsTorch: false,
-      supportsExposureLock: false, supportsWhiteBalanceLock: false, supportsFocusLock: false,
+      maxWidth: 1280,
+      maxHeight: 960,
+      maxBurstFps: 30,
+      supportsTorch: false,
+      supportsExposureLock: false,
+      supportsWhiteBalanceLock: false,
+      supportsFocusLock: false,
     };
     const host = createCaptureHost();
     host.setCamera(opened);
@@ -360,11 +418,14 @@ describe('the resident preview frame', () => {
   });
 });
 
-describe('a frame of the browser\'s own', () => {
-  function frames(read = vi.fn((frame: VideoFrame) => ({
-    width: frame.displayWidth, height: frame.displayHeight,
-    bytes: new Uint8Array(frame.displayWidth * frame.displayHeight * 4).fill(7),
-  }))) {
+describe("a frame of the browser's own", () => {
+  function frames(
+    read = vi.fn((frame: VideoFrame) => ({
+      width: frame.displayWidth,
+      height: frame.displayHeight,
+      bytes: new Uint8Array(frame.displayWidth * frame.displayHeight * 4).fill(7),
+    })),
+  ) {
     const onUnreadableFrame = vi.fn();
     const host = createCaptureHost({ readVideoFrame: read, onUnreadableFrame });
     const send = (displayWidth = 4, displayHeight = 3) => {
@@ -393,8 +454,10 @@ describe('a frame of the browser\'s own', () => {
   });
 
   it.each<[string, (host: ReturnType<typeof createCaptureHost>) => void]>([
-    ['another picture comes', (host) => host.setPreviewFrame(
-      { width: 0, height: 0, bytes: new Uint8Array() })],
+    [
+      'another picture comes',
+      (host) => host.setPreviewFrame({ width: 0, height: 0, bytes: new Uint8Array() }),
+    ],
     ['another frame comes', (host) => host.setVideoFrame({ close() {} } as unknown as VideoFrame)],
     ['its tick is over', (host) => host.dropPreviewFrame()],
     ['the core closes the camera', (host) => host.closeCamera()],
@@ -412,7 +475,9 @@ describe('a frame of the browser\'s own', () => {
     // An error would end the core for good, and with it the capture.
     const said = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { host, read, send, onUnreadableFrame } = frames();
-    read.mockImplementationOnce(() => { throw new Error('the graphics process went away'); });
+    read.mockImplementationOnce(() => {
+      throw new Error('the graphics process went away');
+    });
     const frame = send();
     expect(host.previewFrame()).toBeNull();
     expect(frame.close).toHaveBeenCalledTimes(1);
@@ -442,8 +507,13 @@ describe('which locks the camera is holding', () => {
   });
 
   const aCamera = {
-    maxWidth: 1920, maxHeight: 1080, maxBurstFps: 30, supportsTorch: false,
-    supportsExposureLock: true, supportsWhiteBalanceLock: true, supportsFocusLock: true,
+    maxWidth: 1920,
+    maxHeight: 1080,
+    maxBurstFps: 30,
+    supportsTorch: false,
+    supportsExposureLock: true,
+    supportsWhiteBalanceLock: true,
+    supportsFocusLock: true,
   };
 
   it('reports what the page confirmed, not what it asked for', () => {
@@ -489,8 +559,7 @@ describe('which locks the camera is holding', () => {
     expect(host.cameraLocks().exposure).toBe(true);
 
     host.setCamera({ ...aCamera, maxWidth: 1280, maxHeight: 720 });
-    expect(host.cameraLocks().exposure, 'a lock claim was read against its replacement')
-      .toBe(false);
+    expect(host.cameraLocks().exposure, 'a lock claim was read against its replacement').toBe(false);
   });
 
   it('forgets the locks when the camera is cleared', () => {
@@ -522,8 +591,13 @@ describe('which locks the camera is holding', () => {
   it('carries the lock capabilities the page reported', () => {
     const host = createCaptureHost();
     host.setCamera({
-      maxWidth: 1920, maxHeight: 1080, maxBurstFps: 30, supportsTorch: false,
-      supportsExposureLock: true, supportsWhiteBalanceLock: false, supportsFocusLock: true,
+      maxWidth: 1920,
+      maxHeight: 1080,
+      maxBurstFps: 30,
+      supportsTorch: false,
+      supportsExposureLock: true,
+      supportsWhiteBalanceLock: false,
+      supportsFocusLock: true,
     });
 
     const capabilities = host.cameraCapabilities();

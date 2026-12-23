@@ -9,31 +9,32 @@ import type { LockReport } from '../../bridge/protocol';
  * is all it can do, and nothing is wrong with the device.
  */
 export const CORE_FROM_ANOTHER_UPDATE =
-  'This page and the app behind it are from different updates. Wait a moment, then reload to '
-  + 'finish updating.';
+  'This page and the app behind it are from different updates. Wait a moment, then reload to ' +
+  'finish updating.';
 
-const SETTINGS = 'this site\'s settings (the icon beside the address)';
+const SETTINGS = "this site's settings (the icon beside the address)";
 
 /** A device with no interface to a motion sensor, so that nobody was asked for one (ADR 0044). */
 export const NO_MOTION_SENSOR =
-  'Capture needs motion sensors, and this browser offers none. Without them the app cannot tell which '
-  + 'way the camera points. Open this page on a phone. If this is one, check that '
-  + `${SETTINGS} allow motion sensors, and reload.`;
+  'Capture needs motion sensors, and this browser offers none. Without them the app cannot tell which ' +
+  'way the camera points. Open this page on a phone. If this is one, check that ' +
+  `${SETTINGS} allow motion sensors, and reload.`;
 
 const MOTION_DECLINED =
-  'Capture needs motion sensors, and the permission to use them was declined. Allow motion sensors in '
-  + `${SETTINGS} and reload. On an iPhone, close the browser completely and open this page again.`;
+  'Capture needs motion sensors, and the permission to use them was declined. Allow motion sensors in ' +
+  `${SETTINGS} and reload. On an iPhone, close the browser completely and open this page again.`;
 
 /** One that is slow to wake up looks the same as a laptop, which has the interfaces and no sensor. */
 const MOTION_SILENT =
-  'Capture needs motion sensors, and no motion sensor has answered. On a phone, try again: it can '
-  + `take a moment to wake up. If it does not, check that ${SETTINGS} allow motion sensors, and `
-  + 'reload. A computer has none, and cannot capture a sphere.';
+  'Capture needs motion sensors, and no motion sensor has answered. On a phone, try again: it can ' +
+  `take a moment to wake up. If it does not, check that ${SETTINGS} allow motion sensors, and ` +
+  'reload. A computer has none, and cannot capture a sphere.';
 
 // One sentence for both: a disk that takes no photo fills the memory next. Not a reload, which loses
 // the photos that are only in memory.
-const NO_ROOM = 'There is no room for more photos. Free some space on this phone, close other tabs and '
-  + 'apps, and leave this page open.';
+const NO_ROOM =
+  'There is no room for more photos. Free some space on this phone, close other tabs and ' +
+  'apps, and leave this page open.';
 
 /**
  * A refusal in words that hold whatever was asked. Read off the code and never off the component's
@@ -45,11 +46,12 @@ export function describeFailure(status: Status): string {
     case 'FrameStoreExhausted':
       return NO_ROOM;
     case 'SensorUnavailable':
-      return 'The app cannot use this device\'s motion sensors. Reload the page to ask for them again.';
+      return "The app cannot use this device's motion sensors. Reload the page to ask for them again.";
     default:
       // The raw reason, since it is all that a report of this can be read from.
-      return `Something in the app failed: ${
-        (status.detail || `${status.component} (${status.code})`).replace(/\.$/, '')}.`;
+      return `Something in the app failed: ${(
+        status.detail || `${status.component} (${status.code})`
+      ).replace(/\.$/, '')}.`;
   }
 }
 
@@ -57,35 +59,36 @@ export function describeFailure(status: Status): string {
 export function describeCameraRefusal(status: Status): string {
   switch (status.code) {
     case 'SensorPermissionDenied':
-      return 'Camera permission was declined. Allow the camera in your browser settings, then try '
-        + 'again.';
+      return 'Camera permission was declined. Allow the camera in your browser settings, then try again.';
     case 'CameraUnavailable':
       return 'This device has no camera facing that way.';
     case 'Busy':
       return 'Another tab or another app is using the camera. Close it, then try again.';
     case 'Unsupported':
-      return 'The camera needs a secure address. Open this page at an address that begins with '
-        + 'https://.';
+      return 'The camera needs a secure address. Open this page at an address that begins with https://.';
     default:
       return describeFailure(status);
   }
 }
 
-export const OPEN_IN_ANOTHER_TAB =
-  'It is open in another tab of this app. Close that tab, then try again.';
+export const OPEN_IN_ANOTHER_TAB = 'It is open in another tab of this app. Close that tab, then try again.';
 
 /** Why a capture is still there after somebody asked to delete it. */
 export function describeDeleteRefusal(status: Status): string {
   return `That capture was not deleted. ${
-    status.code === 'Busy' ? OPEN_IN_ANOTHER_TAB : describeFailure(status)}`;
+    status.code === 'Busy' ? OPEN_IN_ANOTHER_TAB : describeFailure(status)
+  }`;
 }
 
 /** Why the sensor did not start, on a device that has the interfaces for one. */
 export function describeMotionRefusal(status: Status): string {
   switch (status.code) {
-    case 'SensorPermissionDenied': return MOTION_DECLINED;
-    case 'SensorUnavailable': return MOTION_SILENT;
-    default: return describeFailure(status);
+    case 'SensorPermissionDenied':
+      return MOTION_DECLINED;
+    case 'SensorUnavailable':
+      return MOTION_SILENT;
+    default:
+      return describeFailure(status);
   }
 }
 
@@ -110,12 +113,13 @@ export function describeStatus(status: Status): string {
   return status.detail ? `${status.code} — ${status.detail}` : status.code;
 }
 
-export function formatCapabilities(capabilities: RuntimeCapabilities, canSpill: boolean,
-                                   saving: boolean): string {
+export function formatCapabilities(
+  capabilities: RuntimeCapabilities,
+  canSpill: boolean,
+  saving: boolean,
+): string {
   const parts: string[] = [];
-  parts.push(capabilities.threads
-    ? `${capabilities.hardwareConcurrency} threads`
-    : 'single-threaded');
+  parts.push(capabilities.threads ? `${capabilities.hardwareConcurrency} threads` : 'single-threaded');
   parts.push(capabilities.simd ? 'SIMD' : 'no SIMD');
   if (!capabilities.sharedMemory) parts.push('no shared memory');
   // Said only where it is missing: a capture is then held in memory, and refuses partway through a sphere
@@ -169,14 +173,14 @@ function offering(modes: readonly string[] | null): string {
  * camera says it offers: one that lists a manual mode and does not take it, and one that lists none, are
  * opposite problems (ADR 0022, ADR 0033).
  */
-export function describeLocks(wanted: LockReport, held: Result<LockReport>,
-                              offered: LockModes): string {
+export function describeLocks(wanted: LockReport, held: Result<LockReport>, offered: LockModes): string {
   // There was no camera to ask. Three absent locks would say that this camera has none to give.
   if (!held.ok) return `unknown — ${held.status.detail || held.status.code}`;
 
   const holding = LOCK_NAMES.filter(([key]) => held.value[key]).map(([, name]) => name);
-  const refused = LOCK_NAMES.filter(([key]) => wanted[key] && !held.value[key])
-    .map(([key, name]) => `${name} refused (${offering(offered[key])})`);
+  const refused = LOCK_NAMES.filter(([key]) => wanted[key] && !held.value[key]).map(
+    ([key, name]) => `${name} refused (${offering(offered[key])})`,
+  );
 
   const parts = [...holding, ...refused];
   if (parts.length > 0) return parts.join(' · ');

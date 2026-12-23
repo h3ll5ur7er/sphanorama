@@ -12,11 +12,20 @@ describe('the stores a worker opens before the core', () => {
     const order: string[] = [];
     const files = {
       sink: {},
-      recognise: (said: unknown) => { expect(said).toBe(documents); order.push('recognise'); },
+      recognise: (said: unknown) => {
+        expect(said).toBe(documents);
+        order.push('recognise');
+      },
     } as unknown as CaptureFiles;
     const stores = await openStores({
-      files: async () => { order.push('files'); return files; },
-      documents: async () => { order.push('documents'); return documents; },
+      files: async () => {
+        order.push('files');
+        return files;
+      },
+      documents: async () => {
+        order.push('documents');
+        return documents;
+      },
     });
     expect(stores).toEqual({ files, sink: files.sink, documents });
     expect(order).toEqual(['files', 'documents', 'recognise']);
@@ -26,11 +35,15 @@ describe('the stores a worker opens before the core', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       const stores = await openStores({
-        files: async () => { throw cause; },
+        files: async () => {
+          throw cause;
+        },
         documents: async () => documents,
       });
-      expect(warn).toHaveBeenCalledWith('sphanorama worker: no files for photos —',
-                                        expect.stringContaining(cause.message));
+      expect(warn).toHaveBeenCalledWith(
+        'sphanorama worker: no files for photos —',
+        expect.stringContaining(cause.message),
+      );
       return stores;
     } finally {
       warn.mockRestore();
@@ -38,8 +51,11 @@ describe('the stores a worker opens before the core', () => {
   };
 
   it('are the documents alone where the browser has no files', async () => {
-    expect(await withoutFiles(new NoCaptureFiles('no origin private file system')))
-      .toEqual({ files: null, sink: null, documents });
+    expect(await withoutFiles(new NoCaptureFiles('no origin private file system'))).toEqual({
+      files: null,
+      sink: null,
+      documents,
+    });
   });
 
   it('do not say that photos are gone where the browser did not answer', async () => {
@@ -53,8 +69,10 @@ describe('a call to the core', () => {
   const PROJECT = 1_876_543_210_987_654 as ProjectId;
 
   /** Makes a call through the generated proxies, and says what was asked of the stores, and when. */
-  const askedFor = async (make: (core: ReturnType<typeof coreFrom>) => Promise<unknown>,
-                          refresh = async () => {}) => {
+  const askedFor = async (
+    make: (core: ReturnType<typeof coreFrom>) => Promise<unknown>,
+    refresh = async () => {},
+  ) => {
     const asked: unknown[] = [];
     const stores = {
       files: {
@@ -62,15 +80,23 @@ describe('a call to the core', () => {
           asked.push({ project, create });
           return call();
         },
-        look: async () => { asked.push('look'); },
+        look: async () => {
+          asked.push('look');
+        },
       },
-      documents: { refresh: () => { asked.push('refresh'); return refresh(); } },
+      documents: {
+        refresh: () => {
+          asked.push('refresh');
+          return refresh();
+        },
+      },
     } as unknown as Stores;
     const runtime = {
-      call: (method: string, args: Uint8Array) => callWithStores(stores, method, args, async () => {
-        asked.push('call');
-        return new Uint8Array(0);
-      }),
+      call: (method: string, args: Uint8Array) =>
+        callWithStores(stores, method, args, async () => {
+          asked.push('call');
+          return new Uint8Array(0);
+        }),
     } as unknown as CoreRuntime;
     // The empty answer does not decode, which is of no interest here.
     await make(coreFrom(runtime)).catch(() => {});
@@ -79,12 +105,18 @@ describe('a call to the core', () => {
 
   it('that opens or deletes a capture gets the files of that project', async () => {
     const spec = { hfovRadians: 1, vfovRadians: 1, overlap: 0.3 } as unknown as CapturePlanSpec;
-    expect(await askedFor((core) => core.captureSession.begin(PROJECT, spec)))
-      .toEqual([{ project: PROJECT, create: true }, 'call']);
-    expect(await askedFor((core) => core.captureSession.resume(PROJECT)))
-      .toEqual([{ project: PROJECT, create: true }, 'call']);
-    expect(await askedFor((core) => core.project.delete(PROJECT)))
-      .toEqual([{ project: PROJECT, create: false }, 'call']);
+    expect(await askedFor((core) => core.captureSession.begin(PROJECT, spec))).toEqual([
+      { project: PROJECT, create: true },
+      'call',
+    ]);
+    expect(await askedFor((core) => core.captureSession.resume(PROJECT))).toEqual([
+      { project: PROJECT, create: true },
+      'call',
+    ]);
+    expect(await askedFor((core) => core.project.delete(PROJECT))).toEqual([
+      { project: PROJECT, create: false },
+      'call',
+    ]);
   });
 
   it('that does neither is made at once', async () => {
@@ -92,13 +124,18 @@ describe('a call to the core', () => {
     expect(await askedFor((core) => core.project.getSelection(PROJECT, 3 as NodeId))).toEqual(['call']);
   });
 
-  it('for the list looks again at what other tabs have done: a photo is there before its document',
-    async () => {
+  it('for the list looks again at what other tabs have done: a photo is there before its document', async () => {
     expect(await askedFor((core) => core.project.list())).toEqual(['refresh', 'look', 'call']);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
-      expect(await askedFor((core) => core.project.list(), async () => { throw new Error('closed'); }))
-        .toEqual(['refresh', 'look', 'call']);
+      expect(
+        await askedFor(
+          (core) => core.project.list(),
+          async () => {
+            throw new Error('closed');
+          },
+        ),
+      ).toEqual(['refresh', 'look', 'call']);
       expect(warn).toHaveBeenCalledWith(expect.any(String), expect.stringContaining('closed'));
     } finally {
       warn.mockRestore();

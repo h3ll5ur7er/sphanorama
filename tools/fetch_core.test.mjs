@@ -29,17 +29,23 @@ beforeEach(async () => {
     const body = served[request.url];
     response.writeHead(body === undefined ? 404 : 200).end(body);
   });
-  await new Promise((listening) => { server.listen(0, '127.0.0.1', listening); });
+  await new Promise((listening) => {
+    server.listen(0, '127.0.0.1', listening);
+  });
   site = `http://127.0.0.1:${server.address().port}/app/`;
 });
 
 afterEach(async () => {
-  await new Promise((closed) => { server.close(closed); });
+  await new Promise((closed) => {
+    server.close(closed);
+  });
   await rm(root, { recursive: true });
 });
 
-const fetchCore = () => run(process.execPath, [join(root, 'tools/fetch_core.mjs')],
-                            { env: { ...process.env, SPHANORAMA_SITE: site } });
+const fetchCore = () =>
+  run(process.execPath, [join(root, 'tools/fetch_core.mjs')], {
+    env: { ...process.env, SPHANORAMA_SITE: site },
+  });
 const bridge = (name) => join(root, 'build/wasm-release/bridge', name);
 
 describe('fetching the deployed core', () => {

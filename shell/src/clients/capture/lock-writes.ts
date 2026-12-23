@@ -37,9 +37,12 @@ export function createLockWriteChain<W, T>(
     // the track, nobody behind a write that never settles would ever be answered.
     const answer = Promise.race([
       settled.then((done): LockWrite<T> => ({ answered: true, done })),
-      answeredSoFar.then(() => new Promise<LockWrite<T>>((resolve) => {
-        setTimeout(() => resolve({ answered: false }), timeoutMs);
-      })),
+      answeredSoFar.then(
+        () =>
+          new Promise<LockWrite<T>>((resolve) => {
+            setTimeout(() => resolve({ answered: false }), timeoutMs);
+          }),
+      ),
     ]);
     answeredSoFar = answer.catch(() => undefined);
     return answer;

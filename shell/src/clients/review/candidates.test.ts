@@ -27,7 +27,7 @@ describe('candidateStrip', () => {
     expect(strip.map((entry) => entry.isInForce)).toEqual([false, true, false]);
   });
 
-  it('falls back to the build\'s pick, not the first, when the chosen frame is gone', () => {
+  it("falls back to the build's pick, not the first, when the chosen frame is gone", () => {
     const unmeasuredFirst = [candidate(7, 0.9, 0), candidate(3, 0.5), candidate(9, 0.2)];
     const strip = candidateStrip(unmeasuredFirst, 42 as CandidateId);
     expect(strip.map((entry) => entry.isInForce)).toEqual([false, true, false]);
@@ -76,7 +76,7 @@ describe('candidateStrip', () => {
     // would then turn "nobody has chosen" into "*this* row is in force".
     const withZero = [candidate(0, 0.9), candidate(3, 0.5)];
     const strip = candidateStrip(withZero, 0 as CandidateId);
-    expect(strip[0].isInForce).toBe(true);      // the ranking's own pick, which happens to be it
+    expect(strip[0].isInForce).toBe(true); // the ranking's own pick, which happens to be it
     expect(strip[0].isAutomaticPick).toBe(true);
     // In force as the ranking's pick: put it second and nothing selects it.
     const reversed = candidateStrip([candidate(3, 0.5), candidate(0, 0.9)], 0 as CandidateId);

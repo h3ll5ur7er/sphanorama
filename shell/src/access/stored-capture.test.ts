@@ -58,16 +58,25 @@ it('finds the documents and the photos of the project, and of no other', async (
   const { documents, photos } = await read(
     { '7/title': 'today', '7/session': 'text', '7/selection/3': '11', '70/title': 'another' },
     {
-      ...filesWith('sphanorama-capture-7', [[1, 'ccc'], [5, 'aaa'], [6, 'bbb']]),
+      ...filesWith('sphanorama-capture-7', [
+        [1, 'ccc'],
+        [5, 'aaa'],
+        [6, 'bbb'],
+      ]),
       ...filesWith('sphanorama-capture-70', [[2, 'zzz']]),
-    });
+    },
+  );
   expect(documents).toEqual({ title: 'today', session: 'text', 'selection/3': '11' });
   expect(photos).toEqual({ 1: 'ccc', 5: 'aaa', 6: 'bbb' });
 });
 
 it('reads the copy of the index that is whole where the newer one is cut short', async () => {
   const name = 'sphanorama-capture-7';
-  const files = filesWith(name, [[1, 'ccc'], [5, 'aaa'], [6, 'bbb']]);
+  const files = filesWith(name, [
+    [1, 'ccc'],
+    [5, 'aaa'],
+    [6, 'bbb'],
+  ]);
   // The third photo went into the copy that the first did.
   files[`${name}.index-b`] = files[`${name}.index-b`].slice(0, 40);
   expect((await read({}, files)).photos).toEqual({ 1: 'ccc', 5: 'aaa' });

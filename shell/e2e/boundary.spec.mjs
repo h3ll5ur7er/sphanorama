@@ -4,7 +4,15 @@ import { existsSync } from 'node:fs';
 import { MOTION_SAMPLE_LAYOUT } from '../src/access/capture-host.ts';
 import { StatusCodeValues } from '../src/bridge/codec.generated.ts';
 import {
-  captureOneCell, dist, openPage, reload, serve, startCapturing, untilNoCore, untilSaving, viewfinderIsLive,
+  captureOneCell,
+  dist,
+  openPage,
+  reload,
+  serve,
+  startCapturing,
+  untilNoCore,
+  untilSaving,
+  viewfinderIsLive,
 } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
@@ -24,8 +32,10 @@ test('every camera capability the core reads crosses the seam it reads it throug
       return got.ok ? got.value : { error: got.status };
     });
 
-    expect(seen.error, `the core would not say what camera it has: ${JSON.stringify(seen.error)}`)
-      .toBeUndefined();
+    expect(
+      seen.error,
+      `the core would not say what camera it has: ${JSON.stringify(seen.error)}`,
+    ).toBeUndefined();
 
     // Against what the page reads off the same track, field by field: that a number is above zero also
     // holds where two of them have changed places.
@@ -45,11 +55,13 @@ test('every camera capability the core reads crosses the seam it reads it throug
     // places. That 66 degrees is a guess is in docs/06-roadmap.md.
     expect(seen.horizontalFovDeg, 'horizontalFovDeg').toBeGreaterThan(0);
     expect(seen.verticalFovDeg, 'verticalFovDeg').toBeGreaterThan(0);
-    expect(seen.maxWidth > seen.maxHeight
-      ? seen.horizontalFovDeg > seen.verticalFovDeg
-      : seen.verticalFovDeg > seen.horizontalFovDeg,
-    `the field of view is transposed against the frame: ${seen.maxWidth}x${seen.maxHeight} `
-    + `reported as ${seen.horizontalFovDeg}x${seen.verticalFovDeg}`).toBe(true);
+    expect(
+      seen.maxWidth > seen.maxHeight
+        ? seen.horizontalFovDeg > seen.verticalFovDeg
+        : seen.verticalFovDeg > seen.horizontalFovDeg,
+      `the field of view is transposed against the frame: ${seen.maxWidth}x${seen.maxHeight} ` +
+        `reported as ${seen.horizontalFovDeg}x${seen.verticalFovDeg}`,
+    ).toBe(true);
   } finally {
     await server.close();
   }
@@ -61,8 +73,7 @@ test('calls a manager through the generated facade', async ({ page }) => {
   const server = await serve();
   try {
     await openPage(page, server);
-    await expect(page.locator('#facade')).toContainText(/\d+ methods · \d+ projects/,
-                                                        { timeout: 15000 });
+    await expect(page.locator('#facade')).toContainText(/\d+ methods · \d+ projects/, { timeout: 15000 });
   } finally {
     await server.close();
   }
@@ -102,8 +113,7 @@ for (const [what, reported] of [
   ['no motion layout', { layout: null }],
   ['other contracts', { sameContracts: false }],
 ]) {
-  test(`a core that reports ${what} is refused at boot, with nothing offered`,
-    async ({ page }) => {
+  test(`a core that reports ${what} is refused at boot, with nothing offered`, async ({ page }) => {
     // `#enable` is on the screen from the first paint, so the check has to hide it. A core from before the
     // layout had a number answers `null`.
     await page.addInitScript(answerForTheCore, reported);
@@ -118,8 +128,9 @@ for (const [what, reported] of [
   });
 }
 
-test('a core from another update is refused at boot, and a stored capture is not offered',
-  async ({ page }) => {
+test('a core from another update is refused at boot, and a stored capture is not offered', async ({
+  page,
+}) => {
   // The same check with a capture stored, so that `#resume` would be offered if the check were not
   // there: on a page with nothing stored it ships hidden and proves nothing.
   const server = await serve();
@@ -145,11 +156,16 @@ test('a manager failure crosses the boundary as a status, not a crash', async ({
     await openPage(page, server);
     const outcome = await page.evaluate(async () => {
       const core = window.sphanoramaCore;
-      const refused = await core.project.create('');          // an untitled project is refused
+      const refused = await core.project.create(''); // an untitled project is refused
       const project = await core.project.create('a project to capture into');
       const spec = {
-        strategy: 'Rings', horizontalFovDeg: 0, verticalFovDeg: 0, overlapTarget: 0.3,
-        acceptanceConeDeg: 4, coverPoles: true, motion: 'None',
+        strategy: 'Rings',
+        horizontalFovDeg: 0,
+        verticalFovDeg: 0,
+        overlapTarget: 0.3,
+        acceptanceConeDeg: 4,
+        coverPoles: true,
+        motion: 'None',
       };
       const started = await core.captureSession.begin(project.value, spec);
       const orphaned = await core.captureSession.begin(4040, spec);
@@ -176,9 +192,10 @@ test('a manager failure crosses the boundary as a status, not a crash', async ({
 // Serves the core behind a factory that hands it a document host which throws when a document's
 // text is `poison`: an exception out of a port, which the shipped hosts are written never to raise.
 async function serveAHostThatThrows(page, poison, alsoInTheWorker = '') {
-  await page.route('**/core/*/sphanorama-core.js', (route) => route.fulfill({
-    contentType: 'text/javascript',
-    body: `import create from './sphanorama-core.js?shipped';
+  await page.route('**/core/*/sphanorama-core.js', (route) =>
+    route.fulfill({
+      contentType: 'text/javascript',
+      body: `import create from './sphanorama-core.js?shipped';
       ${alsoInTheWorker}
       export default (options) => {
         const { write } = options.sphHost;
@@ -188,7 +205,8 @@ async function serveAHostThatThrows(page, poison, alsoInTheWorker = '') {
         };
         return create(options);
       };`,
-  }));
+    }),
+  );
 }
 
 test('an exception out of a port ends the core, and keeps what it had written', async ({ page }) => {
@@ -202,8 +220,11 @@ test('an exception out of a port ends the core, and keeps what it had written', 
 
     const said = await page.evaluate(async () => {
       const { project } = window.sphanoramaCore;
-      const outcome = (call) => call.then((answer) => (answer.ok ? 'answered' : answer.status.code),
-                                          (cause) => cause.message);
+      const outcome = (call) =>
+        call.then(
+          (answer) => (answer.ok ? 'answered' : answer.status.code),
+          (cause) => cause.message,
+        );
       return [
         await outcome(project.create('written just before')),
         await outcome(project.create('poison')),
@@ -218,7 +239,8 @@ test('an exception out of a port ends the core, and keeps what it had written', 
     await page.unroute('**/core/*/sphanorama-core.js');
     await reload(page);
     const titles = await page.evaluate(async () =>
-      (await window.sphanoramaCore.project.list()).value.map((project) => project.title));
+      (await window.sphanoramaCore.project.list()).value.map((project) => project.title),
+    );
     expect(titles).toEqual(['written just before']);
   } finally {
     await server.close();
@@ -231,9 +253,13 @@ test('a core that stops is said to have, even where its documents will not save'
   const server = await serve();
   try {
     // A write whose transaction never ends, so neither does the save.
-    await serveAHostThatThrows(page, 'poison', `IDBObjectStore.prototype.put = function hold() {
+    await serveAHostThatThrows(
+      page,
+      'poison',
+      `IDBObjectStore.prototype.put = function hold() {
       this.get('').onsuccess = () => hold.call(this);
-    };`);
+    };`,
+    );
     await openPage(page, server);
     const said = await page.evaluate(async () => {
       const { project } = window.sphanoramaCore;
@@ -268,8 +294,9 @@ test('a title comes back as it was given, or is refused', async ({ page }) => {
   try {
     await openPage(page, server);
     for (const bytes of [[0x61, 0, 0x62], [0], [0x61, 0x62, 0xf0], [0xf7, 0x80, 0x80, 0x80]]) {
-      expect(await createFromBytes(page, bytes), `title ${bytes}`)
-        .toBe(StatusCodeValues.indexOf('InvalidArgument'));
+      expect(await createFromBytes(page, bytes), `title ${bytes}`).toBe(
+        StatusCodeValues.indexOf('InvalidArgument'),
+      );
     }
     const kept = ['\ufeffa mark before more than sixteen bytes', 'sphère · 全景 😀'];
     const listed = await page.evaluate(async (titles) => {
@@ -289,20 +316,27 @@ test('a stored title that is not text loses only what is not', async ({ page }) 
   const server = await serve();
   try {
     await page.goto(new URL('/not-the-app', server.appUrl).href);
-    await page.evaluate(() => new Promise((done, failed) => {
-      const request = indexedDB.open('sphanorama', 1);
-      request.onupgradeneeded = () => request.result.createObjectStore('documents');
-      request.onerror = () => failed(request.error);
-      request.onsuccess = () => {
-        const transaction = request.result.transaction('documents', 'readwrite');
-        transaction.objectStore('documents').put('\ud800全 \udec0', '7/title');
-        transaction.oncomplete = () => { request.result.close(); done(undefined); };
-        transaction.onerror = () => failed(transaction.error);
-      };
-    }));
+    await page.evaluate(
+      () =>
+        new Promise((done, failed) => {
+          const request = indexedDB.open('sphanorama', 1);
+          request.onupgradeneeded = () => request.result.createObjectStore('documents');
+          request.onerror = () => failed(request.error);
+          request.onsuccess = () => {
+            const transaction = request.result.transaction('documents', 'readwrite');
+            transaction.objectStore('documents').put('\ud800全 \udec0', '7/title');
+            transaction.oncomplete = () => {
+              request.result.close();
+              done(undefined);
+            };
+            transaction.onerror = () => failed(transaction.error);
+          };
+        }),
+    );
     await openPage(page, server);
-    const title = await page.evaluate(async () =>
-      (await window.sphanoramaCore.project.list()).value[0].title);
+    const title = await page.evaluate(
+      async () => (await window.sphanoramaCore.project.list()).value[0].title,
+    );
     expect(title).toBe('\ufffd全 \ufffd');
   } finally {
     await server.close();

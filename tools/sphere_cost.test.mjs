@@ -9,8 +9,10 @@ describe('what a sphere may cost', () => {
   const limits = { Features: 100, Projecting: 50 };
 
   it('takes what is at its limit and not what is past it', () => {
-    expect(faults({ Features: 100, Projecting: 50.1 }, limits))
-      .toEqual({ Features: null, Projecting: 'OVER' });
+    expect(faults({ Features: 100, Projecting: 50.1 }, limits)).toEqual({
+      Features: null,
+      Projecting: 'OVER',
+    });
   });
 
   it('does not take a stage that nobody gave a limit', () => {

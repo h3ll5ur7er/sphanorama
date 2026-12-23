@@ -17,8 +17,7 @@ test('the shell really works offline, not just registers a worker', async ({ bro
 
     // The app does not wait for its service worker, so this does. The condition is not `async`: a promise
     // is truthy, and the wait would end at once.
-    await page.waitForFunction(() => navigator.serviceWorker.controller !== null, null,
-                               { timeout: 15000 });
+    await page.waitForFunction(() => navigator.serviceWorker.controller !== null, null, { timeout: 15000 });
 
     // The server is closed, and the browser not put offline: under network emulation a service worker is
     // not always asked for the page.
@@ -44,8 +43,11 @@ test('the service worker names every file that a start without a network needs',
     expect(source).toMatch(/const CACHE = 'sphanorama-shell-[0-9a-f]{16}'/);
     const listed = (name) => JSON.parse(source.match(new RegExp(`const ${name} = (\\[[^\\]]*\\]);`))[1]);
     const names = listed('NAMED_BY_CONTENT').join('\n');
-    for (const part of [/\/core\/\w+\/sphanorama-core\.js$/m, /\/core\/\w+\/sphanorama-core\.wasm$/m,
-      /\/assets\/index-.*\.css$/m]) {
+    for (const part of [
+      /\/core\/\w+\/sphanorama-core\.js$/m,
+      /\/core\/\w+\/sphanorama-core\.wasm$/m,
+      /\/assets\/index-.*\.css$/m,
+    ]) {
       expect(names).toMatch(part);
     }
     // Firefox asks the site, and not the service worker, for a script that the core's worker starts from.

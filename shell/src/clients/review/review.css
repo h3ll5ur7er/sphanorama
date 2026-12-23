@@ -2,14 +2,22 @@
  * The review panel. Deliberately plain: what is worth looking at is the shape of the coverage and
  * the photos of a cell.
  */
-#review { display: none; margin-top: 1rem; }
-#review[data-active='true'] { display: block; }
-#review h2 { margin: 1rem 0 0.5rem; font-size: 1rem; }
+#review {
+  display: none;
+  margin-top: 1rem;
+}
+#review[data-active="true"] {
+  display: block;
+}
+#review h2 {
+  margin: 1rem 0 0.5rem;
+  font-size: 1rem;
+}
 
 #coverage-map {
   position: relative;
   width: 100%;
-  aspect-ratio: 2 / 1;   /* equirectangular: a full turn across, half a turn down */
+  aspect-ratio: 2 / 1; /* equirectangular: a full turn across, half a turn down */
   border: 1px solid currentColor;
   border-radius: 2px;
 }
@@ -20,7 +28,7 @@
  * top of the dot a capture starts from and would take its taps.
  */
 #coverage-map::after {
-  content: '';
+  content: "";
   pointer-events: none;
   position: absolute;
   inset-block: 0;
@@ -33,7 +41,7 @@
   position: absolute;
   width: 1.1rem;
   height: 1.1rem;
-  margin: -0.55rem 0 0 -0.55rem;   /* the dot is centred on its aim, not hung from it */
+  margin: -0.55rem 0 0 -0.55rem; /* the dot is centred on its aim, not hung from it */
   padding: 0;
   border: 1px solid currentColor;
   border-radius: 50%;
@@ -41,12 +49,25 @@
   cursor: pointer;
 }
 
-.cell[data-state='covered'] { background: currentColor; }
+.cell[data-state="covered"] {
+  background: currentColor;
+}
 /* Two rings, two colours: which cell is open, and which one the keyboard is on. */
-.cell[aria-pressed='true'] { outline: 2px solid var(--ink); outline-offset: 2px; }
-.cell:focus-visible { outline-color: var(--accent); }
+.cell[aria-pressed="true"] {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.cell:focus-visible {
+  outline-color: var(--accent);
+}
 
-#strip { list-style: none; margin: 0.75rem 0 0; padding: 0; display: grid; gap: 0.35rem; }
+#strip {
+  list-style: none;
+  margin: 0.75rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: 0.35rem;
+}
 
 #strip button {
   width: 100%;
@@ -80,18 +101,30 @@
  * Nothing drawn yet, and nothing to draw. Hatched rather than blank, so a frame that has gone does
  * not look like a very dark photograph.
  */
-.thumb[data-preview='pending'] { opacity: 0.35; }
-.thumb[data-preview='malformed'],
-.thumb[data-preview='missing'] {
+.thumb[data-preview="pending"] {
+  opacity: 0.35;
+}
+.thumb[data-preview="malformed"],
+.thumb[data-preview="missing"] {
   opacity: 0.5;
   background: repeating-linear-gradient(
-    45deg, transparent, transparent 4px, currentColor 4px, currentColor 5px);
+    45deg,
+    transparent,
+    transparent 4px,
+    currentColor 4px,
+    currentColor 5px
+  );
 }
 
-.strip-label { min-width: 0; }
+.strip-label {
+  min-width: 0;
+}
 
 /*
  * The one in force. Both colours are named outright: `currentColor` is the element's *own* colour,
  * so using it as the background here would paint the text on itself.
  */
-#strip button[aria-pressed='true'] { background: var(--accent); color: var(--bg); }
+#strip button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--bg);
+}

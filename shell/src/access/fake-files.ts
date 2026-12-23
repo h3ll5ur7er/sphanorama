@@ -11,8 +11,12 @@ interface Bytes {
   to: number;
 }
 
-const fileOf = (bytes: Uint8Array = new Uint8Array(0)): Bytes =>
-  ({ now: bytes.slice(), kept: bytes.slice(), from: Infinity, to: 0 });
+const fileOf = (bytes: Uint8Array = new Uint8Array(0)): Bytes => ({
+  now: bytes.slice(),
+  kept: bytes.slice(),
+  from: Infinity,
+  to: 0,
+});
 
 const touched = (file: Bytes, from: number, to: number) => {
   file.from = Math.min(file.from, from);
@@ -173,7 +177,7 @@ export function fakeDisk(heldAs = HELD_AS[0], from: Map<string, Bytes> = new Map
           if (!change()) throw new Error('the worker is gone');
           files.delete(name);
         },
-        async* keys() {
+        async *keys() {
           yield* [...files.keys()];
         },
       };
@@ -190,18 +194,32 @@ export function fakeDisk(heldAs = HELD_AS[0], from: Map<string, Bytes> = new Map
       touched(file, 0, file.now.length);
       return file.now;
     },
-    put: (name, bytes) => { files.set(name, fileOf(bytes)); },
-    setRoom: (bytes) => { room = bytes; },
-    dieAfter: (more) => { last = changes + more; },
-    refuseAfter: (more) => { refused = changes + more + 1; },
+    put: (name, bytes) => {
+      files.set(name, fileOf(bytes));
+    },
+    setRoom: (bytes) => {
+      room = bytes;
+    },
+    dieAfter: (more) => {
+      last = changes + more;
+    },
+    refuseAfter: (more) => {
+      refused = changes + more + 1;
+    },
     changes: () => changes,
     afterwards() {
       const names = [...files.keys()];
       return Array.from({ length: 2 ** names.length }, (_, choice) =>
-        fakeDisk(heldAs, new Map(names.map((name, bit) => {
-          const file = files.get(name)!;
-          return [name, fileOf(((choice >> bit) & 1) === 0 ? file.now : file.kept)];
-        }))));
+        fakeDisk(
+          heldAs,
+          new Map(
+            names.map((name, bit) => {
+              const file = files.get(name)!;
+              return [name, fileOf(((choice >> bit) & 1) === 0 ? file.now : file.kept)];
+            }),
+          ),
+        ),
+      );
     },
     open(name) {
       if (!files.has(name)) files.set(name, fileOf());
@@ -230,4 +248,4 @@ export function fromALaterVersion(disk: FakeDisk, name: string): void {
 
 /** A photo of `length` bytes that are all `fill`, and the number that stands in for its hash. */
 export const photo = (fill: number, length = 16) => new Uint8Array(length).fill(fill);
-export const hashOf = (bytes: Uint8Array) => bytes.reduce((sum, byte) => sum * 31 % 1_000_003 + byte, 7);
+export const hashOf = (bytes: Uint8Array) => bytes.reduce((sum, byte) => ((sum * 31) % 1_000_003) + byte, 7);

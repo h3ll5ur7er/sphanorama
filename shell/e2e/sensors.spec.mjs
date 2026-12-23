@@ -20,17 +20,20 @@ async function watchStage(page) {
   await page.evaluate(() => {
     const { dataset } = document.getElementById('stage');
     window.__stageSaid = [dataset.session];
-    new MutationObserver(() => window.__stageSaid.push(dataset.session))
-      .observe(document.getElementById('stage'), { attributeFilter: ['data-session'] });
+    new MutationObserver(() => window.__stageSaid.push(dataset.session)).observe(
+      document.getElementById('stage'),
+      { attributeFilter: ['data-session'] },
+    );
   });
   return () => page.evaluate(() => window.__stageSaid);
 }
 
 /** The cells the core has planned, or -1 where no session was begun. */
-const plannedCells = (page) => page.evaluate(async () => {
-  const plan = await window.sphanoramaCore.captureSession.getPlan();
-  return plan.ok ? plan.value.nodes.length : -1;
-});
+const plannedCells = (page) =>
+  page.evaluate(async () => {
+    const plan = await window.sphanoramaCore.captureSession.getPlan();
+    return plan.ok ? plan.value.nodes.length : -1;
+  });
 
 test('asks iOS for motion before it goes anywhere near the camera', async ({ browser }) => {
   // iOS takes the question only during a press, and waiting for the camera's answer ends the press. Asked
@@ -100,17 +103,22 @@ test('says why motion is unavailable rather than only that it is', async ({ brow
   }
 });
 
-test('a laptop, with sensor constructors and no sensor, is told so and never seems to capture',
-  async ({ page }) => {
+test('a laptop, with sensor constructors and no sensor, is told so and never seems to capture', async ({
+  page,
+}) => {
   // Every desktop browser has the constructors, so only a reading says that there is a sensor. A capture
   // begun without one would fold the panel away and wait for ever.
   const server = await serve();
   try {
     await askForHooks(page);
     await openPage(page, server);
-    expect(await page.evaluate(() => [
-      'AbsoluteOrientationSensor', 'DeviceOrientationEvent', 'DeviceMotionEvent',
-    ].filter((name) => !(name in window)))).toEqual([]);
+    expect(
+      await page.evaluate(() =>
+        ['AbsoluteOrientationSensor', 'DeviceOrientationEvent', 'DeviceMotionEvent'].filter(
+          (name) => !(name in window),
+        ),
+      ),
+    ).toEqual([]);
     const said = await watchStage(page);
     await page.locator('#enable').click();
 
@@ -129,7 +137,8 @@ test('a phone whose quaternion sensor works is read through that sensor', async 
   await devtools.send('Emulation.setSensorOverrideEnabled', { enabled: true, type: 'absolute-orientation' });
   const h = Math.SQRT1_2;
   await devtools.send('Emulation.setSensorOverrideReadings', {
-    type: 'absolute-orientation', reading: { quaternion: { x: h, y: 0, z: 0, w: h } },
+    type: 'absolute-orientation',
+    reading: { quaternion: { x: h, y: 0, z: 0, w: h } },
   });
   const server = await serve();
   try {
@@ -150,7 +159,8 @@ test('Chrome is asked for motion during the press, and a no is explained', async
   await page.addInitScript(() => {
     window.__asked = [];
     for (const [name, event] of [
-      ['motion', window.DeviceOrientationEvent], ['rates', window.DeviceMotionEvent],
+      ['motion', window.DeviceOrientationEvent],
+      ['rates', window.DeviceMotionEvent],
     ]) {
       const real = event.requestPermission.bind(event);
       event.requestPermission = () => {
@@ -178,7 +188,12 @@ test('Chrome is asked for motion during the press, and a no is explained', async
     expect(await said()).not.toContain('capturing');
 
     const asked = await page.evaluate(() => window.__asked);
-    expect(asked.slice(0, 2)).toEqual(expect.arrayContaining([['motion', true], ['rates', true]]));
+    expect(asked.slice(0, 2)).toEqual(
+      expect.arrayContaining([
+        ['motion', true],
+        ['rates', true],
+      ]),
+    );
   } finally {
     await server.close();
     await context.close();
@@ -203,9 +218,13 @@ test('an orientation event moves the pose through the sensor port', async ({ pag
 
     // Straight up. Whatever cell the phone starts on, it is not the zenith.
     await page.evaluate(() => {
-      window.dispatchEvent(new DeviceOrientationEvent('deviceorientation', {
-        alpha: 0, beta: 180, gamma: 0,
-      }));
+      window.dispatchEvent(
+        new DeviceOrientationEvent('deviceorientation', {
+          alpha: 0,
+          beta: 180,
+          gamma: 0,
+        }),
+      );
     });
 
     await expect(page.locator('#guidance')).not.toHaveAttribute('data-cell', before, { timeout: 15000 });
@@ -260,8 +279,12 @@ test('a sensor that dies mid-session says so instead of going quiet', async ({ b
         this.listeners = {};
         window.__loseSensor = () => this.listeners.error();
       }
-      addEventListener(type, callback) { this.listeners[type] = callback; }
-      start() { setTimeout(() => this.listeners.reading(), 0); }
+      addEventListener(type, callback) {
+        this.listeners[type] = callback;
+      }
+      start() {
+        setTimeout(() => this.listeners.reading(), 0);
+      }
       stop() {}
     };
     // Nowhere to fall back to, which is what turns a handover into a dead session.
@@ -283,8 +306,7 @@ test('a sensor that dies mid-session says so instead of going quiet', async ({ b
   }
 });
 
-test('a phone with no motion sensors is told what is required and what is missing',
-  async ({ browser }) => {
+test('a phone with no motion sensors is told what is required and what is missing', async ({ browser }) => {
   // The message is the whole deliverable (ADR 0044). It has to say that motion is required, that this
   // browser has none, and what is worth trying, because somebody who said no can still change that.
   const context = await browser.newContext();
