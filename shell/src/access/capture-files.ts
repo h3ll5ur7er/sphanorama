@@ -6,7 +6,9 @@
  * somebody who can wait. So the worker makes such a call through `around`, which gets the files ready
  * before it and tidies up after it.
  *
- * An open file is locked: another tab that asks for it is refused, and it cannot be deleted.
+ * An open file is locked: another tab that asks for it is refused, and it cannot be deleted. That lock
+ * stands for the capture's documents too, which have none. So they are read again once it is won, and it
+ * is kept until they are saved.
  */
 import type { DocumentHost } from './document-host';
 import { createSpillHost, writeFirstIndex, type SpillFile, type SpillHost } from './spill-host';
@@ -24,10 +26,15 @@ export interface SpillSink extends Pick<SpillHost, 'read' | 'has' | 'drop'> {
   hasPhotosOf(project: number): boolean | null;
 }
 
+export type Documents =
+  Pick<DocumentHost, 'projectIds' | 'read' | 'loadError' | 'refresh' | 'saved'>;
+
 export interface CaptureFiles {
   sink: SpillSink;
   /** Reads what the documents say about the files found here. Once, before the core is asked anything. */
-  recognise(documents: Pick<DocumentHost, 'projectIds' | 'read' | 'loadError'>): void;
+  recognise(documents: Documents): void;
+  /** Looks again which projects have photos, since other tabs store some and delete some. */
+  look(): Promise<void>;
   /**
    * Makes a call that opens or deletes `project`, with its files ready. `create` is whether to make them
    * where there are none. One such call at a time.
@@ -209,26 +216,33 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
     if (!(cause instanceof Held)) throw cause;
   }
 
-  const names: string[] = [];
-  await answered('the directory', (async () => {
-    for await (const name of root.keys()) names.push(name);
-  })());
-  const projects = new Set(names.flatMap((name) => {
-    const project = OF_A_CAPTURE.exec(name)?.[1];
-    return project === undefined ? [] : [Number(project)];
-  }));
-
   /** What `hasPhotosOf` answers, apart from the open project, whose files can say. */
   const hasPhotos = new Map<number, boolean | null>();
-  await Promise.all([...projects].map(async (project) => {
-    try {
-      const file = await answered('a file', root.getFileHandle(filesOf(project)[0]));
-      hasPhotos.set(project, (await answered('a file', file.getFile())).size > 0);
-    } catch (cause) {
-      // Without its photos the rest is worth nothing.
-      hasPhotos.set(project, isMissing(cause) ? false : null);
-    }
-  }));
+  /** Every name there is, and which projects they are of. */
+  const lookAround = async () => {
+    const names: string[] = [];
+    await answered('the directory', (async () => {
+      for await (const name of root.keys()) names.push(name);
+    })());
+    const projects = new Set(names.flatMap((name) => {
+      const project = OF_A_CAPTURE.exec(name)?.[1];
+      return project === undefined ? [] : [Number(project)];
+    }));
+    for (const project of hasPhotos.keys()) if (!projects.has(project)) hasPhotos.delete(project);
+    await Promise.all([...projects].map(async (project) => {
+      try {
+        const file = await answered('a file', root.getFileHandle(filesOf(project)[0]));
+        hasPhotos.set(project, (await answered('a file', file.getFile())).size > 0);
+      } catch (cause) {
+        // Without its photos the rest is worth nothing.
+        hasPhotos.set(project, isMissing(cause) ? false : null);
+      }
+    }));
+    return { names, projects };
+  };
+  const { names, projects } = await lookAround();
+  /** What is said of a project that no file was found of. */
+  let others: false | null = false;
 
   /** The number of the earlier version's pair, or null where no page could read its photos. */
   const readOld = async (): Promise<number | null> => {
@@ -253,9 +267,33 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
     for (const [project, token] of namesOld) hasPhotos.set(project, oldIsSilent ? null : token === old);
   };
 
+  let documents: Documents;
   let current: { project: number; host: SpillHost } | null = null;
   let ready: Ready | null = null;
+  /** Not in use any more, and open until the documents of their project are saved. */
+  const leaving = new Map<number, SpillHost>();
+
   let queue: Promise<void> = Promise.resolve();
+  const inTurn = <T>(task: () => Promise<T>): Promise<T> => {
+    const done = queue.then(task);
+    queue = done.then(() => {}, () => {});
+    return done;
+  };
+
+  /**
+   * Closes a project's files once its documents are saved. Nobody waits: a disk that takes none keeps the
+   * capture locked until this page is gone, and what it had yet to save goes with it.
+   */
+  const letGoOf = (project: number, host: SpillHost, isGone: boolean): void => {
+    leaving.set(project, host);
+    void documents.saved(project).then(() => inTurn(async () => {
+      // Opened again since.
+      if (leaving.get(project) !== host) return;
+      leaving.delete(project);
+      host.close();
+      if (isGone) await unlink(filesOf(project));
+    }));
+  };
 
   /**
    * Makes the old pair `project`'s own files. The photos move last and in one step, so until then a
@@ -295,7 +333,8 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
   };
 
   const prepare = async (project: number, create: boolean): Promise<Ready> => {
-    const got: Ready = { project, said: 'ok', host: null, unlink: false };
+    const got: Ready = { project, said: 'ok', host: leaving.get(project) ?? null, unlink: false };
+    if (leaving.delete(project)) return got;
     let handles: SyncAccessHandle[] = [];
     try {
       try {
@@ -316,8 +355,9 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
       const [photos, a, b] = handles.map(fileOver);
       got.host = createSpillHost(photos, [a, b]);
       hasPhotos.set(project, got.host.holds());
+      if (create) await documents.refresh(project);
     } catch (cause) {
-      handles.forEach(letGo);
+      if (got.host === null) handles.forEach(letGo);
       // Deleting a capture takes no more than having its files to oneself, or finding none.
       if (!create && (handles.length > 0 || isMissing(cause))) return got;
       got.said = cause instanceof Held ? 'busy' : 'failed';
@@ -327,10 +367,9 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
   };
 
   /** Closes what the core did not take, and deletes what is deleted or was never used. */
-  const tidy = async (left: Ready): Promise<void> => {
-    const unused = left.host?.empty() ?? false;
-    left.host?.close();
-    if (left.unlink || unused) await unlink(filesOf(left.project));
+  const tidy = ({ project, host, unlink: isGone }: Ready): void => {
+    if (host) letGoOf(project, host, isGone || host.empty());
+    else if (isGone) void inTurn(() => unlink(filesOf(project)));
   };
 
   const sink: SpillSink = {
@@ -346,7 +385,7 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
       if (!ready.host?.readable()) return 'failed';
       if (current) {
         hasPhotos.set(current.project, current.host.holds());
-        current.host.close();
+        letGoOf(current.project, current.host, false);
       }
       current = { project, host: ready.host };
       ready = null;
@@ -372,14 +411,15 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
     hasPhotosOf(project) {
       if (current?.project === project) return current.host.holds();
       const known = hasPhotos.get(project);
-      return known === undefined ? false : known;
+      return known === undefined ? others : known;
     },
   };
 
   return {
     sink,
 
-    recognise(documents) {
+    recognise(found) {
+      documents = found;
       // Nobody can reach these. One that is open, in a tab on the version that made it, refuses.
       const pairIsThere = names.includes(OLD_PHOTOS);
       const gone = names.filter((name) => name.startsWith(OLD_PREFIX)
@@ -398,20 +438,28 @@ export async function openCaptureFiles(options: CaptureFilesOptions = {}): Promi
       for (const files of gone) void unlink(files);
     },
 
-    async around(project, create, call) {
-      const before = queue;
-      let done = () => {};
-      queue = new Promise((resolve) => { done = resolve; });
-      await before;
+    look: () => inTurn(async () => {
+      try {
+        await lookAround();
+        others = false;
+        // The one it was of has made it its own.
+        for (const project of namesOld.keys()) if (hasPhotos.get(project)) namesOld.delete(project);
+        sayWhoseOldIs();
+      } catch (cause) {
+        others = null;
+        console.warn('sphanorama files: which captures have photos could not be read —', String(cause));
+      }
+    }),
+
+    around: (project, create, call) => inTurn(async () => {
       try {
         ready = current?.project === project ? null : await prepare(project, create);
         return await call();
       } finally {
         const left = ready;
         ready = null;
-        // The answer does not wait for the unlinking, but the next call here does.
-        void (left ? tidy(left) : Promise.resolve()).then(done, done);
+        if (left) tidy(left);
       }
-    },
+    }),
   };
 }

@@ -1,5 +1,5 @@
 /**
- * The two stores the worker opens before the module, and which calls need a capture's files.
+ * The two stores the worker opens before the module, and what each call to it needs of them.
  *
  * Apart from `worker.ts` because that file is a composition root with side effects on import, and a
  * test has to be able to reach these.
@@ -46,11 +46,23 @@ const NEEDS_FILES: Record<string, { create: boolean }> = {
   'ProjectManager.delete': { create: false },
 };
 
-/** Makes a call to the core, with the files of its capture ready where it needs them. */
-export function callWithFiles<T>(files: CaptureFiles | null, method: string, args: Uint8Array,
-                                 call: () => Promise<T>): Promise<T> {
-  const needs = files && NEEDS_FILES[method];
+/** Reads again what other tabs may have written, for a list that is looked at now. */
+async function lookAgain({ documents, files }: Stores): Promise<void> {
+  try {
+    await documents.refresh();
+  } catch (cause) {
+    console.warn('sphanorama worker: the list is as old as the last look —', String(cause));
+  }
+  // After the documents, since a photo is stored before a document names it.
+  await files?.look();
+}
+
+/** Makes a call to the core, with what it needs from the stores ready. */
+export async function callWithStores<T>(stores: Stores, method: string, args: Uint8Array,
+                                        call: () => Promise<T>): Promise<T> {
+  if (method === 'ProjectManager.list') await lookAgain(stores);
+  const needs = stores.files && NEEDS_FILES[method];
   if (!needs) return call();
   // Every one of them names the project first.
-  return files.around(new Reader(args).f64(), needs.create, call);
+  return stores.files!.around(new Reader(args).f64(), needs.create, call);
 }

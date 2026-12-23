@@ -197,6 +197,124 @@ describe('hydration', () => {
   });
 });
 
+describe('documents that another tab has changed since they were loaded', () => {
+  it('are read again when that is asked for', async () => {
+    const store = fakeStore({ '1/title': 'kitchen', '1/session': 'one cell', '2/title': 'garden' });
+    const host = await createDocumentHost(store, { now: () => 0, draw: () => 5 });
+    store.rows.set('1/session', 'three cells');
+    store.rows.delete('2/title');
+    const theirs = 7 * 2 ** 20;
+    store.rows.set(`${theirs}/title`, 'hall');
+    expect(host.read(1, 'session')).toBe('one cell');
+
+    await host.refresh();
+    expect(host.read(1, 'title')).toBe('kitchen');
+    expect(host.read(1, 'session')).toBe('three cells');
+    expect(host.projectIds()).toEqual([1, theirs]);
+    expect(host.issueProjectId()).toBeGreaterThan(theirs);
+  });
+
+  it('do not take the place of what waits here to be saved, or removed', async () => {
+    const store = fakeStore({ '1/title': 'kitchen', '1/pick/3': '4', '2/title': 'garden' });
+    const host = await createDocumentHost(store);
+    store.put = async () => { throw new Error('full'); };
+    store.remove = async () => { throw new Error('full'); };
+    host.write(1, 'pick/3', '5');
+    host.write(3, 'title', 'hall');
+    host.remove(2);
+    await host.flush();
+    store.rows.set('1/session', 'theirs');
+
+    await host.refresh();
+    expect(host.read(1, 'pick/3')).toBe('5');
+    expect(host.read(1, 'session')).toBe('theirs');
+    expect(host.read(3, 'title')).toBe('hall');
+    expect(host.projectIds()).toEqual([1, 3]);
+  });
+
+  it('leave the projects in the order they were made, whichever of them waits to be saved', async () => {
+    const store = fakeStore({ '1/title': 'kitchen', '2/title': 'garden' });
+    const host = await createDocumentHost(store);
+    store.put = async () => { throw new Error('full'); };
+    host.write(3, 'title', 'hall');
+    await host.refresh();
+    expect(host.projectIds()).toEqual([1, 2, 3]);
+  });
+
+  it('are as they were where the store does not answer, and the caller hears so', async () => {
+    const store = fakeStore({ '1/title': 'kitchen' });
+    const host = await createDocumentHost(store);
+    store.loadAll = async () => { throw new Error('closed'); };
+    await expect(host.refresh()).rejects.toThrow('closed');
+    await expect(host.refresh(1)).rejects.toThrow('closed');
+    expect(host.read(1, 'title')).toBe('kitchen');
+    vi.useFakeTimers();
+    try {
+      store.loadAll = () => new Promise<never>(() => {});
+      const asked = expect(host.refresh()).rejects.toThrow('did not answer');
+      await vi.advanceTimersByTimeAsync(10_000);
+      await asked;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('cannot be those of a project that is not on the disk yet, which is not asked about', async () => {
+    const store = fakeStore({ '1/title': 'kitchen' });
+    const host = await createDocumentHost(store);
+    store.put = async () => { throw new Error('closed'); };
+    store.loadAll = async () => { throw new Error('closed'); };
+    host.write(2, 'title', 'made here');
+    await expect(host.refresh(2)).resolves.toBeUndefined();
+    await expect(host.refresh(1)).rejects.toThrow('closed');
+  });
+
+  it('are not looked for after a store that would not load, or this page would lose its own', async () => {
+    const store = fakeStore();
+    const { loadAll } = store;
+    store.loadAll = async () => { throw new Error('version error'); };
+    const host = await createDocumentHost(store);
+    host.write(1, 'title', 'kitchen');
+    store.loadAll = loadAll;
+    await host.refresh();
+    expect(host.read(1, 'title')).toBe('kitchen');
+  });
+
+  it('are on the disk, for a project, once nothing of it waits here', async () => {
+    vi.useFakeTimers();
+    try {
+      const store = fakeStore();
+      const host = await createDocumentHost(store);
+      const saved: number[] = [];
+      const tell = (project: number) => { void host.saved(project).then(() => saved.push(project)); };
+      const { put, remove } = store;
+      store.put = async (key, value) => {
+        if (key.startsWith('1/')) throw new Error('too large');
+        await put(key, value);
+      };
+      host.write(1, 'title', 'kitchen');
+      host.write(2, 'title', 'garden');
+      [1, 2, 3].forEach(tell);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(saved).toEqual([3, 2]);
+      store.put = put;
+      await vi.advanceTimersByTimeAsync(300);
+      expect(saved).toEqual([3, 2, 1]);
+
+      store.remove = async () => { throw new Error('busy'); };
+      host.remove(2);
+      tell(2);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(saved).toHaveLength(3);
+      store.remove = remove;
+      await vi.advanceTimersByTimeAsync(300);
+      expect(saved).toEqual([3, 2, 1, 2]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe('reads and writes', () => {
   it('a write is visible to the very next read', async () => {
     const host = await createDocumentHost(fakeStore());

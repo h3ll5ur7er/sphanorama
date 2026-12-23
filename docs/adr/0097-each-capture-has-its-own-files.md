@@ -3,6 +3,7 @@
 **Status:** accepted; supersedes [0034](0034-a-new-capture-empties-the-tier-a-resumed-one-does-not.md),
 [0035](0035-the-tier-says-which-capture-it-is-holding.md) and
 [0063](0063-a-reload-waits-for-the-resident-spill-pair.md), and amends
+[0014](0014-synchronous-ports-over-a-resident-host.md),
 [0030](0030-the-spill-tier-is-resident-and-carries-its-own-index.md),
 [0070](0070-a-build-reads-the-capture-and-is-paced-by-poll.md) and
 [0083](0083-the-offer-is-the-newest-capture-this-tier-holds.md)
@@ -10,18 +11,20 @@
 ## Context
 
 One pair of files held the photos of one capture. A new capture erased the last one, and what a second tab
-captured could not be continued. A lock and a token existed only to say whose photos the pair held: every page
-counted its frames from 1, so a mix-up showed another capture's photo. Deleting
-a project left its photos behind.
+captured could not be continued. A lock and a token said whose photos the pair held. Every page counted its
+frames from 1, so a mix-up showed another capture's photo. Deleting a project left its photos behind.
 
 ## Decision
 
-**The photos of a project are in files named after it.** `Begin` replaces the files of its own project,
-`Resume` opens them, `Delete` removes them. Nothing touches another project's.
+**The photos of a project are in files named after it.** `Begin` replaces those of its own project,
+`Resume` opens them, `Delete` removes them.
 
 **The worker opens the files before it hands the core the call,** since the core cannot wait. It waits three
-seconds for a worker that a reload replaces. After that the call answers `Busy`: the capture is open in
-another tab.
+seconds for a worker that a reload replaces, and then answers `Busy`: the capture is open in another tab.
+
+**The lock on the files stands for the project's documents too.** A page has a copy of those from its start,
+and would write it over what another tab has captured since. So it reads them again once the files are its
+own, and lets the files go once its own writes are in the database.
 
 **No frame identity is issued twice.** A page starts counting at the clock's seconds above twenty random bits,
 as project ids do (ADR 0081). A document or a build that outlives a photo then finds nothing.
@@ -32,16 +35,16 @@ reused before an index has let it go. Both copies take their room with the first
 can be emptied.
 
 **A capture whose files do not answer is listed as if its photos were there,** and says why not when it is
-opened. Under ADR 0083 the whole listing failed.
+opened.
 
-**A photo whose bytes do not match their hash is lost.** That is checked when it is read: at `Resume` it
-would mean reading the whole capture first.
+**A photo whose bytes do not match their hash is lost.** Only reading it finds that out: `Resume` would have to
+read the whole capture.
 
 **The pair an earlier version left becomes its capture's own files** when that capture is opened.
 
 ## Consequences
 
-- Photos stay until somebody deletes the project, so a disk fills up unless the page offers that.
+- Photos stay until somebody deletes the project.
 - Two tabs can capture at once. They meet only on one capture.
 - Storing a 1280 × 960 photo takes a tick about 9 ms instead of 5, in Chromium on a desktop.
 - A browser that gives the page no files can build what it has just captured, and loses it when the tab
@@ -50,6 +53,5 @@ would mean reading the whole capture first.
 
 ## Rejected alternative
 
-**Keeping the token as well.** All that is left for it is a capture begun twice on one project, in a tab
-killed before its first document. An identity that is never issued twice covers that, and a build that
-outlives its capture too.
+**Keeping the token.** It would only tell apart a capture begun twice on one project, in a tab killed before its
+first document. An identity that is never issued twice does that too.

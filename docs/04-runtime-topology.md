@@ -65,6 +65,10 @@ A project has:
   `core/src/utilities/saved_capture` says whether a project exists and what its capture holds (ADR 0094);
 - one **pick** for each cell where the user chose a photo.
 
+The worker holds a copy of every document in memory, because the core reads and writes without waiting
+(ADR 0014). It reads them again when a page gets a capture's files, and when the captures are listed, since
+another tab may have written them. It keeps the files until its own writes are in the database (ADR 0097).
+
 The session is written after every burst, once its photos are in the spill file, and not at the end,
 because a tab that the browser killed never reaches the end. So continuing after a reload means reading a document and finding the frames again as
 they are needed (ADR 0029). No frame gets a number that another frame has had, on this page or an earlier

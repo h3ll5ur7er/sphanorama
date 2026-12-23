@@ -70,6 +70,10 @@ export function createPage(module, settle) {
   const startWorker = () => {
     open = null;
     files = settled(openCaptureFiles({ directory: directory(), sleep: async () => {} }));
+    files.recognise({
+      projectIds: () => [], read: () => undefined, loadError: () => 'no documents here',
+      refresh: async () => {}, saved: async () => {},
+    });
   };
 
   // What the worker does around a call that opens or deletes a capture (shell/src/bridge/stores.ts).

@@ -11,12 +11,10 @@
  * fault a spilled frame back in synchronously cannot do it from the main thread.
  */
 import { createCaptureHost } from '../access/capture-host';
-import type { CaptureFiles } from '../access/capture-files';
-import type { DocumentHost } from '../access/document-host';
 import { loadCoreRuntime, type CoreRuntime } from './core';
 import { CoreStopped } from './facade';
 import type { FromWorker, ToWorker } from './protocol';
-import { callWithFiles, openStores } from './stores';
+import { callWithStores, openStores, type Stores } from './stores';
 
 const scope = self as unknown as {
   postMessage(message: FromWorker, transfer?: Transferable[]): void;
@@ -32,8 +30,7 @@ const captureHost = createCaptureHost({
 });
 
 let runtime: CoreRuntime | null = null;
-let documents: DocumentHost | null = null;
-let files: CaptureFiles | null = null;
+let stores: Stores | null = null;
 
 function fail(seq: number, cause: unknown): void {
   scope.postMessage({ kind: 'failed', seq, detail: String(cause) });
@@ -47,16 +44,16 @@ function fail(seq: number, cause: unknown): void {
  * long: until the page hears, the call that stopped the core has no answer.
  */
 async function stop(cause: CoreStopped): Promise<void> {
-  await Promise.race([documents?.flush(), new Promise((done) => setTimeout(done, 1000))]);
+  await Promise.race([stores?.documents.flush(), new Promise((done) => setTimeout(done, 1000))]);
   reportError(cause);
 }
 
 async function boot(seq: number, coreUrl: string): Promise<void> {
   // Before the module, because the core reads documents through a synchronous port and a store
   // that is still loading would answer "no such project" to a session it should resume.
-  const stores = await openStores();
-  ({ files, documents } = stores);
-  stores.documents.onPersistChange((failing) => scope.postMessage({ kind: 'persisting', failing }));
+  stores = await openStores();
+  const { files, documents } = stores;
+  documents.onPersistChange((failing) => scope.postMessage({ kind: 'persisting', failing }));
 
   // Imported at runtime rather than bundled: the module is an artifact of the C++ build. The page
   // resolved the URL, because it is the side that knows the base path.
@@ -68,7 +65,7 @@ async function boot(seq: number, coreUrl: string): Promise<void> {
     kind: 'booted', seq, methods: runtime.methods(), spill: files !== null,
     motionSampleLayout: runtime.motionSampleLayout(),
     sameContracts: runtime.sameContracts(),
-    storageError: stores.documents.loadError(),
+    storageError: documents.loadError(),
   });
 }
 
@@ -83,9 +80,9 @@ scope.onmessage = (event: MessageEvent<ToWorker>) => {
 
         case 'call': {
           const core = runtime;
-          if (!core) throw new Error('the core is not loaded');
+          if (!core || !stores) throw new Error('the core is not loaded');
           const { method, args } = message;
-          const bytes = await callWithFiles(files, method, args, () => core.call(method, args));
+          const bytes = await callWithStores(stores, method, args, () => core.call(method, args));
           // Transferred: the buffer was made by the call path and nothing here reads it again.
           scope.postMessage({ kind: 'result', seq: message.seq, bytes }, [bytes.buffer]);
           return;
@@ -102,7 +99,8 @@ scope.onmessage = (event: MessageEvent<ToWorker>) => {
         }
 
         case 'flush': {
-          if (documents) await documents.flush();
+          const documents = stores?.documents;
+          await documents?.flush();
           scope.postMessage({
             kind: 'flushed',
             seq: message.seq,
