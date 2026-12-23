@@ -131,8 +131,9 @@ class PinCountingStore final : public IFrameStoreAccess {
     }
     return real_.Forget(f);
   }
-  Status Clear() override { return real_.Clear(); }
-  Result<uint64_t> TierGeneration() override { return real_.TierGeneration(); }
+  Status Open(ProjectId project) override { return real_.Open(project); }
+  Status Remove(ProjectId project) override { return real_.Remove(project); }
+  Result<bool> HasPhotosOf(ProjectId project) override { return real_.HasPhotosOf(project); }
 
  private:
   IFrameStoreAccess& real_;
@@ -717,7 +718,7 @@ TEST_F(NearestCentreComposition, AnAnswerTheStoreWillNotReleaseIsARefusalThatSay
   ASSERT_TRUE(answer.value.id.valid()) << "the preview it could not give back";
   EXPECT_EQ(store.outstanding(), 1) << "pinned once, by the release that was declined";
   CleanUpHandedBack(answer.value);
-  EXPECT_TRUE(real.Clear().ok()) << "nothing is left pinned";
+  EXPECT_TRUE(real.Open(ProjectId{2}).ok()) << "nothing is left pinned";
 }
 
 // Nor is one produced while a frame the caller handed in stays pinned: the preview is forgotten and

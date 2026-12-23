@@ -77,6 +77,12 @@ class FakeCameraAccess final : public ICameraAccess {
   void FailUnlock(bool fail) { fail_unlock_ = fail; }
   /** Makes the next `peeks` find no frame grabbed yet, as a page that has fallen behind does. */
   void BeLateFor(int peeks) { late_ = peeks; }
+  /** The camera goes without being closed, as when a phone call takes it. */
+  void EndStream() {
+    open_ = false;
+    previewing_ = false;
+    held_ = Locks{};
+  }
   /** Makes closing fail, which leaves the camera open and as locked as it was. */
   void FailClose(bool fail) { fail_close_ = fail; }
 

@@ -64,8 +64,9 @@ class WatchedStore final : public IFrameStoreAccess {
   Result<bool> Has(const FrameRef& f) override { return inner_.Has(f); }
   Status Demote(const FrameRef& f, Residency t) override { return inner_.Demote(f, t); }
   Status Adopt(const FrameRef& f) override { return inner_.Adopt(f); }
-  Status Clear() override { return inner_.Clear(); }
-  Result<uint64_t> TierGeneration() override { return inner_.TierGeneration(); }
+  Status Open(ProjectId project) override { return inner_.Open(project); }
+  Status Remove(ProjectId project) override { return inner_.Remove(project); }
+  Result<bool> HasPhotosOf(ProjectId project) override { return inner_.HasPhotosOf(project); }
   Status Forget(const FrameRef& frame) override {
     for (const FrameRef& named : FramesOnDisk(projects_)) {
       EXPECT_NE(named.id, frame.id) << "forgotten while the document on disk still names it";
@@ -278,6 +279,45 @@ TEST_F(SavingCapture, ADocumentTheStoreWillNotTakeIsSaidAndTriedAgain) {
   clock.AdvanceMs(10'000);
   EXPECT_EQ(Idle(*saving).saveState, SaveState::Saved);
   EXPECT_EQ(FramesOnDisk(*projects).size(), 5u);
+}
+
+// `Delete` of a capture that was not ended first: the photos go at once, and nothing this session does
+// afterwards brings any of the project back.
+TEST_F(SavingCapture, AProjectDeletedWhileItIsCapturedStaysDeleted) {
+  ASSERT_TRUE(saving->Begin(kProject, Spec()).ok());
+  const NodeId node = AimedNode(*saving);
+  ASSERT_TRUE(FireBurstOn(*saving, clock, node, BurstSpec{}).ok());
+  ASSERT_EQ(sink.HeldCount(kProject), 5u);
+  FakeImageCodecAccess codec(tiered);
+  FakeExportAccess exporter;
+  ASSERT_TRUE(ProjectManager(*projects, *tiered, codec, exporter).Delete(kProject).ok());
+
+  ASSERT_TRUE(FireBurstOn(*saving, clock, node, BurstSpec{}).ok());
+  EXPECT_EQ(Idle(*saving, 10).saveState, SaveState::NotSaving);
+  EXPECT_EQ(saving->RequestRetake(node, /*replace=*/true).code, StatusCode::NotFound);
+  EXPECT_EQ(saving->End().code, StatusCode::NotFound) << "what was shot since is lost, and it says so";
+  EXPECT_FALSE(lens->IsOpen());
+
+  EXPECT_EQ(sink.HeldCount(kProject), 0u);
+  EXPECT_EQ(projects->ReadDocument(kProject, kSessionDocumentKey).status.code, StatusCode::NotFound);
+  EXPECT_TRUE(projects->ListProjects().value.empty());
+}
+
+// The photos the full disk refused are in this tab's memory, and only there. Resumed in the same tab,
+// the capture has them and goes on offering them to the disk.
+TEST_F(SavingCapture, APhotoTheDiskRefusedSurvivesAResumeInTheSameTab) {
+  ASSERT_TRUE(saving->Begin(kProject, Spec()).ok());
+  const NodeId node = AimedNode(*saving);
+  sink.FailWrites(true);
+  ASSERT_TRUE(FireBurstOn(*saving, clock, node, BurstSpec{}).ok());
+  ASSERT_TRUE(saving->End().ok());
+  ASSERT_EQ(sink.HeldCount(), 0u) << "the premise";
+
+  sink.FailWrites(false);
+  ASSERT_TRUE(saving->Resume(kProject).ok());
+  EXPECT_EQ(saving->Candidates(node).value.size(), 5u);
+  Idle(*saving, 10);
+  EXPECT_EQ(sink.HeldCount(), 5u);
 }
 
 TEST_F(CaptureSession, ADeviceWithNoTierIsNotReportedAsFailingToSave) {

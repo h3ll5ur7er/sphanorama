@@ -73,11 +73,10 @@ std::string EncodeSessionDocument(const SessionDocument& stored) {
   std::ostringstream out;
   out << "sphanorama-session " << kSessionVersion << '\n';
   out << "session " << stored.session << ' ' << stored.nextCandidate << '\n';
-  // A line of its own rather than a field on the session line: it is a statement about the tier
-  // the frames are in, not about the session's counters, and the two are written from different
-  // places.
-  out << "tier " << stored.generation << '\n';
-  // A line nothing reads. Kept, so that this build and the one before it can open each other's captures.
+  // Two lines nothing here reads. Kept, so that this build and the one before it can open each other's
+  // captures. That one takes a tier of zero for photos it does not hold, which is so: it knows nothing
+  // of this capture's files.
+  out << "tier 0\n";
   out << "lens 0 0\n";
   out << "spec " << static_cast<int>(stored.spec.strategy)
       << ' ' << Digits(stored.spec.horizontalFovDeg)
@@ -158,8 +157,7 @@ bool DecodeSessionDocument(const std::string& text, SessionDocument& out) {
       if (!exhausted(in)) return false;
       sawSession = true;
     } else if (tag == "tier") {
-      // Zero is legal here: it is a store with no tier.
-      if (!(in >> out.generation)) return false;
+      if (!Skip(in, 1)) return false;
       if (!exhausted(in)) return false;
       sawTier = true;
     } else if (tag == "lens") {
@@ -236,7 +234,7 @@ bool DecodeSessionDocument(const std::string& text, SessionDocument& out) {
       return false;
     }
   }
-  // Required, not defaulted: a missing tier line read as zero would look like a store with no tier.
+  // Every build writes all four, so a document without one was cut or edited.
   if (!(sawSession && sawLens && sawSpec && sawTier)) return false;
   // A version-3 document's cells are acted on with no planner to vouch for them, so they have to be
   // a plan a resume could take; one with none lost them.

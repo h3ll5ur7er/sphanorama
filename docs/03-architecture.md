@@ -196,10 +196,10 @@ that has a title (ADR 0094), and `nodesSatisfied` of `nodesTotal` says how many 
 hold a photo. It does report
 *that* there is one: `ProjectSummary.hasSession` says a session document exists, which is metadata
 about a project rather than a session anybody can be handed, and it is what lets a client offer a
-resume instead of discovering one by attempting it (ADR 0036). `sessionInAnotherTier` says that
-session's document names a spill tier other than the one the frame store holds, which it asks
-`IFrameStoreAccess` for, or frames on a store with no tier, and `sessionUnreadable` that this build
-cannot read its document (ADR 0083). Export takes the panorama `PanoramaBuildManager::Panorama`
+resume instead of discovering one by attempting it (ADR 0036). `photosMissing` says that
+the document names photos and this device has none of them, which it asks `IFrameStoreAccess`, and
+`sessionUnreadable` that this build cannot read the document (ADR 0083). Deleting a project deletes its
+photos too (ADR 0097). Export takes the panorama `PanoramaBuildManager::Panorama`
 answers, which the client hands across, asks `IImageCodecAccess` to encode it, always with XMP
 `GPano` metadata, then hands the bytes to `IExportAccess` to share or save. The codec is inside the
 core, over stb's JPEG writer, because the browser's encoders answer asynchronously (ADR 0087). It is
@@ -417,7 +417,7 @@ not use counts as no aim too (ADR 0065).
 ### UC-5 · Coming back to a capture a phone call interrupted
 
 At load the Capture Client calls `ProjectManager.List()` and looks for the newest project that has a
-session whose photos are in the spill file this tab holds (`sessionInAnotherTier` is not set, ADR 0083).
+session whose photos are on this device (`photosMissing` is not set, ADR 0083).
 One that this build cannot read (`sessionUnreadable`) is not offered either: UC-6 says why beside it. If
 there is one, "Resume last capture" is the button that stands out. "Start a new capture" is beside it, and
 leaves the stored ones alone.

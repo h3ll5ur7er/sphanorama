@@ -40,7 +40,7 @@ export function describeCapture(capture: ProjectSummary, isOpen: boolean):
   if (capture.sessionUnreadable) {
     return { line: 'made by another version of this app, and kept for it', canOpen: false };
   }
-  if (capture.sessionInAnotherTier) {
+  if (capture.photosMissing) {
     return { line: 'its photos are not on this phone any more', canOpen: false };
   }
   const { nodesTotal, nodesSatisfied } = capture;

@@ -470,8 +470,8 @@ class ResumedSession : public CaptureSession {
   FakeSpillSink sink;
 };
 
-// The real store, except that it can be told to take only so many frames back, or to refuse a clear,
-// a forget, or the adoption of one frame.
+// The real store, except that it can be told to take only so many frames back, or to refuse a
+// removal, a forget, or the adoption of one frame.
 class StubbornStore final : public IFrameStoreAccess {
  public:
   explicit StubbornStore(std::shared_ptr<IFrameStoreAccess> inner,
@@ -493,7 +493,8 @@ class StubbornStore final : public IFrameStoreAccess {
     if (refuse_forget_) return Fail(StatusCode::Internal, "test", "not letting go");
     return inner_->Forget(f);
   }
-  Result<uint64_t> TierGeneration() override { return inner_->TierGeneration(); }
+  Status Open(ProjectId project) override { return inner_->Open(project); }
+  Result<bool> HasPhotosOf(ProjectId project) override { return inner_->HasPhotosOf(project); }
 
   Status Adopt(const FrameRef& frame) override {
     if (frame.id == unadoptable_) return Fail(unadoptable_code_, "test", "not this one");
@@ -501,30 +502,30 @@ class StubbornStore final : public IFrameStoreAccess {
     return inner_->Adopt(frame);
   }
 
-  Status Clear() override {
-    ++clears_;
-    if (refuse_clear_) return Fail(StatusCode::Internal, "test", "the tier will not empty");
-    return inner_->Clear();
+  Status Remove(ProjectId project) override {
+    ++removals_;
+    if (refuse_removal_) return Fail(StatusCode::Internal, "test", "the photos will not go");
+    return inner_->Remove(project);
   }
 
-  void RefuseClear(bool refuse) { refuse_clear_ = refuse; }
+  void RefuseRemoval(bool refuse) { refuse_removal_ = refuse; }
   void RefuseForget(bool refuse) { refuse_forget_ = refuse; }
   void RefuseToAdopt(FrameId frame, StatusCode code) {
     unadoptable_ = frame;
     unadoptable_code_ = code;
   }
-  int Clears() const { return clears_; }
+  int Removals() const { return removals_; }
   int Demotions() const { return demotions_; }
 
  private:
   std::shared_ptr<IFrameStoreAccess> inner_;
   int adoptions_;
   int demotions_ = 0;
-  bool refuse_clear_ = false;
+  bool refuse_removal_ = false;
   bool refuse_forget_ = false;
   FrameId unadoptable_;
   StatusCode unadoptable_code_ = StatusCode::Ok;
-  int clears_ = 0;
+  int removals_ = 0;
 };
 
 // Replaces the nth whitespace-separated field of the first line with this tag, so a test can

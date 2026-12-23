@@ -3,7 +3,9 @@
  * the whole of a sphere is never in memory.
  */
 import type { ProjectId } from '../../../contracts/ts/contracts';
+import { filesOf } from './capture-files';
 import { createIndexedDbStore } from './indexeddb-store';
+import { parseIndex } from './spill-host';
 
 export interface StoredCapture {
   /** By what the project calls each: its title, its session, and a pick for some cells. */
@@ -14,7 +16,6 @@ export interface StoredCapture {
 
 /** The parts of `FileSystemDirectoryHandle` this uses. */
 export interface PhotoDirectory {
-  keys(): AsyncIterable<string>;
   getFileHandle(name: string): Promise<{ getFile(): Promise<Blob> }>;
 }
 
@@ -28,35 +29,26 @@ const BROWSER: Stores = {
   directory: async () => (await navigator.storage.getDirectory()) as unknown as PhotoDirectory,
 };
 
-/** What `spill-host.ts` writes beside a file of photos: whose they are, and where each one is. */
-const INDEX = '.index';
-interface PhotoIndex { g: number; slots: [frame: number, offset: number, length: number][] }
-
 export async function readStoredCapture(
   project: ProjectId, stores: Stores = BROWSER): Promise<StoredCapture> {
   const documents = new Map<string, string>();
   for (const [key, text] of Object.entries(await stores.documents())) {
     if (key.startsWith(`${project}/`)) documents.set(key.slice(`${project}/`.length), text);
   }
-  const photos = new Map<number, Blob>();
-  const files = Number(/^tier (\d+)$/m.exec(documents.get('session') ?? '')?.[1] ?? 0);
-  if (files === 0) return { documents, photos };
-
   const directory = await stores.directory();
-  const file = async (name: string) => (await directory.getFileHandle(name)).getFile();
-  for await (const name of directory.keys()) {
-    if (!name.endsWith(INDEX)) continue;
-    let index: PhotoIndex;
+  const photos = new Map<number, Blob>();
+  const [bytes, ...copies] = await Promise.all(filesOf(project).map(async (name) => {
     try {
-      index = JSON.parse(await (await file(name)).text()) as PhotoIndex;
+      return await (await directory.getFileHandle(name)).getFile();
     } catch {
-      continue;  // Cut short, as a full disk leaves one. It names no photo.
+      return new Blob();  // A capture without photos has no files.
     }
-    if (index.g !== files) continue;
-    const bytes = await file(name.slice(0, -INDEX.length));
-    for (const [frame, offset, length] of index.slots) {
-      photos.set(frame, bytes.slice(offset, offset + length));
-    }
+  }));
+  // Two copies, of which one can be cut short: the whole one with the higher count is in force (ADR 0097).
+  const read = await Promise.all(copies.map(async (copy) => parseIndex(await copy.text())));
+  const [index] = read.filter((copy) => copy !== null).sort((a, b) => b.n - a.n);
+  for (const [frame, offset, length] of index?.slots ?? []) {
+    photos.set(frame, bytes.slice(offset, offset + length));
   }
   return { documents, photos };
 }

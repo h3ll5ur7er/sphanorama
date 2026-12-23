@@ -1,39 +1,78 @@
 import { expect, it } from 'vitest';
 import type { ProjectId } from '../../../contracts/ts/contracts';
-import { readStoredCapture, type PhotoDirectory } from './stored-capture';
+import { createSpillHost, type SpillFile } from './spill-host';
+import { readStoredCapture } from './stored-capture';
 
 const MINE = 7 as ProjectId;
-const SESSION = 'sphanorama-session 3\nsession 1 9\ntier 42\n';
 
-function directoryOf(files: Record<string, string>): PhotoDirectory {
+/** A file in memory, and what is in it. */
+function memoryFile(): SpillFile & { bytes(): Uint8Array<ArrayBuffer> } {
+  let held = new Uint8Array(0);
+  const resize = (size: number) => {
+    const was = held;
+    held = new Uint8Array(size);
+    held.set(was.subarray(0, size));
+  };
   return {
-    async* keys() { yield* Object.keys(files); },
-    getFileHandle: async (name) => ({ getFile: async () => new Blob([files[name]]) }),
+    write(bytes, at) {
+      resize(Math.max(held.length, at + bytes.length));
+      held.set(bytes, at);
+      return bytes.length;
+    },
+    read(into, at) {
+      const part = held.subarray(at, at + into.length);
+      into.set(part);
+      return part.length;
+    },
+    truncate: resize,
+    size: () => held.length,
+    flush() {},
+    close() {},
+    bytes: () => held,
   };
 }
 
-const read = (documents: Record<string, string>, files: Record<string, string>) =>
-  readStoredCapture(MINE, { documents: async () => documents, directory: async () => directoryOf(files) });
+/** The files of one capture, as the worker writes them. */
+function filesWith(name: string, photos: [frame: number, text: string][]) {
+  const [bytes, a, b] = [memoryFile(), memoryFile(), memoryFile()];
+  const host = createSpillHost(bytes, [a, b]);
+  for (const [frame, text] of photos) host.write(frame, new TextEncoder().encode(text), 0);
+  return { [name]: bytes.bytes(), [`${name}.index-a`]: a.bytes(), [`${name}.index-b`]: b.bytes() };
+}
 
-it('finds the documents of the project and the photos its session names', async () => {
+async function read(documents: Record<string, string>, files: Record<string, Uint8Array<ArrayBuffer>>) {
+  const stored = await readStoredCapture(MINE, {
+    documents: async () => documents,
+    directory: async () => ({
+      async getFileHandle(name) {
+        if (!(name in files)) throw new DOMException('no such file', 'NotFoundError');
+        return { getFile: async () => new Blob([files[name]]) };
+      },
+    }),
+  });
+  const photos = await Promise.all([...stored.photos].map(async ([frame, one]) => [frame, await one.text()]));
+  return { documents: Object.fromEntries(stored.documents), photos: Object.fromEntries(photos) };
+}
+
+it('finds the documents and the photos of the project, and of no other', async () => {
   const { documents, photos } = await read(
-    { '7/title': 'today', '7/session': SESSION, '7/selection/3': '11', '70/title': 'another' },
+    { '7/title': 'today', '7/session': 'text', '7/selection/3': '11', '70/title': 'another' },
     {
-      other: 'zzzz', 'other.index': JSON.stringify({ g: 41, slots: [[2, 0, 4]] }),
-      broken: '', 'broken.index': '{"g":42,"sl',
-      // Written over a longer one, with spaces to its end.
-      mine: 'aaabbbccc', 'mine.index': `${JSON.stringify({ g: 42, slots: [[1, 6, 3], [5, 0, 3]] })}   `,
+      ...filesWith('sphanorama-capture-7', [[1, 'ccc'], [5, 'aaa'], [6, 'bbb']]),
+      ...filesWith('sphanorama-capture-70', [[2, 'zzz']]),
     });
-  expect(Object.fromEntries(documents))
-    .toEqual({ title: 'today', session: SESSION, 'selection/3': '11' });
-  const found = await Promise.all([...photos].map(async ([frame, photo]) => [frame, await photo.text()]));
-  expect(found).toEqual([[1, 'ccc'], [5, 'aaa']]);
+  expect(documents).toEqual({ title: 'today', session: 'text', 'selection/3': '11' });
+  expect(photos).toEqual({ 1: 'ccc', 5: 'aaa', 6: 'bbb' });
 });
 
-it('finds no photos where the session names no file of them', async () => {
-  const files = { mine: 'aaa', 'mine.index': JSON.stringify({ g: 0, slots: [[1, 0, 3]] }) };
-  for (const session of [{}, { '7/session': SESSION.replace('42', '0') }]) {
-    expect((await read({ '7/title': 'today', ...session } as Record<string, string>, files)).photos.size)
-      .toBe(0);
-  }
+it('reads the copy of the index that is whole where the newer one is cut short', async () => {
+  const name = 'sphanorama-capture-7';
+  const files = filesWith(name, [[1, 'ccc'], [5, 'aaa'], [6, 'bbb']]);
+  // The third photo went into the copy that the first did.
+  files[`${name}.index-b`] = files[`${name}.index-b`].slice(0, 40);
+  expect((await read({}, files)).photos).toEqual({ 1: 'ccc', 5: 'aaa' });
+});
+
+it('finds no photos of a capture without files', async () => {
+  expect((await read({ '7/title': 'today' }, {})).photos).toEqual({});
 });

@@ -58,11 +58,6 @@ Result<BuildId> PanoramaBuildManager::Start(ProjectId project, const BuildSpec& 
   }
   SPH_TRY(const SessionDocument document,
           ReadCapture(project, projects_.ReadDocument(project, kSessionDocumentKey), kComponent));
-  SPH_TRY(const uint64_t tier, frames_.TierGeneration());
-  if (!TierHolds(tier, document)) {
-    return Err<BuildId>(StatusCode::FailedPrecondition, kComponent,
-                        "this page does not hold the photos of this capture");
-  }
 
   // Cells in node order, each cell's candidates in the order the document lists them — the order
   // the ranking left them in, best first.
@@ -239,7 +234,8 @@ Status PanoramaBuildManager::ExtractFeatures(Build& build, size_t index) {
 }
 
 Status PanoramaBuildManager::PutBack(Misplaced& misplaced) {
-  // `NotFound` is a store a new capture emptied (ADR 0034), with nowhere left to put anything back.
+  // `NotFound` is a store opened for another capture (ADR 0097), with nowhere left to put anything
+  // back.
   auto now = frames_.ResidencyOf(misplaced.frame);
   if (now.status.code == StatusCode::NotFound) return Status::Ok();
   if (!now.ok()) return now.status;
@@ -448,7 +444,7 @@ Status PanoramaBuildManager::GiveBackPreview(Build& build) {
 }
 
 Status PanoramaBuildManager::Discard(const FrameRef& frame) {
-  // `NotFound` is not a refusal to let go: the store emptied itself under the build (ADR 0034), and
+  // `NotFound` is not a refusal to let go: the store was opened for another capture (ADR 0097), and
   // nothing named by that id will ever be forgettable again, so keeping the handle to retry would
   // strand the build rather than recover it.
   auto residency = frames_.ResidencyOf(frame);
@@ -509,8 +505,8 @@ Result<PanoramaRef> PanoramaBuildManager::Panorama(BuildId id) {
     return Err<PanoramaRef>(StatusCode::FailedPrecondition, kComponent,
                             "this build has not completed");
   }
-  // Asked rather than assumed: a new capture empties the store, and a handle it no longer holds is
-  // not a panorama. Only `NotFound` says so; a store that could not answer has not said it is gone.
+  // Asked rather than assumed: opening another capture empties the store, and a handle it no longer
+  // holds is not a panorama. Only `NotFound` says so; a store that could not answer has not said it is gone.
   if (auto residency = frames_.ResidencyOf(*build->preview); !residency.ok()) {
     if (residency.status.code != StatusCode::NotFound) return residency.status;
     return Err<PanoramaRef>(StatusCode::FailedPrecondition, kComponent,

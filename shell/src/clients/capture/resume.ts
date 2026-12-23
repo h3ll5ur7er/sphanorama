@@ -24,7 +24,7 @@ import { describeFailure, OPEN_IN_ANOTHER_TAB } from './status';
 export function resumableProject(projects: readonly ProjectSummary[]): ProjectId | null {
   let newest: ProjectSummary | null = null;
   for (const project of projects) {
-    if (!project.hasSession || project.sessionInAnotherTier || project.sessionUnreadable) continue;
+    if (!project.hasSession || project.photosMissing || project.sessionUnreadable) continue;
     if (newest === null || (project.id as number) > (newest.id as number)) newest = project;
   }
   return newest?.id ?? null;
@@ -68,29 +68,19 @@ export function describeResumeRefusal(status: Status): ResumeRefusal {
   }
 }
 
-/**
- * Where this page's photos go: the file a reload resumes from, one of the page's own that no later
- * page reads (ADR 0063), or nowhere but memory. The last two both lose a capture when the page
- * closes, and only the first of them is about another tab.
- */
-export type PhotoStorage = 'kept' | 'own' | 'none';
+/** Where this page's photos go: files on the device, or nowhere but memory, which the page loses. */
+export type PhotoStorage = 'kept' | 'none';
 
-export function photoStorage(
-  tier: { canSpill(): boolean; holdsResidentTier(): boolean },
-): PhotoStorage {
-  if (!tier.canSpill()) return 'none';
-  return tier.holdsResidentTier() ? 'kept' : 'own';
+export function photoStorage(remote: { canSpill(): boolean }): PhotoStorage {
+  return remote.canSpill() ? 'kept' : 'none';
 }
 
 /** The question a new capture has to be asked, or null where its photos are kept (ADR 0104). */
 function questionBeforeNew(photos: PhotoStorage): Question | null {
   if (photos === 'kept') return null;
   return {
-    text: photos === 'own'
-      ? 'Close any other tab of this app and reload first, or this capture will be lost when '
-        + 'the page closes.'
-      : 'This browser gives the app no place to keep photos, so this capture will be lost when '
-        + 'the page closes. A private window can be the reason.',
+    text: 'This browser gives the app no place to keep photos, so this capture will be lost when '
+      + 'the page closes. A private window can be the reason.',
     go: 'Start anyway',
     stay: 'Not now',
   };
@@ -112,15 +102,6 @@ const RESUME_OR_NEW = 'Resume the last capture, or start a new one.';
  * which presses are on offer.
  *
  * A listing that failed is not one with nothing in it, and the line says so (ADR 0078).
- *
- * `photos` is `'own'` for a page whose worker took a tier of its own rather than the resident one: a
- * second tab, or one opened while the last tab's worker was still letting go (ADR 0063). There a
- * capture in another tier may be the resident tier's, still on disk and offered by a reload that
- * gets the resident tier, so the line says one may be waiting. "May", because the page cannot tell
- * it from one the resident tier will not give back: an older capture it has since cleared, another
- * fallback tier's, one that named frames on a page with no tier, or one with no frames written on
- * a page with no tier, which only such a page offers. On the resident tier every capture in
- * another tier is one of those, and nothing is said (ADR 0083).
  */
 export function startOffer(listed: Result<ProjectSummary[]>, storageError: string | null,
                            photos: PhotoStorage): {
@@ -151,15 +132,6 @@ export function startOffer(listed: Result<ProjectSummary[]>, storageError: strin
     };
   }
   const resume = resumableProject(listed.value);
-  if (resume === null && photos === 'own'
-      && listed.value.some((project) => project.hasSession && project.sessionInAnotherTier)) {
-    return {
-      resume,
-      question,
-      message: 'A capture may be waiting that this page could not open. Close any other tab of this ' +
-        'app and reload to find out, or start a new one.',
-    };
-  }
   return {
     resume,
     question,

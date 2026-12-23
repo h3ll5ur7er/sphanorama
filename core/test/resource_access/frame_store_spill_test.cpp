@@ -170,6 +170,44 @@ TEST_F(FrameStoreSpill, AnAdoptedFrameReadAndPutBackIsNotWrittenAgain) {
   EXPECT_TRUE(reloaded.Release(frame).ok());
 }
 
+// Bytes that changed on the disk are a stitch artefact nobody could trace back to it, so they are never
+// handed over; and the photo counts as lost, or every resume would offer it and every build fail on it.
+TEST_F(FrameStoreSpill, APhotoWhoseBytesChangedOnTheDiskIsLost) {
+  const FrameRef frame = Allocate();
+  Fill(frame, 0x3C);
+  ASSERT_TRUE(store.Demote(frame, Residency::Spilled).ok());
+  sink.Damage(frame.id.value);
+  EXPECT_TRUE(store.Has(frame).value) << "the premise: only reading it can tell";
+
+  EXPECT_EQ(store.Pin(frame).status.code, StatusCode::Internal);
+  EXPECT_FALSE(store.Has(frame).value);
+  EXPECT_EQ(HeapUsed(), 0) << "and nothing of it is charged to the heap";
+
+  MemoryFrameStoreAccess reloaded{1 << 20, &sink};
+  ASSERT_TRUE(reloaded.Adopt(frame).ok());
+  EXPECT_FALSE(reloaded.Has(frame).value) << "so the next resume opens its cell again";
+}
+
+// A photo stored before hashes were has none to be compared with, and is as good as it ever was.
+TEST_F(FrameStoreSpill, APhotoWithNoStoredHashIsRead) {
+  const FrameRef frame = Allocate();
+  Fill(frame, 0x3C);
+  ASSERT_TRUE(store.Demote(frame, Residency::Spilled).ok());
+  sink.ForgetHash(frame.id.value);
+  EXPECT_TRUE(store.Pin(frame).ok());
+  EXPECT_TRUE(store.Release(frame).ok());
+}
+
+// The browser's sink keeps the hash as a JavaScript number. One it rounded would call a whole photo damaged.
+TEST_F(FrameStoreSpill, AContentHashIsExactAsADouble) {
+  const FrameRef frame = Allocate();
+  for (int value = 1; value <= 8; ++value) {
+    Fill(frame, static_cast<uint8_t>(value));
+    const uint64_t hash = store.ContentHash(frame).value;
+    EXPECT_EQ(static_cast<uint64_t>(static_cast<double>(hash)), hash) << "filled with " << value;
+  }
+}
+
 // But a frame written to while it was resident goes back as it is now.
 TEST_F(FrameStoreSpill, AFrameChangedWhileResidentIsWrittenAgain) {
   const FrameRef frame = Allocate();
@@ -231,21 +269,6 @@ TEST_F(FrameStoreSpill, AFrameWhoseRewriteWasRefusedIsStillDroppedWhenForgotten)
   ASSERT_TRUE(sink.Holds(frame.id.value)) << "the premise: this sink kept the old copy";
   ASSERT_TRUE(store.Forget(frame).ok());
   EXPECT_FALSE(sink.Holds(frame.id.value));
-}
-
-// A sink that refused to empty itself may have emptied some of itself — the browser's refuses when
-// its handle has gone — so the store trusts none of the copies it had counted on.
-TEST_F(FrameStoreSpill, ARefusedClearIsNotTakenForCopiesStillThere) {
-  const FrameRef frame = Allocate();
-  Fill(frame, 0x3C);
-  ASSERT_TRUE(store.Demote(frame, Residency::Spilled).ok());
-  ASSERT_TRUE(store.Pin(frame).ok());
-  ASSERT_TRUE(store.Release(frame).ok());
-  sink.FailClears(true);
-  ASSERT_FALSE(store.Clear().ok());
-  sink.FailClears(false);
-  ASSERT_TRUE(store.Demote(frame, Residency::Spilled).ok());
-  EXPECT_EQ(sink.Writes(), 2) << "written again, rather than trusting a copy the clear may have taken";
 }
 
 // A rewrite the sink refused may have taken the old copy with it, as the browser's does, so the
@@ -444,19 +467,31 @@ TEST(FrameStoreWithoutASink, RefusesToSpillRatherThanRelabelling) {
   EXPECT_NE(residency.value, Residency::Spilled);
 }
 
-TEST(FrameStoreWithoutASink, HasNoGenerationRatherThanAnInventedOne) {
-  // Zero is the answer, and it is a real one: a store with nowhere to spill has no pixels that can
-  // outlive it, so there is no capture here for another project's document to be matched against
-  // wrongly. A document written against this store records zero and matches zero when it comes
-  // back — on a desktop, or a browser with no origin private file system.
-  //
-  // Refusing instead would take resume away from every such host for a hazard they do not have.
-  // Inventing a token would be worse: it would say this tier holds a capture, and the frames it
-  // named would be refused by `Adopt` anyway, one layer further from the reason.
+TEST(FrameStoreWithoutASink, KeepsACaptureForAsLongAsTheTabLives) {
+  // A browser that gives a page no files: a capture is taken, ended and built, and the next page has
+  // none of it.
   MemoryFrameStoreAccess store{kFrameBytes * 2};
-  auto generation = store.TierGeneration();
-  ASSERT_TRUE(generation.ok()) << generation.status.detail;
-  EXPECT_EQ(generation.value, 0u);
+  ASSERT_TRUE(store.Open(ProjectId{7}).ok());
+  auto frame = store.Allocate(kWidth, kHeight, PixelFormat::RGBA8);
+  ASSERT_TRUE(frame.ok());
+  EXPECT_TRUE(store.HasPhotosOf(ProjectId{7}).value);
+  ASSERT_TRUE(store.Open(ProjectId{7}).ok());
+  EXPECT_TRUE(store.Adopt(frame.value).ok());
+  EXPECT_TRUE(store.Has(frame.value).value);
+
+  MemoryFrameStoreAccess reloaded{kFrameBytes * 2};
+  ASSERT_TRUE(reloaded.Open(ProjectId{7}).ok());
+  EXPECT_FALSE(reloaded.HasPhotosOf(ProjectId{7}).value);
+  EXPECT_EQ(reloaded.Adopt(frame.value).code, StatusCode::Unsupported);
+
+  ASSERT_TRUE(store.Remove(ProjectId{7}).ok());
+  EXPECT_FALSE(store.HasPhotosOf(ProjectId{7}).value);
+}
+
+TEST(FrameStoreIdentities, StartWhereTheCompositionRootSays) {
+  MemoryFrameStoreAccess store{kFrameBytes * 2, nullptr, 1000};
+  EXPECT_EQ(store.Allocate(kWidth, kHeight, PixelFormat::RGBA8).value.id.value, 1000u);
+  EXPECT_EQ(store.Allocate(kWidth, kHeight, PixelFormat::RGBA8).value.id.value, 1001u);
 }
 
 // ------------------------------------------------------- saying why the store ran out

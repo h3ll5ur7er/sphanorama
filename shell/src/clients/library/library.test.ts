@@ -5,7 +5,7 @@ import { createLibrary, describeCapture, type LibraryPorts } from './library';
 function capture(id: number, over: Partial<ProjectSummary> = {}): ProjectSummary {
   return {
     id: id as ProjectId, title: `sphere ${id}`, nodesTotal: 38, nodesSatisfied: 12,
-    hasSession: true, sessionInAnotherTier: false, sessionUnreadable: false, ...over,
+    hasSession: true, photosMissing: false, sessionUnreadable: false, ...over,
   };
 }
 
@@ -24,7 +24,7 @@ describe('what is said of a capture', () => {
     const cases: [Partial<ProjectSummary>, RegExp][] = [
       [{ hasSession: false }, /nothing captured/],
       [{ sessionUnreadable: true, nodesTotal: 0 }, /another version of this app/],
-      [{ sessionInAnotherTier: true }, /photos.*not on this phone/],
+      [{ photosMissing: true }, /photos.*not on this phone/],
     ];
     for (const [over, why] of cases) {
       const said = describeCapture(capture(1, over), false);

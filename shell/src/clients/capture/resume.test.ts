@@ -10,19 +10,19 @@ import {
 import { describeFailure } from './status';
 
 function project(id: number, hasSession: boolean, title = `sphere ${id}`,
-                 sessionInAnotherTier = false, sessionUnreadable = false): ProjectSummary {
+                 photosMissing = false, sessionUnreadable = false): ProjectSummary {
   return {
     id: id as ProjectId,
     title,
     nodesTotal: 0,
     nodesSatisfied: 0,
     hasSession,
-    sessionInAnotherTier,
+    photosMissing,
     sessionUnreadable,
   };
 }
 
-function elsewhere(id: number): ProjectSummary {
+function photosGone(id: number): ProjectSummary {
   return project(id, true, `sphere ${id}`, true);
 }
 
@@ -50,9 +50,9 @@ describe('resumableProject', () => {
   });
 
   it('passes over a capture without photos here, which could not go on', () => {
-    expect(resumableProject([project(4, true), elsewhere(9)])).toBe(4);
-    expect(resumableProject([elsewhere(9), project(4, true), project(2, true)])).toBe(4);
-    expect(resumableProject([elsewhere(3), elsewhere(9)])).toBeNull();
+    expect(resumableProject([project(4, true), photosGone(9)])).toBe(4);
+    expect(resumableProject([photosGone(9), project(4, true), project(2, true)])).toBe(4);
+    expect(resumableProject([photosGone(3), photosGone(9)])).toBeNull();
   });
 
   it('passes over a capture this build cannot read, which it would only refuse', () => {
@@ -104,16 +104,9 @@ describe('describeResumeRefusal', () => {
 });
 
 describe('photoStorage', () => {
-  it('tells a file of the page\'s own from none at all, since only one is about another tab', () => {
-    // Handed the remote's own answers rather than two booleans, so which of them it reads is pinned
-    // here and not left to the page's call.
-    const remote = (canSpill: boolean, holdsResidentTier: boolean) =>
-      ({ canSpill: () => canSpill, holdsResidentTier: () => holdsResidentTier });
-    expect(photoStorage(remote(true, true))).toBe('kept');
-    expect(photoStorage(remote(true, false))).toBe('own');
-    // The worker reports no tier as not resident.
-    expect(photoStorage(remote(false, false))).toBe('none');
-    expect(photoStorage(remote(false, true))).toBe('none');
+  it('is kept where the browser gives the app files', () => {
+    expect(photoStorage({ canSpill: () => true })).toBe('kept');
+    expect(photoStorage({ canSpill: () => false })).toBe('none');
   });
 });
 
@@ -130,36 +123,6 @@ describe('startOffer', () => {
     );
   });
 
-  it('says a capture is waiting where this page holds a tier of its own', () => {
-    // A page that did not get the resident tier — a second tab, or a tab opened while the last
-    // one's worker was still letting go of it (ADR 0063) — sees the resident tier's capture as in
-    // another tier, and is not offered it. It is still on disk, and a reload with the other tab
-    // closed offers it, so the line says so rather than that there is nothing (ADR 0083).
-    const waiting = [project(1, false), elsewhere(3)];
-    const fallback = startOffer({ ok: true, value: waiting }, null, 'own');
-    expect(fallback.resume).toBeNull();
-    // "May": a capture in another tier can as well be one nobody will hold again — an older one
-    // the resident tier no longer holds, or another fallback tier's — and the page cannot tell
-    // which, so it says what a reload would find out rather than that it would resume.
-    expect(fallback.message).toMatch(/a capture may be waiting/i);
-    expect(fallback.message).toContain('reload');
-    expect(fallback.message).not.toBe(NEW_ONLY);
-
-    // On the resident tier a capture in another tier is a fallback tier's, which nobody will
-    // ever hold again, so there is nothing to say about it.
-    const resident = startOffer({ ok: true, value: waiting }, null, 'kept');
-    expect(resident.message).toBe(NEW_ONLY);
-    // Nor where the fallback page has nothing in another tier.
-    const nothing = startOffer({ ok: true, value: [project(1, false)] }, null, 'own');
-    expect(nothing.message).toBe(NEW_ONLY);
-    // And an offer is an offer, whichever tier the page holds.
-    const offered = startOffer({ ok: true, value: [project(2, true), elsewhere(3)] }, null, 'own');
-    expect(offered.resume).toBe(2);
-    expect(offered.message).toBe(
-      RESUME_OR_NEW,
-    );
-  });
-
   it('offers a new capture alone when nothing was captured into', () => {
     const offer = startOffer({ ok: true, value: [project(1, false)] }, null, 'kept');
     expect(offer.resume).toBeNull();
@@ -170,29 +133,14 @@ describe('startOffer', () => {
     const status = { code: 'Internal', component: 'ProjectManager', detail: 'refused' } as const;
     for (const offer of [
       startOffer({ ok: true, value: [] }, null, 'kept'),
-      startOffer({ ok: true, value: [project(3, true), unreadable(4), elsewhere(5)] }, null, 'kept'),
+      startOffer({ ok: true, value: [project(3, true), unreadable(4), photosGone(5)] }, null, 'kept'),
       startOffer({ ok: false, status }, null, 'kept'),
     ]) {
       expect(offer.question).toBeNull();
     }
   });
 
-  it('says a capture on a tier of the page\'s own will be lost', () => {
-    // A second tab, or one opened while the last was still closing (ADR 0063).
-    const status = { code: 'Internal', component: 'ProjectManager', detail: 'refused' } as const;
-    for (const offer of [
-      startOffer({ ok: true, value: [] }, null, 'own'),
-      startOffer({ ok: true, value: [unreadable(2), elsewhere(3)] }, null, 'own'),
-      startOffer({ ok: false, status }, null, 'own'),
-    ]) {
-      expect(offer.question).toMatchObject({ go: 'Start anyway', stay: 'Not now' });
-      expect(offer.question?.text).toMatch(/lost/);
-    }
-  });
-
   it('says a capture will be lost where there is nowhere to keep photos, whatever is stored', () => {
-    // It is lost on a close as surely as on a tier of the page's own, and there is no other tab to
-    // blame for it.
     for (const listed of [[], [unreadable(2)]]) {
       const { question } = startOffer({ ok: true, value: listed }, null, 'none');
       expect(question).toMatchObject({ go: 'Start anyway', stay: 'Not now' });
@@ -200,7 +148,7 @@ describe('startOffer', () => {
       expect(question?.text).not.toMatch(/other tab/i);
     }
     // And no hint of a capture that closing another tab would bring back.
-    expect(startOffer({ ok: true, value: [elsewhere(3)] }, null, 'none').message)
+    expect(startOffer({ ok: true, value: [photosGone(3)] }, null, 'none').message)
       .toBe(NEW_ONLY);
   });
 

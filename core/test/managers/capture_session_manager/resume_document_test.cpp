@@ -14,16 +14,8 @@
 namespace sphanorama {
 namespace {
 
-// The case ADR 0034 left open, and the only one where a resume can succeed with the wrong
-// pixels. Two unfinished spheres, in two projects: the second `Begin` empties the tier and then
-// reissues identities from 1, so the frames the *first* project's document names are the second
-// capture's now — same identities, same size, really there. `Adopt` takes them, `Pin` faults them
-// in, nothing fails, and the sphere that comes back is somebody else's.
-//
-// This manager cannot reach across and invalidate that document: it reads documents by project id
-// and `IProjectStoreAccess` has no listing. So the tier says which capture it is holding, and a
-// document that names another one is refused (ADR 0035).
-TEST_F(ResumedSession, RefusesADocumentFromACaptureTheTierNoLongerHolds) {
+// Two unfinished spheres in two projects, each with photos of its own (ADR 0097).
+TEST_F(ResumedSession, AnotherProjectsCaptureLeavesThisOneAsItWas) {
   constexpr ProjectId kOther{2};
   ASSERT_TRUE(projects->WriteDocument(kOther, "title", "a second unfinished sphere").ok());
 
@@ -36,121 +28,83 @@ TEST_F(ResumedSession, RefusesADocumentFromACaptureTheTierNoLongerHolds) {
   const std::vector<Candidate> captured = first.Candidates(node).value;
   ASSERT_FALSE(captured.empty());
   ASSERT_TRUE(first.End().ok());
+  const std::vector<uint8_t> written = sink.Held(captured.front().frame.id.value);
 
-  // What the first project's document now names, and what is behind it. Read here rather than
-  // asserted at the end, because the point of the test is that both of these survive the second
-  // capture unchanged in every respect except the one that matters.
-  const uint64_t named = captured.front().frame.id.value;
-  ASSERT_TRUE(sink.Holds(named)) << "the arrangement never spilled the frame it is about";
-  const std::vector<uint8_t> written = sink.Held(named);
-
+  // Under the very identities the first one's document names: the project keeps them apart, whatever
+  // a store issues. Filled with other bytes, or one photo could not be told from the other.
   auto second_store = NewStore();
   FakeCameraAccess second_camera(second_store);
-  // Frames the second capture can be told apart by. Every FakeCameraAccess fills from 1, so
-  // without this the two captures write identical bytes and the assertion below could not tell a
-  // tier that had been written over from one nothing had touched. Set rather than taken: peeking
-  // a frame first would step this store's identity counter, and the whole point of the second
-  // store is that it starts where a fresh process starts.
   second_camera.FillFrom(0x80);
-
   CaptureSessionManager second = Manager({.camera = &second_camera, .frames = second_store.get()});
   ASSERT_TRUE(second.Begin(kOther, Spec()).ok());
   ASSERT_TRUE(FireBurstOn(second, clock, second.GetPlan().value.nodes.front().id,
                           BurstSpec{}).ok());
   ASSERT_TRUE(second.End().ok());
-
-  // The collision, stated rather than assumed: the identity the first project's document carries
-  // is in the tier, at the size it expects, holding the second capture's pixels. Without these
-  // two lines the refusal below could be passing because nothing collided.
-  ASSERT_TRUE(sink.Holds(named)) << "the second capture never reissued the identity in question";
-  ASSERT_EQ(sink.Held(named).size(), written.size());
-  ASSERT_NE(sink.Held(named), written) << "the second capture wrote the same bytes, so this test "
-                                          "cannot tell a refusal from a coincidence";
+  ASSERT_NE(sink.Held(captured.front().frame.id.value), written) << "the premise";
 
   auto third_store = NewStore();
   FakeCameraAccess third_camera(third_store);
   CaptureSessionManager third = Manager({.camera = &third_camera, .frames = third_store.get()});
-
   auto resumed = third.Resume(kProject);
-  EXPECT_FALSE(resumed.ok()) << "the first sphere came back holding the second capture's pixels";
-  EXPECT_EQ(resumed.status.code, StatusCode::FailedPrecondition);
-  // Never asked for: everything that can refuse a resume refuses it before the indicator lights.
-  EXPECT_EQ(third_camera.Opens(), 0);
-  // And the document stays. A generation mismatch is a statement about the tier in front of it,
-  // not about the capture: a session that fell back to a tier of its own (ADR 0030) says exactly
-  // this about a resident tier that still holds its frames.
-  EXPECT_TRUE(projects->ReadDocument(kProject, "session").ok());
+  ASSERT_TRUE(resumed.ok()) << resumed.status.detail;
+  ASSERT_EQ(third.Candidates(node).value.size(), captured.size());
+  auto pinned = third_store->Pin(captured.front().frame);
+  ASSERT_TRUE(pinned.ok()) << pinned.status.detail;
+  EXPECT_TRUE(std::equal(pinned.value.begin(), pinned.value.end(), written.begin(), written.end()));
+  EXPECT_TRUE(third_store->Release(captured.front().frame).ok());
 }
 
-TEST_F(ResumedSession, TheDocumentSaysWhichTierItsFramesAreIn) {
-  // The other half of the refusal above, and the one that keeps it honest: a document written
-  // against the tier it captured into resumes, because the token it carries is the token the tier
-  // still answers with. A check that refused everything would pass the test above and take the
-  // feature with it.
+// A capture begun again on its own project, in a tab killed before its first document landed: the disk
+// holds the new photos and the old document. No identity is issued twice, so the old document finds its
+// own photos gone, rather than the new ones under its name.
+TEST_F(ResumedSession, AnOldDocumentNeverFindsTheNextCapturesPhotos) {
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
   CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
   ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
   const NodeId node = first.GetPlan().value.nodes.front().id;
   ASSERT_TRUE(FireBurstOn(first, clock, node, BurstSpec{}).ok());
-  const size_t captured = first.Candidates(node).value.size();
-  ASSERT_GT(captured, 0u);
   ASSERT_TRUE(first.End().ok());
 
-  // What was written down, against what the tier says. Read out of the document rather than
-  // asserted through a successful resume, because a resume that ignored the field entirely would
-  // look exactly the same from the outside.
-  auto written = projects->ReadDocument(kProject, "session");
-  ASSERT_TRUE(written.ok());
-  auto tier = first_store->TierGeneration();
-  ASSERT_TRUE(tier.ok());
-  std::istringstream lines(written.value);
-  std::string line;
-  uint64_t recorded = 0;
-  bool found = false;
-  while (std::getline(lines, line)) {
-    if (line.rfind("tier ", 0) != 0) continue;
-    std::istringstream in(line);
-    std::string tag;
-    ASSERT_TRUE(in >> tag >> recorded);
-    found = true;
-  }
-  ASSERT_TRUE(found) << "the document does not say which tier its frames are in";
-  EXPECT_EQ(recorded, tier.value);
+  projects->RefuseWritesOf(kSessionDocumentKey);
+  MemoryFrameStoreAccess second_store{1 << 22, &sink, 1000};
+  FakeCameraAccess second_camera(
+      std::shared_ptr<IFrameStoreAccess>(&second_store, [](IFrameStoreAccess*) {}));
+  CaptureSessionManager second = Manager({.camera = &second_camera, .frames = &second_store});
+  ASSERT_TRUE(second.Begin(kProject, Spec()).ok());
+  ASSERT_TRUE(FireBurstOn(second, clock, node, BurstSpec{}).ok());
+  for (int tick = 0; tick < 10; ++tick) ASSERT_TRUE(second.OnMotion().ok());
+  ASSERT_GT(sink.HeldCount(), 0u) << "the premise: the new photos are there to be mistaken";
+  projects->RefuseWritesOf("");
+
+  auto third_store = NewStore();
+  FakeCameraAccess third_camera(third_store);
+  CaptureSessionManager third = Manager({.camera = &third_camera, .frames = third_store.get()});
+  auto resumed = third.Resume(kProject);
+  ASSERT_TRUE(resumed.ok()) << resumed.status.detail;
+  EXPECT_TRUE(third.Candidates(node).value.empty());
+}
+
+// With every photo gone there is nothing to come back to, and the listing says the same.
+TEST_F(ResumedSession, RefusesACaptureWithNoPhotoLeft) {
+  auto first_store = NewStore();
+  FakeCameraAccess first_camera(first_store);
+  CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
+  ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
+  ASSERT_TRUE(FireBurstOn(first, clock, first.GetPlan().value.nodes.front().id, BurstSpec{}).ok());
+  ASSERT_TRUE(first.End().ok());
+  ASSERT_TRUE(sink.Remove(kProject).ok());
 
   auto second_store = NewStore();
   FakeCameraAccess second_camera(second_store);
   CaptureSessionManager second = Manager({.camera = &second_camera, .frames = second_store.get()});
-  auto resumed = second.Resume(kProject);
-  ASSERT_TRUE(resumed.ok()) << resumed.status.detail;
-  EXPECT_EQ(second.Candidates(node).value.size(), captured);
+  EXPECT_EQ(second.Resume(kProject).status.code, StatusCode::FailedPrecondition);
+  EXPECT_EQ(second_camera.Opens(), 0);
+  EXPECT_TRUE(projects->ReadDocument(kProject, "session").ok()) << "the refusal deleted it";
 }
 
-TEST_F(ResumedSession, WritesNoDocumentAgainstATierThatCannotSayWhichCaptureItHolds) {
-  // A page whose worker script is older than the module calling it: the tier is there, it spills,
-  // and it cannot answer the one question a document has to record. Writing one anyway would file
-  // this capture under whatever token the field defaults to, and a later resume would match it.
-  //
-  // The capture itself carries on, which is the direction the rest of the core takes with a
-  // degraded device. What is lost is the resume, and only for as long as the page is half-updated.
-  sink.FailGenerations(true);
-  auto store = NewStore();
-  FakeCameraAccess camera(store);
-  CaptureSessionManager manager_ = Manager({.camera = &camera, .frames = store.get()});
-  ASSERT_TRUE(manager_.Begin(kProject, Spec()).ok());
-  const NodeId node = manager_.GetPlan().value.nodes.front().id;
-  ASSERT_TRUE(FireBurstOn(manager_, clock, node, BurstSpec{}).ok());
-  EXPECT_GT(manager_.Candidates(node).value.size(), 0u) << "the capture failed instead of the "
-                                                           "document";
-
-  EXPECT_FALSE(projects->ReadDocument(kProject, "session").ok())
-      << "a document was written that cannot say which capture it belongs to";
-}
-
-TEST_F(ResumedSession, RefusesToResumeAgainstATierThatCannotSayWhichCaptureItHolds) {
-  // The same half-updated page, one reload later. The document is from a build that could ask;
-  // the tier in front of it cannot answer, so nothing here can tell whether those frames are the
-  // ones it names. Refusing is the only answer that is not a guess.
+// The files' own answer, whole: held by another tab, or a disk that cannot say.
+TEST_F(ResumedSession, RefusesToResumeWhereTheFilesCannotBeOpened) {
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
   CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
@@ -161,13 +115,15 @@ TEST_F(ResumedSession, RefusesToResumeAgainstATierThatCannotSayWhichCaptureItHol
   auto second_store = NewStore();
   FakeCameraAccess second_camera(second_store);
   CaptureSessionManager second = Manager({.camera = &second_camera, .frames = second_store.get()});
-  sink.FailGenerations(true);
-  EXPECT_FALSE(second.Resume(kProject).ok());
+  sink.FailOpens(true);
+  EXPECT_EQ(second.Resume(kProject).status.code, StatusCode::Busy);
+  sink.FailOpens(false);
+  sink.FailHasPhotos(true, StatusCode::CodecFailure);
+  EXPECT_EQ(second.Resume(kProject).status.code, StatusCode::CodecFailure);
+  sink.FailHasPhotos(false);
   EXPECT_EQ(second_camera.Opens(), 0);
 
-  // And it comes back when the page does, which is what makes this a refusal rather than a loss.
-  sink.FailGenerations(false);
-  EXPECT_TRUE(second.Resume(kProject).ok());
+  EXPECT_TRUE(second.Resume(kProject).ok()) << "and it is there once they can be";
 }
 
 // The rings planner with every cell turned about the vertical: the same ids, in other directions.
@@ -577,8 +533,8 @@ TEST_F(ResumedSession, ABeginWhoseSpecNoResumeWouldTakeIsRefused) {
       {0.0, 0.0, 5.0}, {200.0, 150.0, 5.0}, {180.0, 180.0, 5.0}, {15.0, 15.0, 10.0}};
   for (const auto& [h, v, cone] : lenses) {
     auto store_with_sink = NewStore();
-    // Refused before the tier is emptied, too: a refusal after it would have destroyed whatever
-    // capture the tier held on its way to doing nothing.
+    // Refused before the project's photos are removed, too: a refusal after it would have destroyed
+    // the capture it held on its way to doing nothing.
     StubbornStore stubborn(store_with_sink, 0);
     FakeCameraAccess camera(store_with_sink);
     CameraCapabilities lens = camera.Configured();
@@ -591,7 +547,7 @@ TEST_F(ResumedSession, ABeginWhoseSpecNoResumeWouldTakeIsRefused) {
     EXPECT_EQ(manager.Begin(kProject, spec).status.code, StatusCode::InvalidArgument)
         << h << " by " << v << ", cone " << cone;
     EXPECT_FALSE(camera.IsOpen()) << h << " by " << v << ", cone " << cone;
-    EXPECT_EQ(stubborn.Clears(), 0) << h << " by " << v << ", cone " << cone;
+    EXPECT_EQ(stubborn.Removals(), 0) << h << " by " << v << ", cone " << cone;
     EXPECT_FALSE(projects->ReadDocument(kProject, kSessionDocumentKey).ok());
   }
 }
@@ -848,7 +804,8 @@ class WideningCoveragePlannerEngine final : public ICoveragePlannerEngine {
 TEST_F(ResumedSession, ABeginWhosePlannerLaysCellsNoResumeCouldReadIsRefused) {
   // The decoder refuses a cell wider than the spec it was laid for, and the contract does not stop
   // a planner laying one. Begun, such a plan wrote a document from its first checkpoint that no
-  // resume and no build could read (ADR 0077). Refused as an empty plan is, before the tier.
+  // resume and no build could read (ADR 0077). Refused as an empty plan is, before a photo
+  // is removed.
   RingsCoveragePlannerEngine rings;
   for (const bool saysSo : {false, true}) {
     WideningCoveragePlannerEngine widening(rings, saysSo);
@@ -863,7 +820,7 @@ TEST_F(ResumedSession, ABeginWhosePlannerLaysCellsNoResumeCouldReadIsRefused) {
     EXPECT_NE(begun.status.detail.find("not inside the capture's"), std::string::npos)
         << begun.status.detail;
     EXPECT_FALSE(camera.IsOpen()) << "says so " << saysSo;
-    EXPECT_EQ(stubborn.Clears(), 0) << "says so " << saysSo;
+    EXPECT_EQ(stubborn.Removals(), 0) << "says so " << saysSo;
     EXPECT_FALSE(projects->ReadDocument(kProject, kSessionDocumentKey).ok())
         << "says so " << saysSo;
   }
@@ -976,7 +933,7 @@ TEST_F(ResumedSession, ABeginWhosePlannerLaysCellsThatAreNotMeasurementsIsRefuse
   // infinite cone puts every direction legitimately inside it, and a degenerate target measures
   // as dead on from any aim, so neither looks wrong to the comparison that arms a burst. The
   // decoder refuses every one of them, so the first checkpoint wrote a document nothing could
-  // resume or build from; `Begin` refuses them now, before the tier is emptied, and `ArmBurst` no
+  // resume or build from; `Begin` refuses them now, before a photo is removed, and `ArmBurst` no
   // longer asks (ADR 0077).
   for (const UnreadableCell& cell : UnreadableCells()) {
     auto inner = NewStore();
@@ -991,7 +948,7 @@ TEST_F(ResumedSession, ABeginWhosePlannerLaysCellsThatAreNotMeasurementsIsRefuse
     EXPECT_NE(begun.status.detail.find("no resume could read"), std::string::npos)
         << begun.status.detail;
     EXPECT_FALSE(camera.IsOpen()) << Describe(cell);
-    EXPECT_EQ(stubborn.Clears(), 0) << "the tier was emptied for a capture that never began";
+    EXPECT_EQ(stubborn.Removals(), 0) << "photos were removed for a capture that never began";
     EXPECT_FALSE(projects->ReadDocument(kProject, kSessionDocumentKey).ok()) << Describe(cell);
   }
 }
@@ -1054,7 +1011,7 @@ TEST_F(ResumedSession, ABeginWhosePlannerLaysNoCellsIsRefused) {
   // No planner shipped lays an empty plan, and nothing in the contract forbids one. Begun, it
   // checkpointed a document with no cells, which the decoder refuses as one that lost them: a
   // capture nothing could resume, build or pick in (ADR 0077). Refused like a plan that failed,
-  // with the camera closed and the tier left alone.
+  // with the camera closed and the photos left alone.
   auto inner = NewStore();
   StubbornStore stubborn(inner, 0);
   FakeCameraAccess camera(inner);
@@ -1063,7 +1020,7 @@ TEST_F(ResumedSession, ABeginWhosePlannerLaysNoCellsIsRefused) {
                                            .frames = &stubborn});
   EXPECT_FALSE(manager.Begin(kProject, Spec()).ok());
   EXPECT_FALSE(camera.IsOpen());
-  EXPECT_EQ(stubborn.Clears(), 0);
+  EXPECT_EQ(stubborn.Removals(), 0);
   EXPECT_FALSE(projects->ReadDocument(kProject, kSessionDocumentKey).ok());
 }
 
@@ -1100,10 +1057,8 @@ TEST_F(ResumedSession, RefusesADocumentCarryingAnIdentityOfZero) {
   }
 }
 
-TEST_F(ResumedSession, RefusesADocumentThatNamesAnotherTier) {
-  // The field on its own, out of a real document with everything else exactly as the manager
-  // wrote it. The two-project test above is the same refusal reached the way a phone reaches it;
-  // this one is what would still be true if some future Begin stopped clearing the tier.
+TEST_F(ResumedSession, ReadsADocumentThatNamesATier) {
+  // The build before this one wrote a token there, and its captures are still people's.
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
   CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
@@ -1113,62 +1068,15 @@ TEST_F(ResumedSession, RefusesADocumentThatNamesAnotherTier) {
 
   auto written = projects->ReadDocument(kProject, "session");
   ASSERT_TRUE(written.ok());
-  const std::string tampered = SetField(written.value, "tier", 1, "999999");
-  ASSERT_NE(tampered, written.value) << "no tier line to corrupt";
-  ASSERT_TRUE(projects->WriteDocument(kProject, "session", tampered).ok());
+  const std::string earlier = SetField(written.value, "tier", 1, "4405512907226881");
+  ASSERT_NE(earlier, written.value) << "no tier line to write one in";
+  ASSERT_TRUE(projects->WriteDocument(kProject, "session", earlier).ok());
 
   auto second_store = NewStore();
   FakeCameraAccess second_camera(second_store);
   CaptureSessionManager second = Manager({.camera = &second_camera, .frames = second_store.get()});
   auto resumed = second.Resume(kProject);
-  EXPECT_EQ(resumed.status.code, StatusCode::FailedPrecondition);
-  EXPECT_EQ(second_camera.Opens(), 0);
-  EXPECT_TRUE(projects->ReadDocument(kProject, "session").ok()) << "the refusal deleted it";
-}
-
-TEST_F(ResumedSession, RefusesADocumentWithNoTierLineAtAll) {
-  // A missing line must not read as a token of zero, because zero is a real answer: it is what a
-  // host with no spill tier reports, and matching it is what lets such a host resume at all. So a
-  // document that simply does not say would come back cleanly on exactly the hosts that cannot
-  // check anything — which is the opposite of what the line is for.
-  //
-  // A store with no sink on both sides, deliberately. Against a tier that answers with a token,
-  // a missing line is refused by the comparison whatever the parser does, and this test would
-  // have passed without reaching the rule it is about.
-  auto tierless = std::make_shared<MemoryFrameStoreAccess>(1 << 22);
-  FakeCameraAccess first_camera(tierless);
-  CaptureSessionManager first = Manager({.camera = &first_camera, .frames = tierless.get()});
-  ASSERT_TRUE(first.Begin(kProject, Spec()).ok());
-  ASSERT_TRUE(first.End().ok());
-
-  auto written = projects->ReadDocument(kProject, "session");
-  ASSERT_TRUE(written.ok());
-  // One line taken out of a document that is otherwise exactly what the manager wrote: anything
-  // malformed in a second way would be refused before the missing line was ever missed.
-  std::string kept;
-  std::string line;
-  bool dropped = false;
-  for (std::istringstream lines(written.value); std::getline(lines, line);) {
-    if (line.rfind("tier ", 0) == 0) {
-      dropped = true;
-      continue;
-    }
-    kept += line + "\n";
-  }
-  ASSERT_TRUE(dropped) << "there was no tier line to remove";
-  ASSERT_TRUE(projects->WriteDocument(kProject, "session", kept).ok());
-
-  auto second_tierless = std::make_shared<MemoryFrameStoreAccess>(1 << 22);
-  FakeCameraAccess second_camera(second_tierless);
-  CaptureSessionManager second = Manager({.camera = &second_camera,
-                                          .frames = second_tierless.get()});
-  EXPECT_EQ(second.Resume(kProject).status.code, StatusCode::Unsupported);
-  EXPECT_EQ(second_camera.Opens(), 0);
-
-  // And the same document with its line put back does resume, so what is under test is the line
-  // and not the arrangement around it.
-  ASSERT_TRUE(projects->WriteDocument(kProject, "session", written.value).ok());
-  EXPECT_TRUE(second.Resume(kProject).ok());
+  EXPECT_TRUE(resumed.ok()) << resumed.status.detail;
 }
 
 TEST_F(ResumedSession, RefusesALineCarryingMoreThanItShould) {

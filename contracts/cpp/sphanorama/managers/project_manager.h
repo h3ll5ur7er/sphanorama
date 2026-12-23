@@ -16,14 +16,16 @@ class IProjectManager {
   // (ADR 0036).
   //
   // It reads each capture's whole document, to say whether this build can read it and whether its
-  // photos are in this tier. Where the store cannot read one, or cannot say which tier it holds,
-  // the listing fails with the store's status: a capture listed as absent is one the page's next
-  // press erases (ADR 0078, ADR 0083).
+  // photos are here. Where a store cannot say, the listing fails with its status, rather than showing
+  // a capture as absent (ADR 0078).
   virtual Result<std::vector<ProjectSummary>> List() = 0;
   // `InvalidArgument` for a title that is empty, is not UTF-8, or holds an ASCII control character.
   virtual Result<ProjectId> Create(std::string_view title) = 0;
-  // Removes the project's documents. End a live capture of it first: its next checkpoint writes
-  // them again, under an id that no longer has a title.
+  // Deletes the project for good: its photos, then its documents. A refusal leaves something to delete
+  // again, and `Busy` means that the capture is open in another tab.
+  //
+  // End a live capture of it first. One that is not ended loses its photos at once, and every save it
+  // tries from then on is refused, so nothing of the project comes back.
   virtual Status Delete(ProjectId project) = 0;
 
   // The user's own choice of a cell's photo, over the ranking's. It takes effect at the next
@@ -55,7 +57,7 @@ class IProjectManager {
   //
   // `InvalidArgument` for a panorama with no preview and for a filename `ExportSpec::filename` does
   // not allow, since once saved a file's name is all that says what it holds; `FailedPrecondition`
-  // for a preview the store no longer holds, since a new capture empties it; `Unsupported` for a
+  // for a preview the store no longer holds, since opening another capture lets it go; `Unsupported` for a
   // projection other than equirectangular, a format the codec does not write, and a device with no
   // way to take a file. Otherwise the codec's own status, or the device's. Nothing is handed over
   // unless the whole file is.

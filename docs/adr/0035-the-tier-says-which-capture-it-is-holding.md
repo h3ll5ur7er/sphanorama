@@ -1,5 +1,7 @@
 # ADR 0035 — The spill tier says which capture it is holding, and a resume checks
 
+**Status:** superseded by [0097](0097-each-capture-has-its-own-files.md)
+
 ## Context
 
 ADR 0034 gave `Begin` a `Clear`, so a new capture no longer inherits the previous one's slots. It

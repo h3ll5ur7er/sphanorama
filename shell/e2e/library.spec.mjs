@@ -97,29 +97,26 @@ test('deleting the capture that is running ends it, and nothing writes it back',
   await shootACell(page);
 });
 
+test('a capture that another tab has open is neither opened nor deleted, and the page says why',
+  async ({ page, context, server }) => {
+  await openPage(page, server);
+  await captureOneCell(page);
+  const second = await context.newPage();
+  await openPage(second, server);
+
+  await rows(second).getByRole('button', { name: 'Open' }).click();
+  await expect(second.locator('#stage')).toContainText('open in another tab', { timeout: 15000 });
+  await deleteRow(second, rows(second));
+  await expect(second.locator('#stage')).toContainText(/not deleted.*open in another tab/, { timeout: 15000 });
+  await expect(rows(second)).toContainText('1 of');
+});
+
 test('another capture is opened from the list in place of the one that is running',
   async ({ page, server }) => {
   await openPage(page, server);
   await captureOneCell(page);
-  // A second project with the same capture in it: its photos are the ones in the file.
-  await page.evaluate(async () => {
-    const [first] = (await window.sphanoramaCore.project.list()).value;
-    const made = await window.sphanoramaCore.project.create('the other one');
-    await window.sphanoramaHost.flush();
-    const db = await new Promise((resolve, reject) => {
-      const request = indexedDB.open('sphanorama', 1);
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-    await new Promise((resolve, reject) => {
-      const documents = db.transaction('documents', 'readwrite').objectStore('documents');
-      const read = documents.get(`${first.id}/session`);
-      read.onsuccess = () => documents.put(read.result, `${made.value}/session`);
-      documents.transaction.oncomplete = resolve;
-      documents.transaction.onerror = () => reject(documents.transaction.error);
-    });
-    db.close();
-  });
+  await reload(page);
+  await captureOneCell(page);
   await reload(page);
   await expect(rows(page)).toHaveCount(2);
 

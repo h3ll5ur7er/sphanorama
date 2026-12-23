@@ -2,87 +2,126 @@ import { expect } from '@playwright/test';
 import { existsSync } from 'node:fs';
 
 import {
-  captureOneCell, dist, expectReadable, openPage, reload, test, untilReady,
+  captureOneCell, countCandidates, dist, openPage, reload, shootACell, storedFiles, test, untilSaved,
 } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
 
-test('a second tab says that its capture will not be kept and that another may be waiting',
-  async ({ page, context, server }) => {
-  // It gets a file of its own for its photos, which no later page reads (ADR 0063).
+const lastProject = (page) => page.evaluate(async () =>
+  Math.max(...(await window.sphanoramaCore.project.list()).value.map((project) => project.id)));
+
+/** Has a worker of another page hold a capture's photos, as a tab that is slow to end does. */
+async function holdPhotosOf(context, server, project) {
+  const holder = await context.newPage();
+  await holder.goto(new URL('/not-the-app', server.appUrl).href);
+  await holder.evaluate((name) => new Promise((resolve, reject) => {
+    const source = `onmessage = async ({ data }) => {
+      const directory = await navigator.storage.getDirectory();
+      const handle = await (await directory.getFileHandle(data)).createSyncAccessHandle();
+      postMessage(handle.getSize());
+    };`;
+    window.__holder = new Worker(URL.createObjectURL(new Blob([source])));
+    window.__holder.onmessage = resolve;
+    window.__holder.onerror = (event) => reject(new Error(event.message));
+    window.__holder.postMessage(name);
+  }), `sphanorama-capture-${project}`);
+  return { letGo: () => holder.evaluate(() => window.__holder.terminate()) };
+}
+
+test('two tabs capture side by side, and each capture has its own photos', async ({ page, context, server }) => {
   await openPage(page, server);
   await captureOneCell(page);
+  const first = await lastProject(page);
+
   const second = await context.newPage();
   await openPage(second, server);
-  for (const tab of [page, second]) {
-    await expect(tab.locator('#core-caps')).not.toContainText('no spill tier');
-  }
-  await expect(second.locator('#stage')).toContainText(/a capture may be waiting/i);
-  await expect(second.locator('#resume')).toBeHidden();
-
   await second.locator('#enable').click();
-  await expectReadable(second.locator('#ask-text'));
-  await expect(second.locator('#ask-text')).toContainText(/lost/);
-  await expect(second.locator('#ask-text')).toContainText(/other tab/);
-  await second.locator('#ask-go').click();
   await expect(second.locator('#stage')).toContainText('capturing', { timeout: 15000 });
+  await shootACell(second);
+  await shootACell(second);
+  await untilSaved(second);
+  // The first goes on while the second is open.
+  await page.bringToFront();
+  await shootACell(page);
+  await shootACell(page);
+  await untilSaved(page);
+  expect(await countCandidates(page)).toBe(15);
+  expect(await countCandidates(second)).toBe(10);
 
-  // The tab that holds the photos is the one that offers them back.
+  // The second is the newer, so it is the one offered; with that gone, the first is.
+  await second.close();
   await reload(page);
-  await expect(page.locator('#resume')).toBeVisible();
+  await page.locator('#resume').click();
+  await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+  expect(await countCandidates(page)).toBe(10);
+  await page.evaluate(async () => {
+    const newest = Math.max(...(await window.sphanoramaCore.project.list()).value.map((one) => one.id));
+    await window.sphanoramaCore.captureSession.end();
+    await window.sphanoramaCore.project.delete(newest);
+    await window.sphanoramaHost.flush();
+  });
+  await reload(page);
+  expect(await lastProject(page)).toBe(first);
+  await page.locator('#resume').click();
+  await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+  expect(await countCandidates(page)).toBe(15);
 });
 
-test('the resident spill tier is handed to the page that replaces its holder, and to no other', async ({ page, context, server }) => {
-  // The right to the resident pair is a Web Lock the page holds for its life; a page that replaced
-  // its holder a moment ago queues for it, and every other page only asks if it is free (ADR 0063).
-  // The console carries both the page's and the worker's account of which tier each one got.
-  const notesOf = (tab) => {
-    const notes = [];
-    tab.on('console', (message) => {
-      if (message.text().startsWith('sphanorama spill')) notes.push(message.text());
-    });
-    return async () => {
-      await untilReady(tab);
-      const seen = [...notes];
-      notes.length = 0;
-      return seen;
-    };
-  };
-  // Origin-wide, so it counts holders rather than saying which tab: there must only ever be one.
-  const holders = (tab) => tab.evaluate(async () =>
-    (await navigator.locks.query()).held.filter((lock) => lock.name === 'sphanorama-spill-resident').length);
-
-  const first = notesOf(page);
-  await page.goto(server.appUrl);
-  expect(await first()).toEqual([]);
-  expect(await holders(page)).toBe(1);
-
-  // A second tab leaves the pair alone, and so does its reload.
+test('a capture that another tab has open is neither resumed nor deleted, and says why',
+  async ({ page, context, server }) => {
+  await openPage(page, server);
+  await captureOneCell(page);
+  const project = await lastProject(page);
   const second = await context.newPage();
-  const secondNotes = notesOf(second);
-  await second.goto(server.appUrl);
-  expect(await secondNotes()).toEqual([expect.stringContaining('refused (ResidentElsewhere')]);
-  await second.reload();
-  expect(await secondNotes()).toEqual([expect.stringContaining('refused (ResidentElsewhere')]);
-  expect(await holders(second)).toBe(1);
+  await openPage(second, server);
 
-  // A departure that names someone other than the holder is no claim: it does not queue.
-  await second.evaluate(() => sessionStorage.setItem('sphanorama-resident-tier',
-    JSON.stringify({ token: 'not-the-holder', leftAt: Date.now() })));
-  await second.reload();
-  expect(await secondNotes()).toEqual([expect.stringContaining('refused (ResidentElsewhere')]);
+  await second.locator('#resume').click();
+  await expect(second.locator('#stage')).toContainText('open in another tab', { timeout: 15000 });
+  const deleted = await second.evaluate((id) => window.sphanoramaCore.project.delete(id), project);
+  expect(deleted.status.code).toBe('Busy');
 
-  // The first tab's reload is handed the right and the pair, with the second tab still open — as
-  // its successor, which the departure it finds on arrival shows: an idle old worker lets go at
-  // once, so the pair alone could not tell a successor from a page that merely found it free.
-  const holderBefore = await page.evaluate(() =>
-    JSON.parse(localStorage.getItem('sphanorama-resident-holder') ?? 'null'));
-  await page.addInitScript(() => {
-    window.__departure = sessionStorage.getItem('sphanorama-resident-tier');
-  });
-  await page.reload();
-  expect(await first()).toEqual([]);
-  expect(await holders(page)).toBe(1);
-  const departure = JSON.parse(await page.evaluate(() => window.__departure) ?? 'null');
-  expect(departure).toEqual({ token: holderBefore.token, leftAt: expect.any(Number) });
+  // The first has lost nothing by it, and once it is gone the second can have the capture.
+  await page.bringToFront();
+  await shootACell(page);
+  await untilSaved(page);
+  expect(await countCandidates(page)).toBe(10);
+  await page.close();
+  await reload(second);
+  await second.locator('#resume').click();
+  await expect(second.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+  expect(await countCandidates(second)).toBe(10);
+});
+
+test('a reload waits for a worker that is slow to let go of the photos', async ({ page, context, server }) => {
+  await openPage(page, server);
+  await captureOneCell(page);
+  const project = await lastProject(page);
+  // Any page but the app's: this one goes on being open while the app is loaded again.
+  await page.goto(new URL('/not-the-app', server.appUrl).href);
+  const holder = await holdPhotosOf(context, server, project);
+  await openPage(page, server);
+  await page.locator('#resume').click();
+  await page.waitForTimeout(1000);
+  await expect(page.locator('#stage')).not.toContainText('Could not resume');
+  await holder.letGo();
+  await expect(page.locator('#stage')).toContainText('resumed', { timeout: 15000 });
+  expect(await countCandidates(page)).toBe(5);
+});
+
+test('deleting a capture takes its photos off the disk', async ({ page, server }) => {
+  await openPage(page, server);
+  await captureOneCell(page);
+  const project = await lastProject(page);
+  const mine = (files) => files.filter(({ name }) => name.startsWith(`sphanorama-capture-${project}`));
+  const kept = mine(await storedFiles(page));
+  expect(kept).toHaveLength(3);
+  expect(Math.max(...kept.map(({ size }) => size))).toBeGreaterThan(5 * 640 * 480 * 4 - 1);
+
+  // The capture that is running too: whoever deletes it has ended it, or finds it gone.
+  const deleted = await page.evaluate(async (id) => {
+    await window.sphanoramaCore.captureSession.end();
+    return window.sphanoramaCore.project.delete(id);
+  }, project);
+  expect(deleted.ok).toBe(true);
+  await expect.poll(async () => mine(await storedFiles(page))).toEqual([]);
 });
