@@ -23,9 +23,8 @@ double GuidanceRollDeg(const Quat& current) {
   const Vec3 looking = Direction(current);
   const double fromPoleDeg =
       90.0 - std::abs(std::asin(std::clamp(looking.y, -1.0, 1.0))) * kRadToDeg;
-  const double weight = std::clamp((fromPoleDeg - kLevelGoneWithinDeg) /
-                                       (kLevelWholeBeyondDeg - kLevelGoneWithinDeg),
-                                   0.0, 1.0);
+  const double weight = std::clamp(
+      (fromPoleDeg - kLevelGoneWithinDeg) / (kLevelWholeBeyondDeg - kLevelGoneWithinDeg), 0.0, 1.0);
   return weight * RollFromLevel(current) * kRadToDeg;
 }
 

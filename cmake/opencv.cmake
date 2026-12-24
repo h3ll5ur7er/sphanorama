@@ -1,32 +1,20 @@
-# OpenCV, fetched and built from source as a trimmed static subset.
+# OpenCV, fetched and built from source, cut down to the modules that the core uses (ADR 0005, ADR 0069).
 #
-# ADR 0005 decided to depend on OpenCV's algorithms piecemeal rather than on its `stitching` module,
-# and named the parts: core, imgproc, features2d, calib3d, photo, flann. `SPHANORAMA_OPENCV_MODULES`
-# below is that list, written once — `BUILD_LIST` prunes the configure step itself, so the modules we
-# do not name are never configured, never compiled, and never linked, and the include directories and
-# link libraries are derived from the same list rather than restated beside it.
-#
-# **From source, pinned, rather than from the system.** The same reasoning as cmake/googletest.cmake:
-# a floating dependency turns an unrelated upstream change into a red build on a day nobody touched
-# this repo. It also has to be the *same* OpenCV that the WASM build cross-compiles (ADR 0069), and a
-# distribution package cannot be that.
-#
-# The cost is honest and worth stating: a cold configure downloads the tree and the first build is
-# long. It is cached in the build directory afterwards.
+# From source and pinned: a floating dependency would turn somebody else's change into a red build here, and
+# no distribution's package is the one that the WebAssembly build compiles. The first build is long, and
+# stays in the build directory.
 
 include(FetchContent)
 
-# Explicit rather than inherited: FetchContent finds git for its own use, but the pin check below
-# depends on GIT_EXECUTABLE being set, and a variable that happens to be there is not a dependency.
+# The pin check below runs git, and FetchContent finds one only for its own use.
 find_package(Git REQUIRED)
 
-# The commit, not the tag: a tag can move and a SHA cannot. The tag says which release it is, and a
-# bump moves both. Plain variables rather than cache ones, which an existing build tree would keep
-# at their old value after a bump.
+# The commit, not the tag, which can move. The tag says which release it is, and a bump moves both.
+# Plain variables, since an existing build tree would keep the old value of a cached one.
 set(SPHANORAMA_OPENCV_TAG "4.10.0")
 set(SPHANORAMA_OPENCV_COMMIT "71d3237a093b60a27601c20e9ee6c3e52154e8b1")
 
-# ADR 0005's six modules, in one place. Everything below derives from this.
+# ADR 0005's six modules. `BUILD_LIST` prunes the configure step itself, so no other is compiled.
 set(SPHANORAMA_OPENCV_MODULES core imgproc features2d calib3d photo flann)
 
 # Everything below is set before the subdirectory is added, because OpenCV reads these at configure
@@ -49,10 +37,9 @@ foreach(off
   set(${off} OFF CACHE BOOL "" FORCE)
 endforeach()
 
-# Under Emscripten there is no CPU to dispatch on: the module is built for one instruction set,
-# WebAssembly with 128-bit SIMD, which the presets ask for with `-msimd128`. The lists are emptied so
-# that OpenCV's x86 and ARM probes are not run against a compiler that has neither, and its thread
-# pool is off because the module has no threads to give it (ADR 0088).
+# WebAssembly has one instruction set, with 128-bit SIMD, which the presets ask for with
+# `-msimd128`. The lists are emptied so that OpenCV does not probe for x86 or ARM, and its thread
+# pool is off because the module has no threads (ADR 0088).
 if(EMSCRIPTEN)
   set(CPU_BASELINE "" CACHE STRING "" FORCE)
   set(CPU_DISPATCH "" CACHE STRING "" FORCE)
@@ -60,12 +47,8 @@ if(EMSCRIPTEN)
   set(WITH_PTHREADS_PF OFF CACHE BOOL "" FORCE)
 endif()
 
-# `GIT_SHALLOW` with a commit hash is documented as unsupported — ExternalProject's docs say
-# GIT_TAG "works only with branch names and tags" under it, because the clone is
-# `--depth 1 --no-single-branch` and a hash is then only reachable by luck. It is kept anyway
-# because it was measured rather than assumed: a probe configure against this commit produced a
-# one-commit history at exactly this SHA and a 325 MB `.git` instead of OpenCV's full history. The
-# check below is what turns "it stopped working" into a red configure rather than wrong bytes.
+# `GIT_SHALLOW` with a commit is documented as unsupported, and works for this one: 325 MB of
+# history less. The check below stops the configure where it does not.
 FetchContent_Declare(opencv
   GIT_REPOSITORY https://github.com/opencv/opencv.git
   GIT_TAG        ${SPHANORAMA_OPENCV_COMMIT}
@@ -93,9 +76,7 @@ set(CMAKE_HOST_SYSTEM_VERSION "${SPHANORAMA_HOST_VERSION_BEFORE_OPENCV}")
 set(CMAKE_C_FLAGS "${SPHANORAMA_C_FLAGS_BEFORE_OPENCV}")
 set(CMAKE_CXX_FLAGS "${SPHANORAMA_CXX_FLAGS_BEFORE_OPENCV}")
 
-# What was actually checked out, rather than what was asked for. A pin nobody verifies is a wish:
-# the SHA above closes the mutable-ref hole only if the tree on disk is that commit, and a shallow
-# clone whose reachability rules change upstream would otherwise hand us a different one silently.
+# A pin nobody verifies is a wish: this is what was checked out, and not what was asked for.
 execute_process(
   COMMAND ${GIT_EXECUTABLE} rev-parse HEAD
   WORKING_DIRECTORY "${opencv_SOURCE_DIR}"
@@ -114,10 +95,8 @@ elseif(NOT SPHANORAMA_OPENCV_HEAD STREQUAL SPHANORAMA_OPENCV_COMMIT)
     "pin no longer describes what is being built.")
 endif()
 
-# OpenCV's targets do not carry usable include directories when consumed from a build tree, so an
-# interface target collects them once and everything that needs OpenCV links this instead. Both lists
-# come from SPHANORAMA_OPENCV_MODULES: a module added there is included and linked without a second
-# edit, and one removed cannot be left behind in a list nobody thought to look at.
+# OpenCV's targets carry no usable include directories when consumed from a build tree, so an
+# interface target collects them, and everything that needs OpenCV links that.
 add_library(sphanorama_opencv INTERFACE)
 target_include_directories(sphanorama_opencv SYSTEM INTERFACE
   "${OPENCV_CONFIG_FILE_INCLUDE_DIR}"

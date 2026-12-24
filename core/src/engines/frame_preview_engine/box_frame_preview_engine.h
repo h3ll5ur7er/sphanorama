@@ -7,24 +7,13 @@
 
 namespace sphanorama {
 
-// V16 — box-averaged into whole blocks, which is the smallest thing that produces an honest
-// picture.
+// V16 — averages whole blocks of pixels. An average, because taking every tenth pixel turns a
+// texture into moiré and makes two frames of one wall look different; whole blocks, because a strip
+// needs a recognisable frame and interpolation is one more thing to get wrong.
 //
-// Integer block sizes rather than interpolation, for the same reason the sharpness measure
-// downscales that way: a resampler is a second thing to get wrong, and what a strip needs is a
-// recognisable frame rather than a beautiful one. Averaging also happens to be the right filter
-// for the job — taking every tenth pixel instead would alias a textured scene into moiré and make
-// two frames of the same wall look different from each other.
-//
-// It reads pixels, so it holds `IFrameStoreAccess`. That is the one resource access an
-// engine may touch (docs/03 §3.3 rule 5): pixel residency is a property of the device rather than
-// of the algorithm.
-//
-// What it does not do, and why, so a zero is never mistaken for a measurement: `NV12` and `I420`
-// are refused rather than reduced. Their luma plane is readable — the sharpness engine reads it —
-// but a preview is a colour image, and turning one of those into RGB means a chroma upsample and
-// a colour matrix that would be invented here rather than measured. A grey preview of a colour
-// frame is a wrong answer that looks like a right one.
+// `NV12` and `I420` are refused. Their luma could be read, but a grey preview of a colour frame is
+// a wrong answer that looks right, and their colour would need an upsample and a matrix invented
+// here.
 class BoxFramePreviewEngine final : public IFramePreviewEngine {
  public:
   explicit BoxFramePreviewEngine(IFrameStoreAccess& frames) : frames_(frames) {}

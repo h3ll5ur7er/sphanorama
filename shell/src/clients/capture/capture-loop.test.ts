@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import type {
-  CaptureGuidance, CapturePlan, CoverageState, GuidanceAction, NodeId, Quat, Result,
+  CaptureGuidance,
+  CapturePlan,
+  CoverageState,
+  GuidanceAction,
+  NodeId,
+  Quat,
+  Result,
 } from '../../../../contracts/ts/contracts';
 import type { BurstState } from './burst-armer';
 import { createCaptureLoop, type Ending } from './capture-loop';
-import {
-  covering, guidance, handClock, held, LEVEL, ok, planOf, refused, settle,
-} from './fakes';
+import { covering, guidance, handClock, held, LEVEL, ok, planOf, refused, settle } from './fakes';
 
 const PLAN = planOf(1, 2);
 const SAMPLE = { orientation: LEVEL };
@@ -17,13 +21,19 @@ function rig() {
   const seen = {
     /** What the loop did, in order, so that a test can say what came before what. */
     did: [] as string[],
-    line: '', cleared: 0, kept: true, sensor: '', ended: [] as Ending[],
+    line: '',
+    cleared: 0,
+    kept: true,
+    sensor: '',
+    ended: [] as Ending[],
     map: null as { plan: CapturePlan; coverage: CoverageState } | null,
     markers: null as { coverage: CoverageState; targetNode: NodeId; holding: number } | null,
-    progress: null as { nodesSatisfied: number; nodesTotal: number } | null, failed: '',
+    progress: null as { nodesSatisfied: number; nodesTotal: number } | null,
+    failed: '',
     /** The cells asked for again, as the line and the markers were told of them. */
     asked: { line: [] as readonly NodeId[], markers: [] as readonly NodeId[] },
-    armedAt: [] as NodeId[], screenOn: false,
+    armedAt: [] as NodeId[],
+    screenOn: false,
   };
   const state: BurstState = { arming: false, armed: false, firing: false };
   const world = {
@@ -38,7 +48,11 @@ function rig() {
   };
   const loop = createCaptureLoop<{ orientation: Quat }>({
     core: {
-      onMotion: () => { world.asked += 1; seen.did.push('ask'); return world.onMotion(); },
+      onMotion: () => {
+        world.asked += 1;
+        seen.did.push('ask');
+        return world.onMotion();
+      },
       coverage: () => world.coverage(),
     },
     async drain() {
@@ -47,39 +61,81 @@ function rig() {
       world.samples = [];
       return ok(samples);
     },
-    pushMotion: () => { seen.did.push('motion'); },
-    pushFrame: () => { seen.did.push('frame'); world.pushFrame(); },
+    pushMotion: () => {
+      seen.did.push('motion');
+    },
+    pushFrame: () => {
+      seen.did.push('frame');
+      world.pushFrame();
+    },
     cameraTakenAway: () => world.lost,
     armer: {
-      arm: async (node) => { seen.armedAt.push(node); return true; },
+      arm: async (node) => {
+        seen.armedAt.push(node);
+        return true;
+      },
       state: () => state,
-      heard: ({ action }) => { state.firing = action === 'Firing'; state.armed = false; },
-      over: () => { state.firing = false; state.armed = false; },
+      heard: ({ action }) => {
+        state.firing = action === 'Firing';
+        state.armed = false;
+      },
+      over: () => {
+        state.firing = false;
+        state.armed = false;
+      },
     },
     view: {
       begin: () => {},
-      say: (line) => { seen.line = line; },
-      write: (line) => { seen.line = line; },
+      say: (line) => {
+        seen.line = line;
+      },
+      write: (line) => {
+        seen.line = line;
+      },
       guide: (said, _cone, progress, asked) => {
         seen.line = said.action;
         seen.progress = progress;
         seen.asked.line = asked;
       },
-      markers: (sighted) => { seen.markers = sighted; seen.asked.markers = sighted.asked; },
-      clear: () => { seen.cleared += 1; seen.markers = null; },
+      markers: (sighted) => {
+        seen.markers = sighted;
+        seen.asked.markers = sighted.asked;
+      },
+      clear: () => {
+        seen.cleared += 1;
+        seen.markers = null;
+      },
     },
     showAttitude: () => {},
-    showSensor: (lost) => { seen.sensor = lost; },
-    showCoverage: (plan, coverage) => { seen.map = { plan, coverage }; },
-    showPhotosKept: (kept) => { seen.kept = kept; },
-    keepScreenOn: (on) => { seen.screenOn = on; },
-    failed: (reason) => { seen.failed = reason; },
-    ended: (why) => { seen.ended.push(why); },
+    showSensor: (lost) => {
+      seen.sensor = lost;
+    },
+    showCoverage: (plan, coverage) => {
+      seen.map = { plan, coverage };
+    },
+    showPhotosKept: (kept) => {
+      seen.kept = kept;
+    },
+    keepScreenOn: (on) => {
+      seen.screenOn = on;
+    },
+    failed: (reason) => {
+      seen.failed = reason;
+    },
+    ended: (why) => {
+      seen.ended.push(why);
+    },
     clock,
   });
   return {
-    loop, clock, world, seen, state,
-    says(action: GuidanceAction) { world.onMotion = async () => ok(guidance({ action })); },
+    loop,
+    clock,
+    world,
+    seen,
+    state,
+    says(action: GuidanceAction) {
+      world.onMotion = async () => ok(guidance({ action }));
+    },
     /** One reading from the sensor, and the paint that finds it. */
     async sample(ms = 16) {
       world.samples = [SAMPLE];
@@ -89,7 +145,9 @@ function rig() {
 }
 
 /** A worker that is gone, or that had no memory for the call: the call throws. */
-const throws = async (): Promise<never> => { throw new Error('core could not allocate 64 bytes'); };
+const throws = async (): Promise<never> => {
+  throw new Error('core could not allocate 64 bytes');
+};
 
 describe('what a tick does', () => {
   it('hands over what the sensor read before it asks where to go', async () => {
@@ -137,7 +195,10 @@ describe('what a tick does', () => {
     const { loop, world, seen, sample } = rig();
     loop.start(PLAN);
     for (const [action, heldFraction, drawn] of [
-      ['HoldStill', 0.4, 0.4], ['Fire', 1, 1], ['Firing', 0, 1], ['TooFast', 0, 0],
+      ['HoldStill', 0.4, 0.4],
+      ['Fire', 1, 1],
+      ['Firing', 0, 1],
+      ['TooFast', 0, 0],
     ] as const) {
       world.onMotion = async () => ok(guidance({ action, heldFraction }));
       await sample();
@@ -297,8 +358,7 @@ describe('stopping and going on', () => {
 
 describe('the photos that are still to be written when a capture stops', () => {
   /** Answers these one after another, and then that everything is saved. */
-  const answering = (world: ReturnType<typeof rig>['world'],
-                     ...states: CaptureGuidance['saveState'][]) => {
+  const answering = (world: ReturnType<typeof rig>['world'], ...states: CaptureGuidance['saveState'][]) => {
     world.onMotion = async () => ok(guidance({ saveState: states.shift() ?? 'Saved' }));
   };
 
@@ -545,8 +605,7 @@ describe('a tick that fails', () => {
     expect(seen.line).toBe('Seek');
   });
 
-  it('keeps the burst going where the call never reached the core, and lets it go where it did',
-     async () => {
+  it('keeps the burst going where the call never reached the core, and lets it go where it did', async () => {
     const { loop, world, state, says, clock, sample } = rig();
     loop.start(PLAN);
     says('Firing');
@@ -598,8 +657,7 @@ describe('a loop that ends', () => {
     expect(loop.canFill()).toBe(false);
   });
 
-  it('ends when the camera is taken away, before another picture of the past is captured',
-     async () => {
+  it('ends when the camera is taken away, before another picture of the past is captured', async () => {
     const { loop, world, seen, says, clock, sample } = rig();
     loop.start(PLAN);
     says('Firing');
@@ -659,7 +717,9 @@ describe('a loop that ends', () => {
     loop.start(PLAN);
     says('Firing');
     await sample();
-    world.pushFrame = () => { throw new Error('the worker is gone'); };
+    world.pushFrame = () => {
+      throw new Error('the worker is gone');
+    };
     await sample();
     await sample();
     expect(world.asked).toBe(3);

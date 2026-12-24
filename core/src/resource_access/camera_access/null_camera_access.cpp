@@ -3,7 +3,7 @@
 namespace sphanorama {
 namespace {
 constexpr const char* kComponent = "NullCameraAccess";
-constexpr const char* kReason = "no camera port: the browser adapter is not wired to the core yet";
+constexpr const char* kReason = "this core has no camera";
 }  // namespace
 
 Result<CameraCapabilities> NullCameraAccess::Open(const CameraOpenSpec&) {
@@ -16,13 +16,17 @@ Result<CameraCapabilities> NullCameraAccess::Capabilities() {
 Status NullCameraAccess::StartPreview() {
   return Fail(StatusCode::CameraUnavailable, kComponent, kReason);
 }
-Status NullCameraAccess::StopPreview() { return Status::Ok(); }
+Status NullCameraAccess::StopPreview() {
+  return Status::Ok();
+}
 Result<FrameRef> NullCameraAccess::PeekPreviewFrame() {
   return Err<FrameRef>(StatusCode::CameraUnavailable, kComponent, kReason);
 }
 Status NullCameraAccess::SetLocks(bool, bool, bool) {
   return Fail(StatusCode::CameraUnavailable, kComponent, kReason);
 }
-Status NullCameraAccess::Close() { return Status::Ok(); }
+Status NullCameraAccess::Close() {
+  return Status::Ok();
+}
 
 }  // namespace sphanorama

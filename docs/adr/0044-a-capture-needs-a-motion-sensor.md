@@ -2,6 +2,8 @@
 
 > **Supersedes [ADR 0042](0042-with-no-aim-coverage-decides-alone.md)** entirely, and narrows
 > [ADR 0041](0041-aim-decides-which-cell-a-burst-belongs-to.md) by removing its one exemption.
+> **Amended by [ADR 0108](0108-a-contract-field-has-a-reader.md)**, which takes `PoseMode` out of the
+> contract.
 
 ## Context
 

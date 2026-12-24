@@ -19,16 +19,37 @@ const ENDS_A_STRETCH = new Set([
   ...range(0x03, 0x05), // loop, if, else
   ...range(0x07, 0x09), // catch, throw, rethrow
   ...range(0x0b, 0x0f), // end, br, br_if, br_table, return
-  0x18, 0x19, // delegate, catch_all
+  0x18,
+  0x19, // delegate, catch_all
 ]);
 
 /** How many numbers follow an instruction, for all but those that `skipOperands` takes one by one. */
-const OPERANDS = new Map([
-  [0, [0x00, 0x01, 0x05, 0x0b, 0x0f, 0x19, 0x1a, 0x1b, ...range(0x45, 0xc4), 0xd1]],
-  [1, [0x02, 0x03, 0x04, 0x06, 0x07, 0x08, 0x09, 0x0c, 0x0d, 0x10, 0x18, ...range(0x20, 0x26),
-    ...range(0x3f, 0x42), 0xd0, 0xd2]],
-  [2, [0x11, ...range(0x28, 0x3e)]],
-].flatMap(([count, opcodes]) => opcodes.map((opcode) => [opcode, count])));
+const OPERANDS = new Map(
+  [
+    [0, [0x00, 0x01, 0x05, 0x0b, 0x0f, 0x19, 0x1a, 0x1b, ...range(0x45, 0xc4), 0xd1]],
+    [
+      1,
+      [
+        0x02,
+        0x03,
+        0x04,
+        0x06,
+        0x07,
+        0x08,
+        0x09,
+        0x0c,
+        0x0d,
+        0x10,
+        0x18,
+        ...range(0x20, 0x26),
+        ...range(0x3f, 0x42),
+        0xd0,
+        0xd2,
+      ],
+    ],
+    [2, [0x11, ...range(0x28, 0x3e)]],
+  ].flatMap(([count, opcodes]) => opcodes.map((opcode) => [opcode, count])),
+);
 
 const [COPY, FILL] = [10, 11];
 const MISC_OPERANDS = [0, 0, 0, 0, 0, 0, 0, 0, 2, 1, 2, 1, 2, 1, 2, 1, 1, 1];
@@ -55,7 +76,9 @@ class Reader {
     this.at = at;
   }
 
-  byte() { return this.bytes[this.at++]; }
+  byte() {
+    return this.bytes[this.at++];
+  }
 
   number() {
     let value = 0;
@@ -100,14 +123,17 @@ class Reader {
       this.skipName();
       this.skipName();
       const kind = this.byte();
-      if (kind === 3) { // a global: its type, and whether it can change
+      if (kind === 3) {
+        // a global: its type, and whether it can change
         this.at += 2;
         globals += 1;
-      } else if (kind === 0) { // a function: its type
+      } else if (kind === 0) {
+        // a function: its type
         this.skipNumbers(1);
-      } else { // a table or a memory, of one limit or two. A tag: a zero and its type.
+      } else {
+        // a table or a memory, of one limit or two. A tag: a zero and its type.
         if (kind === 1) this.at += 1;
-        this.skipNumbers(this.byte() % 2 + 1);
+        this.skipNumbers((this.byte() % 2) + 1);
       }
     }
     return globals;
@@ -121,8 +147,18 @@ function counted(bytes, from, to, counter, moved) {
   const parts = [bytes.subarray(from, body.at)];
   // How much is moved lies on top of the stack, where it has to be again afterwards.
   const countMoved = Uint8Array.from([
-    0x24, ...moved, 0x23, ...counter, 0x23, ...moved, // global.set, global.get, global.get
-    0xad, 0x7c, 0x24, ...counter, 0x23, ...moved, // to an i64, i64.add, global.set, global.get
+    0x24,
+    ...moved,
+    0x23,
+    ...counter,
+    0x23,
+    ...moved, // global.set, global.get, global.get
+    0xad,
+    0x7c,
+    0x24,
+    ...counter,
+    0x23,
+    ...moved, // to an i64, i64.add, global.set, global.get
   ]);
   while (body.at < to) {
     let start = body.at;
@@ -166,13 +202,17 @@ export function countInstructions(bytes) {
       const own = module.number();
       globals += own;
       // An i64 and an i32 that can change, and are zero to begin with.
-      section(id, own + 2, [bytes.subarray(module.at, end),
-        Uint8Array.from([0x7e, 1, 0x42, 0, 0x0b, 0x7f, 1, 0x41, 0, 0x0b])]);
+      section(id, own + 2, [
+        bytes.subarray(module.at, end),
+        Uint8Array.from([0x7e, 1, 0x42, 0, 0x0b, 0x7f, 1, 0x41, 0, 0x0b]),
+      ]);
     } else if (id === EXPORTS) {
       const own = module.number();
       const name = Buffer.from('instructions');
-      section(id, own + 1, [bytes.subarray(module.at, end),
-        Uint8Array.from([name.length, ...name, 3, ...unsigned(globals)])]);
+      section(id, own + 1, [
+        bytes.subarray(module.at, end),
+        Uint8Array.from([name.length, ...name, 3, ...unsigned(globals)]),
+      ]);
     } else if (id === CODE) {
       const functions = module.number();
       const bodies = [];

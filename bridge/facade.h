@@ -4,14 +4,10 @@
 
 #include "export.h"
 
-// The call surface of the core: one entry point, one result buffer.
-//
-// Hand-written because the ABI is the stable part; the dispatch behind it is generated
-// (facade.generated.cpp), because a hand-written switch over a growing method list is a place to
-// forget a case, and a forgotten case is a call that exists on one side only.
-//
-// Method ids are dense and published by name, so a client resolves names at startup rather than
-// hard-coding ids that shift the day a method is inserted above them.
+// The call surface of the core: one entry point, one result buffer. The dispatch behind it is
+// generated (facade.generated.cpp), since in a switch written by hand a forgotten case is a call
+// that exists on one side only. A client resolves method ids by name at startup, because inserting
+// a method shifts them.
 extern "C" {
 
 // Which contracts this core was generated from. A page that has another number must not call it: the

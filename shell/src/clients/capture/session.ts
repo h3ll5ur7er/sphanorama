@@ -6,18 +6,23 @@
  * to press never keeps the camera running behind it.
  */
 import type {
-  CapturePlan, CapturePlanSpec, NodeId, ProjectId, Result, SessionId, Status,
+  CapturePlan,
+  CapturePlanSpec,
+  NodeId,
+  ProjectId,
+  Result,
+  SessionId,
+  Status,
 } from '../../../../contracts/ts/contracts';
 import type { Asking, Question } from '../question';
 import type { CameraHold } from './camera-hold';
 import type { CaptureLoop, Ending } from './capture-loop';
 import { askWhileNotSaving, describeResumeRefusal, type PhotoStorage } from './resume';
-import {
-  describeCameraRefusal, describeFailure, describeMotionRefusal, NO_MOTION_SENSOR,
-} from './status';
+import { describeCameraRefusal, describeFailure, describeMotionRefusal, NO_MOTION_SENSOR } from './status';
 
 export interface SessionElements {
-  stage: Element;
+  /** Its `data-session` says what its line does, as an `Open`, to whoever waits for that. */
+  stage: HTMLElement;
   motion: Element;
   start: HTMLButtonElement;
   /** Also the way on in a capture that had to stop. */
@@ -112,20 +117,30 @@ export interface Session {
 
 type Button = 'start' | 'resume';
 
+/** Whether a capture is open, and whether it is being captured: a new one, or one picked back up. */
+type Open = 'none' | 'capturing' | 'resumed' | 'resting';
+
 /** Zeros are for the core to fill in from the camera, and so is the sensor (ADR 0044). */
 const PLAN_SPEC: CapturePlanSpec = {
-  strategy: 'Rings', horizontalFovDeg: 0, verticalFovDeg: 0, overlapTarget: 0.3,
-  acceptanceConeDeg: 4, coverPoles: true, motion: 'None',
+  strategy: 'Rings',
+  horizontalFovDeg: 0,
+  verticalFovDeg: 0,
+  overlapTarget: 0.3,
+  acceptanceConeDeg: 4,
+  coverPoles: true,
+  motion: 'None',
 };
 
 /** Asked before the session is left whose photos are in this page's memory and nowhere else. */
-const leaveUnsaved = (text: string): Question =>
-  ({ text, go: 'Leave it anyway', stay: 'Stay with it' });
+const leaveUnsaved = (text: string): Question => ({ text, go: 'Leave it anyway', stay: 'Stay with it' });
 const LEAVE_UNSAVED: Partial<Record<Photos, Question>> = {
-  refused: leaveUnsaved('Not all photos of the open capture are saved, and the rest are lost if you '
-    + 'leave it. Make room on the phone first.'),
-  none: leaveUnsaved('This browser cannot keep photos, so those of the open capture are lost if you '
-    + 'leave it.'),
+  refused: leaveUnsaved(
+    'Not all photos of the open capture are saved, and the rest are lost if you ' +
+      'leave it. Make room on the phone first.',
+  ),
+  none: leaveUnsaved(
+    'This browser cannot keep photos, so those of the open capture are lost if you leave it.',
+  ),
 };
 
 /** Said beside whatever came of leaving a session that could not write everything down. */
@@ -136,14 +151,14 @@ const GO_ON = 'Go on';
 const KEPT = 'What you captured is kept.';
 /** The page has to stay, because these photos are in its memory and nowhere else. */
 const NOT_KEPT: Partial<Record<Photos, string>> = {
-  refused: 'Not all of your photos are saved: make room on the phone, and leave this page open until '
-    + 'they are.',
-  none: 'This browser cannot keep your photos: leave this page open until you have built a preview and '
-    + 'saved it.',
+  refused:
+    'Not all of your photos are saved: make room on the phone, and leave this page open until they are.',
+  none:
+    'This browser cannot keep your photos: leave this page open until you have built a preview and ' +
+    'saved it.',
 };
 /** What names the photos is not being written down, and a photo that nothing names is not found again. */
-const NOT_SAVING = 'The page is not saving right now: what you captured last may be lost when you '
-  + 'close it.';
+const NOT_SAVING = 'The page is not saving right now: what you captured last may be lost when you close it.';
 
 /** Why there is not both a sensor and a camera. */
 interface Missing {
@@ -177,15 +192,18 @@ export function createSession(ports: SessionPorts): Session {
 
   /** Says again what is said of a capture at rest, which changes with what reaches the disk. */
   let atRest = () => {};
-  const stage = (line: string) => {
-    atRest = () => {};
+  const write = (line: string, open: Open = project === null ? 'none' : 'resting') => {
+    ui.stage.dataset.session = open;
     ui.stage.textContent = line;
+  };
+  const stage = (line: string, open?: Open) => {
+    atRest = () => {};
+    write(line, open);
   };
   /** Says why nothing is being captured, and then `kept`, or that not everything is. */
   const stageAtRest = (line: string, kept: string) => {
     atRest = () => {
-      ui.stage.textContent =
-        `${line} ${NOT_KEPT[ports.photos()] ?? (ports.saving() ? kept : NOT_SAVING)}`;
+      write(`${line} ${NOT_KEPT[ports.photos()] ?? (ports.saving() ? kept : NOT_SAVING)}`);
     };
     atRest();
   };
@@ -269,8 +287,7 @@ export function createSession(ports: SessionPorts): Session {
     if (!started.ok) {
       const { code, detail } = started.status;
       if (code === 'Cancelled') return { line: null, again: true };
-      return noSensor(detail || code, describeMotionRefusal(started.status),
-                      code === 'SensorUnavailable');
+      return noSensor(detail || code, describeMotionRefusal(started.status), code === 'SensorUnavailable');
     }
     ports.tellMotion(capability);
     ports.showSensor(capability);
@@ -280,7 +297,8 @@ export function createSession(ports: SessionPorts): Session {
     if (opened.ok && camera.held()) return null;
     switchOff();
     return {
-      line: opened.ok ? 'The camera was taken away before the capture could start.'
+      line: opened.ok
+        ? 'The camera was taken away before the capture could start.'
         : describeCameraRefusal(opened.status),
       again: true,
     };
@@ -301,7 +319,8 @@ export function createSession(ports: SessionPorts): Session {
   const startFresh = async (): Promise<ProjectId | null> => {
     // Named by when it was made, as whoever holds the phone would say it: the list shows nothing else.
     const created = await core.createProject(
-      new Date().toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }));
+      new Date().toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }),
+    );
     if (!created.ok) return refused(created);
     const made = created.value;
     let begun: Result<SessionId> | null = null;
@@ -328,16 +347,20 @@ export function createSession(ports: SessionPorts): Session {
     return null;
   };
 
-  const capturing = (how: string, over: CapturePlan) => {
+  const capturing = (how: 'capturing' | 'resumed', over: CapturePlan) => {
     resting = null;
     stuck = null;
-    stage(`${how} — ${over.nodes.length} cells planned`);
+    stage(`${how} — ${over.nodes.length} cells planned`, how);
     put({});
   };
 
   // The disk can have filled up before the answer, and an open capture then has photos to lose.
-  const askAboutRoom = (short: Question) => ports.question.ask(short,
-    () => askFirst(null, ui.start, () => change('start', null, true)), () => ui.start.focus());
+  const askAboutRoom = (short: Question) =>
+    ports.question.ask(
+      short,
+      () => askFirst(null, ui.start, () => change('start', null, true)),
+      () => ui.start.focus(),
+    );
 
   /**
    * A session, and the loop over its plan. No `pressed` is a press in the list of captures, and `anyway`
@@ -417,6 +440,8 @@ export function createSession(ports: SessionPorts): Session {
     plan = null;
     resting = null;
     atRest = () => {};
+    // The line is written by whoever left. Until then it is about a capture that is over.
+    ui.stage.dataset.session = 'none' satisfies Open;
     ports.left();
     return ended.ok;
   };
@@ -474,9 +499,9 @@ export function createSession(ports: SessionPorts): Session {
         }
       }
       // Without a wait where there is nothing to leave: `begin` asks for the sensor inside the press.
-      const kept = !replaces || await leave();
+      const kept = !replaces || (await leave());
       await begin(pressed, resume, anyway || replaces);
-      if (!kept) stage(`${ui.stage.textContent?.replace(/\.$/, '')}. ${LOST_SOME}`);
+      if (!kept) ui.stage.textContent = `${ui.stage.textContent?.replace(/\.$/, '')}. ${LOST_SOME}`;
     });
     ports.keepStorage();
   };
@@ -508,10 +533,12 @@ export function createSession(ports: SessionPorts): Session {
     offer(offered, say = false) {
       const shown = ui.stage.textContent === waiting.message;
       waiting = { ...offered };
-      ui.start.onclick = () => askFirst(
-        ports.saving() ? waiting.question
-          : askWhileNotSaving(waiting.question, project !== null), ui.start,
-        () => change('start', null));
+      ui.start.onclick = () =>
+        askFirst(
+          ports.saving() ? waiting.question : askWhileNotSaving(waiting.question, project !== null),
+          ui.start,
+          () => change('start', null),
+        );
       ui.resume.onclick = () => {
         if (project === null) {
           change('resume', waiting.resume);
@@ -528,7 +555,9 @@ export function createSession(ports: SessionPorts): Session {
       if (say || shown) sayOffer();
     },
 
-    tell: (line) => { ui.stage.textContent = stuck === null ? line : `${line} ${stuck}`; },
+    tell: (line) => {
+      ui.stage.textContent = stuck === null ? line : `${line} ${stuck}`;
+    },
 
     open: (stored, from) => askFirst(null, from, () => change(null, stored)),
 
@@ -537,7 +566,9 @@ export function createSession(ports: SessionPorts): Session {
     async release(stored) {
       while (starting) await underWay;
       if (project === stored) {
-        attempt(null, async () => { await leave(); });
+        attempt(null, async () => {
+          await leave();
+        });
         await underWay;
         if (project === null) offerAgain();
       }

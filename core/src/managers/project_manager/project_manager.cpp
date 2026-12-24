@@ -17,9 +17,12 @@ constexpr const char* kComponent = "ProjectManager";
 
 std::string_view MimeTypeOf(EncodeFormat format) {
   switch (format) {
-    case EncodeFormat::Jpeg: return "image/jpeg";
-    case EncodeFormat::Avif: return "image/avif";
-    case EncodeFormat::Png: return "image/png";
+    case EncodeFormat::Jpeg:
+      return "image/jpeg";
+    case EncodeFormat::Avif:
+      return "image/avif";
+    case EncodeFormat::Png:
+      return "image/png";
   }
   return "application/octet-stream";
 }
@@ -45,9 +48,12 @@ bool NameSays(std::string_view filename, EncodeFormat format) {
   std::string extension(filename.substr(dot + 1));
   for (char& c : extension) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
   switch (format) {
-    case EncodeFormat::Jpeg: return extension == "jpg" || extension == "jpeg";
-    case EncodeFormat::Avif: return extension == "avif";
-    case EncodeFormat::Png: return extension == "png";
+    case EncodeFormat::Jpeg:
+      return extension == "jpg" || extension == "jpeg";
+    case EncodeFormat::Avif:
+      return extension == "avif";
+    case EncodeFormat::Png:
+      return extension == "png";
   }
   return false;
 }
@@ -85,7 +91,8 @@ Result<std::vector<ProjectSummary>> ProjectManager::List() {
     if (capture.ok()) {
       std::set<uint64_t> filled;
       for (const Candidate& candidate : capture.value.candidates) {
-        if (!capture.value.unsaved.contains(candidate.frame.id.value)) filled.insert(candidate.node.value);
+        if (!capture.value.unsaved.contains(candidate.frame.id.value))
+          filled.insert(candidate.node.value);
       }
       summary.nodesTotal = static_cast<int32_t>(capture.value.nodes.size());
       summary.nodesSatisfied = static_cast<int32_t>(filled.size());
@@ -108,11 +115,11 @@ Result<ProjectId> ProjectManager::Create(std::string_view title) {
   }
   // The browser's store keeps text, so a title it would change is refused by every build alike.
   if (!IsUtf8(title) || HoldsControlCharacter(title)) {
-    return Err<ProjectId>(StatusCode::InvalidArgument, kComponent, "a project's title is plain text");
+    return Err<ProjectId>(StatusCode::InvalidArgument, kComponent,
+                          "a project's title is plain text");
   }
-  // Issued by the store rather than counted here. A listing is what this page loaded, so one past
-  // the highest id in it may be an id another tab has written since, and a write creates on demand:
-  // the title would land on that tab's project (ADR 0081).
+  // By the store and not counted here: another tab may have written the next id since this page
+  // loaded its listing, and the title would land on that tab's project (ADR 0081).
   SPH_TRY(const ProjectId id, store_.IssueProjectId());
   if (auto written = store_.WriteDocument(id, kTitleKey, title); !written.ok()) return written;
   return Ok(id);
@@ -185,8 +192,8 @@ Status ProjectManager::Export(const PanoramaRef& panorama, const ExportSpec& spe
   if (!panorama.preview.id.valid()) {
     return Fail(StatusCode::InvalidArgument, kComponent, "this panorama has no preview to write");
   }
-  // Opening another capture empties the store, so a panorama handed across before that is gone, and is
-  // to be built again. Only `NotFound` says so; a store that could not answer has not said it.
+  // Opening another capture empties the store, so the panorama may be gone and is to be built
+  // again. Only `NotFound` says so.
   if (auto held = frames_.ResidencyOf(panorama.preview); !held.ok()) {
     if (held.status.code != StatusCode::NotFound) return held.status;
     return Fail(StatusCode::FailedPrecondition, kComponent,

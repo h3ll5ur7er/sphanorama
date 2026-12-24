@@ -3,14 +3,14 @@
 #include <memory>
 #include <vector>
 
+#include "resource_access/frame_store_access/memory_frame_store_access.h"
 #include "sphanorama/resource_access/frame_store_access.h"
 #include "sphanorama/resource_access/image_codec_access.h"
-#include "resource_access/frame_store_access/memory_frame_store_access.h"
 
 namespace sphanorama {
 
-// A codec that writes a trivial container rather than a real image format. Manager tests care that
-// the frame's bytes and the GPano request reach the encoder, not that the result is a JPEG.
+// Writes a trivial container and not an image: manager tests ask whether the frame's bytes and the
+// GPano request reach the encoder.
 class FakeImageCodecAccess final : public IImageCodecAccess {
  public:
   explicit FakeImageCodecAccess(std::shared_ptr<IFrameStoreAccess> store = nullptr);

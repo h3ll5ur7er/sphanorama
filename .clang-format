@@ -1,0 +1,9 @@
+BasedOnStyle: Google
+ColumnLimit: 100
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortLoopsOnASingleLine: true
+# Line breaks in prose are the writer's.
+ReflowComments: Never
+# The groups are the writer's too.
+IncludeBlocks: Preserve

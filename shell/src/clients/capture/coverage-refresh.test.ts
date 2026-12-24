@@ -11,7 +11,9 @@ function heldReads() {
   const rejects: Array<(cause: unknown) => void> = [];
   let asks = 0;
   return {
-    get asks() { return asks; },
+    get asks() {
+      return asks;
+    },
     pending,
     read: () => {
       asks += 1;
@@ -38,15 +40,23 @@ function heldReads() {
   };
 }
 
-function refresher(core: ReturnType<typeof heldReads>, accepted: number[], options: {
-  stopped?: () => boolean;
-} = {}) {
+function refresher(
+  core: ReturnType<typeof heldReads>,
+  accepted: number[],
+  options: {
+    stopped?: () => boolean;
+  } = {},
+) {
   return createCoverageRefresh<number>({
     read: core.read,
-    accept: (state) => { accepted.push(state); },
+    accept: (state) => {
+      accepted.push(state);
+    },
     stopped: options.stopped ?? (() => false),
     now: () => Date.now(),
-    later: (run, ms) => { setTimeout(run, ms); },
+    later: (run, ms) => {
+      setTimeout(run, ms);
+    },
     retryMs: 1000,
   });
 }
@@ -154,8 +164,7 @@ describe('the coverage refresh', () => {
       expect(coverage.isDue(), 'the retry fired inside its own interval').toBe(false);
 
       vi.advanceTimersByTime(100);
-      expect(coverage.isDue(), 'the interval was measured from the answer rather than the ask')
-        .toBe(true);
+      expect(coverage.isDue(), 'the interval was measured from the answer rather than the ask').toBe(true);
     } finally {
       vi.useRealTimers();
     }
@@ -212,11 +221,11 @@ describe('the coverage refresh', () => {
       void coverage.refresh();
       expect(core.asks).toBe(1);
 
-      await core.answer(null);          // the first read refuses
+      await core.answer(null); // the first read refuses
       await vi.advanceTimersByTimeAsync(1000);
       expect(core.asks, 'the latched retry did not go out').toBe(2);
 
-      await core.answer(7);             // the retry answers
+      await core.answer(7); // the retry answers
       await vi.advanceTimersByTimeAsync(10000);
       expect(core.asks, 'a deferred ask spent a second retry past the latch').toBe(2);
       expect(accepted).toEqual([7]);

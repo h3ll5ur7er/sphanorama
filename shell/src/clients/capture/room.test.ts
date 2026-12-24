@@ -8,8 +8,7 @@ import { askForRoom, PHOTOS_PER_CELL, roomFor } from './room';
 describe('the room a capture needs', () => {
   it('is every photo of every cell of the plan, at the size that the core stores one', () => {
     const plan = planOf(...Array.from({ length: 38 }, (_, i) => i + 1));
-    expect(roomFor(plan, { width: 1280, height: 960 }, 1_500_000))
-      .toBe(38 * PHOTOS_PER_CELL * 1_843_200);
+    expect(roomFor(plan, { width: 1280, height: 960 }, 1_500_000)).toBe(38 * PHOTOS_PER_CELL * 1_843_200);
     expect(roomFor(planOf(1), { width: 500, height: 400 }, 4_000_000)).toBe(PHOTOS_PER_CELL * 800_000);
     // A core that does not say leaves nothing to ask about.
     expect(roomFor(plan, { width: 1280, height: 960 }, 0)).toBe(0);
@@ -17,13 +16,21 @@ describe('the room a capture needs', () => {
 
   it('counts as many photos a cell as the page takes', async () => {
     const armed: BurstSpec[] = [];
-    const camera = createCameraHold(fakeDevice().device,
+    const camera = createCameraHold(
+      fakeDevice().device,
       { setCamera: () => {}, refreshCamera: () => {}, setLocks: () => {} },
-      { show: () => {}, state: () => {}, locks: () => {} });
+      { show: () => {}, state: () => {}, locks: () => {} },
+    );
     await camera.open();
     await createBurstArmer({
-      camera, arm: async (_cell, burst) => { armed.push(burst); return ok(undefined); },
-      coreGone: () => false, say: () => {}, failed: () => {},
+      camera,
+      arm: async (_cell, burst) => {
+        armed.push(burst);
+        return ok(undefined);
+      },
+      coreGone: () => false,
+      say: () => {},
+      failed: () => {},
     }).arm(1 as NodeId);
     expect(armed.map((burst) => burst.frameCount)).toEqual([PHOTOS_PER_CELL]);
   });

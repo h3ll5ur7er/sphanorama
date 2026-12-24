@@ -19,8 +19,15 @@ describe('the page as it is served', () => {
   it('keeps the technical rows folded away', () => {
     const details = markup.match(/<details id="diagnostics"([^>]*)>([\s\S]*?)<\/details>/);
     expect(details?.[1]).toBe('');
-    for (const id of ['core-caps', 'camera-state', 'locks', 'motion-state', 'orientation',
-      'facade', 'build']) {
+    for (const id of [
+      'core-caps',
+      'camera-state',
+      'locks',
+      'motion-state',
+      'orientation',
+      'facade',
+      'build',
+    ]) {
       expect(details?.[2]).toContain(`id="${id}"`);
     }
   });

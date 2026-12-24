@@ -21,11 +21,8 @@
   <main id="app">
     <video id="viewfinder" playsinline muted autoplay></video>
 
-    <!-- The inner circle is the acceptance cone and the outer ring is how far off the aim is,
-         both as CoveragePlannerEngine reported them (V4). The client sizes the ring; it does not
-         decide where the cell is or how close is close enough. The ring carries a magnitude and
-         no direction because the guidance contract carries none — pointing somewhere would mean
-         inventing an answer. -->
+    <!-- The inner circle is how close is close enough, and the ring how far off the aim is, both as the
+         core said. -->
     <svg id="horizon" viewBox="0 0 100 100" aria-hidden="true">
       <circle id="reticle" cx="50" cy="50" r="44"></circle>
       <g id="horizon-group">
@@ -38,9 +35,8 @@
     <!-- The planned cells, where they fall in the picture. Hidden from screen readers, which would
          announce every ring that moves; the guidance line says what to do in words. -->
     <div id="cell-layer" aria-hidden="true"></div>
-    <!-- The way to the cell being aimed at, when it is not in the picture: which way to turn, and
-         how far. The distance is the half that was missing — a cell 20 degrees away and one 160
-         degrees away raise the same arrow, and without a number there is nothing to turn by. -->
+    <!-- The way to the cell being aimed at, when it is not in the picture: which way to turn, and how
+         far, because a cell 20 degrees away and one 160 degrees away raise the same arrow. -->
     <div id="target-arrow" aria-hidden="true" hidden>
       <svg viewBox="0 0 24 24"><path d="M12 3 L18 15 L12 12 L6 15 Z"></path></svg>
       <span class="arrow-away"></span>
@@ -55,9 +51,8 @@
     </div>
 
     <section id="panel">
-      <!-- The bar and the stage line stay put while the rest of the panel scrolls, so the button
-           that closes it is always in reach. The label is what a press will do, so an open panel
-           offers "hide"; the script keeps the two in step from here. -->
+      <!-- The bar and the stage line stay put while the rest of the panel scrolls, so that the button that
+           closes it is always in reach. Its label is what a press will do. -->
       <div id="panel-bar">
         <h1>Sphanorama</h1>
         <button id="panel-toggle" type="button" aria-expanded="true" aria-controls="panel-details">
@@ -107,9 +102,8 @@
         <dl>
           <dt>core</dt><dd id="core-caps">—</dd>
           <dt>camera</dt><dd id="camera-state">—</dd>
-          <!-- What the last burst was allowed to hold still. With nothing locked, exposure and focus
-               move during a burst, and the sharpness spread says more about the camera than about
-               the frames. -->
+          <!-- What the camera held still for the last burst. Where that is nothing, its photos differ by what
+               the camera did between them. -->
           <dt>locks</dt><dd id="locks">—</dd>
           <dt>motion</dt><dd id="motion-state">—</dd>
           <dt>orientation</dt><dd id="orientation" aria-hidden="true">—</dd>

@@ -5,7 +5,12 @@
  * the loop, and a loop that ends has to say so.
  */
 import type {
-  CaptureGuidance, CapturePlan, CoverageState, NodeId, Quat, Result,
+  CaptureGuidance,
+  CapturePlan,
+  CoverageState,
+  NodeId,
+  Quat,
+  Result,
 } from '../../../../contracts/ts/contracts';
 import { withCaptured } from '../coverage';
 import type { BurstArmer } from './burst-armer';
@@ -126,7 +131,12 @@ export function createCaptureLoop<Sample extends { orientation: Quat }>(
     const { plan, covered, attitude, target } = run;
     if (!run.aimed || covered === null || attitude === null || target === null) return;
     view.markers({
-      plan, coverage: covered, attitude, targetNode: target, holding: run.holding, asked: stillAsked(run),
+      plan,
+      coverage: covered,
+      attitude,
+      targetNode: target,
+      holding: run.holding,
+      asked: stillAsked(run),
     });
   };
 
@@ -138,7 +148,9 @@ export function createCaptureLoop<Sample extends { orientation: Quat }>(
     view.begin();
     // Before anything is captured too: that is when the map tells you where to point.
     void run.coverage.refresh();
-    clock.frame(() => { void step(run, mine); });
+    clock.frame(() => {
+      void step(run, mine);
+    });
   };
 
   /**
@@ -153,13 +165,15 @@ export function createCaptureLoop<Sample extends { orientation: Quat }>(
     while (missed < UNREACHED_LIMIT) {
       const asked = await core.onMotion().catch(() => null);
       if (mine !== ticket) return;
-      const state = asked !== null && asked.ok ? asked.value.saveState : null;
+      const state = asked?.ok ? asked.value.saveState : null;
       run.saving = state === 'Saving';
       missed = state === null ? missed + 1 : 0;
       if (state !== null) ports.showPhotosKept(state !== 'NotSaving');
       if (state === 'Saved') return;
       if (state !== 'Saving') {
-        await new Promise<void>((again) => { clock.later(again, UNSAVED_RETRY_MS); });
+        await new Promise<void>((again) => {
+          clock.later(again, UNSAVED_RETRY_MS);
+        });
         if (mine !== ticket) return;
       }
     }
@@ -193,7 +207,8 @@ export function createCaptureLoop<Sample extends { orientation: Quat }>(
       return {
         ok: false,
         status: {
-          code: 'Internal', component: 'core worker',
+          code: 'Internal',
+          component: 'core worker',
           detail: cause instanceof Error ? cause.message : String(cause),
         },
       };
@@ -288,24 +303,40 @@ export function createCaptureLoop<Sample extends { orientation: Quat }>(
     // Without a new sample guidance cannot have moved, so it is asked for only now and then, however
     // the samples stopped. A burst and the photos it leaves are the exceptions: they advance here.
     const now = clock.now();
-    if (samples.length > 0 || bursting || run.saving || run.askedAtMs === null
-        || now - run.askedAtMs > QUIET_MS) {
+    if (
+      samples.length > 0 ||
+      bursting ||
+      run.saving ||
+      run.askedAtMs === null ||
+      now - run.askedAtMs > QUIET_MS
+    ) {
       run.askedAtMs = now;
       await guide(run, mine);
       if (mine !== ticket) return;
     }
-    clock.frame(() => { void step(run, mine); });
+    clock.frame(() => {
+      void step(run, mine);
+    });
   };
 
   return {
     start(plan) {
       const run: Run = {
-        plan, covered: null, done: 0, attitude: null, target: null, asked: new Set(), holding: 0,
-        aimed: false, saving: false, askedAtMs: null, unreached: 0,
+        plan,
+        covered: null,
+        done: 0,
+        attitude: null,
+        target: null,
+        asked: new Set(),
+        holding: 0,
+        aimed: false,
+        saving: false,
+        askedAtMs: null,
+        unreached: 0,
         coverage: createCoverageRefresh<CoverageState>({
           read: async () => {
             const state = await core.coverage().catch(() => null);
-            return state !== null && state.ok ? state.value : null;
+            return state?.ok ? state.value : null;
           },
           accept(state) {
             run.covered = state;
@@ -346,8 +377,8 @@ export function createCaptureLoop<Sample extends { orientation: Quat }>(
       current?.asked.add(node);
     },
 
-    canFill: () => !coreGone && current !== null && current.covered !== null
-      && current.done >= current.plan.nodes.length,
+    canFill: () =>
+      !coreGone && current !== null && current.covered !== null && current.done >= current.plan.nodes.length,
 
     async capture() {
       if (current === null || current.target === null) return false;

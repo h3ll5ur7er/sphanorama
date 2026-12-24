@@ -20,12 +20,12 @@ struct CandidateTag {};
 struct BuildTag {};
 struct BufferTag {};
 
-using SessionId   = Id<SessionTag>;
-using ProjectId   = Id<ProjectTag>;
-using NodeId      = Id<NodeTag>;
-using FrameId     = Id<FrameTag>;
+using SessionId = Id<SessionTag>;
+using ProjectId = Id<ProjectTag>;
+using NodeId = Id<NodeTag>;
+using FrameId = Id<FrameTag>;
 using CandidateId = Id<CandidateTag>;
-using BuildId     = Id<BuildTag>;
-using BufferId    = Id<BufferTag>;
+using BuildId = Id<BuildTag>;
+using BufferId = Id<BufferTag>;
 
 }  // namespace sphanorama

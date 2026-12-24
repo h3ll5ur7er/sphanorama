@@ -22,7 +22,9 @@ export function createExportHost(send: (file: ExportedFile) => void): ExportHost
   let can = false;
   return {
     canShare: () => can,
-    setCanShare(said: boolean) { can = said; },
+    setCanShare(said: boolean) {
+      can = said;
+    },
     takeFile: send,
   };
 }

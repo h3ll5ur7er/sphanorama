@@ -1,5 +1,4 @@
-// Time is injected rather than called directly so that burst intervals and dwells are
-// deterministic under test.
+// Time is injected, so that burst intervals and dwells are deterministic under test.
 #include <gtest/gtest.h>
 
 #include <limits>

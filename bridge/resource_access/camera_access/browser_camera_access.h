@@ -5,19 +5,11 @@
 
 namespace sphanorama::bridge {
 
-// ICameraAccess backed by the camera the page already opened.
+// ICameraAccess over the camera the page opened before it asked the core to begin (ADR 0014). The
+// page sends what the camera shows before each tick, and the worker's host reads the pixels when
+// this asks (ADR 0099).
 //
-// Open, preview and locks are synchronous reads and writes of state the page established before
-// the core was asked to begin (ADR 0014) — so the manager can plan against a real lens.
-//
-// There is no burst verb left to not fit: CaptureSessionManager paces a burst over
-// PeekPreviewFrame, one frame per tick of the loop the page is already running (ADR 0018). The page
-// sends what the camera shows before each of them, and the worker's host reads it when this asks
-// (ADR 0099).
-//
-// It holds the frame store because a `FrameRef` is a handle into one and every implementation of
-// this contract needs somewhere to put a frame — the native fake included. That is a port
-// depending on a port, sanctioned narrowly in ADR 0021 rather than worked around.
+// It holds the frame store because the frame it answers is an allocation there (ADR 0021).
 class BrowserCameraAccess final : public ICameraAccess {
  public:
   explicit BrowserCameraAccess(IFrameStoreAccess& frames) : frames_(frames) {}

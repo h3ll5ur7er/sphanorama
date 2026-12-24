@@ -10,11 +10,10 @@ namespace {
 
 constexpr const char* kComponent = "BoxFramePreviewEngine";
 
-/** Colour of the pixel `x` along a row as {r, g, b}, from the frame's own channel order. */
+// Colour of the pixel `x` along a row as {r, g, b}, from the frame's own channel order.
 std::array<uint32_t, 3> ColourAt(const uint8_t* row, PixelFormat format, int64_t x) {
   if (format == PixelFormat::Gray8) {
-    // One channel replicated into three. Taking it as red alone would tint every imported grey
-    // frame crimson, which looks like a colour cast in the capture rather than a bug here.
+    // One channel into three. As red alone it would tint a grey frame crimson.
     return {row[x], row[x], row[x]};
   }
   const uint8_t* pixel = row + x * 4;
@@ -48,25 +47,14 @@ Result<FramePreview> BoxFramePreviewEngine::Reduce(const FrameRef& frame, int32_
   }
   SPH_TRY(const PinnedFrame pixels, PinnedFrame::Open(frames_, frame));
 
-  // Whole blocks averaged into one output pixel. Integer blocks rather than interpolation for the
-  // same reason the sharpness measure downscales this way: a resampler is a second thing to get
-  // wrong, and the truncation costs at most `block - 1` pixels off the right and bottom edges.
+  // The truncation costs at most `block - 1` pixels off the right and bottom edges.
   const int64_t longest = std::max(frame.width, frame.height);
   const int64_t block = std::max<int64_t>(1, (longest + maxEdge - 1) / maxEdge);
   const int64_t cols = std::max<int64_t>(1, frame.width / block);
   const int64_t rows = std::max<int64_t>(1, frame.height / block);
 
-  // The window each output pixel averages, per axis, and it is not always the block.
-  //
-  // A block is sized from the *longest* edge, so a wide, short frame gets one taller than the
-  // frame is — and the row count above is then forced up to 1, because a preview of no rows is
-  // not an image. Sampling `block` rows of a frame that has two reads off the end of the
-  // allocation. Clamping per axis is what makes the forced count honest: the window is the
-  // dimension itself when the dimension is smaller.
-  //
-  // It changes nothing in the ordinary case. `cols` reaches 1 without being forced exactly when
-  // `frame.width >= block`, so the clamp only ever bites on the shape that would have read out of
-  // bounds.
+  // The block comes from the longest edge, so a wide, short frame gets one taller than itself, and
+  // its one row would read past the end. The window is then the frame's own height.
   const int64_t windowX = std::min<int64_t>(block, frame.width);
   const int64_t windowY = std::min<int64_t>(block, frame.height);
 
@@ -77,13 +65,8 @@ Result<FramePreview> BoxFramePreviewEngine::Reduce(const FrameRef& frame, int32_
   preview.height = static_cast<int32_t>(rows);
   preview.pixels.assign(static_cast<size_t>(cols * rows * 4), 0u);
 
-  // Sixty-four bits, for the same reason the offsets above are. A block is the whole frame when
-  // `maxEdge` is 1, so `area` is the pixel count and each channel's sum is that times 255: a
-  // frame past about 4100 on a side overflows a `uint32_t` and the average comes out darker than
-  // anything in the picture. No frame here is that large yet — the grabber caps its long edge at
-  // 1280 — and no test asserts it, because the frame that would demonstrate it is 67 MB, which is
-  // half a phone's whole frame-store ceiling (ADR 0023). Widening it costs nothing and removes
-  // the trap from the arithmetic rather than from a comment.
+  // Sixty-four bits: with `maxEdge` at 1 the block is the whole frame, and past about 4100 pixels a
+  // side a channel's sum overflows 32.
   const uint64_t area = static_cast<uint64_t>(windowX) * static_cast<uint64_t>(windowY);
   for (int64_t row = 0; row < rows; ++row) {
     for (int64_t col = 0; col < cols; ++col) {
@@ -101,8 +84,7 @@ Result<FramePreview> BoxFramePreviewEngine::Reduce(const FrameRef& frame, int32_
       preview.pixels[at] = static_cast<uint8_t>(sum[0] / area);
       preview.pixels[at + 1] = static_cast<uint8_t>(sum[1] / area);
       preview.pixels[at + 2] = static_cast<uint8_t>(sum[2] / area);
-      // Opaque. Whatever alpha the source carried, a preview is something to look at rather than
-      // something to composite, and a canvas handed a zero alpha draws nothing at all.
+      // A canvas handed a zero alpha draws nothing at all.
       preview.pixels[at + 3] = 255u;
     }
   }

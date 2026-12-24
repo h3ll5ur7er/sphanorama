@@ -35,9 +35,11 @@ bool Ended(BuildStage stage) {
 PanoramaBuildManager::PanoramaBuildManager(IRegistrationEngine& registration,
                                            ICompositionEngine& composition,
                                            ICoveragePlannerEngine& planner,
-                                           IFrameStoreAccess& frames,
-                                           IProjectStoreAccess& projects)
-    : registration_(registration), composition_(composition), planner_(planner), frames_(frames),
+                                           IFrameStoreAccess& frames, IProjectStoreAccess& projects)
+    : registration_(registration),
+      composition_(composition),
+      planner_(planner),
+      frames_(frames),
       projects_(projects) {}
 
 Result<BuildId> PanoramaBuildManager::Start(ProjectId project, const BuildSpec& spec) {
@@ -53,7 +55,8 @@ Result<BuildId> PanoramaBuildManager::Start(ProjectId project, const BuildSpec& 
                         "a panorama narrower than two pixels has no pixel to draw");
   }
   if (build_ && !Ended(build_->progress.stage)) {
-    return Err<BuildId>(StatusCode::Busy, kComponent, "a build is already running; cancel it first");
+    return Err<BuildId>(StatusCode::Busy, kComponent,
+                        "a build is already running; cancel it first");
   }
 
   if (Status exists =
@@ -64,8 +67,8 @@ Result<BuildId> PanoramaBuildManager::Start(ProjectId project, const BuildSpec& 
   SPH_TRY(const SessionDocument document,
           ReadCapture(project, projects_.ReadDocument(project, kSessionDocumentKey), kComponent));
 
-  // Cells in node order, each cell's candidates in the order the document lists them — the order
-  // the ranking left them in, best first.
+  // Cells in node order, each with its candidates in the order the document lists them, which is
+  // best first.
   std::map<uint64_t, std::vector<const Candidate*>> cells;
   for (const Candidate& candidate : document.candidates) {
     cells[candidate.node.value].push_back(&candidate);
@@ -76,11 +79,10 @@ Result<BuildId> PanoramaBuildManager::Start(ProjectId project, const BuildSpec& 
 
   Build build;
   for (const auto& [node, candidates] : cells) {
-    // By rank, the best frame whose pose was measured: one that was not is paired with nothing and
-    // dropped by the solve, and choosing it would leave the cell out of a build that still
-    // completes. A cell with no measured frame gives its best all the same, and loses it. The
-    // review strip marks the same frame (`shell/src/clients/review/candidates.ts`); the two move
-    // together.
+    // By rank, the best frame whose pose was measured, since one that was not is paired with
+    // nothing and the solve drops it. A cell with no measured frame gives its best all the same,
+    // and loses it. The review strip marks the same frame
+    // (`shell/src/clients/review/candidates.ts`), and the two move together.
     const auto measured = std::find_if(candidates.begin(), candidates.end(),
                                        [](const Candidate* c) { return c->pose.confidence > 0.0; });
     const Candidate* chosen = measured != candidates.end() ? *measured : candidates.front();
@@ -88,21 +90,17 @@ Result<BuildId> PanoramaBuildManager::Start(ProjectId project, const BuildSpec& 
     if (pick.ok()) {
       const std::optional<CandidateId> named = ParseSelectionDocument(pick.value);
       if (!named) {
-        return Err<BuildId>(StatusCode::Internal, kComponent,
-                            "the pick recorded for " + Named("cell", node)
-                                + " is not a candidate identity");
+        return Err<BuildId>(
+            StatusCode::Internal, kComponent,
+            "the pick recorded for " + Named("cell", node) + " is not a candidate identity");
       }
-      // A pick the cell no longer holds gives way to the ranking: a discarding retake took it, and
-      // no screen can show a frame that is gone.
-      // Unless the document never saw it: a pick at or past the counter it recorded names a frame
-      // it does not know — one an earlier build's door recorded, which checked nothing, or an
-      // edited one; `SetSelection` takes no such pick now — and the ranking would then build from a
-      // frame other than the one the pick names and the strip shows. A pick a retake discarded is
-      // always below.
+      // A pick the cell no longer holds gives way to the ranking, since a retake took it. Not one
+      // at or past the counter the document recorded: that names a frame the document never knew,
+      // and the ranking would build from another than the pick names and the strip shows.
       if (named->value >= document.nextCandidate) {
         return Err<BuildId>(StatusCode::FailedPrecondition, kComponent,
-                            "the pick recorded for " + Named("cell", node)
-                                + " is newer than this capture's document");
+                            "the pick recorded for " + Named("cell", node) +
+                                " is newer than this capture's document");
       }
       const auto found = std::find_if(candidates.begin(), candidates.end(),
                                       [&](const Candidate* c) { return c->id == *named; });
@@ -121,10 +119,9 @@ Result<BuildId> PanoramaBuildManager::Start(ProjectId project, const BuildSpec& 
                         "no frame of this capture was taken at a measured pose");
   }
 
-  // The angles are the lens's, which is the same glass however the phone is held, so the wider
-  // belongs to the longer edge whichever axis the capture began with it on; and the lens is long
-  // edge across whichever way the first frame was held, so it is one lens for every capture of a
-  // device. A frame held the other way is read through it turned a quarter (ADR 0082).
+  // The angles are the lens's, so the wider belongs to the longer edge however the phone was held.
+  // The lens is kept long edge across, so it is one lens for every capture of a device, and a frame
+  // held the other way is read through it turned a quarter (ADR 0082).
   const int32_t longEdge = std::max(build.frames.front().width, build.frames.front().height);
   const int32_t shortEdge = std::min(build.frames.front().width, build.frames.front().height);
   const double across = document.spec.horizontalFovDeg;
@@ -146,17 +143,16 @@ Result<BuildId> PanoramaBuildManager::Start(ProjectId project, const BuildSpec& 
       // A store that cannot answer has not said the frame is gone.
       if (residency.status.code != StatusCode::NotFound) return residency.status;
       return Err<BuildId>(StatusCode::FailedPrecondition, kComponent,
-                          "the store does not hold " + Named("frame", frame.id.value)
-                              + " of this capture: " + residency.status.detail);
+                          "the store does not hold " + Named("frame", frame.id.value) +
+                              " of this capture: " + residency.status.detail);
     }
   }
 
-  // Cells overlap where their frames look within the narrower field of view of each other — by
-  // the direction each looked, so a frame rolled against its neighbour still pairs with it. Only
-  // measured poses are read: at confidence zero the orientation is not one (`PoseSampleDefect`),
-  // and the direction `Normalize` would invent for it is straight ahead.
-  const double reach = std::min(document.spec.horizontalFovDeg, document.spec.verticalFovDeg)
-                       * std::numbers::pi / 180.0;
+  // Cells overlap where their frames look within the narrower field of view of each other. By the
+  // direction each looked, so that a rolled frame still pairs with its neighbour, and only of
+  // measured poses, since the direction `Normalize` would invent for another is straight ahead.
+  const double reach = std::min(document.spec.horizontalFovDeg, document.spec.verticalFovDeg) *
+                       std::numbers::pi / 180.0;
   for (size_t a = 0; a < build.frames.size(); ++a) {
     if (build.poses[a].confidence <= 0.0) continue;
     for (size_t b = a + 1; b < build.frames.size(); ++b) {
@@ -169,8 +165,8 @@ Result<BuildId> PanoramaBuildManager::Start(ProjectId project, const BuildSpec& 
   build.previewWidth = std::min(spec.outputWidth, kWidestPreview);
   build.steps = StepsFor(build);
 
-  // Kept for the step after the solve, which judges the gaps against them; a document without
-  // cells is replanned there rather than here, since a tessellation is work and this is the checks.
+  // For the step after the solve, which judges the gaps against them, and replans there where there
+  // are no cells.
   build.plan = CapturePlan{document.nodes, document.spec};
   build.candidates = document.candidates;
   build.judged.project = project;
@@ -226,10 +222,8 @@ Status PanoramaBuildManager::ExtractFeatures(Build& build, size_t index) {
   SPH_TRY(const Residency found, frames_.ResidencyOf(frame));
   auto features = registration_.ExtractFeatures(frame);
   if (features.ok()) build.features.push_back(features.value);
-  // Extraction leaves the frame resident whatever tier it was in (`FeatureSet`), and a sphere of
-  // faulted-in frames is the heap refusal cooling exists to avoid (ADR 0023). On a refusal too: an
-  // engine reads the frame before it allocates its answer, so a want of room arrives with the frame
-  // already faulted in, and leaving it there is the one thing that makes the want worse.
+  // Extraction faults the frame in, and a sphere of those is what cooling exists to avoid
+  // (ADR 0023). On a refusal too, which often is a want of room.
   Status restored = PutBackOrKeep(build, frame, found);
   if (!features.ok()) {
     if (!restored.ok()) features.status.detail += "; and " + restored.detail;
@@ -245,21 +239,20 @@ Status PanoramaBuildManager::PutBack(Misplaced& misplaced) {
   if (now.status.code == StatusCode::NotFound) return Status::Ok();
   if (!now.ok()) return now.status;
   if (misplaced.pinOwed && now.value == Residency::HeapPinned) {
-    // Pinned now and not when found: a call that could not release it left it so (`PaintPreview`
-    // says as much). Nothing in the tree holds a pin across calls, so the pin is the engine's.
+    // A call that could not release it left it pinned (`PaintPreview`). Nothing in the core holds a
+    // pin across calls, so this one is the engine's.
     if (Status released = frames_.Release(misplaced.frame); !released.ok()) return released;
     misplaced.pinOwed = false;
     // Asked again rather than assumed: pins are counted, and a holder's keeps the frame pinned.
     SPH_TRY(now.value, frames_.ResidencyOf(misplaced.frame));
   }
   misplaced.pinOwed = false;
-  // The build only faults frames in, and a frame it faulted in is left unpinned in the heap. Found
-  // anywhere else, it is where it was found, or where something that is not the build has put it
-  // since — cooled by the capture, or pinned by a holder `Pin` made a promise to. And a frame found
-  // in the heap has no colder tier to go back to.
+  // The build only faults frames in, and leaves them unpinned in the heap. One found anywhere else
+  // is where it was, or where something else has put it since. One that was in the heap to begin
+  // with has no colder tier to go back to.
   const bool foundInHeap =
-      misplaced.found == Residency::HeapEncoded || misplaced.found == Residency::HeapPinned;
-  if (now.value != Residency::HeapEncoded || foundInHeap) return Status::Ok();
+      misplaced.found == Residency::HeapUnpinned || misplaced.found == Residency::HeapPinned;
+  if (now.value != Residency::HeapUnpinned || foundInHeap) return Status::Ok();
   return frames_.Demote(misplaced.frame, misplaced.found);
 }
 
@@ -278,8 +271,8 @@ Status PanoramaBuildManager::EstimatePair(Build& build, size_t index) {
   const FeatureSet& second = build.features[b];
   // A frame with nothing to match is placed by its prior; asking would be refused as malformed.
   if (first.count > 0 && second.count > 0) {
-    const Quat prior = Normalize(Multiply(Conjugate(build.poses[b].orientation),
-                                          build.poses[a].orientation));
+    const Quat prior =
+        Normalize(Multiply(Conjugate(build.poses[b].orientation), build.poses[a].orientation));
     auto pair = registration_.EstimatePairwise(first, second, prior, build.lens);
     if (pair.ok()) {
       build.estimated.push_back(std::move(pair.value));
@@ -308,8 +301,7 @@ Status PanoramaBuildManager::Solve(Build& build, size_t) {
   build.solution = std::move(solved.value);
   build.estimated.clear();
   build.progress.framesTotal = static_cast<int32_t>(build.frames.size());
-  build.progress.framesPlacedBySensor =
-      static_cast<int32_t>(build.solution.priorOnlyFrames.size());
+  build.progress.framesPlacedBySensor = static_cast<int32_t>(build.solution.priorOnlyFrames.size());
   build.progress.pieces = build.solution.pieces;
   return Status::Ok();
 }
@@ -321,30 +313,29 @@ Result<std::vector<FrameRef>> PanoramaBuildManager::Placed(const Build& build) c
     const auto found = std::find_if(build.frames.begin(), build.frames.end(),
                                     [id](const FrameRef& frame) { return frame.id == id; });
     if (found == build.frames.end()) {
-      return Err<std::vector<FrameRef>>(StatusCode::Internal, kComponent,
-                                        "the solve placed " + Named("frame", id.value)
-                                            + ", which the build never read");
+      return Err<std::vector<FrameRef>>(
+          StatusCode::Internal, kComponent,
+          "the solve placed " + Named("frame", id.value) + ", which the build never read");
     }
     frames.push_back(*found);
   }
   // Read in step with `frames` by every caller, and `PaintPreview`'s refusal of a mismatch is too
   // late for the gaps, which are asked first.
   if (build.solution.rotations.size() != frames.size()) {
-    return Err<std::vector<FrameRef>>(StatusCode::Internal, kComponent,
-                                      "the solve placed " + std::to_string(frames.size())
-                                          + " frames and gave "
-                                          + std::to_string(build.solution.rotations.size())
-                                          + " rotations");
+    return Err<std::vector<FrameRef>>(
+        StatusCode::Internal, kComponent,
+        "the solve placed " + std::to_string(frames.size()) + " frames and gave " +
+            std::to_string(build.solution.rotations.size()) + " rotations");
   }
   return Ok(std::move(frames));
 }
 
 Status PanoramaBuildManager::JudgeGaps(Build& build, size_t) {
   SPH_TRY(const std::vector<FrameRef> frames, Placed(build));
-  // The plan is judged only where `Resume` would take it as this capture's, on either path, and by
-  // the same rules (`utilities/session_document`): a fill appends to it and writes it down, so
-  // targets on a plan no resume could read are targets nothing can act on. A refusal is no reason
-  // to fail a build whose panorama does not depend on it, so it is what `Gaps` gives.
+  // The plan is judged only where `Resume` would take it as this capture's, by the same rules: a
+  // fill appends to it and writes it down, so gaps in a plan no resume could read are gaps nothing
+  // can act on. A refusal does not fail the build, whose panorama does not depend on it, and is
+  // what `Gaps` gives.
   const auto refuse = [&build](const std::string& why) {
     build.gaps = Err<std::vector<CoverageGap>>(StatusCode::Unsupported, kComponent, why);
     return Status::Ok();
@@ -352,8 +343,8 @@ Status PanoramaBuildManager::JudgeGaps(Build& build, size_t) {
   if (auto defect = SpecDefect(build.plan.spec)) {
     return refuse("this capture's document carries " + *defect);
   }
-  // The cells the capture wrote down are the plan it was captured against (ADR 0077); one from
-  // before they were written down is replanned from what it carried, as `Resume` replans it.
+  // The cells the capture wrote down are its plan (ADR 0077). A document without any is replanned,
+  // as `Resume` does.
   const bool replanning = build.plan.nodes.empty();
   if (replanning) {
     Result<CapturePlan> replanned = planner_.Plan(build.plan.spec);
@@ -377,9 +368,9 @@ Status PanoramaBuildManager::JudgeGaps(Build& build, size_t) {
   std::vector<PlacedFrame> placed;
   placed.reserve(frames.size());
   for (size_t i = 0; i < frames.size(); ++i) {
-    placed.push_back(PlacedFrame{
-        build.solution.rotations[i],
-        LensForFrame(build.solution.intrinsics, frames[i].width, frames[i].height)});
+    placed.push_back(
+        PlacedFrame{build.solution.rotations[i],
+                    LensForFrame(build.solution.intrinsics, frames[i].width, frames[i].height)});
   }
   build.gaps = planner_.FindGaps(build.plan, placed, build.solution.intrinsics);
   return Status::Ok();
@@ -387,9 +378,8 @@ Status PanoramaBuildManager::JudgeGaps(Build& build, size_t) {
 
 Status PanoramaBuildManager::Paint(Build& build, size_t) {
   SPH_TRY(const std::vector<FrameRef> frames, Placed(build));
-  // Asked before the call, so a refusal that leaves a frame out of place can be put right
-  // (`PaintPreview`): the frames are the capture's, not the build's. A tier that cannot be asked
-  // is a frame that could not be, so the call is not made.
+  // Asked before the call, so that a refused one can be put right (`PaintPreview`): the frames are
+  // the capture's. If a tier cannot be asked, the call is not made.
   std::vector<Residency> tiers;
   tiers.reserve(frames.size());
   for (const FrameRef& frame : frames) {
@@ -419,8 +409,7 @@ Status PanoramaBuildManager::ForgetFeatures(Build& build) {
   Status first;
   std::vector<FeatureSet> kept;
   for (const FeatureSet& set : build.features) {
-    // A count of zero allocated nothing, and its handles name no frame; nor does one an earlier
-    // pass already forgot.
+    // A count of zero allocated nothing, and one with no identity was forgotten by an earlier pass.
     if (set.count == 0) continue;
     const auto discard = [this](const FrameRef& frame) {
       return frame.id.valid() ? Discard(frame) : Status::Ok();
@@ -447,18 +436,13 @@ Status PanoramaBuildManager::GiveBackPreview(Build& build) {
 }
 
 Status PanoramaBuildManager::Discard(const FrameRef& frame) {
-  // `NotFound` is not a refusal to let go: the store was opened for another capture (ADR 0097), and
-  // nothing named by that id will ever be forgettable again, so keeping the handle to retry would
-  // strand the build rather than recover it.
+  // `NotFound` is a store opened for another capture (ADR 0097), where nothing is left to forget.
   auto residency = frames_.ResidencyOf(frame);
   if (residency.status.code == StatusCode::NotFound) return Status::Ok();
   if (!residency.ok()) return residency.status;
   // The build's frames have handles nothing else was given, so every pin on one was taken for the
-  // build and could not be let go — a preview a refused step left pinned, a feature frame behind a
-  // refused `Release` the engine discarded, or the preview `PanoramaPreview` read for the page —
-  // and the build is the only thing left that can name it.
-  // One pin per call that borrowed it: a feature frame is borrowed by every pair it is in. Each
-  // release takes one, so this ends.
+  // build and could not be let go. A feature frame is borrowed by every pair it is in, so there can
+  // be several. Each release takes one, so this ends.
   while (residency.value == Residency::HeapPinned) {
     if (Status released = frames_.Release(frame); !released.ok()) return released;
     SPH_TRY(residency.value, frames_.ResidencyOf(frame));
@@ -509,8 +493,8 @@ Result<PanoramaRef> PanoramaBuildManager::Panorama(BuildId id) {
     return Err<PanoramaRef>(StatusCode::FailedPrecondition, kComponent,
                             "this build has not completed");
   }
-  // Asked rather than assumed: opening another capture empties the store, and a handle it no longer
-  // holds is not a panorama. Only `NotFound` says so; a store that could not answer has not said it is gone.
+  // Asked, because opening another capture empties the store. Only `NotFound` says that the
+  // panorama is gone.
   if (auto residency = frames_.ResidencyOf(build->draft.preview); !residency.ok()) {
     if (residency.status.code != StatusCode::NotFound) return residency.status;
     return Err<PanoramaRef>(StatusCode::FailedPrecondition, kComponent,

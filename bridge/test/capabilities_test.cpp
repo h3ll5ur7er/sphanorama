@@ -1,5 +1,5 @@
-// The capability probe decides whether the core runs threaded. Getting it wrong in the
-// optimistic direction means a phone crashes on a SharedArrayBuffer that was never available.
+// What the probe says that this build can do where it runs. The one that ships has no threads (ADR 0088),
+// and a browser without cross-origin isolation has no SharedArrayBuffer to give any.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -19,8 +19,7 @@ namespace sphanorama::bridge {
 namespace {
 
 TEST(ProbeRuntime, ReportsNoThreadsWithoutCrossOriginIsolation) {
-  // This is the GitHub Pages case: the build may support threads, the host cannot serve the
-  // COOP/COEP headers, and SharedArrayBuffer is unavailable no matter what the binary wants.
+  // As on GitHub Pages, which cannot send the COOP and COEP headers.
   const auto caps = ProbeRuntime(8, /*crossOriginIsolated=*/false);
   EXPECT_FALSE(caps.threads);
   EXPECT_FALSE(caps.sharedMemory);
@@ -38,16 +37,13 @@ TEST(ProbeRuntime, AnswersFromTheBuildItIsIn) {
   EXPECT_TRUE(caps.threads);
   EXPECT_EQ(caps.hardwareConcurrency, 16);
 #else
-  // The native build has no Emscripten pthreads; claiming threads here would mean the probe
-  // reports what the host offers rather than what this binary can use.
+  // What this build can use, and not what the machine offers.
   EXPECT_FALSE(caps.threads);
   EXPECT_EQ(caps.hardwareConcurrency, 0);
 #endif
 }
 
 TEST(ProbeRuntime, ConcurrencyIsZeroWheneverThreadsAreUnavailable) {
-  // Callers size thread pools from this. A non-zero count with threads disabled would spawn
-  // workers that cannot exist.
   for (const bool isolated : {false, true}) {
     const auto caps = ProbeRuntime(4, isolated);
     if (!caps.threads) {
@@ -56,9 +52,8 @@ TEST(ProbeRuntime, ConcurrencyIsZeroWheneverThreadsAreUnavailable) {
   }
 }
 
-// The boundary describes its own layout so the JavaScript side never re-declares field order.
-// A reordering on one side and not the other would read plausible nonsense rather than fail,
-// which is the failure mode these tests exist to make impossible.
+// The module says the order of its own fields, so that the page has no copy of it that could come to differ
+// and read wrong values.
 TEST(ProbeFieldNames, EveryFieldHasAName) {
   const int32_t count = sph_probe_field_count();
   ASSERT_GT(count, 0);
@@ -94,8 +89,6 @@ TEST(ProbeRuntimeAbi, RefusesANullBufferRatherThanWritingThroughIt) {
 }
 
 TEST(ProbeRuntimeAbi, FieldNamesMatchWhatTheProbeReports) {
-  // Ties the self-described layout to the values, so a field added to one and not the other
-  // fails here rather than in a browser.
   std::vector<int32_t> out(static_cast<size_t>(sph_probe_field_count()), 0);
   ASSERT_EQ(sph_probe_runtime(8, 0, out.data()), 0);
 

@@ -1,6 +1,4 @@
-// The loader decodes the C ABI. Its tests use a fake Emscripten module rather than the real WASM
-// build: what is being tested is the decoding contract, and a test that needs a 7 KB binary and a
-// browser to check an off-by-one in a field index is a test nobody runs.
+// How the loader reads what the module says of itself, against a stand-in for the module.
 import { describe, expect, it, vi } from 'vitest';
 
 import { loadCore } from './core';
@@ -8,14 +6,16 @@ import { CONTRACT_FINGERPRINT } from './facade.generated';
 import type { EmscriptenModule } from './core';
 
 /** A stand-in for the compiled module, laid out the way the real one describes itself. */
-function fakeModule(options: {
-  fields?: string[];
-  values?: Record<string, number>;
-  probeStatus?: number;
-  motionSampleLayout?: number;
-  contractFingerprint?: number;
-  photoBytesPerMegapixel?: number;
-} = {}): EmscriptenModule & { freed: number[]; allocated: number[] } {
+function fakeModule(
+  options: {
+    fields?: string[];
+    values?: Record<string, number>;
+    probeStatus?: number;
+    motionSampleLayout?: number;
+    contractFingerprint?: number;
+    photoBytesPerMegapixel?: number;
+  } = {},
+): EmscriptenModule & { freed: number[]; allocated: number[] } {
   const fields = options.fields ?? ['simd', 'threads', 'sharedMemory', 'hardwareConcurrency'];
   const values = options.values ?? { simd: 1, threads: 0, sharedMemory: 0, hardwareConcurrency: 0 };
   const heap = new Int32Array(256);
@@ -25,8 +25,7 @@ function fakeModule(options: {
 
   return {
     HEAP32: heap,
-    // The facade half of the module. This suite is about the probe; the call path has its own
-    // tests in facade.test.ts, so an empty method table is the honest stand-in here.
+    // Calls have their own tests, in facade.test.ts.
     HEAPU8: new Uint8Array(heap.buffer),
     _sph_facade_method_count: () => 0,
     _sph_facade_method_name: () => 0,
@@ -42,11 +41,14 @@ function fakeModule(options: {
       });
       return 0;
     },
-    ...(options.motionSampleLayout === undefined ? {}
+    ...(options.motionSampleLayout === undefined
+      ? {}
       : { _sph_motion_sample_layout: () => options.motionSampleLayout as number }),
-    ...(options.contractFingerprint === undefined ? {}
+    ...(options.contractFingerprint === undefined
+      ? {}
       : { _sph_contract_fingerprint: () => options.contractFingerprint as number }),
-    ...(options.photoBytesPerMegapixel === undefined ? {}
+    ...(options.photoBytesPerMegapixel === undefined
+      ? {}
       : { _sph_photo_bytes_per_megapixel: () => options.photoBytesPerMegapixel as number }),
     _malloc: (bytes: number) => {
       const pointer = next;
@@ -64,9 +66,9 @@ function fakeModule(options: {
 
 describe('the motion layout the core reads', () => {
   it('is what the core says, and nothing from a core too old to say', async () => {
-    // Asked at boot so the page can refuse a core from another build before it asks for a
-    // camera (ADR 0074). Every core before the layout was named exports nothing to ask. Not this
-    // page's own layout, which a runtime that answered it whenever the export exists would pass.
+    // The page refuses a core from another build before it asks for a camera (ADR 0074). An old core has
+    // nothing to ask. 7 and not this page's own layout, which a runtime that always answered that would
+    // pass.
     const named = await loadCore(async () => fakeModule({ motionSampleLayout: 7 }));
     expect(named.motionSampleLayout()).toBe(7);
     const unnamed = await loadCore(async () => fakeModule());
@@ -74,23 +76,25 @@ describe('the motion layout the core reads', () => {
   });
 });
 
-describe('whether the core was made from this page\'s contracts', () => {
+describe("whether the core was made from this page's contracts", () => {
   it('is only where the core says the same number', async () => {
     const same = async (contractFingerprint?: number) =>
       (await loadCore(async () => fakeModule({ contractFingerprint }))).sameContracts();
     expect(await same(CONTRACT_FINGERPRINT)).toBe(true);
     expect(await same(CONTRACT_FINGERPRINT + 1)).toBe(false);
-    // Every core before the question existed.
+    // A core from before there was this question.
     expect(await same()).toBe(false);
   });
 });
 
 describe('loadCore', () => {
   it('reports the capabilities the module writes', async () => {
-    const core = await loadCore(async () => fakeModule({
-      values: { simd: 1, threads: 1, sharedMemory: 1, hardwareConcurrency: 8 },
-      photoBytesPerMegapixel: 1_500_000,
-    }));
+    const core = await loadCore(async () =>
+      fakeModule({
+        values: { simd: 1, threads: 1, sharedMemory: 1, hardwareConcurrency: 8 },
+        photoBytesPerMegapixel: 1_500_000,
+      }),
+    );
     await expect(core.capabilities({ hardwareConcurrency: 8, crossOriginIsolated: true })).resolves.toEqual({
       simd: true,
       threads: true,
@@ -101,8 +105,8 @@ describe('loadCore', () => {
   });
 
   it('decodes by name rather than by position', async () => {
-    // The module publishes its own field order (ADR 0012). A loader that assumed positions would
-    // read plausible nonsense the day a field is inserted, and nothing would fail.
+    // The module says the order of its fields (ADR 0012). A loader that went by position would read wrong
+    // values the day a field is put in between, and nothing would fail.
     const module = fakeModule({
       fields: ['hardwareConcurrency', 'sharedMemory', 'threads', 'simd'],
       values: { simd: 1, threads: 0, sharedMemory: 1, hardwareConcurrency: 4 },
@@ -127,11 +131,11 @@ describe('loadCore', () => {
   });
 
   it('frees its scratch buffer even when the probe fails', async () => {
-    // The probe runs on every startup and on capability changes; a leak here is unbounded.
     const module = fakeModule({ probeStatus: 7 });
     const core = await loadCore(async () => module);
-    await expect(core.capabilities({ hardwareConcurrency: 1, crossOriginIsolated: false }))
-      .rejects.toThrow(/status 7/);
+    await expect(core.capabilities({ hardwareConcurrency: 1, crossOriginIsolated: false })).rejects.toThrow(
+      /status 7/,
+    );
     expect(module.freed).toEqual(module.allocated);
   });
 
@@ -143,30 +147,35 @@ describe('loadCore', () => {
   });
 
   it('rejects a module that publishes no fields', async () => {
-    // An empty layout means the export table was stripped, which otherwise surfaces much later
-    // as capabilities that are all silently false.
-    await expect(loadCore(async () => fakeModule({ fields: [] })))
-      .rejects.toThrow(/no probe fields/i);
+    // An empty layout means that the exports were stripped, which would show much later, as capabilities
+    // that are all false.
+    await expect(loadCore(async () => fakeModule({ fields: [] }))).rejects.toThrow(/no probe fields/i);
   });
 
   it('surfaces a module that fails to instantiate', async () => {
-    await expect(loadCore(async () => { throw new Error('wasm fetch failed'); }))
-      .rejects.toThrow(/wasm fetch failed/);
+    await expect(
+      loadCore(async () => {
+        throw new Error('wasm fetch failed');
+      }),
+    ).rejects.toThrow(/wasm fetch failed/);
   });
 });
 
 describe('an allocation the core cannot satisfy', () => {
   it('reports a failed probe allocation instead of writing to heap offset zero', async () => {
-    // The same defect the facade call path had. Zero is a valid heap offset, so nothing traps:
-    // the capability fields land on the start of linear memory and _free(0) hides the cause.
+    // Zero is an address like any other here, so nothing traps: the fields would be written over the start
+    // of the memory.
     const module = fakeModule();
     module._malloc = () => 0;
     const freed: number[] = [];
-    module._free = (pointer: number) => { freed.push(pointer); };
+    module._free = (pointer: number) => {
+      freed.push(pointer);
+    };
 
     const core = await loadCore(async () => module);
-    await expect(core.capabilities({ hardwareConcurrency: 4, crossOriginIsolated: false }))
-      .rejects.toThrow(/allocate/i);
+    await expect(core.capabilities({ hardwareConcurrency: 4, crossOriginIsolated: false })).rejects.toThrow(
+      /allocate/i,
+    );
     // Nothing was freed that was never allocated.
     expect(freed).toEqual([]);
   });

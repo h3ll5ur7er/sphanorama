@@ -8,25 +8,44 @@ function rig() {
     <div id="box" hidden><p id="text"></p><button id="stay"></button><button id="go"></button></div>`;
   const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
   const ui = {
-    instead: el('instead'), box: el('box'), text: el('text'),
-    go: el<HTMLButtonElement>('go'), stay: el<HTMLButtonElement>('stay'),
+    instead: el('instead'),
+    box: el('box'),
+    text: el('text'),
+    go: el<HTMLButtonElement>('go'),
+    stay: el<HTMLButtonElement>('stay'),
   };
   const answers: string[] = [];
   const asking = createQuestion(ui);
-  const ask = () => asking.ask(
-    QUESTION, () => { answers.push('go'); }, () => { answers.push('stay'); });
+  const ask = () =>
+    asking.ask(
+      QUESTION,
+      () => {
+        answers.push('go');
+      },
+      () => {
+        answers.push('stay');
+      },
+    );
   return { ui, asking, ask, answers };
 }
 
 let r: ReturnType<typeof rig>;
-beforeEach(() => { vi.useFakeTimers(); r = rig(); });
-afterEach(() => { vi.useRealTimers(); });
+beforeEach(() => {
+  vi.useFakeTimers();
+  r = rig();
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 it('takes the place of the buttons it was asked from, on the answer that costs nothing', () => {
   r.ask();
   expect([r.ui.instead.hidden, r.ui.box.hidden]).toEqual([true, false]);
-  expect([r.ui.text, r.ui.go, r.ui.stay].map((part) => part.textContent))
-    .toEqual([QUESTION.text, QUESTION.go, QUESTION.stay]);
+  expect([r.ui.text, r.ui.go, r.ui.stay].map((part) => part.textContent)).toEqual([
+    QUESTION.text,
+    QUESTION.go,
+    QUESTION.stay,
+  ]);
   expect(document.activeElement).toBe(r.ui.stay);
   r.ui.stay.click();
   expect(r.answers).toEqual(['stay']);

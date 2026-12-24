@@ -17,7 +17,7 @@ export function createScreenWake(locks: Pick<WakeLock, 'request'> | undefined): 
 
   const release = async (lock: WakeLockSentinel | null) => lock?.release();
   const ask = async (mine: number) => {
-    const lock = await locks?.request('screen') ?? null;
+    const lock = (await locks?.request('screen')) ?? null;
     if (mine === turn) held = lock;
     else await release(lock);
   };

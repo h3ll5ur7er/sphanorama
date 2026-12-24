@@ -44,13 +44,15 @@ struct SessionDocument {
 //
 // What a reader accepts: not zero, which is "none", and below 2^53, since an identity crosses to
 // the page — and to the spill sink — as a double, and one past that arrives as its neighbour's.
-inline bool IssuableIdentity(uint64_t id) { return id != 0 && id < (uint64_t{1} << 53); }
-// What a counter may be stepped past — a document's identities on `Resume`, a recorded pick — and
-// so what `Resume` takes back: below 2^52, half the range short of what a reader accepts, which no
-// capture comes near issuing. No bound alone keeps a counter clear of it, since a counter stepped
-// past the last identity a bound admits issues the first it refuses; what does is that the one door
-// the page writes through, `SetSelection`, names only a candidate a capture has already issued.
-inline bool IdentityWithHeadroom(uint64_t id) { return id != 0 && id < (uint64_t{1} << 52); }
+inline bool IssuableIdentity(uint64_t id) {
+  return id != 0 && id < (uint64_t{1} << 53);
+}
+// What a counter may be stepped past: below 2^52, half the range short of what a reader accepts,
+// which no capture comes near issuing. A bound alone does not keep a counter clear of it. That
+// `SetSelection` takes only a candidate a capture has issued does.
+inline bool IdentityWithHeadroom(uint64_t id) {
+  return id != 0 && id < (uint64_t{1} << 52);
+}
 
 std::string EncodeSessionDocument(const SessionDocument& stored);
 

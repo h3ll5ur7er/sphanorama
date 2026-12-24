@@ -335,9 +335,8 @@ def _parse(text: str, at: _Place) -> Module:
 
 
 def _split_comment(line: str) -> tuple[str, str]:
-    """A line's code, and its `//` comment. The one place that says where code stops: three
-    readers each said it their own way, and the method reader did not say it at all, so a comment
-    on one method hid its `;` and the next method was read into the same declaration and lost."""
+    """A line's code, and its `//` comment. Every reader asks here where code stops: one that took a
+    comment for code would miss a `;` and read two methods as one."""
     code, _, comment = line.partition("//")
     return code, comment
 
@@ -513,7 +512,7 @@ def _parse_methods(body: str, name: str, at: _Place) -> list[Method]:
             pending.append(doc.group(1))
             continue
         # Inside a declaration a comment has no member of its own to document, and the mirror
-        # carries doc per member (ADR 0009): refused, as it was while comments reached the matcher.
+        # carries doc per member (ADR 0009).
         if buffer and trailing.strip() and not stripped:
             raise ContractSyntaxError(
                 f"interface {name}: a comment inside the declaration {buffer!r}")
@@ -1017,23 +1016,14 @@ def emit_cpp_codec(module: Module) -> str:
         for field in struct.fields:
             kind = _field_wire_kind(struct, field)
             if _canonical_cpp(field.cpp) == "int64_t":
-                # The same rule as the narrow integers below, through the one predicate that can
-                # express a 64-bit bound. `GetInteger` refuses to instantiate for `int64_t` —
-                # `IsRepresentableInteger` static_asserts `sizeof(T) <= 4`, because converting
-                # `INT64_MAX` to a double rounds up and the range test would then accept a value
-                # one past the end — so these fields were cast straight off `GetF64` instead.
-                # Every timestamp in these contracts is one of them.
+                # The same rule as for the narrow integers below. `GetInteger` cannot be asked for
+                # 64 bits: `INT64_MAX` rounds up as a double, and its range test would accept a
+                # value one past the end.
                 out.append(f"  value.{field.name} = in.GetInt64();")
                 continue
             if field.cpp in NARROW_INTEGERS:
-                # Read as the integer the header declared rather than cast down from the double it
-                # crossed as. `static_cast<int32_t>` of a NaN, an infinity or a 1e300 is undefined,
-                # and every one of those is a value the far side can present — the same hazard
-                # `GetId` exists for, and the same treatment.
-                #
-                # The wire is untouched: still a `PutF64` going out, so the golden hexes hold and
-                # a decoder from before this change reads the same bytes. What changes is that a
-                # number that was never an integer fails the reader instead of becoming one.
+                # It crosses as a double, and a cast of a NaN, an infinity or 1e300 is undefined.
+                # `GetInteger` fails the reader instead.
                 out.append(f"  value.{field.name} = in.GetInteger<{field.cpp}>();")
                 continue
             out.append(f"  {_cpp_get(kind, f'value.{field.name}', enums, id_set, structs=structs)}")
@@ -1302,37 +1292,18 @@ def _cpp_param_decl(param: Param, kind: str, enums: set[str], ids: set[str],
         return ([f"std::vector<{inner}> {name};", decode], f"std::span<const {inner}>({name})")
 
     decode = _cpp_get(kind, name, enums, ids, qualifier="codec::", on_fail="", structs=structs)
-    # The declared C++ type where the header names an arithmetic one, so that an `int32_t`
-    # parameter arrives as an `int32_t` rather than as the `double` the mirror maps every number
-    # onto — a narrowing the core refuses to compile. Strings are excluded deliberately: a
-    # `std::string_view` parameter has to be decoded into something that owns its bytes.
-    #
-    # Canonicalised first, because the parser keeps a parameter's type as written: `const int32_t`
-    # and `int32_t&` are the same type to a caller and neither matches the table, so a header that
-    # spelled either would silently fall back to `double` and reinstate the narrowing this exists
-    # to remove.
+    # The type that the header declares where that is a number, since passing a `double` for an
+    # `int32_t` does not compile. Not for a `std::string_view`, which needs something that owns its
+    # bytes. The parser keeps a type as it is written, so `const int32_t` has to be reduced first.
     declared = _canonical_cpp(param.cpp)
     declared = declared if declared in ARITHMETIC_SCALARS else None
     if declared == "int64_t":
-        # Through the 64-bit predicate, for the same reason and by the same rule as the fields
-        # below. `GetInteger` cannot take an `int64_t` — `IsRepresentableInteger` static_asserts
-        # `sizeof(T) <= 4`, because converting `INT64_MAX` to a double rounds up and its range test
-        # would then admit a value one past the end — so a parameter of this width fell through to
-        # a raw cast while every narrower one was checked. The fields got `GetInt64` a round
-        # earlier than the parameters, which is backwards: a parameter is the door a facade client
-        # knocks on directly.
+        # Not `GetInteger`: `INT64_MAX` as a double rounds up, so its range test would let a value
+        # one past the end through.
         decode = f"{name} = in.GetInt64();"
     elif declared in NARROW_INTEGERS:
-        # Read as the integer it is rather than cast from the double it crossed as. Every number
-        # crosses as a double — JavaScript has no other kind — and `static_cast` of a NaN, an
-        # infinity or an out-of-range value is undefined. `GetInteger` refuses those the way
-        # `GetId` refuses an unrepresentable identifier, so the facade answers "malformed
-        # arguments" instead of passing on whatever the cast produced.
-        #
-        # The wire format is untouched: it is still an f64 on the wire, because a struct *field*
-        # of the same C++ type still crosses that way and one type crossing two ways depending on
-        # whether it is a field or a parameter would be worse than the lossy-but-uniform rule.
-        # Moving both is a change of its own (ADR 0038's consequences).
+        # Every number crosses as a double, and a cast of a NaN, an infinity or one out of range is
+        # undefined. `GetInteger` refuses those, and the facade answers "malformed arguments".
         decode = f"{name} = in.GetInteger<{declared}>();"
     return ([f"{declared or _cpp_type_for(param.ts, enums, ids)} {name}{{}};", decode], name)
 

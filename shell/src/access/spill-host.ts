@@ -1,9 +1,7 @@
 /**
- * The photos of one project in a file on the device, and the index that finds them again.
- *
- * The core's frame store decides when a frame leaves memory and when it comes back. This decides only
- * where its bytes are in the file (ADR 0020). It runs in the worker, because a frame is read back
- * inside a synchronous call and only a worker gets a file it can read that way (ADR 0019).
+ * The photos of one project in a file on the device, and the index that finds them again. The core's frame
+ * store says when a frame goes there and comes back, and this only where its bytes are (ADR 0020). It runs
+ * in the worker, because only a worker can read a file inside a synchronous call (ADR 0019).
  */
 
 /** The synchronous file underneath: `FileSystemSyncAccessHandle`, with its options object flattened. */
@@ -29,7 +27,10 @@ export interface SpillHost {
    */
   has(frame: number, size: number): boolean | null;
   drop(frame: number): boolean;
-  /** Forgets every frame and gives its room back. False leaves everything as it was. */
+  /**
+   * Forgets every frame, and gives their room back if the disk lets it. After a false they are all still
+   * here.
+   */
   clear(): boolean;
   /** Whether any photo is here. */
   holds(): boolean;
@@ -106,8 +107,10 @@ function writeCopy(copy: SpillFile, stored: StoredIndex): boolean {
   try {
     const body = new TextEncoder().encode(JSON.stringify(stored));
     const length = CHECKSUM_DIGITS + body.length;
-    const size = Math.max(copy.size() > INDEX_CEILING ? 0 : copy.size(),
-                          Math.ceil(length / INDEX_BLOCK) * INDEX_BLOCK);
+    const size = Math.max(
+      copy.size() > INDEX_CEILING ? 0 : copy.size(),
+      Math.ceil(length / INDEX_BLOCK) * INDEX_BLOCK,
+    );
     const bytes = new Uint8Array(size).fill(0x20);
     bytes.set(new TextEncoder().encode(checksum(body)));
     bytes.set(body, CHECKSUM_DIGITS);
@@ -129,8 +132,12 @@ function writeCopy(copy: SpillFile, stored: StoredIndex): boolean {
 }
 
 /** The first index of a file somebody else filled, for a capture that is given files of its own. */
-export function writeFirstIndex(copy: SpillFile, end: number,
-                                slots: StoredIndex['slots'], free: StoredIndex['free']): boolean {
+export function writeFirstIndex(
+  copy: SpillFile,
+  end: number,
+  slots: StoredIndex['slots'],
+  free: StoredIndex['free'],
+): boolean {
   return writeCopy(copy, { v: INDEX_VERSION, n: 1, end, slots, free });
 }
 
@@ -151,21 +158,25 @@ export function createSpillHost(frames: SpillFile, copies: [SpillFile, SpillFile
   const latest = found[inForce];
   let count = latest?.n ?? 0;
   let readable = latest === null || latest.v === INDEX_VERSION;
-  let contents: Contents = latest !== null && readable
-    ? {
-      end: latest.end,
-      slots: new Map(latest.slots.map(([frame, offset, length, hash]) => [frame, { offset, length, hash }])),
-      free: latest.free.map(([offset, length]) => ({ offset, length })),
-    }
-    : { end: 0, slots: new Map(), free: [] };
+  let contents: Contents =
+    latest !== null && readable
+      ? {
+          end: latest.end,
+          slots: new Map(
+            latest.slots.map(([frame, offset, length, hash]) => [frame, { offset, length, hash }]),
+          ),
+          free: latest.free.map(([offset, length]) => ({ offset, length })),
+        }
+      : { end: 0, slots: new Map(), free: [] };
 
-  const writeTo = (copy: SpillFile, what: Contents): boolean => writeCopy(copy, {
-    v: INDEX_VERSION,
-    n: count,
-    end: what.end,
-    slots: [...what.slots].map(([frame, slot]) => [frame, slot.offset, slot.length, slot.hash]),
-    free: what.free.map((slot) => [slot.offset, slot.length]),
-  });
+  const writeTo = (copy: SpillFile, what: Contents): boolean =>
+    writeCopy(copy, {
+      v: INDEX_VERSION,
+      n: count,
+      end: what.end,
+      slots: [...what.slots].map(([frame, slot]) => [frame, slot.offset, slot.length, slot.hash]),
+      free: what.free.map((slot) => [slot.offset, slot.length]),
+    });
 
   /** Makes `next` what is here, or changes nothing. */
   const commit = (next: Contents): boolean => {
@@ -190,8 +201,11 @@ export function createSpillHost(frames: SpillFile, copies: [SpillFile, SpillFile
     }
   };
 
-  const copyOfContents = (): Contents =>
-    ({ end: contents.end, slots: new Map(contents.slots), free: [...contents.free] });
+  const copyOfContents = (): Contents => ({
+    end: contents.end,
+    slots: new Map(contents.slots),
+    free: [...contents.free],
+  });
 
   const store = (bytes: Uint8Array, at: number): boolean => {
     try {
@@ -213,8 +227,8 @@ export function createSpillHost(frames: SpillFile, copies: [SpillFile, SpillFile
 
   const clear = (): boolean => {
     if (empty()) return true;
-    // First the index that names nothing: one that named the old photos in a file cut short would
-    // find the next ones under their names.
+    // First the index that names nothing. The other way round, a tab that ends in between leaves an index
+    // that names photos which are gone.
     if (!commit({ end: 0, slots: new Map(), free: [] })) return false;
     readable = true;
     try {

@@ -25,8 +25,16 @@ async function edit(path, from, to) {
 describe('the notices of what ships', () => {
   it('carry our licence and that of each thing the core is linked with', async () => {
     const text = await licences(root);
-    for (const holder of ['Sphanorama contributors', 'Apache License', 'Willow Garage, Inc.',
-      'Edward Rosten', 'Mark Adler', 'Sean Barrett', 'Emscripten authors', 'Rich Felker']) {
+    for (const holder of [
+      'Sphanorama contributors',
+      'Apache License',
+      'Willow Garage, Inc.',
+      'Edward Rosten',
+      'Mark Adler',
+      'Sean Barrett',
+      'Emscripten authors',
+      'Rich Felker',
+    ]) {
       expect(text).toContain(holder);
     }
   });

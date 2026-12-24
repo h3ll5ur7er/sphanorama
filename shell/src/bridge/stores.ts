@@ -5,7 +5,11 @@
  * test has to be able to reach these.
  */
 import {
-  NoCaptureFiles, openCaptureFiles, sinkWithoutAnswers, type CaptureFiles, type SpillSink,
+  NoCaptureFiles,
+  openCaptureFiles,
+  sinkWithoutAnswers,
+  type CaptureFiles,
+  type SpillSink,
 } from '../access/capture-files';
 import { createDocumentHost, type DocumentHost } from '../access/document-host';
 import { createIndexedDbStore } from '../access/indexeddb-store';
@@ -65,8 +69,12 @@ async function lookAgain({ documents, files }: Stores): Promise<void> {
 }
 
 /** Makes a call to the core, with what it needs from the stores ready. */
-export async function callWithStores<T>(stores: Stores, method: string, args: Uint8Array,
-                                        call: () => Promise<T>): Promise<T> {
+export async function callWithStores<T>(
+  stores: Stores,
+  method: string,
+  args: Uint8Array,
+  call: () => Promise<T>,
+): Promise<T> {
   if (method === 'ProjectManager.list') await lookAgain(stores);
   const needs = stores.files && NEEDS_FILES[method];
   if (!needs) return call();

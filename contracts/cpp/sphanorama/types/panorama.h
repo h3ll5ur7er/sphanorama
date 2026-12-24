@@ -24,8 +24,7 @@ struct EncodeSpec {
 struct PanoramaRef {
   BuildId build;
   Projection projection = Projection::Equirectangular;
-  int32_t width = 0, height = 0, tileSize = 0;
-  std::vector<FrameRef> tiles;
+  int32_t width = 0, height = 0;
   FrameRef preview;
 };
 

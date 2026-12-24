@@ -71,9 +71,7 @@ const CAMERA_WENT: HeldLocks = {
   status: { code: 'CameraUnavailable', component: 'CameraHold', detail: 'the camera is closed' },
 };
 
-export function createCameraHold(
-  device: CameraDevice, core: CameraNews, screen: CameraScreen,
-): CameraHold {
+export function createCameraHold(device: CameraDevice, core: CameraNews, screen: CameraScreen): CameraHold {
   let stream: MediaStream | null = null;
   let taken = false;
   let lockable = NO_LOCKS;
@@ -84,8 +82,10 @@ export function createCameraHold(
    * the next one's for good. What still waits in an old queue says that its camera went, instead of
    * reaching the new one and unlocking a burst there.
    */
-  const queueFor = (camera: MediaStream | null) => createLockWriteChain((wanted: LockReport) => (
-    stream === camera ? device.setLocks(wanted) : Promise.resolve(CAMERA_WENT)));
+  const queueFor = (camera: MediaStream | null) =>
+    createLockWriteChain((wanted: LockReport) =>
+      stream === camera ? device.setLocks(wanted) : Promise.resolve(CAMERA_WENT),
+    );
   let write = queueFor(null);
 
   const stop = (which: MediaStream | null) => which?.getTracks().forEach((track) => track.stop());
@@ -132,7 +132,7 @@ export function createCameraHold(
       return opened;
     },
 
-    held: () => stream !== null && stream.getTracks().some((track) => track.readyState === 'live'),
+    held: () => stream?.getTracks().some((track) => track.readyState === 'live') ?? false,
     takenAway: () => taken,
     muted: () => stream !== null && device.muted(),
     current: () => stream,

@@ -8,7 +8,7 @@
 namespace sphanorama {
 namespace {
 
-// A pick on any cell of the plan, not just the first — a one-cell plan cannot tell the two apart.
+// On the last cell, which a one-cell plan cannot tell from the first.
 TEST_F(CaptureSessionUnderPressure, ABeginStepsPastAPickOnTheLastCellOfThePlan) {
   Begin();
   const std::vector<CoverageNode> nodes = manager->GetPlan().value.nodes;
@@ -28,11 +28,8 @@ TEST_F(CaptureSessionUnderPressure, ABeginStepsPastAPickOnTheLastCellOfThePlan) 
 }
 
 TEST_F(ResumedSession, NeverMintsACandidateIdentityTheDocumentAlreadyUsed) {
-  // The counter and the candidates are two statements about the same session, and only the
-  // candidates are acted on. A counter that has fallen behind them — a write torn between the
-  // candidate lines and the session line — would have the next burst issue ids that name frames
-  // the cell is already holding, and a cell with two candidates under one id has two frames as
-  // far as everything downstream can tell.
+  // The document holds the candidates and a counter. A write torn between the two can leave the
+  // counter behind, and the next burst would issue ids the cell is already holding.
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
   CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
@@ -45,8 +42,9 @@ TEST_F(ResumedSession, NeverMintsACandidateIdentityTheDocumentAlreadyUsed) {
 
   auto written = projects->ReadDocument(kProject, "session");
   ASSERT_TRUE(written.ok());
-  ASSERT_TRUE(projects->WriteDocument(
-      kProject, "session", SetField(written.value, "session", 2, "1")).ok());
+  ASSERT_TRUE(
+      projects->WriteDocument(kProject, "session", SetField(written.value, "session", 2, "1"))
+          .ok());
 
   auto second_store = NewStore();
   FakeCameraAccess second_camera(second_store);
@@ -59,14 +57,13 @@ TEST_F(ResumedSession, NeverMintsACandidateIdentityTheDocumentAlreadyUsed) {
     EXPECT_TRUE(seen.insert(candidate.id.value).second)
         << "candidate " << candidate.id.value << " was issued twice";
   }
-  // And the restored ones are still there rather than having been written over.
+  // The restored ones are still there.
   EXPECT_GT(second.Candidates(node).value.size(), before.size());
 }
 
-// A pick past the document's counter — one an earlier build's door recorded, which checked
-// nothing, or an edited one; `SetSelection` takes no such pick now — names an identity the counter
-// never stepped past, and a resume restarting from that counter would issue it again — to a frame
-// nobody picked, which a build would then honour as the pick (ADR 0070).
+// An edited document can hold a pick past the counter, which `SetSelection` would refuse. A resume
+// that restarted from the counter would issue that identity to a frame nobody picked, and a build
+// would honour it (ADR 0070).
 TEST_F(ResumedSession, NeverMintsACandidateIdentityAPickAlreadyNames) {
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
@@ -80,8 +77,8 @@ TEST_F(ResumedSession, NeverMintsACandidateIdentityAPickAlreadyNames) {
   SessionDocument document;
   ASSERT_TRUE(DecodeSessionDocument(written.value, document));
   const uint64_t unseen = document.nextCandidate;
-  ASSERT_TRUE(projects->WriteDocument(kProject, SelectionDocumentKey(node),
-                                      std::to_string(unseen)).ok());
+  ASSERT_TRUE(
+      projects->WriteDocument(kProject, SelectionDocumentKey(node), std::to_string(unseen)).ok());
 
   auto second_store = NewStore();
   FakeCameraAccess second_camera(second_store);
@@ -93,8 +90,8 @@ TEST_F(ResumedSession, NeverMintsACandidateIdentityAPickAlreadyNames) {
   }
 }
 
-// A new capture on a project keeps the picks the old one recorded — nothing deletes a document —
-// and its counter restarts in a new tab, so it would otherwise issue the ids those picks name.
+// Nothing deletes a document, so a new capture on a project keeps the old one's picks. Its counter
+// restarts in a new tab, and would issue the ids those picks name.
 TEST_F(ResumedSession, ABeginNeverMintsACandidateIdentityAPickAlreadyNames) {
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
@@ -114,8 +111,8 @@ TEST_F(ResumedSession, ABeginNeverMintsACandidateIdentityAPickAlreadyNames) {
   }
 }
 
-// Only an absent pick is no pick: one that cannot be read may name the very identity the counter
-// is about to issue, so neither door opens on it — and neither opens the camera first.
+// A pick that cannot be read may name the identity the counter is about to issue. Only an absent
+// one is no pick.
 TEST_F(ResumedSession, APickThatCannotBeReadRefusesBothDoors) {
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
@@ -135,8 +132,8 @@ TEST_F(ResumedSession, APickThatCannotBeReadRefusesBothDoors) {
   EXPECT_FALSE(second_camera.IsOpen()) << "a refused Begin left the camera open";
 }
 
-// No counter can step past the largest identity, so no capture can have issued it — and a document
-// naming one would leave the counter wrapped to zero, below every candidate it holds.
+// No counter can step past the largest identity. A document naming it would wrap the counter to
+// zero, below every candidate it holds.
 TEST_F(ResumedSession, RefusesADocumentCarryingTheLargestIdentity) {
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
@@ -146,34 +143,35 @@ TEST_F(ResumedSession, RefusesADocumentCarryingTheLargestIdentity) {
   ASSERT_TRUE(first.End().ok());
   auto written = projects->ReadDocument(kProject, kSessionDocumentKey);
   ASSERT_TRUE(written.ok());
-  const std::string tampered = SetField(written.value, "candidate", 1,
-                                        std::to_string(std::numeric_limits<uint64_t>::max()));
+  const std::string tampered =
+      SetField(written.value, "candidate", 1, std::to_string(std::numeric_limits<uint64_t>::max()));
   ASSERT_NE(tampered, written.value);
   SessionDocument document;
   EXPECT_FALSE(DecodeSessionDocument(tampered, document));
   EXPECT_FALSE(ParseSelectionDocument(std::to_string(std::numeric_limits<uint64_t>::max())));
-  // Nor any the page could not name exactly: an identity crosses to it as a double.
+  // Nor one the page could not name exactly: an identity crosses to it as a double.
   const std::string past = std::to_string(uint64_t{1} << 53);
   EXPECT_FALSE(DecodeSessionDocument(SetField(written.value, "candidate", 1, past), document));
   // A pick is stepped past, so it needs the headroom `Resume` does: below 2^52.
   EXPECT_FALSE(ParseSelectionDocument(std::to_string(uint64_t{1} << 52)));
   EXPECT_TRUE(ParseSelectionDocument(std::to_string((uint64_t{1} << 52) - 1)));
-  // The same for the other identities the document carries: past 2^53 the page and the spill sink
-  // would see a frame or a session as its neighbour.
+  // The same for the document's other identities: past 2^53 the page and the spill sink would read
+  // a frame or a session as its neighbour.
   EXPECT_FALSE(DecodeSessionDocument(SetField(written.value, "candidate", 3, past), document));
   EXPECT_FALSE(DecodeSessionDocument(SetField(written.value, "session", 1, past), document));
-  // A reader accepts every identity a counter may issue, up to the last below 2^53.
+  // Every identity a counter may issue is read, up to the last below 2^53.
   const std::string last = std::to_string((uint64_t{1} << 53) - 1);
   EXPECT_TRUE(DecodeSessionDocument(SetField(written.value, "candidate", 3, last), document));
   EXPECT_TRUE(DecodeSessionDocument(SetField(written.value, "session", 1, last), document));
 }
 
-// A pick no counter can step past is one no counter will reach either, and stepping past it would
-// leave this capture — and every later one in the tab — unable to take a frame. Written underneath
-// the manager, since `SetSelection` takes only a candidate a capture issued: these are edited picks.
-// Stepped past one well inside the bound, the capture resumes. Stepped past one short of it, the
-// next identity issued is the bound `Resume` refuses — the cost ADR 0070 names — and what it wrote
-// is still a document a build reads.
+// A pick no counter can step past is one no counter reaches either, and stepping past it would
+// leave every later capture in the tab unable to take a frame. Written underneath the manager,
+// because `SetSelection` takes only what a capture issued.
+//
+// Stepped past a pick well inside the bound, the capture resumes. Stepped past one short of it, the
+// next identity issued is the bound, which `Resume` refuses (ADR 0070). What it wrote is still a
+// document a build reads.
 TEST_F(ResumedSession, APickAtTheTopOfTheRangeLeavesTheCaptureAbleToTakeFrames) {
   auto store_with_sink = NewStore();
   FakeCameraAccess camera(store_with_sink);
@@ -182,17 +180,18 @@ TEST_F(ResumedSession, APickAtTheTopOfTheRangeLeavesTheCaptureAbleToTakeFrames) 
   const NodeId node = manager.GetPlan().value.nodes.front().id;
   ASSERT_TRUE(manager.End().ok());
   // A pick well inside the bound, the last a counter is stepped past and the first it is not, and
-  // picks that leave fewer identities than a burst takes, each of which, stepped past, left no burst
-  // able to finish.
+  // picks that leave fewer identities than a burst takes.
   const uint64_t top = uint64_t{1} << 53;
-  // The one short of the bound last: the counter it moves is the tab's, so every capture after it
-  // here would start where it left off.
-  struct Pick { uint64_t value; bool resumes; };
-  for (const auto& [pick, resumes] : {Pick{uint64_t{1} << 51, true}, Pick{uint64_t{1} << 52, true},
-                                      Pick{top - 5, true}, Pick{top - 2, true},
-                                      Pick{top - 1, true}, Pick{(uint64_t{1} << 52) - 1, false}}) {
-    ASSERT_TRUE(projects->WriteDocument(kProject, SelectionDocumentKey(node),
-                                        std::to_string(pick)).ok());
+  // The one short of the bound is last, because the counter it moves is the tab's.
+  struct Pick {
+    uint64_t value;
+    bool resumes;
+  };
+  for (const auto& [pick, resumes] :
+       {Pick{uint64_t{1} << 51, true}, Pick{uint64_t{1} << 52, true}, Pick{top - 5, true},
+        Pick{top - 2, true}, Pick{top - 1, true}, Pick{(uint64_t{1} << 52) - 1, false}}) {
+    ASSERT_TRUE(
+        projects->WriteDocument(kProject, SelectionDocumentKey(node), std::to_string(pick)).ok());
     ASSERT_TRUE(manager.Begin(kProject, Spec()).ok());
     EXPECT_TRUE(FireBurstOn(manager, clock, node, BurstSpec{}).ok()) << "pick " << pick;
     EXPECT_FALSE(manager.Candidates(node).value.empty()) << "pick " << pick;
@@ -205,19 +204,20 @@ TEST_F(ResumedSession, APickAtTheTopOfTheRangeLeavesTheCaptureAbleToTakeFrames) 
     SessionDocument document;
     EXPECT_TRUE(DecodeSessionDocument(written.value, document)) << "pick " << pick;
     if (!resumes) continue;
-    // And what it wrote is a document a reload resumes.
+    // What it wrote is a document a reload resumes.
     auto store = NewStore();
     FakeCameraAccess fresh_camera(store);
     CaptureSessionManager fresh = Manager({.camera = &fresh_camera, .frames = store.get()});
     auto resumed = fresh.Resume(kProject);
     EXPECT_TRUE(resumed.ok()) << "pick " << pick << ": " << resumed.status.detail;
-    if (resumed.ok()) { EXPECT_TRUE(fresh.End().ok()); }
+    if (resumed.ok()) {
+      EXPECT_TRUE(fresh.End().ok());
+    }
   }
 }
 
-// The review strip's door takes every frame a capture issued and no identity none did. A pick of
-// one nobody issued stepped the tab's counter past it, onto identities this door then refused — on
-// this project and every later one in the tab.
+// The review strip's door. An identity nobody issued would step the tab's counter past it, onto
+// identities this door refuses.
 TEST_F(ResumedSession, EveryCandidateACaptureIssuedCanBePickedAndNoUnissuedOneCan) {
   auto store_with_sink = NewStore();
   FakeImageCodecAccess codec(store_with_sink);
@@ -229,7 +229,8 @@ TEST_F(ResumedSession, EveryCandidateACaptureIssuedCanBePickedAndNoUnissuedOneCa
   const NodeId node = manager.GetPlan().value.nodes.front().id;
   for (const uint64_t unissued : {(uint64_t{1} << 51) - 1, (uint64_t{1} << 52) - 1}) {
     EXPECT_EQ(picker.SetSelection(kProject, node, CandidateId{unissued}).code,
-              StatusCode::InvalidArgument) << unissued;
+              StatusCode::InvalidArgument)
+        << unissued;
   }
   ASSERT_TRUE(FireBurstOn(manager, clock, node, BurstSpec{}).ok());
   ASSERT_FALSE(manager.Candidates(node).value.empty());
@@ -238,13 +239,13 @@ TEST_F(ResumedSession, EveryCandidateACaptureIssuedCanBePickedAndNoUnissuedOneCa
     EXPECT_TRUE(picker.SetSelection(kProject, node, candidate.id).ok()) << candidate.id.value;
     earlier.insert(candidate.id.value);
   }
-  // Nor the very next identity, which nothing has issued yet: the door stops at the counter.
+  // Nor the very next one: the door stops at the counter.
   EXPECT_EQ(picker.SetSelection(kProject, node, CandidateId{*earlier.rbegin() + 1}).code,
             StatusCode::InvalidArgument);
   ASSERT_TRUE(manager.End().ok());
 
-  // A pick below the counter moves it nowhere: a capture begun after one, on the same project,
-  // issues none of the identities the first did.
+  // A pick below the counter does not move it back: a capture begun after one issues none of the
+  // identities the first did.
   ASSERT_TRUE(picker.SetSelection(kProject, node, CandidateId{*earlier.begin()}).ok());
   ASSERT_TRUE(manager.Begin(kProject, Spec()).ok());
   ASSERT_TRUE(FireBurstOn(manager, clock, node, BurstSpec{}).ok());
@@ -263,8 +264,8 @@ TEST_F(ResumedSession, EveryCandidateACaptureIssuedCanBePickedAndNoUnissuedOneCa
   }
 }
 
-// A second capture in the same tab carries the counter on, so it hands the page no identity the
-// first one already did — a late pick for the first would otherwise name a frame of the second.
+// The counter is carried on within a tab, or a late pick for the first capture would name a frame
+// of the second.
 TEST_F(ResumedSession, ASecondCaptureInOneTabIssuesNoIdentityTheFirstDid) {
   auto store_with_sink = NewStore();
   FakeCameraAccess camera(store_with_sink);
@@ -273,7 +274,8 @@ TEST_F(ResumedSession, ASecondCaptureInOneTabIssuesNoIdentityTheFirstDid) {
   const NodeId node = manager.GetPlan().value.nodes.front().id;
   ASSERT_TRUE(FireBurstOn(manager, clock, node, BurstSpec{}).ok());
   std::set<uint64_t> earlier;
-  for (const Candidate& candidate : manager.Candidates(node).value) earlier.insert(candidate.id.value);
+  for (const Candidate& candidate : manager.Candidates(node).value)
+    earlier.insert(candidate.id.value);
   ASSERT_FALSE(earlier.empty());
   ASSERT_TRUE(manager.End().ok());
 
@@ -287,32 +289,38 @@ TEST_F(ResumedSession, ASecondCaptureInOneTabIssuesNoIdentityTheFirstDid) {
   }
 }
 
-// A counter is stepped past a stored identity only where half the range is left above it, which no
-// capture comes near issuing. Nearer the top, the counter could issue into what the reader refuses,
-// so `Resume` refuses the document instead. One within the bound resumes and captures, and what that
-// capture writes a build can read. Whether a reload can resume it too depends on how near the bound
-// it started: from well inside it, it can, and from one short of the bound — which only an edited
-// document holds — the next identity issued is the bound, which it refuses.
+// A counter is stepped past a stored identity only where half the range is left above it. Nearer
+// the top it could issue what the reader refuses, so `Resume` refuses the document. No capture
+// comes near that.
+//
+// One within the bound resumes and captures, and a build can read what it writes. A reload can
+// resume that too if it started well inside the bound. From one short of it the next identity
+// issued is the bound.
 TEST_F(ResumedSession, AResumeStepsPastNoIdentityThatLeavesNoHeadroom) {
-  // The session, a candidate and a frame, each one short of the bound and at it — and the candidate
-  // counter, which may stand one past the largest identity it would have issued. The values two
-  // review rounds reproduced with, just below the reader's own bound. And a counter well inside the
-  // bound, with the candidate it went on to issue, where a reload resumes what it wrote.
-  struct Case { std::string tag; size_t field; uint64_t value; bool headroom; bool resumesAgain; };
+  // The session, a candidate and a frame, each one short of the bound and at it, and at the
+  // reader's own bound. The candidate counter may stand one past the largest identity it would have
+  // issued. Last, a counter and a candidate well inside the bound.
+  struct Case {
+    std::string tag;
+    size_t field;
+    uint64_t value;
+    bool headroom;
+    bool resumesAgain;
+  };
   const uint64_t bound = uint64_t{1} << 52;
   const uint64_t picked = uint64_t{1} << 51;
   const uint64_t top = (uint64_t{1} << 53) - 1;
   const std::vector<Case> cases = {
-      {"session", 1, bound - 1, true, false},   {"session", 1, bound, false, false},
-      {"session", 1, top, false, false},        {"candidate", 1, bound - 1, true, false},
-      {"candidate", 1, bound, false, false},    {"candidate", 3, bound - 1, true, false},
-      {"candidate", 3, bound, false, false},    {"candidate", 3, top, false, false},
-      {"session", 2, bound, true, false},       {"session", 2, bound + 1, false, false},
-      {"session", 2, picked, true, true},       {"candidate", 1, picked, true, true},
+      {"session", 1, bound - 1, true, false}, {"session", 1, bound, false, false},
+      {"session", 1, top, false, false},      {"candidate", 1, bound - 1, true, false},
+      {"candidate", 1, bound, false, false},  {"candidate", 3, bound - 1, true, false},
+      {"candidate", 3, bound, false, false},  {"candidate", 3, top, false, false},
+      {"session", 2, bound, true, false},     {"session", 2, bound + 1, false, false},
+      {"session", 2, picked, true, true},     {"candidate", 1, picked, true, true},
   };
   for (const auto& [tag, field, value, headroom, resumesAgain] : cases) {
     SCOPED_TRACE(tag + " field " + std::to_string(field) + " = " + std::to_string(value));
-    // A capture of its own each time: the follow-up `Begin` below removes its photos.
+    // A capture of its own each time, because the `Begin` below removes its photos.
     auto first_store = NewStore();
     FakeCameraAccess first_camera(first_store);
     CaptureSessionManager first = Manager({.camera = &first_camera, .frames = first_store.get()});
@@ -322,8 +330,9 @@ TEST_F(ResumedSession, AResumeStepsPastNoIdentityThatLeavesNoHeadroom) {
     ASSERT_TRUE(first.End().ok());
     auto written = projects->ReadDocument(kProject, kSessionDocumentKey);
     ASSERT_TRUE(written.ok());
-    ASSERT_TRUE(projects->WriteDocument(kProject, kSessionDocumentKey,
-                                        SetField(written.value, tag, field, std::to_string(value)))
+    ASSERT_TRUE(projects
+                    ->WriteDocument(kProject, kSessionDocumentKey,
+                                    SetField(written.value, tag, field, std::to_string(value)))
                     .ok());
 
     auto store = NewStore();
@@ -332,9 +341,9 @@ TEST_F(ResumedSession, AResumeStepsPastNoIdentityThatLeavesNoHeadroom) {
     auto resumed = manager.Resume(kProject);
     if (!headroom) {
       EXPECT_EQ(resumed.status.code, StatusCode::Unsupported);
-      // Before anything with a side effect: no camera, and no counter stepped. The store's counts on from
-      // one capture to the next, so a frame adopted on the way to refusing would leave every later capture
-      // in the tab issuing what `Resume` refuses.
+      // Refused before any side effect. The store's counter goes on from one capture to the next,
+      // so a frame adopted before the refusal would leave every later capture in the tab issuing
+      // what `Resume` refuses.
       EXPECT_EQ(camera.Opens(), 0);
       constexpr ProjectId kOther{2};
       ASSERT_TRUE(projects->WriteDocument(kOther, "title", "another").ok());
@@ -346,13 +355,15 @@ TEST_F(ResumedSession, AResumeStepsPastNoIdentityThatLeavesNoHeadroom) {
       CaptureSessionManager other = Manager({.camera = &other_camera, .frames = other_store.get()});
       auto reloaded = other.Resume(kOther);
       EXPECT_TRUE(reloaded.ok()) << reloaded.status.detail;
-      if (reloaded.ok()) { EXPECT_TRUE(other.End().ok()); }
+      if (reloaded.ok()) {
+        EXPECT_TRUE(other.End().ok());
+      }
       continue;
     }
     ASSERT_TRUE(resumed.ok()) << resumed.status.detail;
     EXPECT_TRUE(FireBurstOn(manager, clock, node, BurstSpec{}).ok());
     ASSERT_TRUE(manager.End().ok());
-    // And a capture begun after it, whose session and frames follow on from the stepped counters.
+    // A capture begun after it follows on from the stepped counters.
     ASSERT_TRUE(manager.Begin(kProject, Spec()).ok());
     EXPECT_TRUE(FireBurstOn(manager, clock, node, BurstSpec{}).ok());
     ASSERT_TRUE(manager.End().ok());
@@ -366,14 +377,15 @@ TEST_F(ResumedSession, AResumeStepsPastNoIdentityThatLeavesNoHeadroom) {
     CaptureSessionManager again = Manager({.camera = &again_camera, .frames = again_store.get()});
     auto reloaded = again.Resume(kProject);
     EXPECT_TRUE(reloaded.ok()) << reloaded.status.detail;
-    if (reloaded.ok()) { EXPECT_TRUE(again.End().ok()); }
+    if (reloaded.ok()) {
+      EXPECT_TRUE(again.End().ok());
+    }
   }
 }
 
-// The counter a pick moved — one past the document's counter, written underneath the manager as an
-// earlier build's door or an edit could — is written down at once: behind it, a build started before
+// The counter is written down at once when a pick has moved it. Otherwise a build started before
 // the next burst reads the pick as newer than the document and refuses, while the strip shows the
-// ranking in force.
+// ranking.
 TEST_F(ResumedSession, AResumeWritesDownACounterAPickMoved) {
   auto first_store = NewStore();
   FakeCameraAccess first_camera(first_store);
@@ -387,8 +399,8 @@ TEST_F(ResumedSession, AResumeWritesDownACounterAPickMoved) {
   SessionDocument before;
   ASSERT_TRUE(DecodeSessionDocument(written.value, before));
   const uint64_t unseen = before.nextCandidate;
-  ASSERT_TRUE(projects->WriteDocument(kProject, SelectionDocumentKey(node),
-                                      std::to_string(unseen)).ok());
+  ASSERT_TRUE(
+      projects->WriteDocument(kProject, SelectionDocumentKey(node), std::to_string(unseen)).ok());
 
   auto second_store = NewStore();
   FakeCameraAccess second_camera(second_store);

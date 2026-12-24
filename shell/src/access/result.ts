@@ -1,9 +1,6 @@
 /**
- * The Result shape the core uses, on the JavaScript side.
- *
- * Mirrors contracts/ts/contracts.d.ts rather than re-deriving it: adapters are implementations of
- * C++ contracts, and a failure has to arrive at the core as a StatusCode it can branch on, not as
- * a thrown Error the boundary would have to catch and guess about (ADR 0006).
+ * The core's Result, for the adapters: a failure reaches the core as a StatusCode it can act on, and not as
+ * an Error that somebody would have to catch and interpret (ADR 0006).
  */
 import type { Result, Status, StatusCode } from '../../../contracts/ts/contracts';
 

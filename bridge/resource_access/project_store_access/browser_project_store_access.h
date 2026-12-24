@@ -4,14 +4,9 @@
 
 namespace sphanorama::bridge {
 
-// IProjectStoreAccess backed by the page's document host.
-//
-// The contract is synchronous and IndexedDB is not, so the host keeps every document resident in
-// memory and persists asynchronously behind it (ADR 0014). Reads are memory reads; a write is
-// visible immediately and durable shortly after.
-//
-// Making the contract async instead would push V12's volatility upward into every manager that
-// touches storage, which is the opposite of what the resource-access layer is for.
+// IProjectStoreAccess over the worker's document host. IndexedDB answers later and a port answers
+// within the call, so the host keeps every document in memory and saves it behind the call
+// (ADR 0014).
 class BrowserProjectStoreAccess final : public IProjectStoreAccess {
  public:
   Result<std::vector<ProjectId>> ListProjects() override;

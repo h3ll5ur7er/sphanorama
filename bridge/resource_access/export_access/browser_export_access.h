@@ -4,9 +4,9 @@
 
 namespace sphanorama::bridge {
 
-// IExportAccess over the page: the worker's host posts it the file, and the page shares or downloads it.
-// Only a page may do either, and a share only while a person's press is recent, so what comes of it is
-// known there and not here.
+// IExportAccess over the page: the worker's host posts it the file, and the page shares or
+// downloads it. Only a page may do either, and a share only while a person's press is recent, so
+// what comes of it is known there.
 class BrowserExportAccess final : public IExportAccess {
  public:
   Status Save(std::string_view filename, std::string_view mimeType,

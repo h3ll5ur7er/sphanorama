@@ -1,0 +1,3 @@
+BasedOnStyle: InheritParentConfig
+# The generator writes the types in the order in which these headers are included.
+SortIncludes: Never

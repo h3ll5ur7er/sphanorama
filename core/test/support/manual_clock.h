@@ -12,8 +12,8 @@ class ManualClock final : public IClock {
  public:
   int64_t MonotonicNs() override { return elapsed_ns_; }
 
-  // A step that is negative, or that would carry the clock past what an int64 of nanoseconds
-  // holds, is ignored: the overflow is undefined, so it cannot be checked for afterwards.
+  // A step that is negative, or that would carry the clock past an int64 of nanoseconds, is
+  // ignored: that overflow is undefined.
   void AdvanceMs(int64_t ms) {
     if (ms <= 0 || ms > (std::numeric_limits<int64_t>::max() - elapsed_ns_) / kNsPerMs) return;
     elapsed_ns_ += ms * kNsPerMs;

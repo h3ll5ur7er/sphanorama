@@ -15,6 +15,8 @@ Status NullMotionSensorAccess::Start(int32_t) {
 Result<int32_t> NullMotionSensorAccess::Drain(std::span<ImuSample>) {
   return Err<int32_t>(StatusCode::FailedPrecondition, kComponent, "sensor is not running");
 }
-Status NullMotionSensorAccess::Stop() { return Status::Ok(); }
+Status NullMotionSensorAccess::Stop() {
+  return Status::Ok();
+}
 
 }  // namespace sphanorama

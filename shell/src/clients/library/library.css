@@ -1,17 +1,62 @@
 /* The captures on this phone: what each one is on the left, and what to do with it on the right. */
-#library h2 { margin: 1rem 0 0.5rem; font-size: 1rem; }
-#library h2:focus { outline: none; }
-#library-list { list-style: none; margin: 0; padding: 0; }
-#library-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 16px;
-  padding: 12px 0; border-top: 1px solid rgba(147, 166, 163, .3); }
-#library-list p { margin: 0; }
-.capture-title { font-weight: 500; }
-.capture-state { grid-column: 1; color: var(--muted); }
-.capture-buttons { grid-column: 2; grid-row: 1 / 3; align-self: center; display: flex; gap: 20px; }
-.capture-record { grid-column: 1 / 3; justify-self: start; margin-top: 12px; }
-.capture-ask { grid-column: 1 / 3; display: flex; flex-wrap: wrap; gap: 12px 32px; margin-top: 12px; }
-.capture-ask p { flex-basis: 100%; }
+#library h2 {
+  margin: 1rem 0 0.5rem;
+  font-size: 1rem;
+}
+#library h2:focus {
+  outline: none;
+}
+#library-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+#library-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 16px;
+  padding: 12px 0;
+  border-top: 1px solid rgba(147, 166, 163, 0.3);
+}
+#library-list p {
+  margin: 0;
+}
+.capture-title {
+  font-weight: 500;
+}
+.capture-state {
+  grid-column: 1;
+  color: var(--muted);
+}
+.capture-buttons {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  align-self: center;
+  display: flex;
+  gap: 20px;
+}
+.capture-record {
+  grid-column: 1 / 3;
+  justify-self: start;
+  margin-top: 12px;
+}
+.capture-ask {
+  grid-column: 1 / 3;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 32px;
+  margin-top: 12px;
+}
+.capture-ask p {
+  flex-basis: 100%;
+}
 /* The answer that costs nothing stands out, as it does before a start. */
-.capture-ask p + button { background: var(--accent); color: var(--bg); }
+.capture-ask p + button {
+  background: var(--accent);
+  color: var(--bg);
+}
 /* Restated, because the `display` above outranks the browser's own rule for `hidden`. */
-.capture-buttons[hidden], .capture-ask[hidden] { display: none; }
+.capture-buttons[hidden],
+.capture-ask[hidden] {
+  display: none;
+}

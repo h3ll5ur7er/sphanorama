@@ -30,20 +30,24 @@ const BROWSER: Stores = {
 };
 
 export async function readStoredCapture(
-  project: ProjectId, stores: Stores = BROWSER): Promise<StoredCapture> {
+  project: ProjectId,
+  stores: Stores = BROWSER,
+): Promise<StoredCapture> {
   const documents = new Map<string, string>();
   for (const [key, text] of Object.entries(await stores.documents())) {
     if (key.startsWith(`${project}/`)) documents.set(key.slice(`${project}/`.length), text);
   }
   const directory = await stores.directory();
   const photos = new Map<number, Blob>();
-  const [bytes, ...copies] = await Promise.all(filesOf(project).map(async (name) => {
-    try {
-      return await (await directory.getFileHandle(name)).getFile();
-    } catch {
-      return new Blob();  // A capture without photos has no files.
-    }
-  }));
+  const [bytes, ...copies] = await Promise.all(
+    filesOf(project).map(async (name) => {
+      try {
+        return await (await directory.getFileHandle(name)).getFile();
+      } catch {
+        return new Blob(); // A capture without photos has no files.
+      }
+    }),
+  );
   // Two copies, of which one can be cut short: the whole one with the higher count is in force (ADR 0097).
   const read = await Promise.all(copies.map(async (copy) => parseIndex(await copy.text())));
   const [index] = read.filter((copy) => copy !== null).sort((a, b) => b.n - a.n);

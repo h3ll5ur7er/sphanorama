@@ -18,10 +18,11 @@ const urlOf = (asked: string | Request) => new URL(typeof asked === 'string' ? a
  * The browser: a network and caches. `network` answers a request by its address and by how the browser's
  * own cache is to be used, and is asked for one that is `held` in no cache.
  */
-function browser({ held = {} as Record<string, Record<string, string>>,
-  network = (_url: string, _how: RequestCache): Response => new Response('this page') } = {}) {
-  const stores = new Map(Object.entries(held).map(([name, files]) =>
-    [name, new Map(Object.entries(files))]));
+function browser({
+  held = {} as Record<string, Record<string, string>>,
+  network = (_url: string, _how: RequestCache): Response => new Response('this page'),
+} = {}) {
+  const stores = new Map(Object.entries(held).map(([name, files]) => [name, new Map(Object.entries(files))]));
   const asked: [url: string, how: RequestCache][] = [];
   const get = async (request: string | Request) => {
     const how = typeof request === 'string' ? 'default' : request.cache;
@@ -38,8 +39,11 @@ function browser({ held = {} as Record<string, Record<string, string>>,
       await put(request, response);
     };
     return {
-      put, add,
-      addAll: async (all: Request[]) => { await Promise.all(all.map(add)); },
+      put,
+      add,
+      addAll: async (all: Request[]) => {
+        await Promise.all(all.map(add));
+      },
       match: async (request: string | Request, { ignoreSearch = false } = {}) => {
         const url = new URL(urlOf(request));
         if (ignoreSearch) url.search = '';
@@ -70,16 +74,27 @@ function browser({ held = {} as Record<string, Record<string, string>>,
     .replace('__NAMED_BY_CONTENT__', JSON.stringify([CORE]))
     .replace('__SAME_NAME__', JSON.stringify([PAGE]));
   const handlers = new Map<string, (event: unknown) => void>();
-  new Function('self', 'caches', 'fetch', source)({
-    addEventListener: (type: string, handler: (event: unknown) => void) => { handlers.set(type, handler); },
-    skipWaiting() {},
-    clients: { claim: async () => {} },
-    location: new URL(`${HOME}sw.js`),
-  }, caches, get);
+  new Function('self', 'caches', 'fetch', source)(
+    {
+      addEventListener: (type: string, handler: (event: unknown) => void) => {
+        handlers.set(type, handler);
+      },
+      skipWaiting() {},
+      clients: { claim: async () => {} },
+      location: new URL(`${HOME}sw.js`),
+    },
+    caches,
+    get,
+  );
 
-  const during = (type: string) => new Promise<unknown>((resolve, reject) => {
-    handlers.get(type)!({ waitUntil: (work: Promise<unknown>) => { work.then(resolve, reject); } });
-  });
+  const during = (type: string) =>
+    new Promise<unknown>((resolve, reject) => {
+      handlers.get(type)!({
+        waitUntil: (work: Promise<unknown>) => {
+          work.then(resolve, reject);
+        },
+      });
+    });
   return {
     asked,
     install: () => during('install'),
@@ -89,7 +104,9 @@ function browser({ held = {} as Record<string, Record<string, string>>,
       let answer: Promise<Response> | null = null;
       handlers.get('fetch')!({
         request: { url, mode, method, cache: 'default' },
-        respondWith: (response: Promise<Response>) => { answer = response; },
+        respondWith: (response: Promise<Response>) => {
+          answer = response;
+        },
       });
       return answer === null ? null : (await (answer as Promise<Response>)).text();
     },
@@ -109,7 +126,7 @@ describe('the service worker install', () => {
     expect(Object.keys(at.cached()[MINE]).sort()).toEqual([CORE, PAGE]);
   });
 
-  it('asks for nothing that an earlier deploy\'s cache has under the same content name', async () => {
+  it("asks for nothing that an earlier deploy's cache has under the same content name", async () => {
     const at = browser({ held: { [LAST]: { [CORE]: 'the core', [PAGE]: 'last page' } } });
     await at.install();
     expect(at.asked.map(([url]) => url)).toEqual([PAGE]);
@@ -118,19 +135,22 @@ describe('the service worker install', () => {
 
   it('asks the site again where the browser remembers that a file was not there', async () => {
     // From a launch while the deploy had arrived in part.
-    const at = browser({ network: (_url, how) => (how === 'force-cache'
-      ? new Response('', { status: 404 }) : new Response('this page')) });
+    const at = browser({
+      network: (_url, how) =>
+        how === 'force-cache' ? new Response('', { status: 404 }) : new Response('this page'),
+    });
     await at.install();
     expect(Object.keys(at.cached()[MINE])).toContain(CORE);
   });
 
   it('fails where a file is missing, so that the last deploy stays in charge', async () => {
-    const at = browser({ network: (url) => (url === CORE
-      ? new Response('', { status: 404 }) : new Response('this page')) });
+    const at = browser({
+      network: (url) => (url === CORE ? new Response('', { status: 404 }) : new Response('this page')),
+    });
     await expect(at.install()).rejects.toThrow();
   });
 
-  it('fails where the site still answers with another deploy\'s page', async () => {
+  it("fails where the site still answers with another deploy's page", async () => {
     // It names files that this cache lacks, and the app would open to nothing for as long as it is kept.
     const at = browser({ network: () => new Response('last page') });
     await expect(at.install()).rejects.toThrow();
@@ -150,7 +170,12 @@ describe('the service worker, once it is in charge', () => {
   };
 
   it.each([HOME, PAGE, `${HOME}?record`])('opens %s without the network', async (url) => {
-    const at = browser({ held, network: () => { throw new TypeError('no network'); } });
+    const at = browser({
+      held,
+      network: () => {
+        throw new TypeError('no network');
+      },
+    });
     expect(await at.load(url, 'navigate')).toBe('this page');
     expect(at.asked).toEqual([]);
   });

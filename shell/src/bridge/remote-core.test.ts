@@ -1,9 +1,5 @@
-// The page's end of the worker boundary (ADR 0019).
-//
-// What is worth testing here is the part that is hand-written rather than generated: requests are
-// paired with their answers by a number, and a protocol that gets that wrong returns one call's
-// result to another caller — which looks like a core that is subtly wrong rather than a page that
-// mixed up two replies.
+// The page's end of the worker (ADR 0019): a request is paired with its answer by a number, and with the
+// wrong one a call would get the answer of another, which looks like a core that is a little wrong.
 import { describe, expect, it, vi } from 'vitest';
 
 import { connectCore, type WorkerLike } from './remote-core';
@@ -12,22 +8,26 @@ import type { FromWorker, ToWorker } from './protocol';
 /** A worker that records what it was sent and replies only when the test says so. */
 function fakeWorker() {
   const sent: { message: ToWorker; transfer?: Transferable[] }[] = [];
-  // Kept per type rather than in one slot. A single variable was enough while `message` was the
-  // only event listened for, and would now silently drop it: the error handlers register after it
-  // and the last one would win, so the tests that matter would pass against a page that never
-  // heard a reply.
+  // By type, because the errors have listeners too.
   const listeners = new Map<string, (event: never) => void>();
   let terminated = false;
 
   const worker: WorkerLike = {
-    postMessage(message, transfer) { sent.push({ message, transfer }); },
-    addEventListener(type: string, handler: (event: never) => void) { listeners.set(type, handler); },
-    terminate() { terminated = true; },
+    postMessage(message, transfer) {
+      sent.push({ message, transfer });
+    },
+    addEventListener(type: string, handler: (event: never) => void) {
+      listeners.set(type, handler);
+    },
+    terminate() {
+      terminated = true;
+    },
   } as WorkerLike;
 
   const reply = (message: FromWorker) =>
-    (listeners.get('message') as ((e: MessageEvent<FromWorker>) => void) | undefined)?.(
-      { data: message } as MessageEvent<FromWorker>);
+    (listeners.get('message') as ((e: MessageEvent<FromWorker>) => void) | undefined)?.({
+      data: message,
+    } as MessageEvent<FromWorker>);
   const raise = (type: 'error' | 'messageerror', event?: unknown) =>
     (listeners.get(type) as ((e: unknown) => void) | undefined)?.(event);
   const seqOf = (kind: ToWorker['kind']) => {
@@ -35,63 +35,51 @@ function fakeWorker() {
     return found && 'seq' in found.message ? found.message.seq : -1;
   };
   // Boot is answered eagerly, since connectCore cannot return until it is.
-  const boot = async (methods: string[] = ['ProjectManager.list']) => {
+  const boot = async (said: Partial<Extract<FromWorker, { kind: 'booted' }>> = {}) => {
     const connecting = connectCore(worker, 'https://example.test/core.js');
     await Promise.resolve();
-    reply({ kind: 'booted', seq: seqOf('boot'), methods, spill: true, sameContracts: true });
+    reply({
+      kind: 'booted',
+      seq: seqOf('boot'),
+      methods: ['ProjectManager.list'],
+      spill: true,
+      sameContracts: true,
+      motionSampleLayout: null,
+      storageError: null,
+      readsVideoFrames: false,
+      ...said,
+    });
     return connecting;
   };
   return { worker, sent, reply, raise, seqOf, boot, wasTerminated: () => terminated };
 }
 
-describe('the core\'s motion layout', () => {
-  it('reaches the page from the worker\'s boot, unknown from a worker too old to send it',
-     async () => {
-    // Not this page's own layout, which a worker that answered it whenever one was sent would pass.
+describe("the core's motion layout", () => {
+  it("reaches the page from the worker's boot, and that the core named none", async () => {
+    // Not this page's own layout, which a page that answered it for any other would pass.
     for (const motionSampleLayout of [7, null]) {
-      const w = fakeWorker();
-      const connecting = connectCore(w.worker, 'https://example.test/core.js');
-      await Promise.resolve();
-      w.reply({
-        kind: 'booted', seq: w.seqOf('boot'), methods: [], spill: true, sameContracts: true,
-        motionSampleLayout,
-      });
-      const { remote } = await connecting;
+      const { remote } = await fakeWorker().boot({ motionSampleLayout });
       expect(remote.motionSampleLayout()).toBe(motionSampleLayout);
     }
   });
 });
 
-describe('whether the core was made from this page\'s contracts', () => {
+describe("whether the core was made from this page's contracts", () => {
   it('reaches the page as the worker found it', async () => {
     for (const sameContracts of [true, false]) {
-      const w = fakeWorker();
-      const connecting = connectCore(w.worker, 'https://example.test/core.js');
-      await Promise.resolve();
-      w.reply({ kind: 'booted', seq: w.seqOf('boot'), methods: [], spill: true,
-                sameContracts });
-      expect((await connecting).core.sameContracts()).toBe(sameContracts);
+      const { core } = await fakeWorker().boot({ sameContracts });
+      expect(core.sameContracts()).toBe(sameContracts);
     }
   });
 });
 
-describe('the document store\'s load', () => {
-  it('reaches the page as the worker said it, and as none from a worker that said nothing',
-     async () => {
+describe("the document store's load", () => {
+  it('reaches the page as the worker said it', async () => {
     // The core cannot say this: its store runs from memory when the database would not open, so
     // the listing is empty and nothing fails (ADR 0078).
-    for (const [storageError, expected] of [
-      ['VersionError', 'VersionError'], [null, null], [undefined, null],
-    ] as const) {
-      const w = fakeWorker();
-      const connecting = connectCore(w.worker, 'https://example.test/core.js');
-      await Promise.resolve();
-      w.reply({
-        kind: 'booted', seq: w.seqOf('boot'), methods: [], spill: true, sameContracts: true,
-        ...(storageError === undefined ? {} : { storageError }),
-      });
-      const { remote } = await connecting;
-      expect(remote.storageError()).toBe(expected);
+    for (const storageError of ['VersionError', null]) {
+      const { remote } = await fakeWorker().boot({ storageError });
+      expect(remote.storageError()).toBe(storageError);
     }
   });
 });
@@ -105,16 +93,14 @@ describe('connecting', () => {
 
   it('reports the methods the worker published rather than a list of its own', async () => {
     const w = fakeWorker();
-    const { core } = await w.boot(['ProjectManager.list', 'CaptureSessionManager.armBurst']);
+    const { core } = await w.boot({ methods: ['ProjectManager.list', 'CaptureSessionManager.armBurst'] });
     expect(core.methods()).toEqual(['ProjectManager.list', 'CaptureSessionManager.armBurst']);
   });
 });
 
 describe('pairing answers with the calls that asked for them', () => {
   it('does not hand one call the answer to another', async () => {
-    // The failure this prevents is not a crash. Two calls in flight and a protocol that pairs
-    // them by arrival order returns B's bytes to A, which decodes into a plausible wrong value
-    // and surfaces as the core being wrong somewhere else entirely.
+    // Paired in the order they arrive, A would get B's bytes, which decode into a value that looks right.
     const w = fakeWorker();
     const { core } = await w.boot();
 
@@ -127,7 +113,7 @@ describe('pairing answers with the calls that asked for them', () => {
     const seqB = (calls[1].message as Extract<ToWorker, { kind: 'call' }>).seq;
     expect(seqA).not.toBe(seqB);
 
-    // Answered out of order, which is the whole point: the worker is free to.
+    // Answered out of order, as the worker may.
     w.reply({ kind: 'result', seq: seqB, bytes: new Uint8Array([0xbb]) });
     w.reply({ kind: 'result', seq: seqA, bytes: new Uint8Array([0xaa]) });
 
@@ -136,8 +122,7 @@ describe('pairing answers with the calls that asked for them', () => {
   });
 
   it('rejects with the reason the worker gave, not a generic one', async () => {
-    // Startup is three failures now — the worker starts, the module loads, the store opens — so
-    // the detail is what tells the client which, and replacing it would lose that.
+    // The worker, the module and the store can each fail to start, and the detail says which.
     const w = fakeWorker();
     const { core } = await w.boot();
     const call = core.call('ProjectManager.list', new Uint8Array());
@@ -156,8 +141,7 @@ describe('pairing answers with the calls that asked for them', () => {
 
 describe('the pushes', () => {
   it('hands the IMU buffer over by transfer rather than copying it', async () => {
-    // A batch crosses at sensor rate. Transferred it costs the same at any length; cloned it
-    // would pay per sample, which is the thing this boundary cannot afford to do per frame.
+    // A batch crosses at the rate of the sensor. Transferred, it costs the same at any length.
     const w = fakeWorker();
     const { remote } = await w.boot();
     const doubles = new Float64Array([1, 2, 3]);
@@ -171,8 +155,10 @@ describe('the pushes', () => {
     const w = fakeWorker();
     const { remote } = await w.boot();
     remote.setCamera(null);
-    expect(w.sent.find((entry) => entry.message.kind === 'camera')!.message)
-      .toMatchObject({ kind: 'camera', opened: null });
+    expect(w.sent.find((entry) => entry.message.kind === 'camera')!.message).toMatchObject({
+      kind: 'camera',
+      opened: null,
+    });
   });
 });
 
@@ -201,9 +187,8 @@ describe('what the worker asks back', () => {
   });
 
   it('hands a change that came before anyone listened to whoever listens next', async () => {
-    // A push can land before the page registers, a database lost during the boot for one, and
-    // the host announces only changes, so it is kept and replayed: a late handler hears the
-    // store's state rather than a silence that reads as "saving".
+    // One can come before the page listens, for a database that was lost during the boot. The host says
+    // only what changes, so it is kept and told to a listener that comes late.
     const w = fakeWorker();
     const { remote } = await w.boot();
     w.reply({ kind: 'persisting', failing: 'QuotaExceededError' });
@@ -245,10 +230,8 @@ describe('what the worker asks back', () => {
 
 describe('a worker that stops answering', () => {
   it('fails the calls in flight instead of leaving them pending for ever', async () => {
-    // The failure this exists for is the quietest one: a worker script that 404s or throws at the
-    // top level never replies, and `main()` awaits the boot — so the page sat on its loading
-    // screen with nothing shown, because the code that writes the failure UI is downstream of the
-    // await that never returned.
+    // A worker whose script is not there, or throws as it loads, never answers. The page waits for the
+    // boot, and would stay on its loading line.
     const w = fakeWorker();
     const core = await w.boot();
     const inFlight = core.remote.flush();
@@ -275,8 +258,8 @@ describe('a worker that stops answering', () => {
   });
 
   it('says the store is not saving, since a worker that died took its unsaved writes', async () => {
-    // The host's persists ran in the worker, and so did the documents it had not persisted yet:
-    // a page that kept saying "saving" after the death would be saying it of nothing (ADR 0079).
+    // Documents were saved in the worker, and it had some that were not saved yet, so the page may not go
+    // on saying that they are being kept (ADR 0079).
     const w = fakeWorker();
     const core = await w.boot();
     const heard: Array<string | null> = [];
@@ -319,9 +302,8 @@ describe('a worker that stops answering', () => {
   });
 
   it('treats an undeserialisable message as the same kind of death', async () => {
-    // `messageerror` means a reply arrived and could not be read. It carries no sequence number,
-    // so there is no call to fail in particular — and the one that was waiting for it never hears
-    // anything otherwise.
+    // `messageerror` is an answer that could not be read. It has no number, so nobody can tell which call
+    // was waiting for it.
     const w = fakeWorker();
     const core = await w.boot();
     const inFlight = core.remote.flush();
@@ -344,8 +326,7 @@ describe('a worker that stops answering', () => {
 
 describe('pushing a frame', () => {
   it('hands the pixels over by transfer rather than copying them', async () => {
-    // A grabbed frame is megabytes. Structured-cloning one per burst frame would cost more than
-    // the copy into the frame store that this exists to make possible.
+    // A picture is megabytes, and one that is not transferred is copied.
     const w = fakeWorker();
     const core = await w.boot();
     const bytes = new Uint8Array(4 * 3 * 4);
@@ -368,7 +349,7 @@ describe('pushing a frame', () => {
   });
 });
 
-describe('pushing a frame of the browser\'s own', () => {
+describe("pushing a frame of the browser's own", () => {
   it('hands it over by transfer, so that the camera waits for one owner', async () => {
     const w = fakeWorker();
     const { remote } = await w.boot();
@@ -378,27 +359,15 @@ describe('pushing a frame of the browser\'s own', () => {
   });
 
   it('is for a worker that said it can read one', async () => {
-    for (const [said, expected] of [[true, true], [false, false], [undefined, false]] as const) {
-      const w = fakeWorker();
-      const connecting = connectCore(w.worker, 'https://example.test/core.js');
-      await Promise.resolve();
-      w.reply({
-        kind: 'booted', seq: w.seqOf('boot'), methods: [], spill: true, sameContracts: true,
-        ...(said === undefined ? {} : { readsVideoFrames: said }),
-      });
-      expect((await connecting).remote.readsVideoFrames()).toBe(expected);
+    for (const readsVideoFrames of [true, false]) {
+      const { remote } = await fakeWorker().boot({ readsVideoFrames });
+      expect(remote.readsVideoFrames()).toBe(readsVideoFrames);
     }
   });
 
   it('is over once the worker could not read one', async () => {
     const w = fakeWorker();
-    const connecting = connectCore(w.worker, 'https://example.test/core.js');
-    await Promise.resolve();
-    w.reply({
-      kind: 'booted', seq: w.seqOf('boot'), methods: [], spill: true, sameContracts: true,
-      readsVideoFrames: true,
-    });
-    const { remote } = await connecting;
+    const { remote } = await w.boot({ readsVideoFrames: true });
     expect(remote.readsVideoFrames()).toBe(true);
     w.reply({ kind: 'unreadableFrame' });
     expect(remote.readsVideoFrames()).toBe(false);
@@ -410,11 +379,16 @@ describe('a file from the core', () => {
     const w = fakeWorker();
     const { remote } = await w.boot();
     const said: string[] = [];
-    remote.onFile((file) => { said.push(file.name); });
-    const written = remote.call('ProjectManager.export', new Uint8Array())
-      .then(() => { said.push('answered'); });
-    w.reply({ kind: 'file',
-      file: { name: 'sphere.jpg', type: 'image/jpeg', share: true, bytes: new Uint8Array(3) } });
+    remote.onFile((file) => {
+      said.push(file.name);
+    });
+    const written = remote.call('ProjectManager.export', new Uint8Array()).then(() => {
+      said.push('answered');
+    });
+    w.reply({
+      kind: 'file',
+      file: { name: 'sphere.jpg', type: 'image/jpeg', share: true, bytes: new Uint8Array(3) },
+    });
     w.reply({ kind: 'result', seq: w.seqOf('call'), bytes: new Uint8Array() });
     await written;
     expect(said).toEqual(['sphere.jpg', 'answered']);
@@ -423,10 +397,8 @@ describe('a file from the core', () => {
 
 describe('a boot that fails', () => {
   it('terminates the worker, so its exclusive OPFS handle does not outlive the attempt', async () => {
-    // The failure that makes this matter is a boot that gets far enough to open the spill handle
-    // and then throws importing the module. `connectCore` has nothing to return, so nobody holds
-    // a reference to the worker and nobody can stop it — and a sync access handle is exclusive,
-    // so the next attempt to open the same file is blocked by the page's own orphan.
+    // A boot can open the files and then fail on the module. Nobody else has this worker to end it, and its
+    // files stay locked, for this page too.
     const w = fakeWorker();
     const connecting = connectCore(w.worker, 'https://example.test/core.js');
     await Promise.resolve();

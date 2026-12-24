@@ -6,19 +6,25 @@ function rig() {
   const asked: { answer(): void; refuse(): void }[] = [];
   const state = { on: 0, released: 0 };
   const screen = createScreenWake({
-    request: () => new Promise<WakeLockSentinel>((resolve, reject) => {
-      asked.push({
-        answer() {
-          state.on += 1;
-          resolve({
-            release: async () => { state.on -= 1; state.released += 1; },
-          } as unknown as WakeLockSentinel);
-        },
-        refuse: () => reject(new DOMException('battery saver', 'NotAllowedError')),
-      });
-    }),
+    request: () =>
+      new Promise<WakeLockSentinel>((resolve, reject) => {
+        asked.push({
+          answer() {
+            state.on += 1;
+            resolve({
+              release: async () => {
+                state.on -= 1;
+                state.released += 1;
+              },
+            } as unknown as WakeLockSentinel);
+          },
+          refuse: () => reject(new DOMException('battery saver', 'NotAllowedError')),
+        });
+      }),
   });
-  const settle = async () => { for (let i = 0; i < 10; i += 1) await Promise.resolve(); };
+  const settle = async () => {
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+  };
   return { screen, asked, state, settle };
 }
 
@@ -83,8 +89,15 @@ describe('keeping the screen on', () => {
   it('does nothing in a browser that has no such lock, or throws at being asked', async () => {
     const { settle } = rig();
     const none = createScreenWake(undefined);
-    expect(() => { none.keepOn(true); none.keepOn(false); }).not.toThrow();
-    const throwing = createScreenWake({ request: () => { throw new TypeError('no'); } });
+    expect(() => {
+      none.keepOn(true);
+      none.keepOn(false);
+    }).not.toThrow();
+    const throwing = createScreenWake({
+      request: () => {
+        throw new TypeError('no');
+      },
+    });
     expect(() => throwing.keepOn(true)).not.toThrow();
     await settle();
   });

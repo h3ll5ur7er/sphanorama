@@ -1,5 +1,5 @@
-// A `FrameRef` is a value its caller fills in, so every engine that reads one may be handed a lie. They
-// are asked together here, because they are only safe while they agree.
+// A `FrameRef` is a value its caller fills in, so every engine that reads one may be handed a lie.
+// They are asked together because they are only safe while they agree.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -81,13 +81,13 @@ class Reader {
       lie.tell(handle);
       const Status refused = Read(handle);
       EXPECT_EQ(refused.code, lie.refused) << lie.name << ": " << refused.detail;
-      EXPECT_EQ(store.ResidencyOf(frame).value, Residency::HeapEncoded)
+      EXPECT_EQ(store.ResidencyOf(frame).value, Residency::HeapUnpinned)
           << lie.name << " left the frame pinned";
     }
-    // And the truth is read, by the engine that refused all of those.
+    // The truth is read, by the engine that refused all of those.
     const Status read = Read(frame);
     EXPECT_TRUE(read.ok()) << read.detail;
-    EXPECT_EQ(store.ResidencyOf(frame).value, Residency::HeapEncoded);
+    EXPECT_EQ(store.ResidencyOf(frame).value, Residency::HeapUnpinned);
   }
 
   FrameRef Textured(PixelFormat format) {
@@ -127,7 +127,7 @@ class Extracting final : public Reader {
 
 class Matching : public Reader {
  public:
-  explicit Matching(FrameRef FeatureSet::*rows) : rows_(rows) {}
+  explicit Matching(FrameRef FeatureSet::* rows) : rows_(rows) {}
 
  private:
   FrameRef Frame() override {
@@ -145,7 +145,7 @@ class Matching : public Reader {
   }
 
   FeatureRegistrationEngine engine_{store, FeatureDetector::Orb};
-  FrameRef FeatureSet::*rows_;
+  FrameRef FeatureSet::* rows_;
   FeatureSet set_;
 };
 
@@ -155,8 +155,8 @@ class Composing final : public Reader {
     solution.frames = {handle.id};
     solution.rotations = {Quat{1, 0, 0, 0}};
     // The lens of the frame the handle describes, so that the shape is not refused as the lens's.
-    solution.intrinsics = LensFromFieldOfView(66.0, 66.0, std::max(handle.width, 1),
-                                              std::max(handle.height, 1));
+    solution.intrinsics =
+        LensFromFieldOfView(66.0, 66.0, std::max(handle.width, 1), std::max(handle.height, 1));
     NearestCentreCompositionEngine engine{store};
     const Result<FrameRef> preview = WholePreview(engine, store, solution, std::vector{handle}, 64);
     if (preview.ok()) {

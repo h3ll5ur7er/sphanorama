@@ -32,7 +32,9 @@ export function describeAttitude(orientation: Quat): string {
   // Roll against the level cell that shares this direction: from its horizontal +X axis to the
   // camera's, about the viewing axis. At a pole that reference is arbitrary, and still a number.
   const level: Vec3 = {
-    x: Math.cos(azimuth / RAD_TO_DEG), y: 0, z: -Math.sin(azimuth / RAD_TO_DEG),
+    x: Math.cos(azimuth / RAD_TO_DEG),
+    y: 0,
+    z: -Math.sin(azimuth / RAD_TO_DEG),
   };
   const here = rightEdge(orientation);
   const roll = Math.atan2(dot(cross(level, here), aim), dot(level, here)) * RAD_TO_DEG;

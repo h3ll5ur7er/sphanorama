@@ -4,17 +4,25 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
-  GRAB_MAX_EDGE, createFrameSender, createVideoFrameReader, type DrawTarget, type FrameTaker,
+  GRAB_MAX_EDGE,
+  createFrameSender,
+  createVideoFrameReader,
+  type DrawTarget,
+  type FrameTaker,
   type GrabbedFrame,
 } from './preview-frame';
 
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 /** A canvas that records what it was asked to draw and returns pixels of a known colour. */
 function fakeCanvas(fill = 0x40) {
   const draws: { width: number; height: number }[] = [];
   const target: DrawTarget = {
-    draw(_source, width, height) { draws.push({ width, height }); },
+    draw(_source, width, height) {
+      draws.push({ width, height });
+    },
     read: (width, height) => new Uint8ClampedArray(width * height * 4).fill(fill),
   };
   return { target, draws };
@@ -34,13 +42,17 @@ function browserFrames(size?: { width: number; height: number }, turned = true) 
     closed = false;
     displayWidth: number;
     displayHeight: number;
-    constructor(source: { videoWidth?: number; videoHeight?: number },
-                init: { codedWidth?: number; codedHeight?: number } = {}) {
+    constructor(
+      source: { videoWidth?: number; videoHeight?: number },
+      init: { codedWidth?: number; codedHeight?: number } = {},
+    ) {
       this.displayWidth = size?.width ?? source.videoWidth ?? init.codedWidth ?? 0;
       this.displayHeight = size?.height ?? source.videoHeight ?? init.codedHeight ?? 0;
       made.push(this);
     }
-    close() { this.closed = true; }
+    close() {
+      this.closed = true;
+    }
   }
   if (turned) Object.defineProperty(Frame.prototype, 'rotation', { get: () => 0 });
   vi.stubGlobal('VideoFrame', Frame);
@@ -51,15 +63,19 @@ function taker(reads: boolean) {
   const grabbed: GrabbedFrame[] = [];
   const frames: VideoFrame[] = [];
   const it: FrameTaker = {
-    pushFrame: (frame) => { grabbed.push(frame); },
-    pushVideoFrame: (frame) => { frames.push(frame); },
+    pushFrame: (frame) => {
+      grabbed.push(frame);
+    },
+    pushVideoFrame: (frame) => {
+      frames.push(frame);
+    },
     readsVideoFrames: () => reads,
   };
   return { it, grabbed, frames };
 }
 
-describe('sending the viewfinder\'s picture', () => {
-  it('hands over the browser\'s own frame, and reads nothing back', () => {
+describe("sending the viewfinder's picture", () => {
+  it("hands over the browser's own frame, and reads nothing back", () => {
     const made = browserFrames();
     const { target, draws } = fakeCanvas();
     const to = taker(true);
@@ -77,32 +93,54 @@ describe('sending the viewfinder\'s picture', () => {
     const lying = browserFrames({ width: 480, height: 640 });
     createFrameSender(taker(true).it, target)(video(640, 480));
     const refused = browserFrames();
-    createFrameSender({
-      ...taker(true).it,
-      pushVideoFrame() { throw new Error('DataCloneError'); },
-    }, target)(video(640, 480));
+    createFrameSender(
+      {
+        ...taker(true).it,
+        pushVideoFrame() {
+          throw new Error('DataCloneError');
+        },
+      },
+      target,
+    )(video(640, 480));
     for (const made of [sent, lying, refused]) {
       expect(made.map((frame) => frame.closed)).toEqual([true]);
     }
   });
 
   it.each([
-    ['the worker cannot read a frame', () => { browserFrames(); return taker(false); }],
+    [
+      'the worker cannot read a frame',
+      () => {
+        browserFrames();
+        return taker(false);
+      },
+    ],
     ['the browser has no such frames', () => taker(true)],
-    ['a frame does not know how the phone was held, and could be upside down', () => {
-      browserFrames(undefined, false);
-      return taker(true);
-    }],
-    ['a frame of this video lies on its side', () => {
-      browserFrames({ width: 3000, height: 4000 });
-      return taker(true);
-    }],
-    ['a frame cannot be handed to a worker', () => {
-      browserFrames();
-      const to = taker(true);
-      to.it.pushVideoFrame = () => { throw new Error('DataCloneError'); };
-      return to;
-    }],
+    [
+      'a frame does not know how the phone was held, and could be upside down',
+      () => {
+        browserFrames(undefined, false);
+        return taker(true);
+      },
+    ],
+    [
+      'a frame of this video lies on its side',
+      () => {
+        browserFrames({ width: 3000, height: 4000 });
+        return taker(true);
+      },
+    ],
+    [
+      'a frame cannot be handed to a worker',
+      () => {
+        browserFrames();
+        const to = taker(true);
+        to.it.pushVideoFrame = () => {
+          throw new Error('DataCloneError');
+        };
+        return to;
+      },
+    ],
   ])('sends the pixels where %s', (_why, given) => {
     const { target } = fakeCanvas(0x7f);
     const to = given();
@@ -146,8 +184,11 @@ describe('reading a frame in the worker', () => {
     const read = createVideoFrameReader(() => target)!;
     draws.length = 0;
     const got = [frame(4000, 3000), frame(3000, 4000), frame(320, 240)].map(read);
-    expect(got.map(({ width, height }) => [width, height]))
-      .toEqual([[GRAB_MAX_EDGE, 960], [960, GRAB_MAX_EDGE], [320, 240]]);
+    expect(got.map(({ width, height }) => [width, height])).toEqual([
+      [GRAB_MAX_EDGE, 960],
+      [960, GRAB_MAX_EDGE],
+      [320, 240],
+    ]);
     expect(draws).toEqual(got.map(({ width, height }) => ({ width, height })));
     expect(got[0].bytes).toHaveLength(GRAB_MAX_EDGE * 960 * 4);
   });
@@ -166,12 +207,24 @@ describe('reading a frame in the worker', () => {
   });
 
   it('is not offered where a frame cannot be made, cannot be drawn, or draws nothing', () => {
-    expect(createVideoFrameReader(() => fakeCanvas().target), 'no such class').toBeNull();
+    expect(
+      createVideoFrameReader(() => fakeCanvas().target),
+      'no such class',
+    ).toBeNull();
     const made = browserFrames();
-    expect(createVideoFrameReader(() => { throw new Error('no OffscreenCanvas here'); })).toBeNull();
-    expect(createVideoFrameReader(() => ({
-      ...fakeCanvas().target, draw() { throw new TypeError('not a CanvasImageSource'); },
-    }))).toBeNull();
+    expect(
+      createVideoFrameReader(() => {
+        throw new Error('no OffscreenCanvas here');
+      }),
+    ).toBeNull();
+    expect(
+      createVideoFrameReader(() => ({
+        ...fakeCanvas().target,
+        draw() {
+          throw new TypeError('not a CanvasImageSource');
+        },
+      })),
+    ).toBeNull();
     expect(createVideoFrameReader(() => fakeCanvas(0).target)).toBeNull();
     expect(createVideoFrameReader(() => fakeCanvas().target)).not.toBeNull();
     // Of the three that got as far as a frame.

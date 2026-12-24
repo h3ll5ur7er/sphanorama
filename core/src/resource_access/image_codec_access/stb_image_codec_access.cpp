@@ -92,8 +92,8 @@ Result<std::vector<uint8_t>> StbImageCodecAccess::Encode(const FrameRef& frame,
   }
   // Past either, the writer would answer a smaller picture, or index past its own int, under the
   // name of this one. By division, since the product is the thing that overflows.
-  if (frame.width > kLongestSide || frame.height > kLongestSide
-      || frame.height > kMostBytes / kChannels / frame.width) {
+  if (frame.width > kLongestSide || frame.height > kLongestSide ||
+      frame.height > kMostBytes / kChannels / frame.width) {
     return Err<std::vector<uint8_t>>(StatusCode::InvalidArgument, kComponent,
                                      "this frame is larger than a JPEG can be written at");
   }
@@ -113,9 +113,8 @@ Result<std::vector<uint8_t>> StbImageCodecAccess::Encode(const FrameRef& frame,
   Result<PinnedFrame> pixels = PinnedFrame::Open(frames_, frame);
   Result<std::vector<uint8_t>> written =
       pixels.ok() ? Write(frame, pixels.value, spec.quality) : pixels.status;
-  // Released and put back on every path out, and a store that refuses either is said: a pin kept
-  // would hold the frame on the heap for the life of the session, and a spilled frame left faulted
-  // in would be paid for twice.
+  // On every path out, and a store that refuses either is said: a pin kept would hold the frame in
+  // memory for the life of the session.
   if (Status released = pixels.value.Release(); !released.ok()) return released;
   if (before == Residency::Spilled || before == Residency::GpuTexture) {
     if (Status put = frames_.Demote(frame, before); !put.ok()) return put;

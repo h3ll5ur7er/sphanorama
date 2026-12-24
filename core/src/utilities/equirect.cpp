@@ -6,13 +6,18 @@
 namespace sphanorama {
 namespace {
 
-double Longitude(double x, int32_t width) { return (x / width - 0.5) * 2.0 * std::numbers::pi; }
-double Latitude(double y, int32_t height) { return (0.5 - y / height) * std::numbers::pi; }
+double Longitude(double x, int32_t width) {
+  return (x / width - 0.5) * 2.0 * std::numbers::pi;
+}
+double Latitude(double y, int32_t height) {
+  return (0.5 - y / height) * std::numbers::pi;
+}
 
 }  // namespace
 
 std::optional<Vec3> EquirectDirection(const Pixel& at, int32_t width, int32_t height) {
-  if (width <= 0 || height <= 0 || !std::isfinite(at.x) || !std::isfinite(at.y)) return std::nullopt;
+  if (width <= 0 || height <= 0 || !std::isfinite(at.x) || !std::isfinite(at.y))
+    return std::nullopt;
   if (at.y < 0.0 || at.y > static_cast<double>(height)) return std::nullopt;
   const double longitude = Longitude(at.x, width);
   const double latitude = Latitude(at.y, height);

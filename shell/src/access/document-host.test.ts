@@ -64,7 +64,11 @@ describe('one document that the disk will not take', () => {
     host.write(1, 'pick/3', '5');
     host.write(2, 'title', 'garden');
     await host.flush();
-    expect(Object.fromEntries(store.rows)).toEqual({ '1/title': 'kitchen', '1/pick/3': '5', '2/title': 'garden' });
+    expect(Object.fromEntries(store.rows)).toEqual({
+      '1/title': 'kitchen',
+      '1/pick/3': '5',
+      '2/title': 'garden',
+    });
     expect(host.persistFailing()).toContain('1/session is too large');
 
     host.write(2, 'pick/1', '4');
@@ -135,10 +139,12 @@ describe('hydration', () => {
   });
 
   it('survives a store that cannot be opened at all', async () => {
-    // Private browsing, blocked storage, a corrupt database: the app must still run, just
-    // without remembering anything.
+    // Private browsing, blocked storage or a broken database: the app still has to run, and remembers
+    // nothing.
     const broken: DocumentStore = {
-      loadAll: async () => { throw new Error('no storage'); },
+      loadAll: async () => {
+        throw new Error('no storage');
+      },
       put: async () => {},
       remove: async () => {},
     };
@@ -153,7 +159,9 @@ describe('hydration', () => {
     try {
       const silent = { ...fakeStore(), loadAll: () => new Promise<never>(() => {}) };
       let host: Awaited<ReturnType<typeof createDocumentHost>> | null = null;
-      void createDocumentHost(silent).then((ready) => { host = ready; });
+      void createDocumentHost(silent).then((ready) => {
+        host = ready;
+      });
       await vi.advanceTimersByTimeAsync(5_000);
       expect(host).toBeNull();
       await vi.advanceTimersByTimeAsync(10_000);
@@ -171,9 +179,15 @@ describe('hydration', () => {
     let writes = 0;
     let removals = 0;
     const unreadable: DocumentStore = {
-      loadAll: async () => { throw new Error('version error'); },
-      put: async () => { writes += 1; },
-      remove: async () => { removals += 1; },
+      loadAll: async () => {
+        throw new Error('version error');
+      },
+      put: async () => {
+        writes += 1;
+      },
+      remove: async () => {
+        removals += 1;
+      },
     };
     const host = await createDocumentHost(unreadable);
     host.write(1, 'title', 'new');
@@ -217,8 +231,12 @@ describe('documents that another tab has changed since they were loaded', () => 
   it('do not take the place of what waits here to be saved, or removed', async () => {
     const store = fakeStore({ '1/title': 'kitchen', '1/pick/3': '4', '2/title': 'garden' });
     const host = await createDocumentHost(store);
-    store.put = async () => { throw new Error('full'); };
-    store.remove = async () => { throw new Error('full'); };
+    store.put = async () => {
+      throw new Error('full');
+    };
+    store.remove = async () => {
+      throw new Error('full');
+    };
     host.write(1, 'pick/3', '5');
     host.write(3, 'title', 'hall');
     host.remove(2);
@@ -235,7 +253,9 @@ describe('documents that another tab has changed since they were loaded', () => 
   it('leave the projects in the order they were made, whichever of them waits to be saved', async () => {
     const store = fakeStore({ '1/title': 'kitchen', '2/title': 'garden' });
     const host = await createDocumentHost(store);
-    store.put = async () => { throw new Error('full'); };
+    store.put = async () => {
+      throw new Error('full');
+    };
     host.write(3, 'title', 'hall');
     await host.refresh();
     expect(host.projectIds()).toEqual([1, 2, 3]);
@@ -244,7 +264,9 @@ describe('documents that another tab has changed since they were loaded', () => 
   it('are as they were where the store does not answer, and the caller hears so', async () => {
     const store = fakeStore({ '1/title': 'kitchen' });
     const host = await createDocumentHost(store);
-    store.loadAll = async () => { throw new Error('closed'); };
+    store.loadAll = async () => {
+      throw new Error('closed');
+    };
     await expect(host.refresh()).rejects.toThrow('closed');
     await expect(host.refresh(1)).rejects.toThrow('closed');
     expect(host.read(1, 'title')).toBe('kitchen');
@@ -262,8 +284,12 @@ describe('documents that another tab has changed since they were loaded', () => 
   it('cannot be those of a project that is not on the disk yet, which is not asked about', async () => {
     const store = fakeStore({ '1/title': 'kitchen' });
     const host = await createDocumentHost(store);
-    store.put = async () => { throw new Error('closed'); };
-    store.loadAll = async () => { throw new Error('closed'); };
+    store.put = async () => {
+      throw new Error('closed');
+    };
+    store.loadAll = async () => {
+      throw new Error('closed');
+    };
     host.write(2, 'title', 'made here');
     await expect(host.refresh(2)).resolves.toBeUndefined();
     await expect(host.refresh(1)).rejects.toThrow('closed');
@@ -272,7 +298,9 @@ describe('documents that another tab has changed since they were loaded', () => 
   it('are not looked for after a store that would not load, or this page would lose its own', async () => {
     const store = fakeStore();
     const { loadAll } = store;
-    store.loadAll = async () => { throw new Error('version error'); };
+    store.loadAll = async () => {
+      throw new Error('version error');
+    };
     const host = await createDocumentHost(store);
     host.write(1, 'title', 'kitchen');
     store.loadAll = loadAll;
@@ -286,7 +314,9 @@ describe('documents that another tab has changed since they were loaded', () => 
       const store = fakeStore();
       const host = await createDocumentHost(store);
       const saved: number[] = [];
-      const tell = (project: number) => { void host.saved(project).then(() => saved.push(project)); };
+      const tell = (project: number) => {
+        void host.saved(project).then(() => saved.push(project));
+      };
       const { put, remove } = store;
       store.put = async (key, value) => {
         if (key.startsWith('1/')) throw new Error('too large');
@@ -301,7 +331,9 @@ describe('documents that another tab has changed since they were loaded', () => 
       await vi.advanceTimersByTimeAsync(300);
       expect(saved).toEqual([3, 2, 1]);
 
-      store.remove = async () => { throw new Error('busy'); };
+      store.remove = async () => {
+        throw new Error('busy');
+      };
       host.remove(2);
       tell(2);
       await vi.advanceTimersByTimeAsync(0);
@@ -331,8 +363,7 @@ describe('reads and writes', () => {
   });
 
   it('an absent document reads as undefined, never as an empty string', async () => {
-    // The port turns undefined into NotFound. An empty string is indistinguishable from a
-    // document written empty, and a resume would silently start from a blank plan.
+    // The port turns undefined into NotFound. An empty string would be a document that was written empty.
     const host = await createDocumentHost(fakeStore());
     expect(host.read(3, 'missing')).toBeUndefined();
   });
@@ -373,7 +404,7 @@ describe('persistence', () => {
     const store = fakeStore();
     const host = await createDocumentHost(store);
     host.write(5, 'title', 'garden');
-    expect(store.writes.length).toBe(0);   // not yet — persistence is behind the read model
+    expect(store.writes.length).toBe(0); // not yet — persistence is behind the read model
     await host.flush();
     expect(store.writes.length).toBe(1);
   });
@@ -414,7 +445,7 @@ describe('persistence', () => {
     const store = fakeStore();
     const host = await createDocumentHost(store);
     host.write(8, 'title', 'shed');
-    await Promise.resolve();   // microtasks only: no timer can have fired
+    await Promise.resolve(); // microtasks only: no timer can have fired
     expect(store.writes).toEqual([['8/title', 'shed']]);
   });
 });
@@ -428,19 +459,31 @@ describe('a slow disk', () => {
       loadAll: async () => ({}),
       put: (key, value) => {
         puts.push(`${key}=${value}`);
-        return new Promise((resolve) => { waiting.push(resolve); });
+        return new Promise((resolve) => {
+          waiting.push(resolve);
+        });
       },
-      remove: async (prefix) => { puts.push(`remove ${prefix}`); },
+      remove: async (prefix) => {
+        puts.push(`remove ${prefix}`);
+      },
     };
     const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-    return { store, puts, async letOneThrough() { await settle(); waiting.shift()?.(); await settle(); } };
+    return {
+      store,
+      puts,
+      async letOneThrough() {
+        await settle();
+        waiting.shift()?.();
+        await settle();
+      },
+    };
   }
 
   it('is behind by the newest value of each document, in the order they were written', async () => {
     const { store, puts, letOneThrough } = slowStore();
     const host = await createDocumentHost(store);
     host.write(1, 'title', 'one');
-    await Promise.resolve();   // being put
+    await Promise.resolve(); // being put
     host.write(1, 'session', 'first');
     host.write(1, 'selection/3', '7');
     host.write(1, 'session', 'second');
@@ -453,7 +496,7 @@ describe('a slow disk', () => {
     const { store, puts, letOneThrough } = slowStore();
     const host = await createDocumentHost(store);
     host.write(1, 'session', 'old');
-    await Promise.resolve();   // being put
+    await Promise.resolve(); // being put
     host.write(1, 'session', 'new');
     for (let i = 0; i < 3; i += 1) await letOneThrough();
     expect(puts).toEqual(['1/session=old', '1/session=new']);
@@ -463,7 +506,7 @@ describe('a slow disk', () => {
     const { store, puts, letOneThrough } = slowStore();
     const host = await createDocumentHost(store);
     host.write(1, 'title', 'same');
-    await Promise.resolve();   // being put
+    await Promise.resolve(); // being put
     host.remove(1);
     host.write(1, 'title', 'same');
     for (let i = 0; i < 3; i += 1) await letOneThrough();
@@ -484,7 +527,9 @@ describe('a save that failed', () => {
         state.rows.set(key, value);
       },
       remove: async () => {},
-      onLost: (listener) => { lose = listener; },
+      onLost: (listener) => {
+        lose = listener;
+      },
     };
     return { store, state, lose: (reason: string) => lose(reason) };
   }
@@ -609,12 +654,20 @@ describe('whether it is saving now', () => {
     // A failed load is said through `loadError`, and nothing is attempted after it.
     let lose: (reason: string) => void = () => {};
     const host = await createDocumentHost({
-      loadAll: async () => { throw new Error('no storage'); },
+      loadAll: async () => {
+        throw new Error('no storage');
+      },
       // Refusing too, so that a host which did try would be heard failing.
-      put: async () => { throw new Error('no storage'); },
-      remove: async () => { throw new Error('no storage'); },
+      put: async () => {
+        throw new Error('no storage');
+      },
+      remove: async () => {
+        throw new Error('no storage');
+      },
       // And losing its database after, which a store that opened and then would not read can do.
-      onLost: (listener) => { lose = listener; },
+      onLost: (listener) => {
+        lose = listener;
+      },
     });
     const heard: Array<string | null> = [];
     host.onPersistChange((failing) => heard.push(failing));
@@ -635,7 +688,9 @@ describe('a store that loses its database', () => {
       // Succeeding, which says nothing of the disk the documents were on, since that is gone.
       put: async () => {},
       remove: async () => {},
-      onLost: (listener) => { lose = listener; },
+      onLost: (listener) => {
+        lose = listener;
+      },
     });
     const heard: Array<string | null> = [];
     host.onPersistChange((failing) => heard.push(failing));
@@ -655,7 +710,9 @@ describe('a store that loses its database', () => {
       loadAll: async () => ({}),
       put: async () => {},
       remove: async () => {},
-      onLost: (listener) => { lose = listener; },
+      onLost: (listener) => {
+        lose = listener;
+      },
     });
     lose('the database was closed');
     await host.flush();
@@ -668,9 +725,13 @@ describe('a store that loses its database', () => {
     let closed = false;
     const host = await createDocumentHost({
       loadAll: async () => ({}),
-      put: async () => { if (closed) throw new Error('InvalidStateError'); },
+      put: async () => {
+        if (closed) throw new Error('InvalidStateError');
+      },
       remove: async () => {},
-      onLost: (listener) => { lose = listener; },
+      onLost: (listener) => {
+        lose = listener;
+      },
     });
     const heard: Array<string | null> = [];
     host.onPersistChange((failing) => heard.push(failing));
@@ -698,7 +759,9 @@ describe('a store that loses its database', () => {
         rows.set(key, value);
       },
       remove: async () => {},
-      onLost: (listener) => { lose = listener; },
+      onLost: (listener) => {
+        lose = listener;
+      },
     });
     lose('the database was closed');
     host.write(1, 'title', 'first');
@@ -745,7 +808,9 @@ describe('a listener that throws', () => {
   it('does not cost the writes that failed, nor the persists after it', async () => {
     const store = fakeStore();
     const host = await createDocumentHost(store);
-    host.onPersistChange(() => { throw new Error('listener broke'); });
+    host.onPersistChange(() => {
+      throw new Error('listener broke');
+    });
     // Nor cost the listeners after it the news.
     const heard: Array<string | null> = [];
     host.onPersistChange((failing) => heard.push(failing));
@@ -765,9 +830,13 @@ describe('a project removed while its persist is failing', () => {
   it('is not written back by the retry', async () => {
     // Otherwise a deleted project comes back on disk with nothing but a title.
     let release: () => void = () => {};
-    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     let entered: () => void = () => {};
-    const parkedInPut = new Promise<void>((resolve) => { entered = resolve; });
+    const parkedInPut = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
     let parkNext = true;
     const rows = new Map<string, string>();
     const store: DocumentStore = {
@@ -865,7 +934,7 @@ describe('durability under failure and concurrency', () => {
 
     const host = await createDocumentHost(store);
     host.write(1, 'a', '1');
-    await new Promise((resolve) => setTimeout(resolve, 5));   // the first persist is now running
+    await new Promise((resolve) => setTimeout(resolve, 5)); // the first persist is now running
     host.write(1, 'b', '2');
     await host.flush();
     expect(overlapped).toBe(false);
@@ -920,7 +989,7 @@ describe('issuing a project id', () => {
       const host = await createDocumentHost(fakeStore(), { now: () => at + 999, draw: () => drawn });
       expect(issuedAt(host.issueProjectId() as number)).toEqual(new Date(at));
     }
-    // One that was counted, as they once were.
+    // One that was counted: captures on phones still have such ids.
     expect(issuedAt(7)).toBeNull();
   });
 
@@ -969,8 +1038,10 @@ describe('issuing a project id', () => {
 
   it('is above every id it loaded, written or removed, and never zero', async () => {
     // Zero is every id's "unset".
-    const host = await createDocumentHost(fakeStore({ '3/title': 'counted' }),
-      { now: () => 0, draw: () => 0 });
+    const host = await createDocumentHost(fakeStore({ '3/title': 'counted' }), {
+      now: () => 0,
+      draw: () => 0,
+    });
     expect(host.issueProjectId()).toBeGreaterThan(3);
     const written = 5 * 2 ** 20 + 7;
     host.write(written, 'title', 'written');
@@ -992,8 +1063,10 @@ describe('issuing a project id', () => {
   it('issues only an id a double holds exactly, and refuses when there is none', async () => {
     // A clock centuries out still needs ids, issued above the highest held. Past 2^53 two ids are
     // one number.
-    const broken = await createDocumentHost(fakeStore({ '5/title': 'a' }),
-      { now: () => 2 ** 60, draw: () => 0 });
+    const broken = await createDocumentHost(fakeStore({ '5/title': 'a' }), {
+      now: () => 2 ** 60,
+      draw: () => 0,
+    });
     expect(broken.issueProjectId()).toBe(2 ** 20);
     // In the last second a double holds, the next second's ids are past it, so one past what is
     // held, undrawn; and past that, nothing.

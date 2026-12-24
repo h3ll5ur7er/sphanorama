@@ -25,8 +25,7 @@ std::vector<Quat> ARing() {
 }
 
 // Every registration figure rests on the priors being wrong: at the truth, the estimator is seeded
-// with the answer and scores itself (ADR 0057). One edit here reaches every harness, so the three
-// degrees are asserted rather than trusted.
+// with the answer and scores itself (ADR 0057).
 TEST(WrongPriors, APairPriorIsTheTrueStepThreeDegreesOutAboutX) {
   const std::vector<Quat> ring = ARing();
   for (size_t a = 0; a < ring.size(); ++a) {
@@ -34,7 +33,7 @@ TEST(WrongPriors, APairPriorIsTheTrueStepThreeDegreesOutAboutX) {
     const Quat step = Multiply(Conjugate(ring[b]), ring[a]);
     const Quat prior = PairPriorThreeDegreesOut(ring[a], ring[b]);
     EXPECT_NEAR(AngleBetween(prior, step) * kDegPerRad, 3.0, 1e-6) << a;
-    // About x, which the ring does not turn about, so the step being estimated cannot absorb it.
+    // The ring does not turn about x, so the step being estimated cannot absorb it.
     const Quat off = Normalize(Multiply(Conjugate(step), prior));
     EXPECT_NEAR(off.y, 0.0, 1e-12) << a;
     EXPECT_NEAR(off.z, 0.0, 1e-12) << a;
@@ -64,12 +63,11 @@ TEST(WrongPriors, EveryFramePriorIsThreeDegreesOutInAWayOfItsOwn) {
     EXPECT_NEAR(AngleBetween(priors[i].pose.orientation, ring[i]) * kDegPerRad, 3.0, 1e-6) << i;
     orientations.push_back(priors[i].pose.orientation);
   }
-  // Wrong relative to each other, not only together: a turn shared by every frame leaves the
-  // priors' shape exact, and the gauge-free score is how far their shape is from the ring's. Three
-  // degrees each, so about three; zero is the frame-level form of handing the solve the truth.
+  // Wrong relative to each other and not only together: a turn shared by every frame leaves their
+  // shape exact. Three degrees each, so about three.
   EXPECT_GT(ScoreRotations(orientations, ring).medianDeg, 2.0);
-  // Each about an axis of its own, taken in its camera's frame and compared as lines, so no two
-  // frames share one either way round. The closest pair of the helper's axes is 11.96 degrees.
+  // Taken in its camera's frame and compared as lines, so no two frames share an axis either way
+  // round. The closest pair is 11.96 degrees.
   std::vector<Vec3> axes;
   for (size_t i = 0; i < priors.size(); ++i) {
     const Quat off = Multiply(Conjugate(ring[i]), orientations[i]);

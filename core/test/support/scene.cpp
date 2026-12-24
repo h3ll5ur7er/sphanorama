@@ -18,8 +18,8 @@ namespace {
 
 constexpr double kDegPerRad = 180.0 / std::numbers::pi;
 
-// Uniform in [0, 1). Over the engine's raw draws, since what the standard's distributions make of
-// them is each library's own and a scene has to be the same picture on every toolchain.
+// Uniform in [0, 1). Over the engine's raw draws: the standard's distributions differ between
+// libraries, and a scene has to be the same picture everywhere.
 class Draws {
  public:
   explicit Draws(uint32_t seed) : engine_(seed) {}
@@ -75,8 +75,8 @@ Picture Cluttered(int width, int height, uint32_t seed, const Clutter& clutter) 
     const double cx = draws.Next() * width;
     const double cy = draws.Next() * height;
     const double aspect = 0.4 + 1.6 * draws.Next();
-    const auto luma = static_cast<float>(
-        clutter.darkest + (clutter.brightest - clutter.darkest) * draws.Next());
+    const auto luma =
+        static_cast<float>(clutter.darkest + (clutter.brightest - clutter.darkest) * draws.Next());
     const bool disc = draws.Next() < 0.4;
     const double turn = draws.Next() * std::numbers::pi;
     const double c = std::cos(turn), s = std::sin(turn);
@@ -108,9 +108,9 @@ void Hang(Picture& wall, const Picture& picture, int left, int top) {
 
 // A box, a picture to a face, each seen upright from inside.
 struct Room {
-  double halfWidth = 0, halfHeight = 0, halfDepth = 0;   // along x, y and z, in metres
+  double halfWidth = 0, halfHeight = 0, halfDepth = 0;  // along x, y and z, in metres
   double texelsPerMetre = 0;
-  Picture ahead{}, behind{}, left{}, right{}, floor{}, ceiling{};   // ahead is -z, right +x
+  Picture ahead{}, behind{}, left{}, right{}, floor{}, ceiling{};  // ahead is -z, right +x
 
   double operator()(const Vec3& from, const Vec3& along) const {
     double nearest = std::numeric_limits<double>::infinity();
@@ -152,8 +152,7 @@ Scene Inside(Room room) {
   return [shared](const Vec3& from, const Vec3& along) { return (*shared)(from, along); };
 }
 
-// The sensor's noise as a table of standard Gaussian draws, by Box-Muller over the engine's raw
-// ones for the reason `Draws` gives.
+// Standard Gaussian draws for the sensor's noise, by Box-Muller for the reason `Draws` gives.
 const std::vector<float>& GaussianDraws() {
   static const std::vector<float> table = [] {
     Draws draws(20);
@@ -239,8 +238,7 @@ Scene HallWithTwoPictures(bool same) {
   const Picture first = Cluttered(texels(12), texels(16), 3, clutter);
   const Picture second = Cluttered(texels(12), texels(16), 4, clutter);
   const auto hang = [&](const Picture& picture, double azimuth) {
-    Hang(hall, picture, texels(180 + azimuth) - picture.width / 2,
-         texels(90) - picture.height / 2);
+    Hang(hall, picture, texels(180 + azimuth) - picture.width / 2, texels(90) - picture.height / 2);
   };
   hang(first, 0);
   hang(same ? first : second, -36);
@@ -271,10 +269,10 @@ Result<FrameRef> Photograph(IFrameStoreAccess& store, const Scene& scene, const 
     const double rise = (lens.cy - (y + 0.5)) / lens.fy;
     for (int32_t x = 0; x < lens.width; ++x) {
       const double run = (x + 0.5 - lens.cx) / lens.fx;
-      luma.push_back(static_cast<float>(
-          scene(shot.position, Vec3{run * right.x + rise * up.x - back.x,
-                                    run * right.y + rise * up.y - back.y,
-                                    run * right.z + rise * up.z - back.z})));
+      luma.push_back(
+          static_cast<float>(scene(shot.position, Vec3{run * right.x + rise * up.x - back.x,
+                                                       run * right.y + rise * up.y - back.y,
+                                                       run * right.z + rise * up.z - back.z})));
     }
   }
   if (shot.smearPx > 1) Smear(luma, lens.width, shot.smearPx);

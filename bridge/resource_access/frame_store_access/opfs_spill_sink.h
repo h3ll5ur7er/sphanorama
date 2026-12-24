@@ -8,15 +8,12 @@
 namespace sphanorama::bridge {
 
 // The browser's spill destination: files of each project's own, behind OPFS sync access handles
-// (ADR 0019, ADR 0097). A handle opens asynchronously and these calls cannot wait, so the worker opens a
-// project's files before it hands the core a call that will ask for them.
+// (ADR 0019, ADR 0097). A handle opens asynchronously and these calls cannot wait, so the worker
+// opens a project's files before it hands the core a call that will ask for them.
 //
-// Each call goes straight through to the page-side host, and it has no state of its own. The file, the
-// offsets inside it and the free list all live on the JavaScript side, because the allocator is where the
-// handle is — and because the store above has no business knowing a file is involved at all.
-//
-// A browser with no origin private file system gets no host. The composition root then hands the store
-// no sink, and a store without one refuses to spill, so none of these calls is made.
+// Each call goes straight to the worker's spill host, which has the files, their offsets and the
+// free list. A browser without OPFS gets no host, and the composition root then gives the store no
+// sink.
 class OpfsSpillSink final : public ISpillSink {
  public:
   Status Write(uint64_t frame, std::span<const uint8_t> bytes, uint64_t hash) override;
@@ -27,8 +24,7 @@ class OpfsSpillSink final : public ISpillSink {
   Status Remove(ProjectId project) override;
   Result<bool> HasPhotosOf(ProjectId project) override;
 
-  // Whether the worker installed a spill host at all. Read once by the composition root, which
-  // is the only thing entitled to decide whether the store gets a sink.
+  // Whether the worker installed a spill host at all.
   static bool Available();
 };
 
