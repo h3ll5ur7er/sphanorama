@@ -424,10 +424,10 @@ constexpr double kRansacConfidence = 0.99;
 // Its heading and its tilt are wrong by different amounts. Steel in a room bends a compass by tens of
 // degrees, differently in each direction, so two neighbours can be that far out against each other. At
 // 28 degrees the two pictures a cell apart begin to be taken for each other. Gravity is right within a
-// degree, but a lens guessed a tenth short adds four, and a phone swung 20 cm out in a small room four
-// to seven.
+// degree or two, but a lens guessed a tenth short adds four, and a phone swung 20 cm out in a small room
+// four to seven.
 constexpr double kHeadingBoundDeg = 22.0;
-constexpr double kTiltBoundDeg = 12.0;
+constexpr double kTiltBoundDeg = 15.0;
 
 // What the sensor says of a pair: the turn that carries a direction in `a` to `b`, and which way is up
 // in `b`.
@@ -1450,13 +1450,13 @@ bool SensorBearsOut(const RelativeRotation& pair, const AveragedRotations& other
          kSensedSilentDeg * std::numbers::pi / 180.0;
 }
 
-// Leaves out the pairs that the others and the sensor both contradict, and solves again without them. One
-// at a time, because the worst wrong pair bends what the others are judged against.
+// Leaves out the pairs that the others contradict, and the sensor too where it is a `witness`, and solves
+// again without them. One at a time, because the worst wrong pair bends what the others are judged against.
 //
 // Where nothing says which of several is wrong, all of them stay. But one of those is set aside until the
 // rest are judged, since what the wrong one bends would hide the next.
-void LeaveOutWrongPairs(const std::vector<Quat>& anchors, BelievedPairs* pairs,
-                        AveragedRotations* averaged) {
+void LeaveOutContradicted(const std::vector<Quat>& anchors, bool witness, BelievedPairs* pairs,
+                          AveragedRotations* averaged) {
   const size_t most = pairs->edges.size() / kPairsToOneWrong;
   BelievedPairs setAside;
   while (averaged->valid && pairs->leftOut < most) {
@@ -1467,7 +1467,7 @@ void LeaveOutWrongPairs(const std::vector<Quat>& anchors, BelievedPairs* pairs,
     BelievedPairs others = *pairs;
     others.Remove(at);
     AveragedRotations without = AverageRotations(others.edges, anchors, kPriorWeight);
-    if (without.valid && SensorBearsOut(pairs->edges[at], without, anchors)) {
+    if (witness && without.valid && SensorBearsOut(pairs->edges[at], without, anchors)) {
       pairs->cleared[at] = true;
       continue;
     }
@@ -1485,6 +1485,24 @@ void LeaveOutWrongPairs(const std::vector<Quat>& anchors, BelievedPairs* pairs,
   if (!setAside.edges.empty()) *averaged = AverageRotations(pairs->edges, anchors, kPriorWeight);
 }
 
+// Leaves out the pairs that are wrong. The sensor can be out as well, and then it speaks for a wrong pair
+// and the right ones round that go one after the other. So where it kept a pair and others went, they are
+// judged again without it, and of the two answers the one that calls fewer pairs wrong is taken.
+void LeaveOutWrongPairs(const std::vector<Quat>& anchors, BelievedPairs* pairs,
+                        AveragedRotations* averaged) {
+  BelievedPairs heard = *pairs;
+  AveragedRotations heardAs = *averaged;
+  LeaveOutContradicted(anchors, true, &heard, &heardAs);
+  const bool kept =
+      std::find(heard.cleared.begin(), heard.cleared.end(), true) != heard.cleared.end();
+  if (kept && heard.leftOut > 0) {
+    LeaveOutContradicted(anchors, false, pairs, averaged);
+    if (averaged->valid && pairs->leftOut < heard.leftOut) return;
+  }
+  *pairs = std::move(heard);
+  *averaged = std::move(heardAs);
+}
+
 // The answer to `pairs` with what the sensor says of the neighbours they do not join. What is reported of
 // it is what the pairs alone came to, `averaged`: the sensor holds pieces beside each other and does not
 // make one of them, and an error is a pair's.
@@ -1496,7 +1514,6 @@ AveragedRotations HeldBySensor(const std::vector<RelativeRotation>& pairs,
   AveragedRotations held = SolveWithSensor(pairs, anchors, &sensed);
   if (!held.valid) return averaged;
   averaged.rotations = std::move(held.rotations);
-  averaged.ambiguous = std::move(held.ambiguous);
   averaged.converged = held.converged;
   std::vector<double> errors;
   for (const RelativeRotation& pair : pairs) {

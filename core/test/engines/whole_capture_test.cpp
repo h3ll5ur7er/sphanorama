@@ -260,6 +260,16 @@ TEST_F(WholeCapture, TheSamePictureTwice) {
   EXPECT_LT(hall.medianDeg, 0.3);
   EXPECT_LT(hall.maxDeg, 4.5);
   EXPECT_EQ(hall.wrongPairs, 0);
+
+  // Where every other heading is ten degrees out as well, 28 degrees would let one of them in.
+  Capture turned = capture;
+  for (size_t i = 1; i < turned.priors.size(); i += 2) {
+    Quat& prior = turned.priors[i].pose.orientation;
+    prior = Normalize(Multiply(FromAxisAngle(Vec3{0, 1, 0}, 10 / kDegPerRad), prior));
+  }
+  const Outcome out = Solve("the same, every other heading out", turned, Pairs(turned));
+  EXPECT_LT(out.medianDeg, 0.3);
+  EXPECT_EQ(out.wrongPairs, 0);
 }
 
 // A compass that is bent differently in each direction, so that the photos are not where the plan has
@@ -280,8 +290,8 @@ TEST_F(WholeCapture, ABentCompassAtArmsLengthOpensNoRing) {
 }
 
 // Two pairs in three find nothing to match, and what the rest say of the lens is wrong by the arm. The
-// sensor joins the frames up and says how wide the lens is. By the pairs alone, 45% of the borders jump by
-// more than three degrees, at worst by thirteen.
+// sensor joins the frames up and says how wide the lens is. By the pairs alone, 42% of the borders jump by
+// more than three degrees, at worst by twelve.
 TEST_F(WholeCapture, ABareRoomAtArmsLengthIsHeldTogetherByTheSensor) {
   const Capture capture = Take(test::SparseOffice(), 0.25, 0.0);
   const Outcome office = Solve("sparse office, 25 cm arm", capture, Pairs(capture));

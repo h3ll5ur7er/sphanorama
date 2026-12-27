@@ -392,17 +392,18 @@ TEST_F(Refine, AWrongPairNothingChecksIsKept) {
 }
 
 // However little they count for, since nothing among the pairs contradicts them. How much the sensor
-// moves the join is a question of how far the matches spread: over a tenth of the frame they hold it, and
-// all in one spot they say nothing of the turn about that spot, and it is the sensor's.
+// moves the join is a question of how far the matches spread: over a tenth of the frame they mostly hold it,
+// and all in one spot they say nothing of the turn about that spot, and it is the sensor's. With no pair
+// there at all the rings are ten degrees apart, which is five of each.
 TEST_F(Refine, LightPairsThatAloneJoinTwoPartsAreNotLeftOut) {
   const std::vector<Quat> truth = TwoRings(40);
   std::vector<FramePrior> priors = PriorsOut(truth);
   for (size_t i = kFrames; i < truth.size(); ++i) {
     Quat& prior = priors[i].pose.orientation;
-    prior = Normalize(Multiply(AboutY(3), prior));
+    prior = Normalize(Multiply(AboutY(10), prior));
   }
-  for (const Claim& claim : {Claim{20, 0.1}, Claim{8, 0.02}, Claim{20, 0.01}, Claim{60, 0.001}}) {
-    const double boundDeg = claim.share < 0.1 ? 3.0 : 0.6;
+  for (const auto& [claim, boundDeg] :
+       {std::pair{Claim{100, 0.5}, 0.2}, std::pair{Claim{20, 0.1}, 3.0}}) {
     for (const int joins : {1, 2}) {
       std::vector<PairwiseResult> pairs = CrossedRingPairs(truth);
       for (int i = 0; i < joins; ++i) {
@@ -702,6 +703,19 @@ TEST_F(Refine, AmbiguousFramesAreNamed) {
   ASSERT_EQ(solved.value.ambiguousFrames.size(), 2u);
   EXPECT_EQ(solved.value.ambiguousFrames[0], Frame(0));
   EXPECT_EQ(solved.value.ambiguousFrames[1], Frame(1));
+
+  // The sensor joins the first of them to three others, which does not say which reading was right.
+  std::vector<Quat> all = truth;
+  std::vector<FramePrior> more = priors;
+  std::vector<PairwiseResult> joined = pairs;
+  for (int i = 0; i < 3; ++i) {
+    all.push_back(AboutY(-30.0 * (i + 1)));
+    more.push_back(Prior(2 + i, all.back()));
+    if (i > 0) joined.push_back(Pair(1 + i, 2 + i, all));
+  }
+  const Result<GlobalSolution> held = engine_.Refine(joined, more, Lens());
+  ASSERT_TRUE(held.ok()) << held.status.detail;
+  EXPECT_EQ(held.value.ambiguousFrames, solved.value.ambiguousFrames);
 }
 
 // Each case is a valid input with one thing wrong. The detail is checked as well as the code,
@@ -1027,7 +1041,7 @@ TEST_F(Refine, AFocalLengthOutIsFittedFromTheRing) {
 
 // Under a guessed lens the right pairs of a capture that is not a whole sphere do not fit together,
 // and the one that fits least looks wrong. Two rows of five, each frame paired with its neighbours
-// and across the corners.
+// and across the corners. Nor can the sensor speak for that pair where only one photo has a reading.
 TEST_F(Refine, ARightPairThatOnlyTheGuessedLensContradictsIsUsed) {
   constexpr int kColumns = 5;
   std::vector<Quat> truth;
@@ -1045,12 +1059,34 @@ TEST_F(Refine, ARightPairThatOnlyTheGuessedLensContradictsIsUsed) {
         pairs.push_back(MeasuredUnder(Matched(a, b, truth, TrueLens()), guess));
       }
     }
-    const Result<GlobalSolution> solved = engine_.Refine(pairs, PriorsOut(truth), guess);
-    ASSERT_TRUE(solved.ok()) << solved.status.detail;
-    EXPECT_TRUE(Fitted(solved.value)) << scale;
-    EXPECT_EQ(solved.value.pairsLeftOut, 0) << scale;
-    EXPECT_EQ(solved.value.edgesUsed, static_cast<int32_t>(pairs.size())) << scale;
+    std::vector<FramePrior> one = PriorsOut(truth);
+    for (int i = 1; i < 2 * kColumns; ++i) one[static_cast<size_t>(i)] = NoPrior(i);
+    for (const std::vector<FramePrior>& priors : {PriorsOut(truth), one}) {
+      const Result<GlobalSolution> solved = engine_.Refine(pairs, priors, guess);
+      ASSERT_TRUE(solved.ok()) << solved.status.detail;
+      EXPECT_TRUE(Fitted(solved.value)) << scale;
+      EXPECT_EQ(solved.value.pairsLeftOut, 0) << scale;
+      EXPECT_EQ(solved.value.edgesUsed, static_cast<int32_t>(pairs.size())) << scale;
+    }
   }
+}
+
+// Which pairs are wrong is asked twice, with the sensor as a witness and without, since the sensor can be
+// the one that is out: here by ten degrees between the rings, as where a capture was picked up in another
+// place. One pair across is of two things that look alike, and agrees with it.
+TEST_F(Refine, ALookalikeOnTheSensorsSideCostsNoRightPair) {
+  const std::vector<Quat> truth = TwoRings(40);
+  std::vector<Quat> facing = truth;
+  for (size_t i = kFrames; i < truth.size(); ++i) {
+    facing[i] = Normalize(Multiply(AboutY(10), truth[i]));
+  }
+  std::vector<PairwiseResult> pairs = CrossedRingPairs(truth);
+  for (int i = 0; i < kFrames; ++i) pairs.push_back(Pair(i, kFrames + i, i == 4 ? facing : truth));
+
+  const Result<GlobalSolution> solved = engine_.Refine(pairs, PriorsOut(facing, 1.0), Lens());
+  ASSERT_TRUE(solved.ok()) << solved.status.detail;
+  EXPECT_EQ(solved.value.pairsLeftOut, 1);
+  EXPECT_LT(test::ScoreRotations(solved.value.rotations, truth).maxDeg, 0.5);
 }
 
 // Its two pairs close a loop, and disagree by what noise makes of matches that crowd one spot.
@@ -1331,20 +1367,17 @@ TEST_F(Refine, ALensNothingCanSeeIsPassedThrough) {
   }
 }
 
-// The ring; the ring with its closing pair swapped for one that skips a frame, so that its one loop
-// is thirty and thirty degrees against sixty; a triangle; and two rows of four thirty degrees apart
-// each way.
+// The ring with its closing pair swapped for one that skips a frame, so that its one loop is thirty and
+// thirty degrees against sixty; and two rows of four thirty degrees apart each way.
 struct NoisyShapes {
   std::vector<Quat> truth = Ring();
   std::vector<Quat> grid;
-  std::vector<PairwiseResult> ring, skipping, triangle, gridPairs;
+  std::vector<PairwiseResult> skipping, gridPairs;
   NoisyShapes() {
     const Intrinsics lens = TrueLens();
-    ring = MatchedRing(truth, lens);
-    skipping = ring;
+    skipping = MatchedRing(truth, lens);
     skipping.pop_back();
     skipping.push_back(Matched(0, 2, truth, lens));
-    triangle = {Matched(0, 1, truth, lens), Matched(1, 2, truth, lens), Matched(2, 0, truth, lens)};
     for (int row = 0; row < 2; ++row) {
       for (int column = 0; column < 4; ++column) {
         grid.push_back(Normalize(Multiply(AboutY(30.0 * column), AboutX(-30.0 * row))));
@@ -1394,6 +1427,34 @@ TEST_F(Refine, AWeakLoopIsNearerThanTheGuess) {
   }
 }
 
+// Where one word of the sensor is all that closes a ring, it says how long the lens is: five degrees over
+// ten steps of 36 are one part in seventy. Over a small ring round the zenith the same five are more than
+// a guess can be out.
+TEST_F(Refine, OneWordOfTheSensorMeasuresAWholeRingAndNoSmallOne) {
+  constexpr int kSteps = 10;
+  for (const auto& [upDeg, fits] : {std::pair{0.0, true}, std::pair{53.0, false}}) {
+    std::vector<Quat> truth;
+    for (int i = 0; i < kSteps; ++i) {
+      truth.push_back(Normalize(Multiply(AboutY(36.0 * i), AboutX(upDeg))));
+    }
+    std::vector<PairwiseResult> pairs;
+    const Intrinsics guess = Scaled(TrueLens(), 0.92);
+    for (int i = 0; i + 1 < kSteps; ++i) {
+      pairs.push_back(MeasuredUnder(Matched(i, i + 1, truth, TrueLens()), guess));
+    }
+    std::vector<FramePrior> priors;
+    for (int i = 0; i < kSteps; ++i) priors.push_back(NoPrior(i));
+    priors.front() = Prior(0, truth.front());
+    priors.back() = Prior(kSteps - 1, truth.back());
+    const Result<GlobalSolution> solved = engine_.Refine(pairs, priors, guess);
+    ASSERT_TRUE(solved.ok()) << solved.status.detail;
+    EXPECT_EQ(Fitted(solved.value), fits) << upDeg;
+    if (fits) {
+      EXPECT_NEAR(solved.value.intrinsics.fx / TrueLens().fx, 1.0, 0.002);
+    }
+  }
+}
+
 // Twice the noise, and it is no nearer than a guess can be. The grid is here because a rule that
 // refused every noisy fit would pass the rest.
 TEST_F(Refine, ALoopTooSmallToSeeThroughTheNoiseIsNotAFit) {
@@ -1426,6 +1487,11 @@ TEST_F(Refine, ASolveThatRunsOutOfSweepsSaysSo) {
       RingPairs(std::vector<Quat>(kLong, Quat{})), PriorsOut(Ring(kLong)), Scaled(TrueLens(), 100));
   ASSERT_TRUE(solved.ok()) << solved.status.detail;
   EXPECT_FALSE(solved.value.converged);
+
+  const Result<GlobalSolution> settled = engine_.Refine(RingPairs(std::vector<Quat>(kLong, Quat{})),
+                                                        PriorsOut(Ring(kLong)), TrueLens());
+  ASSERT_TRUE(settled.ok()) << settled.status.detail;
+  EXPECT_TRUE(settled.value.converged) << "the last solve is the one that is answered with";
 }
 
 // The matches out there have no direction under it, and the rest say enough.

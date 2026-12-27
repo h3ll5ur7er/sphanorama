@@ -49,9 +49,9 @@ class IRegistrationEngine {
   // priors as well, which is degrees out (ADR 0110, `GlobalSolution::pieces`).
   //
   // A pair counts for how many its matches are and how far they spread, up to a limit. One that the
-  // others and the sensor both contradict is left out, and one that nothing checks is kept, however
-  // wrong (ADR 0095). The focal length is scaled to what the loops close best under, and left as
-  // given where they do not say to within 3% (ADR 0066).
+  // others contradict is left out, unless the sensor speaks for it, and one that nothing checks is
+  // kept, however wrong (ADR 0095). The focal length is scaled to what the loops close best under,
+  // and left as given where they do not say to within 3% (ADR 0066).
   //
   // The priors are the frame set. One of zero confidence is no prior, and its frame is placed
   // through its pairs or named in `droppedFrames`.

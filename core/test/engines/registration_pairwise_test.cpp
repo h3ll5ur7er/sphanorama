@@ -157,7 +157,7 @@ TEST_F(Matching, ThePixelsMayTurnAPairFurtherInHeadingThanInTilt) {
   const struct {
     Vec3 axis;
     double within, past;
-  } cases[] = {{{0, 1, 0}, 21, 23}, {{1, 0, 0}, 11, 13}, {{0, 0, 1}, 11, 13}};
+  } cases[] = {{{0, 1, 0}, 21, 23}, {{1, 0, 0}, 14, 16}, {{0, 0, 1}, 14, 16}};
   for (const auto& [axis, within, past] : cases) {
     for (const double way : {1.0, -1.0}) {
       a_.clear();
@@ -195,7 +195,7 @@ TEST_F(Matching, APairJustPastTheBoundIsRefusedAndNotBentToIt) {
   for (uint32_t seed = 1; seed <= 40; ++seed) {
     const double around = 2 * std::numbers::pi * seed / 40;
     const Vec3 axis{std::cos(around), 0, std::sin(around)};
-    for (const double degrees : {11.9, 12.1, 12.5}) {
+    for (const double degrees : {14.9, 15.1, 15.5}) {
       draws_.seed(seed);
       a_.clear();
       b_.clear();
@@ -203,7 +203,7 @@ TEST_F(Matching, APairJustPastTheBoundIsRefusedAndNotBentToIt) {
       Mismatch(20, kPhone);
       const Result<PairwiseResult> pair =
           Estimate(Normalize(Multiply(Turn(axis, degrees), kStep)), kPhone);
-      if (degrees > 12) {
+      if (degrees > 15) {
         EXPECT_EQ(pair.status.code, StatusCode::RegistrationFailed) << seed << " at " << degrees;
         continue;
       }
