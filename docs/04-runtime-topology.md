@@ -82,8 +82,8 @@ because a tab that the browser killed never reaches the end. So continuing after
 they are needed (ADR 0029). No frame gets a number that another frame has had, on this page or an earlier
 one, so a document never finds somebody else's photo under a name it holds (ADR 0097).
 
-Beside it the page keeps one note of its own, in `localStorage`: how far the compass was out in each direction
-during the last capture, so that this one goes on facing as it did (ADR 0109).
+Beside it the page keeps one note of its own, in `localStorage`: how far the compass was out in each direction,
+so that the capture goes on facing as it did (ADR 0109).
 
 ## 4.4 A build
 

@@ -113,6 +113,12 @@ export function headingFrom(from: ArrayLike<number>, to: ArrayLike<number>): num
   return 2 * Math.atan2(turn.z, turn.w);
 }
 
+/** How far a phone turned, about any axis, between two readings of one sensor, in radians. */
+export function turnBetween(from: ArrayLike<number>, to: ArrayLike<number>): number {
+  const dot = from[0] * to[0] + from[1] * to[1] + from[2] * to[2] + from[3] * to[3];
+  return 2 * Math.acos(Math.min(1, Math.abs(dot)));
+}
+
 /** A sensor's reading with the earth's frame turned about the vertical, anticlockwise from above. */
 export function turnedAboutUp(reading: ArrayLike<number>, radians: number): ArrayLike<number> {
   const turn: Quat = { w: Math.cos(radians / 2), x: 0, y: 0, z: Math.sin(radians / 2) };

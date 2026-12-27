@@ -14,10 +14,11 @@ the heading moves by up to 19 degrees along a capture.
 **The page reads `RelativeOrientationSensor`: a gyroscope and gravity, with no compass in it.** What it calls ahead
 is new at every start, and one capture has many: after a call, on the next day, for one cell to be shot again.
 
-**So the compass runs beside it and is not followed.** The page notes how far it is out, by the direction in which
-it has the phone. At the next start it reads the compass for half a second and takes off what it had noted there,
-so the capture faces as it did. Of a new capture nothing is known, and it faces as the compass has it. The notes
-are 36 numbers in the page's `localStorage`, of the last capture only.
+**So the compass runs beside it and is not followed.** While the phone is held still, the page notes how far it is
+out, by the direction in which the camera looks. At the next start it reads the compass for half a second and
+takes off what it had noted there, so the capture faces as it did. Of a new capture nothing is known, and it faces
+as the compass has it. The notes are 36 numbers a capture in the page's `localStorage`, written with every cell that
+is captured and dropped with the capture.
 
 **A sample says whether its heading is a compass's.** The pose engine trusts that slowly, as before, and any
 other as quickly as the tilt.
@@ -26,14 +27,15 @@ Without a gyroscope the compass is followed as before, and without either the or
 
 ## Consequences
 
-- With a compass bent by up to 20 degrees, going on where one stopped after half a ring faced more than 22 degrees
-  wrong in 47% of the cases when the compass was only asked again, past which ADR 0110 matches no photos. With
-  the notes it is 4 degrees at most. In a direction that was never seen the nearest one known is taken.
+- In a model of a compass bent by up to 20 degrees, going on where one stopped after half a ring faced more than 22
+  degrees wrong in 40% of the cases when the compass was only asked again, past which ADR 0110 matches no photos.
+  With the notes it is right, or 12 degrees out at most where the compass takes five seconds to go to a new bend.
+  In a direction that was never seen the nearest one known is taken, and can be 30 degrees out.
 - After a quick turn with a tick a tenth of a second late, the pose stood 2 degrees out and crept back over ten
   seconds. It is right within half a second.
 - The heading drifts as a gyroscope does, over minutes. The photos of a ring close it (ADR 0110). How far, on a
   phone, is not measured, nor how a real compass bends.
-- Pressing start takes half a second longer where there is a compass, and up to 1.5 where it is silent.
+- Pressing start takes half a second longer where there is a compass, and up to 2 seconds where that is slow.
 - A capture that goes on in another spot faces up to a compass's error away. That was so before.
 
 ## Rejected alternatives

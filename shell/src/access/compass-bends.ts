@@ -11,12 +11,11 @@ export type Bends = (number | null)[];
 
 const DIRECTIONS = 36;
 
-// A phone that sees more or less straight up has its own top pointing anywhere, and so has no heading:
-// the square of the cosine of half of 150 degrees from lying flat.
-const LEAST_HEADING = 0.07;
+// A camera that looks more or less straight up or down faces nowhere: the sine of 15 degrees.
+const LEAST_LEVEL = 0.26;
 
 // How much of a new reading is taken. A gyroscope drifts, so what is remembered goes along with it, and
-// a compass read during a fast turn is a little behind.
+// one reading that is off counts for little.
 const NEW_SHARE = 0.2;
 
 export const noBends = (): Bends => new Array(DIRECTIONS).fill(null);
@@ -24,14 +23,20 @@ export const noBends = (): Bends => new Array(DIRECTIONS).fill(null);
 /** Within half a turn of zero. */
 const shortWay = (radians: number) => Math.atan2(Math.sin(radians), Math.cos(radians));
 
+/** The part along the ground of where the camera looks, eastward and northward, as the compass has it. */
+function facing([x, y, z, w]: number[]): [east: number, north: number] {
+  return [-2 * (x * z + w * y), -2 * (y * z - w * x)];
+}
+
 function direction(compass: ArrayLike<number>): number {
-  const turns = Math.atan2(compass[2], compass[3]) / Math.PI;
+  const [east, north] = facing(Array.from(compass));
+  const turns = Math.atan2(north, east) / (2 * Math.PI);
   return Math.floor((turns - Math.floor(turns)) * DIRECTIONS) % DIRECTIONS;
 }
 
 /** Notes what the compass says while the phone really faces as `ours` has it, both `[x, y, z, w]`. */
 export function noteBend(bends: Bends, compass: ArrayLike<number>, ours: ArrayLike<number>): void {
-  if (compass[2] ** 2 + compass[3] ** 2 < LEAST_HEADING) return;
+  if (Math.hypot(...facing(Array.from(compass))) < LEAST_LEVEL) return;
   const at = direction(compass);
   const known = bends[at];
   const bend = shortWay(headingFrom(ours, compass));
@@ -51,27 +56,28 @@ export function bendAt(bends: Bends, compass: ArrayLike<number>): number {
 export interface BendMemory {
   /** What is known for this capture, for the sensors to add to. Nothing for a new one. */
   open(capture: ProjectId | null): Bends;
-  /** What was opened last is this capture's, which had no number yet. */
+  /** What was opened last is this capture's from now on, and starts empty where it was another's. */
   belongsTo(capture: ProjectId): void;
   save(): void;
+  forget(capture: ProjectId): void;
 }
 
-const KEY = 'sphanorama.compass';
+const keyOf = (capture: ProjectId) => `sphanorama.compass.${capture}`;
 
-/** Of one capture, the last: an older one was most likely made in another place. */
-export function createBendMemory(storage: () => Pick<Storage, 'getItem' | 'setItem'>): BendMemory {
+export function createBendMemory(
+  storage: () => Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>,
+): BendMemory {
   let owner: ProjectId | null = null;
   let bends = noBends();
 
   const stored = (capture: ProjectId): Bends => {
     try {
-      const kept = JSON.parse(storage().getItem(KEY) ?? 'null');
+      const kept = JSON.parse(storage().getItem(keyOf(capture)) ?? 'null');
       const usable =
-        kept?.project === capture &&
-        Array.isArray(kept.bends) &&
-        kept.bends.length === DIRECTIONS &&
-        kept.bends.every((bend: unknown) => bend === null || Number.isFinite(bend));
-      return usable ? kept.bends : noBends();
+        Array.isArray(kept) &&
+        kept.length === DIRECTIONS &&
+        kept.every((bend) => bend === null || Number.isFinite(bend));
+      return usable ? kept : noBends();
     } catch {
       return noBends();
     }
@@ -79,19 +85,28 @@ export function createBendMemory(storage: () => Pick<Storage, 'getItem' | 'setIt
 
   return {
     open(capture) {
-      if (capture === null || capture !== owner) bends = capture === null ? noBends() : stored(capture);
+      if (capture === null) bends = noBends();
+      else if (capture !== owner) bends = stored(capture);
       owner = capture;
       return bends;
     },
     belongsTo(capture) {
+      if (owner !== null && owner !== capture) bends.fill(null);
       owner = capture;
     },
     save() {
       if (owner === null) return;
       try {
-        storage().setItem(KEY, JSON.stringify({ project: owner, bends }));
+        storage().setItem(keyOf(owner), JSON.stringify(bends));
       } catch {
         // Without storage a page that is closed asks the compass alone.
+      }
+    },
+    forget(capture) {
+      try {
+        storage().removeItem(keyOf(capture));
+      } catch {
+        // Then nothing was kept either.
       }
     },
   };

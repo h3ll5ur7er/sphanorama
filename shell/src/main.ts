@@ -60,6 +60,8 @@ const question = createQuestion({
   go: el('ask-go'),
   stay: el('ask-stay'),
 });
+/** How the compass was bent in each capture, so that it goes on facing as it did. */
+const bends = createBendMemory(() => localStorage);
 const coreCaps = el('core-caps');
 const viewfinder = el<HTMLVideoElement>('viewfinder');
 
@@ -128,7 +130,6 @@ function wireCapture(
 ) {
   const device = createCameraAccess(navigator.mediaDevices);
   const motion = createMotionSensorAccess(window);
-  const bends = createBendMemory(() => localStorage);
   const storage = createStorageRoom(navigator.storage);
   const screen = createScreenWake((navigator as { wakeLock?: WakeLock }).wakeLock);
   const sendPicture = createFrameSender(remote, canvasDrawTarget(document.createElement('canvas')));
@@ -230,7 +231,11 @@ function wireCapture(
     view,
     showAttitude: (attitude) => write(orientation, describeAttitude(attitude)),
     showSensor,
-    showCoverage: (plan, coverage) => review?.show(plan, coverage),
+    showCoverage(plan, coverage) {
+      // As often as the core writes the capture: a tab that is killed is not told.
+      bends.save();
+      review?.show(plan, coverage);
+    },
     showPhotosKept(kept) {
       if (kept === photosKept) return;
       photosKept = kept;
@@ -494,6 +499,7 @@ function wireLibrary(core: SphanoramaCore, remote: RemoteCore, session: Session)
         try {
           if (!(await session.release(project))) return;
           const removed = await core.project.delete(project);
+          if (removed.ok) bends.forget(project);
           await read(removed.ok);
           // What was asked before a start may have been about this one, or the room it took.
           if (removed.ok) question.drop();

@@ -18,6 +18,7 @@ import { err, ok, type Result, type Status } from './result';
 import {
   angularVelocityFromRotationRate,
   headingFrom,
+  turnBetween,
   quaternionFromDeviceOrientation,
   quaternionFromSensorReading,
   turnedAboutUp,
@@ -48,6 +49,10 @@ const COMPASS_WAKES_MS = 1500;
 
 // Often enough to see every ten degrees of a turn, and no work for the phone.
 const COMPASS_HZ = 10;
+
+// How far a phone may turn between two words of the compass and count as held still. A compass is behind
+// a phone that turns, and nobody knows by how much.
+const STILL_RADIANS = (2 * Math.PI) / 180;
 
 export type MotionCapability = 'None' | 'OrientationOnly' | 'GyroAccel' | 'GyroAccelMag';
 
@@ -356,7 +361,8 @@ export function createMotionSensorAccess(host: MotionWindow): MotionSensorAccess
       // that lies to what an earlier start called ahead.
       const asked = open('AbsoluteOrientationSensor', COMPASS_HZ);
       compass = asked;
-      let said: ArrayLike<number> | null = null;
+      // The compass's last word, how far it was ahead of the gyroscope at that moment, and where that was.
+      let said: { compass: ArrayLike<number>; ahead: number; gyroscope: ArrayLike<number> } | null = null;
       let waiting = false;
       let settling = false;
 
@@ -367,16 +373,16 @@ export function createMotionSensorAccess(host: MotionWindow): MotionSensorAccess
           north = 0;
           // What was known is about the directions of an earlier start, which this one could not find.
           bends.fill(null);
-        } else north = headingFrom(reading, said) - bendAt(bends, said);
+        } else north = said.ahead - bendAt(bends, said.compass);
         hand();
       };
       // By the clock and not by the next reading: a phone that lies still sends one and no more.
       const waitForCompass = () => {
-        if (quaternionOf(started) === null) return;
+        if (sensor !== started || quaternionOf(started) === null) return;
         if (!waiting) {
           waiting = true;
           stopExpecting();
-          setTimeout(face, COMPASS_WAKES_MS);
+          setTimeout(() => said === null && face(), COMPASS_WAKES_MS);
         }
         if (said !== null && !settling) {
           settling = true;
@@ -384,18 +390,30 @@ export function createMotionSensorAccess(host: MotionWindow): MotionSensorAccess
         }
       };
 
+      // Both as they are now, since the phone may be turning.
+      const listen = () => {
+        const reading = asked !== null && compass === asked ? quaternionOf(asked) : null;
+        const ours = quaternionOf(started);
+        if (reading === null || ours === null) return;
+        const still = said !== null && turnBetween(said.gyroscope, ours) < STILL_RADIANS;
+        said = {
+          compass: Array.from(reading),
+          ahead: headingFrom(ours, reading),
+          gyroscope: Array.from(ours),
+        };
+        if (north !== null && still) noteBend(bends, reading, turnedAboutUp(ours, north));
+      };
+
       started.addEventListener('reading', () => {
+        // A compass that lies still speaks once, and that can be before the gyroscope does.
+        if (said === null) listen();
         if (north !== null) hand();
         else if (compass === null) face();
         else waitForCompass();
       });
       asked?.addEventListener('reading', () => {
-        const reading = compass === asked ? quaternionOf(asked) : null;
-        if (reading === null) return;
-        said = Array.from(reading);
-        const ours = quaternionOf(started);
+        listen();
         if (north === null) waitForCompass();
-        else if (ours !== null) noteBend(bends, said, turnedAboutUp(ours, north));
       });
       asked?.addEventListener('error', () => {
         if (compass !== asked) return;

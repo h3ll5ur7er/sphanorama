@@ -11,6 +11,8 @@ import {
   startCapturing,
   untilCapturing,
   untilGuided,
+  untilSaved,
+  viewfinderIsLive,
 } from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
@@ -175,11 +177,12 @@ test('a phone whose quaternion sensor works is read through that sensor', async 
   }
 });
 
-test('a phone with a gyroscope and a compass takes north from the one and is read through the other', async ({
-  page,
-}) => {
+/**
+ * Makes this page a phone with a gyroscope and a compass, held upright, as Chromium's own sensors report
+ * it. Answers how to turn what one of them reads this many degrees to the left.
+ */
+async function withBothSensors(page) {
   const devtools = await page.context().newCDPSession(page);
-  // Upright and turned this far to the left, as Chromium's own sensors report it.
   const turn = (type, degrees) => {
     const [c, s] = [Math.cos((degrees * Math.PI) / 360), Math.sin((degrees * Math.PI) / 360)];
     const quaternion = { x: c * Math.SQRT1_2, y: s * Math.SQRT1_2, z: s * Math.SQRT1_2, w: c * Math.SQRT1_2 };
@@ -188,6 +191,13 @@ test('a phone with a gyroscope and a compass takes north from the one and is rea
   for (const type of ['relative-orientation', 'absolute-orientation']) {
     await devtools.send('Emulation.setSensorOverrideEnabled', { enabled: true, type });
   }
+  return turn;
+}
+
+test('a phone with a gyroscope and a compass takes north from the one and is read through the other', async ({
+  page,
+}) => {
+  const turn = await withBothSensors(page);
   await turn('relative-orientation', 10);
   await turn('absolute-orientation', 50);
   const server = await serve();
@@ -198,8 +208,11 @@ test('a phone with a gyroscope and a compass takes north from the one and is rea
     await expect(page.locator('#orientation')).toContainText('az 50°');
     // Bent by the radiator that the phone has just come near.
     await turn('relative-orientation', 30);
-    await turn('absolute-orientation', 100);
     await expect(page.locator('#orientation')).toContainText('az 70°');
+    // Twice, since it counts only from a phone that is held still.
+    await turn('absolute-orientation', 100);
+    await page.waitForTimeout(300);
+    await turn('absolute-orientation', 100.2);
 
     // Gone for a while, and back in the same place, where the gyroscope begins anew. What the compass says
     // there was noted before, so the capture faces as it did.
@@ -223,6 +236,48 @@ test('a phone with a gyroscope and a compass takes north from the one and is rea
     });
     await resume(page);
     await expect(page.locator('#orientation')).toContainText('az 71°');
+  } finally {
+    await server.close();
+  }
+});
+
+test('a capture faces as it did though its page was killed', async ({ page, context }) => {
+  let turn = await withBothSensors(page);
+  await turn('relative-orientation', 10);
+  await turn('absolute-orientation', 50);
+  await askForHooks(page);
+  const server = await serve();
+  try {
+    await openPage(page, server);
+    await startCapturing(page);
+    await viewfinderIsLive(page);
+    // To the cell at 90 degrees, where the compass is out by thirty.
+    await turn('relative-orientation', 50);
+    await expect(page.locator('#orientation')).toContainText('az 90°');
+    expect(await page.evaluate(() => window.sphanoramaCapture())).toBe(true);
+    // A hand that shakes a little, or the sensors fall silent and the burst is dropped.
+    let shake = 0;
+    await expect
+      .poll(
+        async () => {
+          shake = shake === 0 ? 0.2 : 0;
+          await turn('relative-orientation', 50 + shake);
+          await turn('absolute-orientation', 120 + shake);
+          return page.locator('#guidance').getAttribute('data-action');
+        },
+        { intervals: [50], timeout: 15000 },
+      )
+      .toMatch(/^(CellDone|AlreadyCaptured)$/);
+    await untilSaved(page);
+    await page.goto('chrome://crash').catch(() => {});
+
+    const again = await context.newPage();
+    turn = await withBothSensors(again);
+    await turn('relative-orientation', 200);
+    await turn('absolute-orientation', 120);
+    await openPage(again, server);
+    await resume(again);
+    await expect(again.locator('#orientation')).toContainText('az 90°');
   } finally {
     await server.close();
   }
