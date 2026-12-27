@@ -78,6 +78,12 @@ struct FramePrior {
   int32_t width = 0, height = 0;
 };
 
+// What two frames both show, in pixels of each.
+struct MatchedFrames {
+  FrameId a, b;
+  std::vector<PixelMatch> matches;
+};
+
 // One consistent set of absolute rotations for a capture's frames, and how far to trust it. Every
 // error is in degrees.
 struct GlobalSolution {
@@ -96,6 +102,11 @@ struct GlobalSolution {
   // takes up the length of the arm: a phone held out turns about the person, which moves near
   // things as a longer lens would, and 20 cm in a furnished room reads as 1.12.
   double focalScale = 1.0;
+
+  // What the placed frames show of each other. A phone in a hand moves as it turns, so of a room no
+  // rotations bring all of it together, and what is left between two frames is for whoever paints them
+  // to even out (ADR 0113). Empty where the pairs came without their matches.
+  std::vector<MatchedFrames> matched;
 
   // How far the answer leaves the pairs it used, and over how many. Read them together: no
   // disagreement over eleven pairs and none over zero are the same two figures. Under a fitted

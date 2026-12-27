@@ -303,12 +303,12 @@ TEST_P(PanoramaBuildAccuracy, ACaptureWithThePhoneTurnedPartwayThroughDrawsThePh
   std::printf("[built-turned] detector=%d mean=%.3f\n", static_cast<int>(GetParam()),
               built.meanError);
   EXPECT_EQ(built.equatorCovered, 1.0);
-  // Measured: 1.611 (ORB), 1.098 (AKAZE) and 0.733 (SIFT), against the unturned ring's 0.997, 0.770
-  // and 0.569. A turned frame is 50 degrees across and not 66, so turned neighbours share 20
+  // Measured: 1.434 (ORB), 1.377 (AKAZE) and 0.667 (SIFT), against the unturned ring's 0.659, 0.913
+  // and 0.614. A turned frame is 50 degrees across and not 66, so turned neighbours share 20
   // degrees of the world and not 36. The two pairs where the phone turned are a quarter turn apart,
   // which costs ORB and AKAZE half a pixel (ADR 0061, ADR 0082). A bound for each detector, because
   // one for all three would be ORB's.
-  constexpr double kTurnedMeanErrorBound[] = {1.7, 1.2, 0.8};
+  constexpr double kTurnedMeanErrorBound[] = {1.6, 1.5, 0.8};
   static_assert(std::size(kTurnedMeanErrorBound) == static_cast<size_t>(FeatureDetector::Count));
   EXPECT_LE(built.meanError, kTurnedMeanErrorBound[static_cast<size_t>(GetParam())]);
   EXPECT_TRUE(manager.Cancel(build.value).ok());

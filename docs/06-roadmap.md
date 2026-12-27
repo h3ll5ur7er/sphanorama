@@ -18,17 +18,18 @@ On a phone, in the deployed app:
   (ADR 0086).
 
 A Pixel 9 Pro XL has captured full spheres. An iPhone has opened the app and has not captured one. The
-preview evens out the photos and lets them fade into each other (ADR 0111). That has been measured in drawn
-rooms, and nobody has looked at it on a phone yet. Some rooms still go wrong: almost empty ones, and small
-ones, because the phone swings around you ([how much](#how-accurate-it-is)). A thing that two photos show in
-different places is then cut where they meet. Saving the file has been tried in a desktop browser only, and
+preview evens out the photos and lets them fade into each other (ADR 0111), and where two photos show a thing
+in different places they meet half way (ADR 0113). Some rooms still go wrong: almost empty ones, and small
+ones, because the phone swings around you ([how much](#how-accurate-it-is)). A thing near the phone can then
+show twice where two photos meet. The first photo of a capture can come out too dark, since the camera has not
+adjusted to the room yet. Saving the file has been tried in a desktop browser only, and
 sharing it only against a stand-in for a phone's share sheet.
 
 ## What is next
 
-1. **A real capture as a test.** The page can save one as a file ([05 §5.6](05-toolchain-and-testing.md)), and
-   nobody has yet. *Done when* a native test builds a capture from a phone, and the limits that were set in
-   drawn rooms hold in it.
+1. **A real capture as a test.** The page can save one as a file ([05 §5.6](05-toolchain-and-testing.md)). The
+   first one was measured by hand (ADR 0112), and shows somebody's home, so it is not here. *Done when* a native
+   test builds a capture of a place that anybody may see, and the limits that were set in drawn rooms hold in it.
 2. **A full-size panorama** (phase 2): larger photos, and seams that go round what two photos show in
    different places. *Done when* a real capture exports a file that Google Photos and a VR viewer open as a
    sphere, and the time a build takes is recorded for each kind of phone.
@@ -45,9 +46,9 @@ ORB, the fastest.
 
 | Detector | Pairs matched | One pair after another: median, worst | Solved as a ring: median, worst | Solved, focal length 5 to 10% wrong: median |
 | --- | --- | --- | --- | --- |
-| ORB | 11 of 11 | 0.098°, 0.147° | 0.042°, 0.168° | 0.044° to 0.068° |
-| AKAZE | 11 of 11 | 0.033°, 0.090° | 0.033°, 0.068° | 0.027° to 0.034° |
-| SIFT | 11 of 11 | 0.023°, 0.040° | 0.011°, 0.030° | 0.011° to 0.016° |
+| ORB | 11 of 11 | 0.051°, 0.091° | 0.031°, 0.060° | 0.029° to 0.033° |
+| AKAZE | 11 of 11 | 0.038°, 0.085° | 0.042°, 0.060° | 0.039° to 0.042° |
+| SIFT | 11 of 11 | 0.014°, 0.036° | 0.013°, 0.022° | 0.016° to 0.020° |
 
 This is one ring in one large hall, with a perfect lens and no noise or blur. It says that the method
 works, not how well a phone does. When `registration_accuracy_test.cpp` prints other figures, correct this
@@ -57,16 +58,17 @@ Whole spheres of 32 photos in drawn rooms are harder (`whole_capture_test.cpp`, 
 
 | Room | Photos placed by their pixels | Median, worst |
 | --- | --- | --- |
-| Furnished | 32 | 0.07°, 0.14° |
-| Where the same picture hangs twice | 30 | 0.27°, 4.2° |
-| An almost empty office | 29 | 0.27°, 3.8° |
-| Furnished, with the phone held 20 cm out | 32 | 1.5°, 2.3° |
+| Furnished | 32 | 0.08°, 0.12° |
+| Where the same picture hangs twice | 30 | 0.26°, 4.2° |
+| An almost empty office | 29 | 0.24°, 3.9° |
+| Furnished, with the phone held 20 cm out | 32 | 1.5°, 2.2° |
 
 A photo that matches no neighbour is placed beside them by the sensor, which is three degrees out here. And a
 phone at the end of an arm in a small room still misses the target. The photos are then taken from different
 places, and no rotation puts that right. What a person sees of it is how far the room jumps where two photos meet:
-with a phone 25 cm out, nine borders in ten jump by less than 2 degrees in the furnished room and 2.4 in the office
-([ADR 0110](adr/0110-the-sensor-is-a-witness-between-neighbours.md)).
+with a phone 25 cm out, nine borders in ten jump by less than 0.7 degrees in the furnished room and 2.1 in the office
+([ADR 0113](adr/0113-photos-meet-half-way.md)). In the first real capture it was 0.7 degrees as a mean over the
+borders, and 3.2 before ([ADR 0112](adr/0112-a-match-may-lie-where-a-near-thing-does.md)).
 
 ## What is open
 

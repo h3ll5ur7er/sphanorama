@@ -1,6 +1,6 @@
 # 0111 — A preview is evened out, and its photos fade into each other
 
-**Status:** accepted; amends [0068](0068-a-preview-is-composed-from-the-frames-it-is-handed.md), which
+**Status:** accepted; amended by [0113](0113-photos-meet-half-way.md); amends [0068](0068-a-preview-is-composed-from-the-frames-it-is-handed.md), which
 drew hard borders on purpose, [0098](0098-a-preview-is-painted-in-pieces-each-photo-read-once.md), whose
 pieces change, and [0101](0101-a-preview-pixel-is-the-mean-of-what-it-covers.md)
 

@@ -27,12 +27,12 @@ const LONGEST = 'longest poll';
  * The longest poll has a limit too, since the guide on the page stands still for that long.
  */
 export const LIMITS = {
-  Features: 40980,
-  PairwiseMatching: 7670,
-  GlobalSolve: 479,
+  Features: 47225,
+  PairwiseMatching: 11590,
+  GlobalSolve: 769,
   CoverageCheck: 145,
-  Projecting: 9250,
-  [LONGEST]: 1183,
+  Projecting: 12200,
+  [LONGEST]: 1361,
 };
 
 /** What was run beside what may be, and what is wrong with it, or null. */

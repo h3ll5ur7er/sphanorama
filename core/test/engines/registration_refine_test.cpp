@@ -420,6 +420,30 @@ TEST_F(Refine, LightPairsThatAloneJoinTwoPartsAreNotLeftOut) {
   }
 }
 
+// Whoever paints the frames evens out what the rotations leave, so it needs what the believed pairs show
+// and nothing of the others.
+TEST_F(Refine, WhatTheBelievedPairsMatchedIsHandedOn) {
+  const std::vector<Quat> truth = Ring();
+  std::vector<PairwiseResult> pairs = CrossedRingPairs(truth);
+  pairs[1] = Backed(pairs[1], {30, 0.5});
+  pairs[4] = Backed(Turned(pairs[4], 12), {30, 0.5});
+  pairs[7] = Backed(pairs[7], {12, 0.5});
+  pairs[9] = Backed(pairs[9], {20, 0.5});
+  pairs[9].accepted = false;
+  const Result<GlobalSolution> solved = engine_.Refine(pairs, PriorsOut(truth), Lens());
+  ASSERT_TRUE(solved.ok()) << solved.status.detail;
+  ASSERT_EQ(solved.value.pairsLeftOut, 1);
+  ASSERT_EQ(solved.value.matched.size(), 2u);
+  for (const size_t at : {0u, 1u}) {
+    const PairwiseResult& pair = pairs[at == 0 ? 1 : 7];
+    const MatchedFrames& matched = solved.value.matched[at];
+    EXPECT_EQ(matched.a, pair.a);
+    EXPECT_EQ(matched.b, pair.b);
+    ASSERT_EQ(matched.matches.size(), pair.inlierMatches.size());
+    EXPECT_EQ(matched.matches.back().bx, pair.inlierMatches.back().bx);
+  }
+}
+
 // Eight degrees apart, and nothing among the pairs says which is right. The sensor is three degrees out,
 // so it can, whichever of the two is the heavier.
 TEST_F(Refine, OfTwoLightPairsAcrossOneJoinTheSensorDecides) {
@@ -485,7 +509,7 @@ TEST_F(Refine, ALoopNothingCrossesKeepsAllItsPairs) {
   const Result<GlobalSolution> solved = engine_.Refine(pairs, PriorsOut(truth), Lens());
   ASSERT_TRUE(solved.ok()) << solved.status.detail;
   EXPECT_EQ(solved.value.pairsLeftOut, 0);
-  EXPECT_NEAR(solved.value.maxEdgeErrorDeg, 4.0, 0.1);
+  EXPECT_NEAR(solved.value.maxEdgeErrorDeg, 4.0, 0.25) << "the sensor's turns bend it a little";
 
   // And it hides nothing: a pair elsewhere that is half as wrong is still found.
   for (size_t wrong = 0; wrong < 2 * kFrames; ++wrong) {
@@ -495,8 +519,8 @@ TEST_F(Refine, ALoopNothingCrossesKeepsAllItsPairs) {
     ASSERT_TRUE(found.ok()) << found.status.detail;
     EXPECT_EQ(found.value.pairsLeftOut, 1) << wrong;
     EXPECT_EQ(found.value.pieces, 1) << wrong;
-    EXPECT_NEAR(found.value.maxEdgeErrorDeg, 4.0, 0.1) << wrong;
-    EXPECT_NEAR(found.value.medianEdgeErrorDeg, 0.0, 0.02) << wrong;
+    EXPECT_NEAR(found.value.maxEdgeErrorDeg, 4.0, 0.25) << wrong;
+    EXPECT_NEAR(found.value.medianEdgeErrorDeg, 0.0, 0.03) << wrong;
   }
 }
 

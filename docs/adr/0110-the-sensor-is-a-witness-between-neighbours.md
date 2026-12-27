@@ -1,6 +1,6 @@
 # 0110 — The sensor is a witness between neighbours
 
-**Status:** accepted; amends [0066](0066-refine-fits-the-focal-length-from-the-ring.md) and
+**Status:** accepted; amended by [0112](0112-a-match-may-lie-where-a-near-thing-does.md); amends [0066](0066-refine-fits-the-focal-length-from-the-ring.md) and
 [0095](0095-spread-features-a-tight-prior-and-a-solver-that-drops-a-wrong-pair.md)
 
 ## Context

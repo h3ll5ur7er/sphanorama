@@ -13,6 +13,7 @@
 
 #include "engines/composition_engine/exposures.h"
 #include "engines/composition_engine/frame_view.h"
+#include "engines/composition_engine/shared_places.h"
 #include "engines/composition_engine/tone.h"
 #include "resource_access/frame_store_access/pinned_frame.h"
 #include "utilities/camera_model.h"
@@ -306,13 +307,16 @@ struct AtCorner {
   SharedLight::Gain gain{};
   // How much of the frame a pixel of the picture covers, in the frame's pixels.
   float across = 1, down = 1;
+  Vec3 shift{0, 0, 0};  // see `SharedPlaces`
 };
 
 class Painter {
  public:
   Painter(const std::vector<FrameView>& views, std::span<const FrameGlance* const> glances,
-          const ToneTable& tones, const PreviewDraft& draft, const PinnedFrame& picture)
+          const SharedPlaces& places, const ToneTable& tones, const PreviewDraft& draft,
+          const PinnedFrame& picture)
       : views_(views),
+        places_(places),
         light_(views, glances, draft.exposures),
         tones_(tones),
         draft_(draft),
@@ -374,6 +378,7 @@ class Painter {
     // Outside what the lens sees at all. The square has pixels that it does see, or it would not be
     // asked about, and those take the colour under their middle.
     if (!at) return;
+    corner.shift = places_.ShiftOf(index, way);
     corner.gain = light_.GainOf(index, way, *at);
 
     // Half a pixel along the row, and half a pixel down.
@@ -412,8 +417,6 @@ class Painter {
       uint8_t* pixel = picture_.Row(y) + static_cast<size_t>(left) * kChannels;
       for (int32_t x = left; x < right; ++x, pixel += kChannels) {
         const Vec3 way = grid_.At(x, y);
-        const std::optional<Pixel> at = view.Landing(way);
-        if (!at) continue;
         const float along =
             (static_cast<float>(x - left) + 0.5F) / static_cast<float>(right - left);
         const auto between = [&](auto value) {
@@ -423,6 +426,11 @@ class Painter {
               value(*corners[2]) + (value(*corners[3]) - value(*corners[2])) * along;
           return upper + (lower - upper) * down;
         };
+        const Vec3 shift{between([](const AtCorner& c) { return static_cast<float>(c.shift.x); }),
+                         between([](const AtCorner& c) { return static_cast<float>(c.shift.y); }),
+                         between([](const AtCorner& c) { return static_cast<float>(c.shift.z); })};
+        const std::optional<Pixel> at = SharedPlaces::Landing(view, way, shift);
+        if (!at) continue;
         float share = 1.0F;
         if (split) {
           if (Squarest(views_, way) != index + 1) continue;
@@ -458,6 +466,7 @@ class Painter {
   }
 
   const std::vector<FrameView>& views_;
+  const SharedPlaces& places_;
   const SharedLight light_;
   const ToneTable& tones_;
   const PreviewDraft& draft_;
@@ -518,9 +527,10 @@ Status NearestCentreCompositionEngine::PaintPreview(const GlobalSolution& soluti
     Settle(views, mesh, draft);
   } else if (draft.framesPainted < frames.size()) {
     const ToneTable tones{draft.exposures.brightest};
+    const SharedPlaces places{solution, views};
     const size_t index = draft.framesPainted;
     const Status painted = Borrow(frames_, frames[index], [&](const PinnedFrame& pixels) {
-      Painter{views, glances, tones, draft, picture}.Paint(index, frames[index], pixels);
+      Painter{views, glances, places, tones, draft, picture}.Paint(index, frames[index], pixels);
       ++draft.framesPainted;
     });
     if (!painted.ok()) {

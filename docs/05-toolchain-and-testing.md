@@ -98,7 +98,8 @@ them (ADR 0111).
 
 **What the photograph ring does not have:** noise, motion blur, a rolling shutter, changes of exposure, things that
 move. The renderer can bend the picture as a real lens does (`--k1` to `--p2`), but the published numbers
-are for a perfect lens. A recorded capture from a real phone would have all of it, and there is none yet.
+are for a perfect lens. A recorded capture from a real phone has all of it, and there is none yet that can be
+published: a recording shows the place it was taken in.
 
 ## 5.6 A recording of a real capture
 
