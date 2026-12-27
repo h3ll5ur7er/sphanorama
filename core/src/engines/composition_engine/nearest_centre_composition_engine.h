@@ -5,19 +5,20 @@
 
 namespace sphanorama {
 
-// V8 — the preview, with each direction of the sphere coloured by the frame whose optical axis is
-// nearest it among the frames that see it (ADR 0068). The nearest and not a blend, because a
-// preview is there to show the registration: a rotation a degree out is a step between two frames
-// here, and a blend would draw it as blur.
+// V8 — the preview. The detail of each direction comes from the frame whose optical axis is nearest it
+// among the frames that see it well (ADR 0068), and two frames change over within a few pixels, so that
+// what parallax moved is not seen twice. How bright a direction is, and which colour, comes from all of
+// the frames that see it and changes slowly from one to the next (ADR 0111).
 //
-// A pixel takes the mean of what it covers of that frame, about three of its pixels each way on a
-// phone, and not the one under its middle: the preview is also the picture that is exported.
+// A pixel takes the mean of what it covers of a frame, about three of its pixels each way on a phone,
+// and not the one under its middle: the preview is also the picture that is exported (ADR 0101).
 class NearestCentreCompositionEngine final : public ICompositionEngine {
  public:
   explicit NearestCentreCompositionEngine(IFrameStoreAccess& frames) : frames_(frames) {}
 
+  Status Glance(const FrameRef& frame, PreviewDraft& draft) override;
   Status PaintPreview(const GlobalSolution& solution, std::span<const FrameRef> frames,
-                      int32_t maxWidth, int32_t rows, PreviewDraft& draft) override;
+                      int32_t maxWidth, PreviewDraft& draft) override;
 
  private:
   IFrameStoreAccess& frames_;
