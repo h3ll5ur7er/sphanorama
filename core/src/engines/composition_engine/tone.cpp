@@ -60,15 +60,15 @@ float ToneTable::At(float level, float gain) const {
 }
 
 std::array<float, 3> ToneTable::Lit(const std::array<float, 3>& level,
-                                    const std::array<float, 3>& gain, float known) const {
+                                    const std::array<float, 3>& gain, float white) const {
   std::array<float, 3> lit;
   for (size_t c = 0; c < 3; ++c) lit[c] = At(level[c], gain[c]);
-  // Only where all three are burnt out: one alone is a strong colour.
-  constexpr float kNotYet = kBurntOut - 1;
+  // Only where all three are: one alone is a strong colour.
+  constexpr float kNearlyWhite = 230.0F;
   const float least = std::min(level[0], std::min(level[1], level[2]));
-  if (least > kNotYet) {
-    const float white = (least - kNotYet) / (255.0F - kNotYet) * (1.0F - known);
-    for (size_t c = 0; c < 3; ++c) lit[c] += std::max(level[c] - lit[c], 0.0F) * white;
+  if (least > kNearlyWhite) {
+    const float share = (least - kNearlyWhite) / (255.0F - kNearlyWhite) * white;
+    for (size_t c = 0; c < 3; ++c) lit[c] += std::max(level[c] - lit[c], 0.0F) * share;
   }
   return lit;
 }

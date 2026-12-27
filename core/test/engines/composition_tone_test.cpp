@@ -16,9 +16,9 @@ const ToneTable& Table() {
   return table;
 }
 
-float Lit(const ToneTable& table, float level, double factor, float known = 0) {
+float Lit(const ToneTable& table, float level, double factor, float white = 0) {
   const auto gain = static_cast<float>(std::log(factor));
-  return table.Lit({level, level, level}, {gain, gain, gain}, known)[0];
+  return table.Lit({level, level, level}, {gain, gain, gain}, white)[0];
 }
 float Lit(float level, double factor) {
   return Lit(Table(), level, factor);
@@ -44,10 +44,10 @@ TEST(CompositionTone, AGainMultipliesTheLight) {
 
 TEST(CompositionTone, WhiteStaysWhiteAndNothingPassesIt) {
   for (const double factor : {0.01, 0.2, 0.9, 1.5, 4.0, 100.0}) {
-    EXPECT_NEAR(Lit(255, factor), 255, 0.01) << factor;
+    EXPECT_NEAR(Lit(Table(), 255, factor, 1.0F), 255, 0.01) << factor;
     float before = -1;
     for (float level = 0; level <= 255; level += 0.5F) {
-      const float lit = Lit(level, factor);
+      const float lit = Lit(Table(), level, factor, 1.0F);
       EXPECT_GE(lit, before) << level << " by " << factor;
       EXPECT_LE(lit, 255.0F);
       before = lit;
@@ -75,10 +75,10 @@ TEST(CompositionTone, WhatIsBrighterThanWhiteIsMadeRoomForInEveryPhotoAlike) {
 // White where nobody knows better. Where another photo knows how much light there was, that counts, and a
 // wall just past white is not left beside itself as it was.
 TEST(CompositionTone, ABurntOutPixelIsWhiteUnlessItsLightIsKnown) {
-  EXPECT_NEAR(Lit(Table(), 255, 0.25, 0.0F), 255, 0.01);
-  EXPECT_NEAR(Lit(Table(), 255, 0.25, 1.0F), test::LevelOf(0.25), 0.3);
-  EXPECT_NEAR(Lit(Table(), 249, 0.25, 0.0F), test::LevelOf(test::LightOf(249) / 4), 0.3)
-      << "and one that is not burnt out is what it is";
+  EXPECT_NEAR(Lit(Table(), 255, 0.25, 1.0F), 255, 0.01);
+  EXPECT_NEAR(Lit(Table(), 255, 0.25, 0.0F), test::LevelOf(0.25), 0.3);
+  EXPECT_NEAR(Lit(Table(), 230, 0.25, 1.0F), test::LevelOf(test::LightOf(230) / 4), 0.3)
+      << "and one that is far from burnt out is what it is";
 }
 
 // Burnt out in one colour is a strong colour, and not white.

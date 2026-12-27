@@ -25,10 +25,11 @@ class ToneTable {
   explicit ToneTable(double brightest);
 
   // `level` and the answer from 0 to 255, `gain` the logarithms of what the light is multiplied by.
-  // `known` says how far it is known, from another frame, how much light there was where this one is
-  // burnt out. Where nobody knows it is white, and not the grey that a darkened window would be.
+  // `white` says how far a pixel that is nearly white stays so, whatever the gain: where the frame is burnt
+  // out and nobody knows how much light there was, a darkened window would be grey. It sets in slowly, or
+  // the light round a lamp would end in a rim.
   std::array<float, 3> Lit(const std::array<float, 3>& level, const std::array<float, 3>& gain,
-                           float known) const;
+                           float white) const;
 
  private:
   float At(float level, float gain) const;

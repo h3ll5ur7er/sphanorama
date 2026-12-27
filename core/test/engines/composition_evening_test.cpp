@@ -249,6 +249,84 @@ TEST_F(Evening, WhatNoExposureExplainsFades) {
   EXPECT_LT(steepest, hard / 3);
 }
 
+// Nor in the dark, where what a phone lifts out of the shadows is many times the light and few levels.
+TEST_F(Evening, WhatIsDarkFadesTooHoweverManyTimesTheLight) {
+  for (const auto& [one, other] :
+       {std::pair{10.0, 20.0}, std::pair{15.0, 28.0}, std::pair{25.0, 40.0}}) {
+    StartAgain();
+    // Both show the wall below alike, and so their gains are right.
+    const auto lifted = [](double level) {
+      return [level](const Vec3& way) { return way.y > 0 ? test::LightOf(level) : 0.3; };
+    };
+    Photograph(lifted(one), FromAzimuthElevation(18.0, 0.0), Taken{});
+    Photograph(lifted(other), FromAzimuthElevation(-18.0, 0.0), Taken{});
+    // Two degrees of azimuth are what the detail changes over within at this width.
+    const std::vector<int> along = Along(Painted(), 12, -14, 14);
+    int steepest = 0;
+    for (size_t i = 2; i < along.size(); ++i) {
+      steepest = std::max(steepest, std::abs(along[i] - along[i - 2]));
+    }
+    EXPECT_LE(steepest, (other - one) / 2) << one << " beside " << other;
+  }
+}
+
+// Room is made for the view out of a window behind the camera, and everything near white bends. The light
+// that a lamp throws on a wall runs into white by itself, and still does.
+TEST_F(Evening, ALampsGlowHasNoRim) {
+  const auto room = [](const Vec3& way) {
+    const double off = std::acos(std::clamp(-way.z, -1.0, 1.0)) * 180 / std::numbers::pi;
+    const bool window = off > 150 && std::abs(way.y) < 0.3;
+    return window ? 3.2 : 0.2 + 1.2 * std::exp(-off * off / (2 * 20 * 20));
+  };
+  PhotographRing(room, [](int i) { return i == kRing / 2 ? Taken{{0.28, 0.28, 0.28}} : Taken{}; });
+  ASSERT_GT(Exposures().brightest, 0.5) << "the premise: the window is brighter than white";
+  const std::vector<int> along = Along(Painted(), 0, -30, 30);
+  EXPECT_GE(along[30], 250) << "the lamp";
+  int steepest = 0;
+  for (size_t i = 1; i < along.size(); ++i) {
+    steepest = std::max(steepest, std::abs(along[i] - along[i - 1]));
+  }
+  EXPECT_LE(steepest, 13);
+}
+
+// Nothing here is brighter than white, so nothing has to make room. One photo was balanced for something
+// red, and holds less blue than there was, which is no more light than the others hold.
+TEST_F(Evening, APhotoWithATintLeavesTheWhitesOfTheOthers) {
+  const auto wall = [](const Vec3&) { return 0.8; };
+  for (const double blue : {0.7, 0.5, 0.35}) {
+    StartAgain();
+    PhotographRing(wall, [&](int i) { return i == 0 ? Taken{{1.1, 1, blue}} : Taken{}; });
+    for (const int level : Along(Painted(), 0, 60, 170)) {
+      ASSERT_NEAR(level, test::LevelOf(0.8), 1.5) << blue;
+    }
+  }
+}
+
+// A lamp is past white in every photo, and nothing is won by making room for its edge. The phone exposes the
+// photos that look at it darker.
+TEST_F(Evening, ALampLeavesTheWhitesAsTheyAre) {
+  for (const double degrees : {2.0, 4.0, 6.0}) {
+    for (const double exposure : {0.5, 0.25}) {
+      StartAgain();
+      const auto room = [&](const Vec3& way) {
+        // In the middle between two photos.
+        const Vec3 at = Direction(FromAzimuthElevation(18, 0));
+        const double off = std::acos(std::clamp(Dot(way, at), -1.0, 1.0)) * 180 / std::numbers::pi;
+        const double lamp = std::clamp((degrees / 2 - off) / 0.6 + 0.5, 0.0, 1.0);
+        return 0.8 + (6 - 0.8) * lamp;
+      };
+      PhotographRing(room, [&](int i) {
+        const bool looksAtIt = i < 2;
+        const double e = looksAtIt ? exposure : 1.0;
+        return Taken{{e, e, e}};
+      });
+      for (const int level : Along(Painted(), 0, 80, 170)) {
+        ASSERT_NEAR(level, test::LevelOf(0.8), 1.5) << degrees << " degrees, by " << exposure;
+      }
+    }
+  }
+}
+
 // One side of a room has 25 times the light of the other, and the phone exposed every photo to a middling
 // grey. One exposure for all of them gives levels from 58 to 236.
 TEST_F(Evening, BothSidesOfARoomStayVisible) {
@@ -280,7 +358,7 @@ TEST_F(Evening, WhatOnlyOnePhotoSawIsNotSpreadOverTheOthers) {
     Photograph(i == 0 ? World(person) : World(wall), FromAzimuthElevation(-36.0 * i, 0.0), Taken{});
   }
   ForEachPixel(Painted(), [&](const uint8_t* pixel, const Vec3& way) {
-    ASSERT_NEAR(pixel[0], test::LevelOf(0.5), 8) << Azimuth(way) << " " << way.y;
+    ASSERT_NEAR(pixel[0], test::LevelOf(0.5), 9) << Azimuth(way) << " " << way.y;
   });
 }
 

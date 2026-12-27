@@ -16,6 +16,8 @@ struct Handheld {
   double misplacedDeg = 0;  // the most that a photo is placed beside where it was taken
   bool automatic = false;   // each photo has an exposure, a tint and darker corners of its own
   int32_t darkPhoto = -1;   // this one gets a fifth of the light
+  bool shadowsAtWill =
+      false;  // an automatic one lifts the shadows of one photo and not of the next
 };
 
 struct PhotographedRoom {

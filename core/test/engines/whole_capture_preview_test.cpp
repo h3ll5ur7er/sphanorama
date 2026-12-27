@@ -129,8 +129,8 @@ TEST_P(WholeCaptureBorders, AreNotSeen) {
 // A plain wall shows a border best. In a room full of things each pixel at a border is something else, so
 // there the figures do not get lower than the fourth line's even for photos that agree.
 //
-// Each photo as the camera exposed it, up to a hard border, gives steps of 0.10, 0.22, 0.13, 0.46, 0.28,
-// 0.11 and 0.44 from the second line on.
+// Each photo as the camera exposed it, up to a hard border, gives steps of 0.10, 0.22, 0.13, 0.46, 0.34,
+// 0.28, 0.11 and 0.44 from the second line on.
 INSTANTIATE_TEST_SUITE_P(
     Rooms, WholeCaptureBorders,
     ::testing::Values(
@@ -162,6 +162,13 @@ INSTANTIATE_TEST_SUITE_P(
                 0.04,
                 0.18,
                 28,
+                1.7},
+        InARoom{"an office by day, its shadows lifted here and there",
+                OfficeByDay,
+                {.armMetres = 0.2, .automatic = true, .shadowsAtWill = true},
+                0.055,
+                0.3,
+                42,
                 1.7},
         InARoom{"a room by day, placed a degree out",
                 RoomByDay,

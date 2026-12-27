@@ -17,8 +17,8 @@ struct FrameGlance {
     float light[3] = {};
     // The share of the block that is not burnt out. A pixel that is says only that there was more.
     float trust = 0;
-    // The brightest pixel of those that are not, in its brightest colour. A logarithm too.
-    float brightest = 0;
+    // The brightest pixel of those that are not. Logarithms too.
+    float brightest[3] = {};
   };
   FrameId frame;
   int32_t columns = 0;

@@ -18,11 +18,13 @@ otherwise. Seven tenths of the gains that most photos about there have are given
 burns out and the other goes black.
 
 **Two bands.** What is coarser than two degrees fades over the whole overlap, between photos that show the
-same thing there: light more than half a logarithm apart is of something else. Detail changes over within a
-dozen pixels.
+same thing there. More than a quarter of the way from black to white apart is something else. That is as it is seen
+and not as a logarithm: a phone lifts the shadows of one photo to twice those of the next. Detail changes over
+within a dozen pixels.
 
 **One curve near white.** Where a photo holds more light than white was, all photos give up some of theirs
-above level 180 for it. What is burnt out stays white, unless another photo knows how much light there was.
+above level 180 for it. A thousandth of the sphere does not count, or a lamp would dim everything. What is burnt
+out stays white, unless another photo knows how much light there was.
 
 **The build glances at each photo while it reads its features,** in a new call, `Glance`. So nothing is read
 from the disk twice.
@@ -35,16 +37,17 @@ How much the light changes across a border by itself, in the drawn rooms of `who
 | | before | now | photos of one exposure, before |
 | --- | --- | --- | --- |
 | Office | 0.22 | 0.015 | 0.013 |
-| Office by day, at arm's length | 0.46 | 0.035 | 0.020 |
+| Office by day, at arm's length | 0.46 | 0.033 | 0.020 |
+| The same, shadows lifted in some photos | 0.34 | 0.049 | |
 | Furnished room by day, a degree out | 0.28 | 0.086 | 0.091 |
-| Office with things 1.2 m away, by day, at arm's length | 0.44 | 0.076 | 0.11 |
+| Office with things 1.2 m away, by day, at arm's length | 0.44 | 0.073 | 0.11 |
 
-- Beside near things 1.7% of the wall is more than 15 levels off, where the photos are cut. With the light of
-  all photos mixed it is 11%.
-- Of the view out of the office window 12% comes out white, which its photo held. Without the curve it is
-  72%. What was white is 223 for it.
-- Painting 38 photos takes 8.8 thousand million instructions, and took 12.3: the averaging is quicker. The
-  download grows by 19 KB, the longest poll by 1.5%.
+- Beside near things about 2% of the wall is more than 15 levels off, where the photos are cut. With the light
+  of all photos mixed it is 11%.
+- Of the view out of the office window 3% comes out white, which its photo held. Without the curve it is
+  72%. What was white is 222 for it.
+- Painting 38 photos takes 9.0 thousand million instructions, and took 12.3: the averaging is quicker. The
+  download grows by 20 KB, the longest poll by 2%.
 - A build keeps 0.9 MB beside the frame store, and 1.5 MB more for one step.
 - Photos that agree come out as before, to a quarter of a level on average.
 

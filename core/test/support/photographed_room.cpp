@@ -139,6 +139,7 @@ PhotographedRoom PhotographSphere(IFrameStoreAccess& store, const Scene& scene, 
                      .lostInCorners = 0.35,
                      .liftsShadows = 0.3,
                      .contrast = 0.6 * uniform()};
+      if (how.shadowsAtWill) shot.camera.liftsShadows = uniform();
     }
     // Of the level, which is a fifth of the light.
     if (static_cast<int32_t>(room.frames.size()) == how.darkPhoto) shot.exposure = 0.48;

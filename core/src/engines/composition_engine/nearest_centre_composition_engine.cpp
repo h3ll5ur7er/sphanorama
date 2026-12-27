@@ -438,7 +438,7 @@ class Painter {
             gain[c] = between([c](const AtCorner& corner) { return corner.gain.light[c]; });
           }
           colour = tones_.Lit(colour, gain,
-                              between([](const AtCorner& corner) { return corner.gain.known; }));
+                              between([](const AtCorner& corner) { return corner.gain.white; }));
         }
         Lay(colour, share, pixel);
       }

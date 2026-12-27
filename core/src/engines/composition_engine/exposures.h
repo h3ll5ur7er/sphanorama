@@ -31,8 +31,9 @@ class SharedLight {
 
   struct Gain {
     std::array<float, 3> light;  // logarithms
-    // How far another frame says how much light there is, one where one does that is not burnt out.
-    float known = 0;
+    // How far what is nearly white in this frame is white: where it is burnt out about there, and no other
+    // frame says how much light there was.
+    float white = 0;
   };
   // What frame `index` has to be multiplied by for it, `way` landing at `at`.
   Gain GainOf(size_t index, const Vec3& way, const Pixel& at) const;
