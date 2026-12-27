@@ -216,27 +216,15 @@ void Settle(const std::vector<FrameView>& views, const Mesh& mesh, PreviewDraft&
   };
   for (int32_t row = 0; row < mesh.rows(); ++row) {
     for (int32_t column = 0; column < mesh.columns(); ++column) {
-      const auto seesAllOfIt = [&](size_t frame) {
-        for (const int32_t down : {0, 1}) {
-          for (const int32_t across : {0, 1}) {
-            // Seen well by the frame itself, which is most of them.
-            if (owners[mesh.Corner(column + across, row + down)] == frame) continue;
-            if (!views[frame - 1].Landing(mesh.Way(column + across, row + down))) return false;
-          }
-        }
-        return true;
-      };
-      // The corners whose frames have a share in this square.
+      // The corners whose frames have a share in this square. Well seen by them all, there is no pixel of
+      // it that none of them sees.
       bool any = false;
       bool whole = true;
-      size_t last = 0;
       for (int32_t down = -1; down <= 2; ++down) {
         for (int32_t across = -1; across <= 2; ++across) {
           const size_t corner = mesh.Corner(column + across, row + down);
-          const size_t frame = owners[corner];
-          any = any || frame != 0;
-          whole = whole && well[corner] && (frame == last || seesAllOfIt(frame));
-          last = frame;
+          any = any || owners[corner] != 0;
+          whole = whole && well[corner];
         }
       }
       if (!any) continue;

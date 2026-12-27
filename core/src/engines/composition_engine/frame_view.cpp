@@ -33,7 +33,7 @@ double FrameView::Outward(const Pixel& at) const {
   const double height = lens_.height;
   const double across = 2.0 * at.x - width;
   const double down = 2.0 * at.y - height;
-  return (across * across + down * down) / (width * width + height * height);
+  return std::min((across * across + down * down) / (width * width + height * height), 1.0);
 }
 
 }  // namespace sphanorama

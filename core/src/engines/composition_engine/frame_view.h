@@ -50,7 +50,8 @@ class FrameView {
   // before the frame ends.
   double Middling(const Pixel& at) const;
 
-  // The square of how far from the middle that is, one in the corners: light falls off with it.
+  // The square of how far from the middle that is, one in the corners: light falls off with it. No more
+  // beside the frame, since a way across the lens lands at no distance that is a number.
   double Outward(const Pixel& at) const;
 
  private:

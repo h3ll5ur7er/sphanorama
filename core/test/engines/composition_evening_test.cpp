@@ -9,6 +9,7 @@
 #include <functional>
 #include <limits>
 #include <numbers>
+#include <random>
 #include <span>
 #include <vector>
 
@@ -272,6 +273,68 @@ TEST_F(Evening, APhotoPlacedWrongDoesNotSpoilTheOthers) {
     }
   }
   EXPECT_LT(most, 0.2);
+}
+
+// Down to the two pixels that `PaintPreview` promises. The corners of the mesh are then so far apart that
+// some look sideways out of a photo, and land at no distance that is a number.
+TEST_F(Evening, APreviewOfAnyWidthShowsTheWall) {
+  const auto wall = [](const Vec3&) { return 0.3; };
+  solution.intrinsics = LensFromFieldOfView(51.9455, 66.0, kWidth, kHeight);
+  for (int i = 0; i < 5; ++i) {
+    Photograph(wall, FromAzimuthElevation(36.0 * i, 0.0), Taken{{1, 1, 1}, 0.4});
+  }
+  for (int32_t width = 2; width <= 40; width += 2) {
+    const Result<FrameRef> preview = WholePreview(engine, store, solution, frames, width);
+    ASSERT_TRUE(preview.ok()) << preview.status.detail;
+    const std::span<uint8_t> bytes = store.Pin(preview.value).value;
+    for (size_t at = 0; at < bytes.size(); at += 4) {
+      if (bytes[at + 3] == 0) continue;
+      EXPECT_GT(bytes[at], 90) << width << " wide";
+      EXPECT_LT(bytes[at], 200) << width << " wide";
+    }
+    EXPECT_TRUE(store.Release(preview.value).ok() && store.Forget(preview.value).ok());
+  }
+}
+
+// Whatever way the photos look and however few of them there are, the picture is where one of them is
+// and nowhere else.
+TEST_F(Evening, ThePictureCoversWhatThePhotosSee) {
+  std::mt19937 draws(1);
+  const auto uniform = [&] { return static_cast<double>(draws()) / 4294967296.0; };
+  for (int sphere = 0; sphere < 40; ++sphere) {
+    StartAgain();
+    const double across = 15 + 60 * uniform();
+    solution.intrinsics = LensFromFieldOfView(across, across * 1.2, 24, 32);
+    const auto photos = static_cast<int>(1 + 20 * uniform());
+    for (int i = 0; i < photos; ++i) {
+      const Result<FrameRef> frame = store.Allocate(24, 32, PixelFormat::RGBA8);
+      ASSERT_TRUE(frame.ok());
+      frames.push_back(frame.value);
+      solution.frames.push_back(frame.value.id);
+      const double w = uniform() - 0.5, x = uniform() - 0.5, y = uniform() - 0.5;
+      solution.rotations.push_back(Normalize(Quat{w, x, y, uniform() - 0.5}));
+    }
+    const int32_t width = 2 * static_cast<int32_t>(32 + 100 * uniform());
+    const Result<FrameRef> preview = WholePreview(engine, store, solution, frames, width);
+    ASSERT_TRUE(preview.ok()) << preview.status.detail;
+    const std::span<uint8_t> bytes = store.Pin(preview.value).value;
+    const EquirectGrid grid{width, width / 2};
+    int wrong = 0;
+    for (int32_t y = 0; y < width / 2; ++y) {
+      for (int32_t x = 0; x < width; ++x) {
+        const bool seen = std::ranges::any_of(solution.rotations, [&](const Quat& rotation) {
+          const ProjectedPixel at =
+              Project(solution.intrinsics, Rotate(Conjugate(rotation), grid.At(x, y)));
+          return at.valid && at.pixel.x >= 0 && at.pixel.x <= 24 && at.pixel.y >= 0 &&
+                 at.pixel.y <= 32;
+        });
+        wrong += seen != (bytes[(static_cast<size_t>(y) * width + x) * 4 + 3] == 255) ? 1 : 0;
+      }
+    }
+    EXPECT_EQ(wrong, 0) << "sphere " << sphere << ", " << photos << " photos, " << width << " wide";
+    EXPECT_TRUE(store.Release(preview.value).ok() && store.Forget(preview.value).ok());
+    for (const FrameRef& frame : frames) EXPECT_TRUE(store.Forget(frame).ok());
+  }
 }
 
 }  // namespace
