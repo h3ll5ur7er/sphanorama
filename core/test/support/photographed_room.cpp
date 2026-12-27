@@ -92,6 +92,9 @@ double Stops(double level) {
 // may take to change over in.
 constexpr int32_t kFrom = 4, kTo = 7;
 
+// How many levels a pixel may be from what a photo shows there and still be of that photo.
+constexpr int kStrange = 15;
+
 double Middle(std::vector<double> values) {
   if (values.empty()) return 0;
   const auto middle = values.begin() + static_cast<std::ptrdiff_t>(values.size() / 2);
@@ -250,6 +253,25 @@ Flaws Judge(IFrameStoreAccess& store, const FrameRef& picture, const Photographe
   for (const double step : steps) flaws.step += step / static_cast<double>(steps.size());
   if (!steps.empty()) flaws.worstStep = steps[steps.size() * 19 / 20];
   flaws.detail = gradientDrawn / gradientWanted;
+
+  for (int32_t y = 0; y < height; ++y) {
+    for (int32_t x = 0; x < width; ++x) {
+      const uint8_t* level = painted(static_cast<size_t>(y) * width + x);
+      const auto shows = [&](const Placed& photo) {
+        int least = 255, most = 0;
+        for (const double down : {-1.0, 0.0, 1.0}) {
+          for (const double across : {-1.0, 0.0, 1.0}) {
+            const uint8_t* pixel = photo.At(LookingAt(x + 0.5 + across, y + 0.5 + down, width));
+            if (pixel == nullptr) continue;
+            least = std::min<int>(least, pixel[1]);
+            most = std::max<int>(most, pixel[1]);
+          }
+        }
+        return least - kStrange <= level[1] && level[1] <= most + kStrange;
+      };
+      if (std::ranges::none_of(photos, shows)) flaws.strange += 1 / static_cast<double>(size);
+    }
+  }
 
   // Blocks of eight, which leave no detail and all of a photo's own brightness.
   constexpr int32_t kBlock = 8;

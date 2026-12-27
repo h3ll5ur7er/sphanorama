@@ -18,7 +18,10 @@ class FrameView {
 
   const Intrinsics& lens() const { return lens_; }
 
-  // The cosine of the angle between the way the frame looks and `way`, a unit vector.
+  // The way the frame looks, a unit vector.
+  const Vec3& Ahead() const { return forward_; }
+
+  // The cosine of the angle between that and `way`, a unit vector too.
   double Facing(const Vec3& way) const { return Dot(forward_, way); }
 
   // Whether a way faced so might land in the frame, or within `radians` of it: most of a sphere's

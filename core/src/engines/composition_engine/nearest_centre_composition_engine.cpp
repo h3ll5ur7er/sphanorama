@@ -313,7 +313,7 @@ class Painter {
   Painter(const std::vector<FrameView>& views, std::span<const FrameGlance* const> glances,
           const ToneTable& tones, const PreviewDraft& draft, const PinnedFrame& picture)
       : views_(views),
-        light_(views, glances, draft.gains, draft.falloff),
+        light_(views, glances, draft.exposures),
         tones_(tones),
         draft_(draft),
         picture_(picture),
@@ -512,9 +512,7 @@ Status NearestCentreCompositionEngine::PaintPreview(const GlobalSolution& soluti
     for (int32_t y = 0; y < height; ++y) {
       std::fill_n(picture.Row(y), static_cast<size_t>(width) * kChannels, uint8_t{0});
     }
-    Exposures exposures = EvenedOut(views, glances);
-    draft.gains = std::move(exposures.gains);
-    draft.falloff = exposures.falloff;
+    draft.exposures = EvenedOut(views, glances);
     Settle(views, mesh, draft);
   } else if (draft.framesPainted < frames.size()) {
     static const ToneTable kTones;

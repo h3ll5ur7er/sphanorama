@@ -72,7 +72,9 @@ struct InARoom {
   const char* what;
   test::Scene (*room)();
   test::Handheld how;
-  double step, worstStep, uneven;  // the most that `Flaws` may say
+  // The most that `Flaws` may say.
+  double step, worstStep, uneven, detail;
+  double strange = 1;
 };
 void PrintTo(const InARoom& room, std::ostream* out) {
   *out << room.what;
@@ -83,6 +85,12 @@ test::Scene OfficeByDay() {
 }
 test::Scene RoomByDay() {
   return test::Daylit(test::FurnishedRoom());
+}
+test::Scene OfficeWithPosts() {
+  return test::WithPosts(test::SparseOffice());
+}
+test::Scene OfficeWithPostsByDay() {
+  return test::Daylit(OfficeWithPosts());
 }
 
 class WholeCaptureBorders : public ::testing::TestWithParam<InARoom> {};
@@ -101,49 +109,78 @@ TEST_P(WholeCaptureBorders, AreNotSeen) {
   ASSERT_TRUE(preview.ok()) << preview.status.detail;
   const test::Flaws flaws =
       test::Judge(store, preview.value, room, test::TrueLight(scene, kPreviewWidth));
-  std::printf("[borders] %s: step %.3f, worst %.3f, uneven %.1f, detail %.2f\n", in.what,
-              flaws.step, flaws.worstStep, flaws.uneven, flaws.detail);
+  std::printf("[borders] %s: step %.3f, worst %.3f, uneven %.1f, detail %.2f, strange %.2f%%\n",
+              in.what, flaws.step, flaws.worstStep, flaws.uneven, flaws.detail,
+              100 * flaws.strange);
   EXPECT_EQ(flaws.seen, 1.0) << "the sphere is closed";
   EXPECT_LT(flaws.step, in.step);
   EXPECT_LT(flaws.worstStep, in.worstStep);
   EXPECT_LT(flaws.uneven, in.uneven);
+  // Of plain walls it is the noise that is counted, which a photo of its own contrast has more of.
+  EXPECT_GT(flaws.detail, 0.9) << "blurred";
+  EXPECT_LT(flaws.detail, in.detail) << "drawn twice";
+  EXPECT_LT(flaws.strange, in.strange);
 }
 
 // A plain wall shows a border best. In a room full of things each pixel at a border is something else, so
-// there the figures do not get lower than the third line's even for photos that agree.
+// there the figures do not get lower than the fourth line's even for photos that agree.
 //
-// Each photo as the camera exposed it, up to a hard border, gives steps of 0.10, 0.22, 0.13, 0.46 and
-// 0.28 from the second line on, the worst of them 1.25, 0.77, 0.41, 1.06 and 0.91.
+// Each photo as the camera exposed it, up to a hard border, gives steps of 0.10, 0.22, 0.13, 0.46, 0.28,
+// 0.11 and 0.44 from the second line on.
 INSTANTIATE_TEST_SUITE_P(
     Rooms, WholeCaptureBorders,
     ::testing::Values(
-        InARoom{"photos that agree", test::SparseOffice, {}, 0.015, 0.055, 0.6},
-        InARoom{
-            "one photo five times darker", test::SparseOffice, {.darkPhoto = 14}, 0.016, 0.06, 2.5},
+        InARoom{"photos that agree", test::SparseOffice, {}, 0.015, 0.055, 0.6, 1.25, 0.0004},
+        InARoom{"one photo five times darker",
+                test::SparseOffice,
+                {.darkPhoto = 14},
+                0.016,
+                0.06,
+                1.0,
+                1.25},
         InARoom{"an office, exposed by the phone",
                 test::SparseOffice,
                 {.automatic = true},
                 0.02,
                 0.1,
-                18},
+                18,
+                1.8},
         InARoom{"a room, exposed by the phone",
                 test::FurnishedRoom,
                 {.automatic = true},
                 0.09,
                 0.36,
-                4.5},
+                4.5,
+                1.3},
         InARoom{"an office by day, at arm's length",
                 OfficeByDay,
                 {.armMetres = 0.2, .automatic = true},
                 0.04,
-                0.17,
-                30},
+                0.18,
+                28,
+                1.7},
         InARoom{"a room by day, placed a degree out",
                 RoomByDay,
                 {.misplacedDeg = 1, .automatic = true},
                 0.095,
                 0.47,
-                20}));
+                18,
+                1.3},
+        InARoom{"near things, at arm's length",
+                OfficeWithPosts,
+                {.armMetres = 0.2},
+                0.1,
+                0.42,
+                6,
+                1.4,
+                0.0145},
+        InARoom{"near things by day, exposed by the phone",
+                OfficeWithPostsByDay,
+                {.armMetres = 0.2, .automatic = true},
+                0.085,
+                0.46,
+                29,
+                1.6}));
 
 }  // namespace
 }  // namespace sphanorama

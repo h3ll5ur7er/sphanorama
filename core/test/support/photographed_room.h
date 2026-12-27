@@ -46,6 +46,9 @@ struct Flaws {
   // drawn twice.
   double detail = 0;
   double seen = 0;  // the share of the picture that any photo shows
+  // The share of the picture that no photo shows: more than 15 levels from all of them, a pixel to the
+  // side included. Only photos of one exposure can be asked, since another is another level.
+  double strange = 0;
 };
 
 // `light` is `TrueLight` at the picture's width. The photos still have to be in the store.
