@@ -1,7 +1,8 @@
 # ADR 0074 — The compass's heading is trusted slowly and gravity's tilt quickly
 
 **Status:** accepted; extended by [0092](0092-a-page-and-a-core-compare-their-contracts.md), which
-compares the rest of what crosses
+compares the rest of what crosses; amended by [0109](0109-the-compass-is-asked-once.md), after which the
+heading of most phones is a gyroscope's
 
 ## Context
 A capture on a Pixel 9 Pro XL reported that in some directions the reticle kept moving with the

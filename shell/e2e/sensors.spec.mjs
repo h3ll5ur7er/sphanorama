@@ -44,6 +44,7 @@ test('asks iOS for motion before it goes anywhere near the camera', async ({ bro
     window.__asked = [];
     // An iPhone has no Generic Sensor API. With that of Chromium in place, the question would never be
     // asked.
+    delete window.RelativeOrientationSensor;
     delete window.AbsoluteOrientationSensor;
     const media = navigator.mediaDevices;
     const real = media.getUserMedia.bind(media);
@@ -85,6 +86,7 @@ test('says why motion is unavailable rather than only that it is', async ({ brow
   const page = await context.newPage();
   await page.addInitScript(() => {
     // As iOS does when the call did not come from a press.
+    delete window.RelativeOrientationSensor;
     delete window.AbsoluteOrientationSensor;
     window.DeviceOrientationEvent.requestPermission = async () => {
       throw new Error('requestPermission requires a user gesture');
@@ -114,9 +116,12 @@ test('a laptop, with sensor constructors and no sensor, is told so and never see
     await openPage(page, server);
     expect(
       await page.evaluate(() =>
-        ['AbsoluteOrientationSensor', 'DeviceOrientationEvent', 'DeviceMotionEvent'].filter(
-          (name) => !(name in window),
-        ),
+        [
+          'RelativeOrientationSensor',
+          'AbsoluteOrientationSensor',
+          'DeviceOrientationEvent',
+          'DeviceMotionEvent',
+        ].filter((name) => !(name in window)),
       ),
     ).toEqual([]);
     const said = await watchStage(page);
@@ -146,6 +151,36 @@ test('a phone whose quaternion sensor works is read through that sensor', async 
     await startCapturing(page);
     await expect(page.locator('#motion-state')).toContainText('AbsoluteOrientationSensor');
     await expect(page.locator('#orientation')).toContainText('el 0°');
+  } finally {
+    await server.close();
+  }
+});
+
+test('a phone with a gyroscope and a compass takes north from the one and is read through the other', async ({
+  page,
+}) => {
+  const devtools = await page.context().newCDPSession(page);
+  // Upright and turned this far to the left, as Chromium's own sensors report it.
+  const turn = (type, degrees) => {
+    const [c, s] = [Math.cos((degrees * Math.PI) / 360), Math.sin((degrees * Math.PI) / 360)];
+    const quaternion = { x: c * Math.SQRT1_2, y: s * Math.SQRT1_2, z: s * Math.SQRT1_2, w: c * Math.SQRT1_2 };
+    return devtools.send('Emulation.setSensorOverrideReadings', { type, reading: { quaternion } });
+  };
+  for (const type of ['relative-orientation', 'absolute-orientation']) {
+    await devtools.send('Emulation.setSensorOverrideEnabled', { enabled: true, type });
+  }
+  await turn('relative-orientation', 10);
+  await turn('absolute-orientation', 50);
+  const server = await serve();
+  try {
+    await openPage(page, server);
+    await startCapturing(page);
+    await expect(page.locator('#motion-state')).toContainText('RelativeOrientationSensor');
+    await expect(page.locator('#orientation')).toContainText('az 50°');
+    // Bent by the radiator that the phone has just come near.
+    await turn('absolute-orientation', 80);
+    await turn('relative-orientation', 30);
+    await expect(page.locator('#orientation')).toContainText('az 70°');
   } finally {
     await server.close();
   }
@@ -205,12 +240,14 @@ test('an orientation event moves the pose through the sensor port', async ({ pag
   // `Drain`, to the pose. A drain that is silently empty leaves guidance on whichever cell it began with,
   // so what is asserted is that the cell changes.
   await holdUpright(page);
+  // The upright phone that Chromium makes up has a gyroscope too, which the events below would not turn.
+  await page.addInitScript(() => delete window.RelativeOrientationSensor);
   const server = await serve();
   try {
     await openPage(page, server);
     await startCapturing(page);
     await untilGuided(page, /./);
-    // `AbsoluteOrientationSensor` is there and does not start, for want of a gyroscope, so this is the
+    // `AbsoluteOrientationSensor` is there and does not start, for want of a compass, so this is the
     // adapter's fallback.
     await expect(page.locator('#motion-state')).toContainText('DeviceOrientation');
 
@@ -313,7 +350,8 @@ test('a phone with no motion sensors is told what is required and what is missin
   const page = await context.newPage();
   await askForHooks(page);
   await page.addInitScript(() => {
-    // All three, since with any one of the first two the phone still has a sensor.
+    // All of them, since with any but the last the phone still has a sensor.
+    delete window.RelativeOrientationSensor;
     delete window.AbsoluteOrientationSensor;
     delete window.DeviceOrientationEvent;
     delete window.DeviceMotionEvent;

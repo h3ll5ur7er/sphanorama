@@ -29,6 +29,9 @@ export const test = base.extend({
       browser.newContext = async (options) => {
         const context = await openContext(options);
         await askForHooks(context);
+        // The tests turn the phone with events. The one that Chromium makes up has a gyroscope beside them,
+        // which they would not move, and the page would listen to that.
+        await context.addInitScript(() => delete window.RelativeOrientationSensor);
         const openPage = context.newPage.bind(context);
         context.newPage = async () => {
           const page = await openPage();

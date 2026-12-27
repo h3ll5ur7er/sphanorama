@@ -278,8 +278,8 @@ Every `Quat` that crosses a contract — a plan's target orientation, an `ImuSam
 toward it.
 
 Platforms do not agree with that and are not asked to. `DeviceOrientationEvent` reports intrinsic
-Z-X'-Y'' Tait-Bryan angles against an east-north-up earth frame; `AbsoluteOrientationSensor`
-reports the same rotation as a quaternion, and an Android rotation vector differs again.
+Z-X'-Y'' Tait-Bryan angles against an east-north-up earth frame; the orientation sensors
+report the same rotation as a quaternion, and an Android rotation vector differs again.
 **Converting is the adapter's job** (V10), done once in `shell/src/access/orientation.ts` — see
 ADR 0015. Nothing above resource access ever sees a second convention, which is what lets
 `CoveragePlannerEngine` compare a sensor reading to a plan cell with a single `AngleBetween`.

@@ -91,6 +91,6 @@ Only written down here:
 - **A phone turned during a capture.** Its photos build and the markers stay on their cells, but the plan is
   still laid for how it was held at the start, so the photos overlap less (ADR 0082).
 - **Numbers that come from one phone, or from none:** the 150 ms a camera gets to settle after a lock
-  (ADR 0032), how slowly the compass is trusted (ADR 0074), how often a real capture leaves gaps.
+  (ADR 0032), how far a heading drifts in a capture (ADR 0109), how often a real capture leaves gaps.
 - **Half a pixel.** OpenCV and our lens put the centre of a pixel in different places. Correcting it makes
   the table above worse, so it waits for sharper test pictures (ADR 0061).
