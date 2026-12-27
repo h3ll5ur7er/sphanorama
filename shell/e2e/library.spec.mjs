@@ -290,3 +290,24 @@ test('a page asked to can save a capture as one file that tar reads', async ({ p
   );
   for (const { name, size } of taken) expect(unpack('-xO', name)).toHaveLength(size);
 });
+
+test('a small copy of a capture has one picture of each cell', async ({ page, server }, info) => {
+  await openPage(page, server);
+  await captureOneCell(page);
+  await page.goto(new URL('?record=small', server.appUrl).href);
+  const saving = page.waitForEvent('download');
+  await rows(page).getByRole('button', { name: 'Save this session' }).click();
+  const path = info.outputPath('capture.tar');
+  await (await saving).saveAs(path);
+
+  const unpack = (...how) => execFileSync('tar', ['-f', path, ...how], { maxBuffer: 1e8 });
+  const session = unpack('-xO', 'documents/session').toString();
+  const best = /^candidate \d+ \d+ (\d+) /m.exec(session)[1];
+  expect(unpack('-t').toString().trim().split('\n').sort()).toEqual([
+    'documents/session',
+    'documents/title',
+    `photos/${best}.jpg`,
+  ]);
+  const picture = unpack('-xO', `photos/${best}.jpg`);
+  expect(picture.subarray(0, 3)).toEqual(Buffer.from([0xff, 0xd8, 0xff]));
+});

@@ -7,7 +7,7 @@ import type { ProjectId } from '../../../../contracts/ts/contracts';
 /** What there is of a capture on this phone. */
 export interface Recording {
   documents: ReadonlyMap<string, string>;
-  photos: ReadonlyMap<number, Blob>;
+  photos: ReadonlyMap<number | string, Blob>;
 }
 
 const BLOCK = 512;

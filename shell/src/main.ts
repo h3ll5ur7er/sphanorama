@@ -33,6 +33,7 @@ import {
 } from './clients/capture/status';
 import { createLibrary } from './clients/library/library';
 import { saveRecording } from './clients/library/recording';
+import { smallCopy } from './clients/library/small-copy';
 import { captureNeedsCore, createBuildClient, yieldWhile } from './clients/panorama/build';
 import { createExporter, sphereFileName } from './clients/panorama/export';
 import { createQuestion } from './clients/question';
@@ -496,12 +497,14 @@ function wireLibrary(core: SphanoramaCore, remote: RemoteCore, session: Session)
         }
       },
       leaveFocus: () => (el('enable').hidden ? panelToggle : el('enable')).focus(),
-      // For a developer: `?record` in the address (docs/05 §5.6).
+      // For a developer: `?record` in the address, or `?record=small` (docs/05 §5.6).
       ...(new URLSearchParams(location.search).has('record') && {
         record(project: ProjectId) {
+          const small = new URLSearchParams(location.search).get('record') === 'small';
           remote
             .flush()
             .then(() => readStoredCapture(project))
+            .then((stored) => (small ? smallCopy(stored) : stored))
             .then((stored) => {
               stage.textContent = saveRecording(project, stored);
             })

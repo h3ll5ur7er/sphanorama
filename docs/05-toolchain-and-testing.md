@@ -101,7 +101,9 @@ are for a perfect lens. A recorded capture from a real phone would have all of i
 
 Open the app with `?record` after its address. Each capture in the list that is not open then has a button,
 "Save this session", which saves the capture as `sphanorama-<project>.tar` in the browser's downloads. It
-goes nowhere else. The file is about as large as the photos are, so about 350 MB for a whole sphere.
+goes nowhere else. The file is about as large as the photos are, so about 350 MB for a whole sphere. With
+`?record=small` it has one photo for each cell, the one a build uses, as `photos/<frame>.jpg`: about 10 MB, and
+enough to look into a build that came out wrong.
 
 It is a plain `ustar` archive, which `tar -xf` and Python's `tarfile` read:
 
