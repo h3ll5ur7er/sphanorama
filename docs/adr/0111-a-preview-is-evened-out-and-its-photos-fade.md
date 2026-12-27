@@ -12,17 +12,20 @@ times in brightness, photos are darker in their corners, and every border is a j
 ## Decision
 
 **One gain for each photo and colour, and one falloff for the lens,** solved together from what the photos
-show of the same directions. They multiply light and not levels, as an exposure does. Burnt out and black
-parts count for little, and so does a photo that disagrees with the others. The falloff is held to none until
-a ring of photos says otherwise. Seven tenths of the gains, as most photos about there have them, are given
-back as a mean over a quarter of the sphere, or the window's side burns out and the other goes black.
+show of the same directions. They multiply light and not levels. What is burnt out or black says little, and
+so does a photo that disagrees with the others. The falloff is held to none until a ring of photos says
+otherwise. Seven tenths of the gains that most photos about there have are given back, or the window's side
+burns out and the other goes black.
 
-**Two bands.** What is coarser than two degrees fades over the whole overlap, from the photos that show the
+**Two bands.** What is coarser than two degrees fades over the whole overlap, between photos that show the
 same thing there: light more than half a logarithm apart is of something else. Detail changes over within a
 dozen pixels.
 
-**The build glances at each photo while it reads its features,** 32 by 24 blocks of it, in a new call,
-`Glance`. So nothing is read from the disk twice.
+**One curve near white.** Where a photo holds more light than white was, all photos give up some of theirs
+above level 180 for it. What is burnt out stays white, unless another photo knows how much light there was.
+
+**The build glances at each photo while it reads its features,** in a new call, `Glance`. So nothing is read
+from the disk twice.
 
 ## Consequences
 
@@ -33,15 +36,16 @@ How much the light changes across a border by itself, in the drawn rooms of `who
 | --- | --- | --- | --- |
 | Office | 0.22 | 0.015 | 0.013 |
 | Office by day, at arm's length | 0.46 | 0.035 | 0.020 |
-| Furnished room by day, a degree out | 0.28 | 0.087 | 0.091 |
+| Furnished room by day, a degree out | 0.28 | 0.086 | 0.091 |
 | Office with things 1.2 m away, by day, at arm's length | 0.44 | 0.076 | 0.11 |
 
-- Without the coarse fade the office by day has 0.048 instead of 0.030.
-- Beside near things 1.7% of the wall is more than 15 levels off, where the photos are cut. It was 11% while
-  the light of all photos was mixed, whatever they showed.
-- Painting 38 photos takes 8.3 thousand million instructions, and took 12.3: the averaging is quicker. The
-  glances take 1.0. The longest poll grows by 2%, the download by 9.5 KB.
-- A build keeps 0.7 MB beside the frame store, and 1 MB more for one step.
+- Beside near things 1.7% of the wall is more than 15 levels off, where the photos are cut. With the light of
+  all photos mixed it is 11%.
+- Of the view out of the office window 12% comes out white, which its photo held. Without the curve it is
+  72%. What was white is 223 for it.
+- Painting 38 photos takes 8.8 thousand million instructions, and took 12.3: the averaging is quicker. The
+  download grows by 19 KB, the longest poll by 1.5%.
+- A build keeps 0.9 MB beside the frame store, and 1.5 MB more for one step.
 - Photos that agree come out as before, to a quarter of a level on average.
 
 ## Rejected alternatives

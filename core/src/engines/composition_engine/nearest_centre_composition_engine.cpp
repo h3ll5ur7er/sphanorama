@@ -303,7 +303,7 @@ std::array<float, 3> MeanOf(const PinnedFrame& pixels, const FrameRef& frame, co
 struct AtCorner {
   float share = 0;     // of the detail there, one where it is all this frame's
   bool known = false;  // whether the rest is worked out, which it is where a square is painted
-  std::array<float, 3> gain{};
+  SharedLight::Gain gain{};
   // How much of the frame a pixel of the picture covers, in the frame's pixels.
   float across = 1, down = 1;
 };
@@ -403,9 +403,10 @@ class Painter {
     const int32_t left = mesh_.Left(column), right = mesh_.Left(column + 1);
     const int32_t top = mesh_.Top(row), bottom = mesh_.Top(row + 1);
     // Where nothing is to be evened out a frame is painted as it is, to the bit.
-    const bool plain = std::ranges::all_of(corners, [](const AtCorner* c) {
-      return std::ranges::all_of(c->gain, [](float g) { return std::abs(g) < 1e-6F; });
-    });
+    const bool plain =
+        draft_.exposures.brightest <= 0.0 && std::ranges::all_of(corners, [](const AtCorner* c) {
+          return std::ranges::all_of(c->gain.light, [](float g) { return std::abs(g) < 1e-6F; });
+        });
     for (int32_t y = top; y < bottom; ++y) {
       const float down = (static_cast<float>(y - top) + 0.5F) / static_cast<float>(bottom - top);
       uint8_t* pixel = picture_.Row(y) + static_cast<size_t>(left) * kChannels;
@@ -434,9 +435,10 @@ class Painter {
         if (!plain) {
           std::array<float, 3> gain;
           for (size_t c = 0; c < 3; ++c) {
-            gain[c] = between([c](const AtCorner& corner) { return corner.gain[c]; });
+            gain[c] = between([c](const AtCorner& corner) { return corner.gain.light[c]; });
           }
-          colour = tones_.Lit(colour, gain);
+          colour = tones_.Lit(colour, gain,
+                              between([](const AtCorner& corner) { return corner.gain.known; }));
         }
         Lay(colour, share, pixel);
       }
@@ -515,10 +517,10 @@ Status NearestCentreCompositionEngine::PaintPreview(const GlobalSolution& soluti
     draft.exposures = EvenedOut(views, glances);
     Settle(views, mesh, draft);
   } else if (draft.framesPainted < frames.size()) {
-    static const ToneTable kTones;
+    const ToneTable tones{draft.exposures.brightest};
     const size_t index = draft.framesPainted;
     const Status painted = Borrow(frames_, frames[index], [&](const PinnedFrame& pixels) {
-      Painter{views, glances, kTones, draft, picture}.Paint(index, frames[index], pixels);
+      Painter{views, glances, tones, draft, picture}.Paint(index, frames[index], pixels);
       ++draft.framesPainted;
     });
     if (!painted.ok()) {

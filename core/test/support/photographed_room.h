@@ -49,6 +49,8 @@ struct Flaws {
   // The share of the picture that no photo shows: more than 15 levels from all of them, a pixel to the
   // side included. Only photos of one exposure can be asked, since another is another level.
   double strange = 0;
+  // The share that is white, and a photo shows there what it is that is so bright.
+  double lost = 0;
 };
 
 // `light` is `TrueLight` at the picture's width. The photos still have to be in the store.

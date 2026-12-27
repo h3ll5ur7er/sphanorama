@@ -31,7 +31,7 @@ export const LIMITS = {
   PairwiseMatching: 7670,
   GlobalSolve: 479,
   CoverageCheck: 145,
-  Projecting: 8700,
+  Projecting: 9250,
   [LONGEST]: 1183,
 };
 

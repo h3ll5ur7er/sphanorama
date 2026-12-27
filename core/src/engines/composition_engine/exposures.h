@@ -29,8 +29,13 @@ class SharedLight {
               const FrameExposures& exposures)
       : views_(views), glances_(glances), exposures_(exposures) {}
 
-  // The logarithms of what frame `index` has to be multiplied by for it, `way` landing at `at`.
-  std::array<float, 3> GainOf(size_t index, const Vec3& way, const Pixel& at) const;
+  struct Gain {
+    std::array<float, 3> light;  // logarithms
+    // How far another frame says how much light there is, one where one does that is not burnt out.
+    float known = 0;
+  };
+  // What frame `index` has to be multiplied by for it, `way` landing at `at`.
+  Gain GainOf(size_t index, const Vec3& way, const Pixel& at) const;
 
   // The light of a block of a frame at the one exposure that all of them are brought to, and how much of
   // that is given back looking one way.

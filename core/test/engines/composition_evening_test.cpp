@@ -301,6 +301,34 @@ TEST_F(Evening, ABlackPhotoLeavesTheOthersAlone) {
   }
 }
 
+// Not burnt out, and so not white: it has to be darkened with the rest of its photo, or it keeps a border
+// to the one beside it.
+TEST_F(Evening, AWallThatIsNearlyWhiteHasNoBorder) {
+  for (const double level : {225.0, 235.0, 242.0, 248.0}) {
+    StartAgain();
+    const auto wall = [&](const Vec3&) { return test::LightOf(level); };
+    Photograph(wall, FromAzimuthElevation(18.0, 0.0), Taken{});
+    Photograph(wall, FromAzimuthElevation(-18.0, 0.0), Taken{{0.25, 0.25, 0.25}});
+    const std::vector<int> across = Along(Painted(), 0, -40, 40);
+    const auto [least, most] = std::ranges::minmax(across);
+    EXPECT_LE(most - least, 3) << level;
+  }
+}
+
+// The upper half of the wall is past white in one photo, which then has less light there than there was.
+// The gains are what the lower half says, and the upper one is as the other photo shows it.
+TEST_F(Evening, AWallBurntOutInOnePhotoIsWhatTheOtherShows) {
+  const auto wall = [](const Vec3& way) { return way.y > 0.05 ? 1.6 : 0.3; };
+  Photograph(wall, FromAzimuthElevation(18.0, 0.0), Taken{});
+  Photograph(wall, FromAzimuthElevation(-18.0, 0.0), Taken{{0.25, 0.25, 0.25}});
+  const std::vector<double> gains = Exposures().gains;
+  EXPECT_NEAR(gains[3] - gains[0], std::log(4), 0.06);
+  // Both see from 12 degrees to one side to 12 to the other.
+  const std::vector<int> across = Along(Painted(), 12, -6, 6);
+  const auto [least, most] = std::ranges::minmax(across);
+  EXPECT_LE(most - least, 6);
+}
+
 // Most of what two photos share is nearly black in one of them, and says that it is less far apart than
 // it is. The rest is right.
 TEST_F(Evening, WhatIsNearlyBlackSaysNothingOfTheExposure) {

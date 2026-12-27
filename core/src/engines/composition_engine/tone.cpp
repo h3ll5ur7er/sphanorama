@@ -13,15 +13,14 @@ constexpr float kMostGain = 4.0F;
 constexpr float kGainsPerRow = 8.0F;
 constexpr int32_t kGains = 66;
 
-// From here on what is lifted bends towards white, and what was darkened goes back to it.
-constexpr double kKnee = 0.85;
-constexpr float kNearlyBurnt = 230.0F;
+// What is darker than this stays as it is, whatever has to be made room for.
+constexpr double kKnee = 0.7;
 
 double LevelOf(double light) {
   return light <= 0.0031308 ? light * 12.92 : 1.055 * std::pow(light, 1 / 2.4) - 0.055;
 }
 
-// Straight up to the knee, and from there on bent so that the most there can be is white.
+// Straight up to the knee, and from there on bent so that `most` is white.
 double Bent(double level, double most) {
   if (level <= kKnee || most <= 1.0) return level;
   const double over = level - kKnee;
@@ -35,14 +34,14 @@ double LightOf(double level) {
   return share <= 0.04045 ? share / 12.92 : std::pow((share + 0.055) / 1.055, 2.4);
 }
 
-ToneTable::ToneTable() {
+ToneTable::ToneTable(double brightest) {
+  const double most = LevelOf(std::exp(brightest));
   table_.reserve(static_cast<size_t>(kLevels * kGains));
   for (int32_t row = 0; row < kGains; ++row) {
     const double factor = std::exp(row / static_cast<double>(kGainsPerRow) - kMostGain);
     for (int32_t level = 0; level < kLevels; ++level) {
       const double light = LightOf(std::min(level, 255)) * factor;
-      table_.push_back(
-          static_cast<float>(255.0 * std::min(Bent(LevelOf(light), LevelOf(factor)), 1.0)));
+      table_.push_back(static_cast<float>(255.0 * std::min(Bent(LevelOf(light), most), 1.0)));
     }
   }
 }
@@ -61,16 +60,15 @@ float ToneTable::At(float level, float gain) const {
 }
 
 std::array<float, 3> ToneTable::Lit(const std::array<float, 3>& level,
-                                    const std::array<float, 3>& gain) const {
+                                    const std::array<float, 3>& gain, float known) const {
   std::array<float, 3> lit;
   for (size_t c = 0; c < 3; ++c) lit[c] = At(level[c], gain[c]);
-  // Only where all three are burnt out: one alone would leave its colour behind.
+  // Only where all three are burnt out: one alone is a strong colour.
+  constexpr float kNotYet = kBurntOut - 1;
   const float least = std::min(level[0], std::min(level[1], level[2]));
-  if (least > kNearlyBurnt) {
-    const float burnt = (least - kNearlyBurnt) / (255.0F - kNearlyBurnt);
-    for (size_t c = 0; c < 3; ++c) {
-      if (gain[c] < 0.0F) lit[c] += (level[c] - lit[c]) * burnt;
-    }
+  if (least > kNotYet) {
+    const float white = (least - kNotYet) / (255.0F - kNotYet) * (1.0F - known);
+    for (size_t c = 0; c < 3; ++c) lit[c] += std::max(level[c] - lit[c], 0.0F) * white;
   }
   return lit;
 }

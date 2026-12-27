@@ -17,6 +17,8 @@ struct FrameGlance {
     float light[3] = {};
     // The share of the block that is not burnt out. A pixel that is says only that there was more.
     float trust = 0;
+    // The brightest pixel of those that are not, in its brightest colour. A logarithm too.
+    float brightest = 0;
   };
   FrameId frame;
   int32_t columns = 0;
@@ -33,6 +35,9 @@ struct FrameExposures {
   std::vector<double> givenBack;
   // How much light the lens that they share loses towards the corners, as the logarithm of it there.
   double falloff = 0;
+  // The brightest light that the picture has to show, as a logarithm: zero is what white was, and above
+  // it all frames give up some of their white alike.
+  double brightest = 0;
 };
 
 // A preview part of the way to being painted, which its caller keeps between two calls, since an

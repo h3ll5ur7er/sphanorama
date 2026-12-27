@@ -94,6 +94,8 @@ constexpr int32_t kFrom = 4, kTo = 7;
 
 // How many levels a pixel may be from what a photo shows there and still be of that photo.
 constexpr int kStrange = 15;
+// White, and what is safely not.
+constexpr int kWhite = 250, kHeld = 230;
 
 double Middle(std::vector<double> values) {
   if (values.empty()) return 0;
@@ -270,6 +272,16 @@ Flaws Judge(IFrameStoreAccess& store, const FrameRef& picture, const Photographe
         return least - kStrange <= level[1] && level[1] <= most + kStrange;
       };
       if (std::ranges::none_of(photos, shows)) flaws.strange += 1 / static_cast<double>(size);
+
+      const Vec3 way = LookingAt(x + 0.5, y + 0.5, width);
+      const auto holds = [&](const Placed& photo) {
+        const uint8_t* pixel = photo.At(way);
+        return pixel != nullptr && std::max({pixel[0], pixel[1], pixel[2]}) < kHeld;
+      };
+      if (std::min({level[0], level[1], level[2]}) >= kWhite &&
+          std::ranges::any_of(photos, holds)) {
+        flaws.lost += 1 / static_cast<double>(size);
+      }
     }
   }
 

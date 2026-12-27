@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <numbers>
 #include <numeric>
 #include <optional>
@@ -20,8 +21,6 @@ namespace {
 // Blocks along the longer edge of a frame. One is then two degrees across on a phone: wider than what
 // parallax shifts, so that two frames that disagree by a degree still see the same light in it.
 constexpr int32_t kBlocks = 32;
-// A pixel with a colour from here on says only that there was more light.
-constexpr uint8_t kBurnt = 250;
 // Added to the light before its logarithm is taken, or the noise in black would weigh most of all.
 constexpr double kBlack = 0.002;
 
@@ -237,6 +236,43 @@ std::vector<double> MiddleAbout(std::span<const FrameView> views,
   return made;
 }
 
+// The most light that any frame holds without being burnt out, at the exposure that it is painted with. A
+// five hundredth of the sphere may have more, or one lamp would dim all of the rest.
+double Brightest(std::span<const FrameView> views, std::span<const FrameGlance* const> glances,
+                 const FrameExposures& exposures) {
+  constexpr double kMayHaveMore = 0.002;
+  const SharedLight shared(views, glances, exposures);
+  const EquirectGrid grid{kAsked, kAsked / 2};
+  std::vector<std::pair<double, double>> lights;  // and how much of the sphere has each
+  double sphere = 0;
+  for (int32_t y = 0; y < kAsked / 2; ++y) {
+    for (int32_t x = 0; x < kAsked; ++x) {
+      const Vec3 way = grid.At(x, y);
+      const double area = std::hypot(way.x, way.z);
+      sphere += area;
+      const std::array<double, 3> givenBack = shared.GivenBack(way);
+      for (size_t i = 0; i < views.size(); ++i) {
+        if (!views[i].MightSee(views[i].Facing(way))) continue;
+        const std::optional<Pixel> at = views[i].Landing(way);
+        if (!at) continue;
+        FrameGlance::Block block = Glanced(*glances[i], views[i], *at);
+        std::ranges::fill(block.light, block.brightest);
+        const std::array<double, 3> light = shared.Evened(i, block, *at);
+        double most = -std::numeric_limits<double>::infinity();
+        for (size_t c = 0; c < 3; ++c) most = std::max(most, light[c] - givenBack[c]);
+        lights.emplace_back(most, area);
+      }
+    }
+  }
+  std::ranges::sort(lights, std::greater{});
+  double more = 0;
+  for (const auto& [light, area] : lights) {
+    more += area;
+    if (more > kMayHaveMore * sphere) return std::max(light, 0.0);
+  }
+  return 0.0;
+}
+
 }  // namespace
 
 FrameGlance GlanceAt(const PinnedFrame& pixels, const FrameRef& frame) {
@@ -260,22 +296,27 @@ FrameGlance GlanceAt(const PinnedFrame& pixels, const FrameRef& frame) {
       const int32_t left = column * frame.width / glance.columns;
       const int32_t right = (column + 1) * frame.width / glance.columns;
       std::array<uint32_t, 4> sums{};
+      uint32_t brightest = 0;
       uint32_t read = 0;
       for (int32_t y = top; y < bottom; y += step) {
         const uint8_t* pixel = pixels.Row(y) + static_cast<size_t>(left) * 4;
         for (int32_t x = left; x < right; ++x, pixel += 4) {
           for (size_t c = 0; c < 3; ++c) sums[c] += pixel[c];
-          sums[3] += std::max(pixel[0], std::max(pixel[1], pixel[2])) < kBurnt ? 1U : 0U;
+          const uint32_t most = std::max(pixel[0], std::max(pixel[1], pixel[2]));
+          // Without a branch, which would cost more than the rest of this.
+          const uint32_t held = most < kBurntOut ? 1U : 0U;
+          sums[3] += held;
+          brightest = std::max(brightest, most * held);
         }
         read += static_cast<uint32_t>(right - left);
       }
       for (const uint32_t sum : sums) {
         means.push_back(static_cast<float>(sum) / static_cast<float>(read));
       }
+      glance.blocks.push_back(FrameGlance::Block{.brightest = LogLightOf(brightest)});
     }
   }
   Soften(means, 4, glance.columns, glance.rows);
-  glance.blocks.resize(means.size() / 4);
   for (size_t i = 0; i < glance.blocks.size(); ++i) {
     for (size_t c = 0; c < 3; ++c) {
       glance.blocks[i].light[c] = LogLightOf(means[i * 4 + c]);
@@ -312,6 +353,10 @@ FrameGlance::Block Glanced(const FrameGlance& glance, const FrameView& view, con
     made.light[c] = mean([c](const FrameGlance::Block& b) { return b.light[c]; });
   }
   made.trust = mean([](const FrameGlance::Block& b) { return b.trust; });
+  // Not a mean, which would be less than what is there.
+  made.brightest = corners[0]->brightest;
+  for (const FrameGlance::Block* b : corners)
+    made.brightest = std::max(made.brightest, b->brightest);
   return made;
 }
 
@@ -353,6 +398,7 @@ FrameExposures EvenedOut(std::span<const FrameView> views,
   }
   made.givenBack = MiddleAbout(views, made.gains);
   for (double& gain : made.givenBack) gain *= kGivenBack;
+  made.brightest = Brightest(views, glances, made);
   return made;
 }
 
@@ -382,11 +428,12 @@ std::array<double, 3> SharedLight::GivenBack(const Vec3& way) const {
   return sum;
 }
 
-std::array<float, 3> SharedLight::GainOf(size_t index, const Vec3& way, const Pixel& at) const {
+SharedLight::Gain SharedLight::GainOf(size_t index, const Vec3& way, const Pixel& at) const {
   const FrameGlance::Block own = Glanced(*glances_[index], views_[index], at);
   const std::array<double, 3> evened = Evened(index, own, at);
   std::array<double, 3> shared{};
   double whole = 0;
+  double others = 0;
   for (size_t i = 0; i < views_.size(); ++i) {
     if (!views_[i].MightSee(views_[i].Facing(way))) continue;
     const std::optional<Pixel> there = views_[i].Landing(way);
@@ -408,14 +455,18 @@ std::array<float, 3> SharedLight::GainOf(size_t index, const Vec3& way, const Pi
     const double alike =
         std::clamp((kTwoThings - std::sqrt(square)) / (kTwoThings - kOneThing), 0.0, 1.0);
     const double weight = views_[i].Middling(*there) * block.trust * block.trust * alike;
+    if (i != index) others += weight;
     for (size_t c = 0; c < 3; ++c) shared[c] += weight * light[c];
     whole += weight;
   }
-  std::array<float, 3> gain;
+  // From here on, of a frame's own middle, another one's word is as good as any.
+  constexpr double kGoodEnough = 0.05;
+  Gain gain;
+  gain.known = static_cast<float>(std::min(others / kGoodEnough, 1.0));
   const std::array<double, 3> givenBack = GivenBack(way);
   for (size_t c = 0; c < 3; ++c) {
     const double light = whole > 0 ? shared[c] / whole : evened[c];
-    gain[c] = static_cast<float>(light - own.light[c] - givenBack[c]);
+    gain.light[c] = static_cast<float>(light - own.light[c] - givenBack[c]);
   }
   return gain;
 }

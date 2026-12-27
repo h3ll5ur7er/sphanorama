@@ -109,9 +109,11 @@ TEST_P(WholeCaptureBorders, AreNotSeen) {
   ASSERT_TRUE(preview.ok()) << preview.status.detail;
   const test::Flaws flaws =
       test::Judge(store, preview.value, room, test::TrueLight(scene, kPreviewWidth));
-  std::printf("[borders] %s: step %.3f, worst %.3f, uneven %.1f, detail %.2f, strange %.2f%%\n",
-              in.what, flaws.step, flaws.worstStep, flaws.uneven, flaws.detail,
-              100 * flaws.strange);
+  std::printf(
+      "[borders] %s: step %.3f, worst %.3f, uneven %.1f, detail %.2f, strange %.2f%%, "
+      "lost %.2f%%\n",
+      in.what, flaws.step, flaws.worstStep, flaws.uneven, flaws.detail, 100 * flaws.strange,
+      100 * flaws.lost);
   EXPECT_EQ(flaws.seen, 1.0) << "the sphere is closed";
   EXPECT_LT(flaws.step, in.step);
   EXPECT_LT(flaws.worstStep, in.worstStep);
@@ -120,6 +122,8 @@ TEST_P(WholeCaptureBorders, AreNotSeen) {
   EXPECT_GT(flaws.detail, 0.9) << "blurred";
   EXPECT_LT(flaws.detail, in.detail) << "drawn twice";
   EXPECT_LT(flaws.strange, in.strange);
+  // The window of a room by day is about one part in a hundred of the picture.
+  EXPECT_LT(flaws.lost, 0.001) << "the view out of the window";
 }
 
 // A plain wall shows a border best. In a room full of things each pixel at a border is something else, so

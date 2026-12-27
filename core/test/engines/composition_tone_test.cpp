@@ -10,14 +10,18 @@
 namespace sphanorama {
 namespace {
 
+// A picture that has nothing brighter to show than white.
 const ToneTable& Table() {
-  static const ToneTable table;
+  static const ToneTable table(0.0);
   return table;
 }
 
-float Lit(float level, double factor) {
+float Lit(const ToneTable& table, float level, double factor, float known = 0) {
   const auto gain = static_cast<float>(std::log(factor));
-  return Table().Lit({level, level, level}, {gain, gain, gain})[0];
+  return table.Lit({level, level, level}, {gain, gain, gain}, known)[0];
+}
+float Lit(float level, double factor) {
+  return Lit(Table(), level, factor);
 }
 
 TEST(CompositionTone, NoGainChangesNothing) {
@@ -51,18 +55,36 @@ TEST(CompositionTone, WhiteStaysWhiteAndNothingPassesIt) {
   }
 }
 
-// A photo exposed for a window has the window's detail, and is lifted to match the ones that show the room.
-TEST(CompositionTone, WhatIsLiftedPastWhiteKeepsSomeOfItsDetail) {
-  for (float level = 180; level <= 240; level += 20) {
-    ASSERT_GT(test::LightOf(level) * 4, 1.0) << "the premise: all of it is past white";
-    EXPECT_GT(Lit(level + 15, 4.0) - Lit(level, 4.0), 0.5) << level;
+// A photo exposed for a window is brought up to four times its light to match the ones that show the room.
+// What it holds of the view would be white, and has to stay apart. Every photo gives up the same for it, so
+// that a wall which two of them show in different exposures is still one wall.
+TEST(CompositionTone, WhatIsBrighterThanWhiteIsMadeRoomForInEveryPhotoAlike) {
+  const ToneTable table(std::log(4.0));
+  EXPECT_NEAR(Lit(table, 249, 4.2), 255, 0.5);
+  EXPECT_LT(Lit(table, 200, 4.0), 248);
+  EXPECT_LT(Lit(table, 120, 4.0), Lit(table, 200, 4.0) - 25);
+  for (double light = 0.02; light < 0.9; light *= 1.3) {
+    const auto dark = static_cast<float>(test::LevelOf(light / 4));
+    const auto bright = static_cast<float>(test::LevelOf(light));
+    EXPECT_NEAR(Lit(table, dark, 4.0), Lit(table, bright, 1.0), 0.3) << light;
   }
+  // Up to seven tenths of white nothing changes.
+  EXPECT_NEAR(Lit(table, 170, 1.0), 170, 0.01);
+}
+
+// White where nobody knows better. Where another photo knows how much light there was, that counts, and a
+// wall just past white is not left beside itself as it was.
+TEST(CompositionTone, ABurntOutPixelIsWhiteUnlessItsLightIsKnown) {
+  EXPECT_NEAR(Lit(Table(), 255, 0.25, 0.0F), 255, 0.01);
+  EXPECT_NEAR(Lit(Table(), 255, 0.25, 1.0F), test::LevelOf(0.25), 0.3);
+  EXPECT_NEAR(Lit(Table(), 249, 0.25, 0.0F), test::LevelOf(test::LightOf(249) / 4), 0.3)
+      << "and one that is not burnt out is what it is";
 }
 
 // Burnt out in one colour is a strong colour, and not white.
 TEST(CompositionTone, AColourIsDarkenedAsOneThing) {
   const auto gain = static_cast<float>(std::log(0.5));
-  const std::array<float, 3> red = Table().Lit({255, 40, 40}, {gain, gain, gain});
+  const std::array<float, 3> red = Table().Lit({255, 40, 40}, {gain, gain, gain}, 0.0F);
   EXPECT_NEAR(red[0], test::LevelOf(0.5), 0.3);
 }
 
