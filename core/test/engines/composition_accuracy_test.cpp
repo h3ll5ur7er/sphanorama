@@ -271,7 +271,7 @@ TEST_P(RegisteredComposition, ARegisteredRingComposesToThePhotographOnceItsGauge
       100.0 * (solved.value.intrinsics.fx / truth_.intrinsics.fx - 1.0), gaugeDeg, score.medianDeg,
       score.maxDeg, drawn.meanError, drawn.p99Error, facingThePriors.meanError, guessed.meanError);
 
-  // Measured for ORB, AKAZE and SIFT: mean 0.680, 0.912 and 0.654, p99 3.9, 6.1 and 3.9. With the
+  // Measured for ORB, AKAZE and SIFT: mean 0.669, 0.932 and 0.652, p99 3.9, 6.2 and 3.9. With the
   // gauge left on 3.8 to 4.0, and under the guessed lens 9.2. `registration_accuracy_test.cpp`
   // bounds the rotations for each detector.
   EXPECT_EQ(drawn.equatorCovered, 1.0);

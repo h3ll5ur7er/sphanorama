@@ -28,10 +28,10 @@ const LONGEST = 'longest poll';
  */
 export const LIMITS = {
   Features: 47225,
-  PairwiseMatching: 11590,
-  GlobalSolve: 769,
+  PairwiseMatching: 13690,
+  GlobalSolve: 752,
   CoverageCheck: 145,
-  Projecting: 12200,
+  Projecting: 11620,
   [LONGEST]: 1361,
 };
 

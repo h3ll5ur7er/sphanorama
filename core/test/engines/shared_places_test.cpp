@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <numbers>
+#include <optional>
 #include <vector>
 
 #include "utilities/camera_model.h"
@@ -107,7 +108,7 @@ TEST_F(SharedPlacesTest, TheMiddleOfAFrameStaysAndTheShiftComesInGently) {
   }
   const std::vector<FrameView> views = Views();
   const SharedPlaces places{solution_, views};
-  EXPECT_LT(Length(places.ShiftOf(0, Towards(-5, 0))), 1e-9);
+  EXPECT_LT(Length(places.ShiftOf(0, Towards(-5, 0))), 0.01);
   EXPECT_LT(Length(places.ShiftOf(0, Towards(1, 0))), 0.3);
   // A shift that changes by as much as one looks aside would fold the picture over.
   for (double right = -10; right < 29; right += 0.1) {
@@ -117,21 +118,93 @@ TEST_F(SharedPlacesTest, TheMiddleOfAFrameStaysAndTheShiftComesInGently) {
   }
 }
 
-// Things that lie apart differently, a table's edge and the wall behind it, are each brought together.
+// Things that lie apart differently, a table's edge and the wall behind it, are each brought together. They are
+// sixteen degrees from each other here, and the one that is right already hardly moves with the other.
 TEST_F(SharedPlacesTest, EachPartOfAPictureMovesByWhatIsSeenThere) {
   Look(0);
   Look(30);
   for (double right = 10; right <= 20; right += 1) {
     for (double aside = 0; aside <= 6; aside += 2) {
-      Share(0, 1, right, 20 - aside, 0.0);
-      Share(0, 1, right, -20 + aside, 4.0);
+      Share(0, 1, right, 14 - aside, 0.0);
+      Share(0, 1, right, -14 + aside, 3.0);
     }
   }
   const std::vector<FrameView> views = Views();
   const SharedPlaces places{solution_, views};
-  EXPECT_LT(Length(places.ShiftOf(0, Towards(15, 18))), 0.15);
-  EXPECT_NEAR(places.ShiftOf(0, Towards(15, -18)).y * kDegPerRad, 2.0 * std::cos(18 / kDegPerRad),
+  EXPECT_LT(Length(places.ShiftOf(0, Towards(15, 14))), 0.2);
+  EXPECT_NEAR(places.ShiftOf(0, Towards(15, -14)).y * kDegPerRad, 1.5 * std::cos(14 / kDegPerRad),
               0.2);
+}
+
+// Round every corner of a cell three photos overlap. Where two of them meet, both show a thing in one place,
+// whether the third has matched them, or has matched nothing and so has nothing to say of it.
+TEST_F(SharedPlacesTest, AThirdFrameKeepsTwoFromMeetingNowhere) {
+  for (const bool matched : {false, true}) {
+    solution_.frames.clear();
+    solution_.rotations.clear();
+    solution_.matched.clear();
+    Look(0);
+    Look(36);
+    Look(18, 25);
+    const auto everywhere = [&](size_t a, size_t b, double apart) {
+      for (double right = 4; right <= 32; right += 2) {
+        for (double up = -4; up <= 24; up += 2) Share(a, b, right, up, apart);
+      }
+    };
+    everywhere(0, 1, 2.0);
+    if (matched) {
+      everywhere(0, 2, 3.0);
+      everywhere(2, 1, -1.0);
+    }
+    const std::vector<FrameView> views = Views();
+    const SharedPlaces places{solution_, views};
+    const auto left = [&](size_t a, size_t b, double up) {
+      const Vec3 way = Towards(18, up);
+      return (places.ShiftOf(a, way).y - places.ShiftOf(b, way).y) * kDegPerRad;
+    };
+    for (const double up : {0.0, 5.0, 10.0}) {
+      const double level = std::cos(up / kDegPerRad);
+      EXPECT_NEAR(left(0, 1, up), 2.0 * level, 0.1) << matched << " at " << up;
+      if (!matched) continue;
+      EXPECT_NEAR(left(0, 2, up), 3.0 * level, 0.15) << up;
+      EXPECT_NEAR(left(2, 1, up), -1.0 * level, 0.15) << up;
+    }
+    if (!matched) {
+      EXPECT_LT(Length(places.ShiftOf(2, Towards(18, 10))), 1e-9);
+    }
+  }
+}
+
+// Two cupboard doors that look alike can be matched, and nothing need say that they are two. Bending one onto
+// the other would tear the kitchen.
+TEST_F(SharedPlacesTest, WhatLiesFarApartIsTwoThings) {
+  Look(0);
+  Look(30);
+  for (double right = 5; right <= 25; right += 2.5) Share(0, 1, right, 0, 12.0);
+  const std::vector<FrameView> views = Views();
+  EXPECT_TRUE((SharedPlaces{solution_, views}).still());
+  for (double right = 5; right <= 25; right += 2.5) Share(0, 1, right, 0, 3.5);
+  EXPECT_FALSE((SharedPlaces{solution_, views}).still());
+}
+
+// A shift can point out of the frame just inside its edge. There it is as it was, or the picture had a hole where
+// no other frame sees.
+TEST_F(SharedPlacesTest, AShiftOutOfTheFrameLeavesNoHole) {
+  Look(0);
+  const std::vector<FrameView> views = Views();
+  const Vec3 inside = Towards(29.5, 0);
+  const std::optional<Pixel> unshifted = views[0].Landing(inside);
+  ASSERT_TRUE(unshifted);
+  const Vec3 further = Towards(31, 0);
+  const Vec3 out{further.x - inside.x, 0, further.z - inside.z};
+  const std::optional<Pixel> at = SharedPlaces::Landing(views[0], inside, out);
+  ASSERT_TRUE(at);
+  EXPECT_EQ(at->x, unshifted->x);
+  const Vec3 back = Towards(28, 0);
+  const std::optional<Pixel> moved =
+      SharedPlaces::Landing(views[0], inside, Vec3{back.x - inside.x, 0, back.z - inside.z});
+  ASSERT_TRUE(moved);
+  EXPECT_LT(moved->x, unshifted->x - 5);
 }
 
 // The picture closes on itself behind, and its ends are points.

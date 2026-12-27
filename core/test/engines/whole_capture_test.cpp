@@ -75,14 +75,14 @@ class WholeCapture : public ::testing::Test {
   // The planned sphere with the phone on the end of an arm `armMetres` long. The sensor is three degrees
   // out, or follows a compass that is bent by up to `compassBentDeg`, and the photographer follows it.
   Capture Take(const test::Scene& scene, double armMetres = 0,
-               std::optional<double> compassBentDeg = std::nullopt) {
+               std::optional<double> compassBentDeg = std::nullopt, uint32_t seed = 3) {
     CapturePlanSpec spec;
     spec.horizontalFovDeg = kAcrossDeg;
     spec.verticalFovDeg = kUpDeg;
     const Result<CapturePlan> plan = RingsCoveragePlannerEngine{}.Plan(spec);
     EXPECT_TRUE(plan.ok()) << plan.status.detail;
     Capture capture;
-    std::mt19937 draws(3);
+    std::mt19937 draws(seed);
     const auto uniform = [&] { return static_cast<double>(draws()) / 4294967296.0; };
     std::vector<Quat> cells;
     for (const CoverageNode& node : plan.value.nodes) cells.push_back(node.targetOrientation);
@@ -228,6 +228,34 @@ TEST_F(WholeCapture, ASparseOffice) {
   EXPECT_EQ(office.wrongPairs, 0);
 }
 
+// Every tile looks like the next, and what the pixels cannot tell is the sensor's to say. With a fifth of the
+// matches enough for a pair some photos were 18 degrees out here.
+TEST_F(WholeCapture, ATiledRoomIsNoWorseThanItsSensor) {
+  for (const auto& [apart, seed] : {std::pair{0.1, 5U}, std::pair{0.2, 4U}}) {
+    const Capture capture = Take(test::TiledOffice(apart), 0.0, std::nullopt, seed);
+    const Outcome office = Solve("tiled office", capture, Pairs(capture));
+    EXPECT_LT(office.maxDeg, 6.0) << apart;
+  }
+}
+
+// Cupboard doors are matched to the wrong ones by most of what is on them, so such pairs are accepted. They must
+// not be bent onto each other as well.
+TEST_F(WholeCapture, AKitchenOfEqualDoorsIsNotTorn) {
+  for (const double arm : {0.0, 0.25}) {
+    const Capture capture = Take(test::Kitchen(0.6), arm);
+    const Outcome kitchen = Solve("kitchen", capture, Pairs(capture));
+    test::Placing placing{capture.truth, kitchen.rotations, kitchen.focalScale,
+                          arm,           Vec3{5, 2.6, 4},   {}};
+    const test::BorderSteps turned = test::StepsAtTheBorders(placing);
+    placing.shifted = ShiftsOf(kitchen);
+    const test::BorderSteps evened = test::StepsAtTheBorders(placing);
+    Print(turned);
+    Print(evened);
+    EXPECT_LT(evened.worstDeg, turned.worstDeg + 0.5) << arm;
+    EXPECT_LE(evened.shareOver3Deg, turned.shareOver3Deg) << arm;
+  }
+}
+
 TEST_F(WholeCapture, AFurnishedRoomAndThenOneWrongPairInIt) {
   const Capture capture = Take(test::FurnishedRoom());
   std::vector<PairwiseResult> pairs = Pairs(capture);
@@ -297,7 +325,7 @@ TEST_F(WholeCapture, TheSamePictureTwice) {
 // two that close the rings beside it left out, everything that does not add up would meet there, and the
 // room would jump by eighteen degrees.
 TEST_F(WholeCapture, ABentCompassAtArmsLengthOpensNoRing) {
-  for (const double bentDeg : {20.0, 30.0}) {
+  for (const double bentDeg : {0.0, 5.0, 10.0, 20.0, 30.0}) {
     const Capture capture = Take(test::FurnishedRoom(), 0.25, bentDeg);
     const Outcome room = Solve("furnished room, 25 cm arm, bent compass", capture, Pairs(capture));
     test::Placing placing{capture.truth, room.rotations,  room.focalScale,

@@ -532,7 +532,6 @@ TEST_F(NearestCentreComposition, WhereFramesOverlapTheDetailIsOfTheOneLookingMos
   EXPECT_LT(striped(380), 6);
 }
 
-// One glance is a call of its own, so a frame can have been left out.
 // A phone in a hand moves as it turns, so two photos can both be right and still have a thing three degrees
 // apart. Where one fades into the other the picture shows it once, and unbroken (ADR 0113).
 TEST_F(NearestCentreComposition, AThingTwoFramesHaveApartIsShownOnce) {
@@ -602,6 +601,7 @@ TEST_F(NearestCentreComposition, AThingTwoFramesHaveApartIsShownOnce) {
   EXPECT_NEAR(evened.At(kAcross / 2 + 120, kAcross / 4 + 6)[0], 220, 4);
 }
 
+// One glance is a call of its own, so a frame can have been left out.
 TEST_F(NearestCentreComposition, AFrameThatWasNotGlancedAtIsRefused) {
   Look(Quat{}, Rgb{1, 2, 3});
   PreviewDraft draft = Glanced();

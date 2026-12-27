@@ -16,8 +16,9 @@ namespace sphanorama {
 //
 // A phone in a hand moves as it turns, and near things then lie beside each other by degrees that no
 // turning of the frames takes back. So every frame is shifted, direction by direction, to where the frames
-// that see it have a thing between them, the ones in whose middle it is most. Where one frame fades into the
-// next both show it in the same place, and in a frame's own middle nothing moves (ADR 0113).
+// that match there have a thing between them, nearest to where those have it in whose middle it is most. Where
+// one frame fades into the next both show it in the same place, and in a frame's own middle nothing moves
+// (ADR 0113).
 class SharedPlaces {
  public:
   // `views[i]` is of `solution.frames[i]`. What the solution has no matches for is not shifted.

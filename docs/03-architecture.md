@@ -184,10 +184,11 @@ it can before a pixel is read. Each `Poll` then does one step, so the core's one
 for a whole build: the features of one frame, one pair of neighbouring frames, the solve for all
 rotations and the focal length (`RegistrationEngine`), the gaps (`CoveragePlannerEngine`, asked where
 the solve placed the frames), and a piece of the preview (`CompositionEngine`): how the frames are evened
-out and where one fades into the next, and then one frame at a time (ADR 0098). Where the matches that the solve
-hands on say that two frames show a thing apart, both are shifted to between the two (ADR 0113). For that the engine glances
-at each frame while it is in memory for its features (ADR 0111). `PanoramaPreview` hands the picture to the
-page, and `Gaps` says what is still open and which capture it was judged on (ADR 0085, ADR 0086).
+out and where one fades into the next, and then one frame at a time (ADR 0098). For the evening out the engine
+glances at each frame while it is in memory for its features (ADR 0111). Where the matches that the solve hands
+on say that two frames show a thing apart, both are shifted to between the two (ADR 0113). `PanoramaPreview`
+hands the picture to the page, and `Gaps` says what is still open and which capture it was judged on (ADR 0085,
+ADR 0086).
 
 The full-size render, seams led round what moved, and rebuilding only what a retake changed are not
 built. [04 §4.8](04-runtime-topology.md) says what was left room for.

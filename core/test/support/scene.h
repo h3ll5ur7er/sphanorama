@@ -20,8 +20,16 @@ using Scene = std::function<double(const Vec3& from, const Vec3& along)>;
 // — six windows, two doors, two shelves and four lamps, no two alike.
 Scene SparseOffice();
 
+// The same office tiled all over, with a joint every `apart` metres. A tile looks like the next one, so a photo
+// fits the one beside it in many places that are all a little wrong.
+Scene TiledOffice(double apart);
+
 // A 5 x 4 x 2.6 m room with something to see on every wall, the floor and the ceiling.
 Scene FurnishedRoom();
+
+// The same room with a row of cupboards along two of its walls. Their doors are all alike, `apart` metres wide and
+// each with a handle, so what a photo shows of one fits the next one as well.
+Scene Kitchen(double apart);
 
 // A furnished hall too large to shift as the phone moves, with a plain wall ahead. Two pictures hang
 // on it, one planned cell apart: copies of one, or two different ones.

@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -66,12 +67,12 @@ class Matching : public ::testing::Test {
     }
   }
 
-  // As many things that `b` shows twice, the second time a third of the frame's height away, where the
+  // As many things that `b` shows twice, the second time more than half of the frame's height away, where the
   // sensor never puts them.
   int ShowAgainFurtherOff(const Intrinsics& lens) {
     for (const Pixel& at : b_) {
       const Vec3 seen = Unproject(lens, at).direction;
-      const double pitch = at.y < lens.height / 2.0 ? -30.0 : 30.0;
+      const double pitch = at.y < lens.height / 2.0 ? -36.0 : 36.0;
       const ProjectedPixel again = Project(lens, Rotate(Turn(Vec3{1, 0, 0}, pitch), seen));
       const bool shown = again.valid && again.pixel.x >= 0 && again.pixel.x <= lens.width &&
                          again.pixel.y >= 0 && again.pixel.y <= lens.height;
@@ -106,13 +107,13 @@ class Matching : public ::testing::Test {
     std::vector<Row> a, b;
     for (size_t row = 0; row < a_.size(); ++row) {
       a.push_back({a_[row], row});
-      b.push_back({b_[row], row, againInB_.empty() ? 0 : 1});
+      b.push_back({b_[row], row, againInB_.empty() ? 0 : bitsOff_[0], 0});
     }
     for (size_t row = 0; row < almostInA_.size(); ++row) {
       a.push_back({almostInA_[row], row, 1});
     }
     for (size_t row = 0; row < againInB_.size(); ++row) {
-      if (againInB_[row]) b.push_back({*againInB_[row], row, 2});
+      if (againInB_[row]) b.push_back({*againInB_[row], row, bitsOff_[1], 1});
     }
     return engine_.EstimatePairwise(Set(a, 1, lens), Set(b, 2, lens), first, second, lens);
   }
@@ -123,6 +124,7 @@ class Matching : public ::testing::Test {
 
   std::vector<Pixel> a_, b_;
   std::vector<std::optional<Pixel>> againInB_;
+  std::array<int, 2> bitsOff_{1, 1};  // how unlike the thing in `a` it and its second showing are
   std::vector<Pixel> almostInA_;
 
  private:
@@ -131,7 +133,8 @@ class Matching : public ::testing::Test {
   struct Row {
     Pixel at;
     size_t thing;
-    int flipped = 0;  // the one bit that is different, if any
+    int bitsOff = 0;   // how many bits of the thing's own descriptor are different
+    int fromByte = 0;  // and in which byte
   };
 
   FeatureSet Set(const std::vector<Row>& rows, uint64_t frame, const Intrinsics& lens) {
@@ -145,7 +148,7 @@ class Matching : public ::testing::Test {
       const Row& shown = rows[static_cast<size_t>(n)];
       std::mt19937 bytes(static_cast<uint32_t>(99 + shown.thing));
       for (int32_t i = 0; i < kDescriptorBytes; ++i) row[i] = static_cast<uint8_t>(bytes());
-      if (shown.flipped > 0) row[0] ^= static_cast<uint8_t>(1 << shown.flipped);
+      row[shown.fromByte] ^= static_cast<uint8_t>((1 << shown.bitsOff) - 1);
     });
     set.keypoints = Fill(8, set.count, [&](int32_t n, uint8_t* row) {
       const Pixel& pixel = rows[static_cast<size_t>(n)].at;
@@ -226,6 +229,21 @@ TEST_F(Matching, ThePixelsMayTurnAPairFurtherInHeadingThanInTilt) {
   }
 }
 
+// A compass that is bent and an arm at once: a thing then lies further from where the sensor has it than
+// either bound is wide.
+TEST_F(Matching, ASensorOutInHeadingAndTiltLosesNoMatch) {
+  const Quat out = Multiply(Turn(Vec3{0, 1, 0}, 20), Turn(Vec3{1, 0, 0}, 14));
+  for (uint32_t seed = 1; seed <= 20; ++seed) {
+    draws_.seed(seed);
+    a_.clear();
+    b_.clear();
+    Agree(kStep, 60, kPhone, 0.1);
+    const Result<PairwiseResult> pair = Estimate(Normalize(Multiply(out, kStep)), kPhone);
+    ASSERT_TRUE(pair.ok()) << pair.status.detail;
+    EXPECT_GE(pair.value.inliers, 59) << seed;
+  }
+}
+
 // The up is the world's as the second frame has it, however that one is held.
 TEST_F(Matching, WhichWayIsUpIsReadOffTheSecondFrame) {
   // Looking steeply up, where the world's up is mostly the camera's own axis.
@@ -289,6 +307,23 @@ TEST_F(Matching, TheAnswerIsTheFitToEveryMatchThatAgrees) {
   }
 }
 
+// A pattern puts all of its wrong matches one step to the same side. They do not cancel, and the fit to all of
+// them is a little out for every match, which must not be read as how things lie here.
+TEST_F(Matching, WrongMatchesToOneSideDoNotWidenTheGateForThemselves) {
+  const Quat aside = Normalize(Multiply(Turn(Vec3{0, 1, 0}, 2.5), kStep));
+  for (uint32_t seed = 1; seed <= 40; ++seed) {
+    draws_.seed(seed);
+    a_.clear();
+    b_.clear();
+    Agree(kStep, 40, kPhone, 0.15);
+    Agree(aside, 20, kPhone, 0.15);
+    const Result<PairwiseResult> pair = Estimate(kStep, kPhone);
+    ASSERT_TRUE(pair.ok()) << pair.status.detail;
+    EXPECT_LT(DegreesApart(pair.value.relativeRotation, kStep), 0.2) << seed;
+    EXPECT_LE(pair.value.inliers, 42) << seed;
+  }
+}
+
 // Eight agree loosely, which is enough, and one of them is far further off than the others.
 TEST_F(Matching, TooFewThatAgreeCloselyAreNoAnswer) {
   for (uint32_t seed = 1; seed <= 40; ++seed) {
@@ -304,13 +339,15 @@ TEST_F(Matching, TooFewThatAgreeCloselyAreNoAnswer) {
 // Between two photos from a phone on an arm, near and far things move by degrees beside each other, and all of
 // them are right.
 TEST_F(Matching, WhatLiesNearAndWhatLiesFarBothCount) {
-  Agree(Normalize(Multiply(Turn(Vec3{0, 1, 0}, 1.2), kStep)), 40, kPhone);
-  Agree(Normalize(Multiply(Turn(Vec3{0, 1, 0}, -1.2), kStep)), 40, kPhone);
+  for (int thing = 0; thing < 80; ++thing) {
+    const double nearness = 3.2 * Uniform() - 1.6;
+    Agree(Normalize(Multiply(Turn(Vec3{0, 1, 0}, nearness), kStep)), 1, kPhone);
+  }
   Mismatch(40, kPhone);
   const Result<PairwiseResult> pair = Estimate(kStep, kPhone);
   ASSERT_TRUE(pair.ok()) << pair.status.detail;
   EXPECT_GE(pair.value.inliers, 78);
-  EXPECT_LT(DegreesApart(pair.value.relativeRotation, kStep), 0.5) << "between the two";
+  EXPECT_LT(DegreesApart(pair.value.relativeRotation, kStep), 0.5) << "between them";
 }
 
 // Where the matches are exact, one that is two degrees out is wrong and no near thing.
@@ -330,23 +367,30 @@ TEST_F(Matching, AMatchFurtherOffThanTheOthersAreIsLeftOut) {
   }
 }
 
-// Of two things in the second photo that look just like the one in the first, neither is known to be it.
+// Of two things in the second photo that look much like the one in the first, neither is known to be it, whichever
+// comes first and whichever is a little more like it.
 TEST_F(Matching, WhatIsThereTwiceIsNoMatch) {
-  Agree(kStep, 30, kPhone);
-  for (size_t row = 0; row < 10; ++row) {
-    againInB_.push_back(Pixel{b_[row].x, b_[row].y + (b_[row].y < 640 ? 60 : -60)});
+  for (const int moreAlike : {-1, 0, 1}) {
+    a_.clear();
+    b_.clear();
+    againInB_.clear();
+    Agree(kStep, 30, kPhone);
+    for (size_t row = 0; row < 10; ++row) {
+      againInB_.push_back(Pixel{b_[row].x, b_[row].y + (b_[row].y < 640 ? 60 : -60)});
+    }
+    againInB_.resize(30);
+    bitsOff_ = {5 - moreAlike, 5};
+    const Result<PairwiseResult> pair = Estimate(kStep, kPhone);
+    ASSERT_TRUE(pair.ok()) << pair.status.detail;
+    EXPECT_EQ(pair.value.correspondences, 20) << moreAlike;
   }
-  againInB_.resize(30);
-  const Result<PairwiseResult> pair = Estimate(kStep, kPhone);
-  ASSERT_TRUE(pair.ok()) << pair.status.detail;
-  EXPECT_EQ(pair.value.correspondences, 20);
 }
 
 // A room is full of things that look alike. Those further off than the pair may turn at all take none of the
 // right ones with them.
 TEST_F(Matching, WhatLooksTheSameWhereTheSensorNeverPutsItCostsNothing) {
   Agree(kStep, 60, kPhone);
-  ASSERT_GT(ShowAgainFurtherOff(kPhone), 40);
+  ASSERT_GT(ShowAgainFurtherOff(kPhone), 25);
   const Result<PairwiseResult> pair = Estimate(kStep, kPhone);
   ASSERT_TRUE(pair.ok()) << pair.status.detail;
   EXPECT_EQ(pair.value.inliers, 60);
@@ -362,13 +406,14 @@ TEST_F(Matching, AMatchIsTheNearestBothWays) {
   EXPECT_EQ(pair.value.inliers, 60);
 }
 
-// How far a match may be off is an angle, so the frame's size does not decide which of them count.
+// How far a match may be off is an angle, so the frame's size does not decide which of them count. They lie up to
+// the gate, or a gate in pixels would do.
 TEST_F(Matching, AMatchIsAsFarOffAtAnyFrameSize) {
   for (const int32_t across : {480, 960, 1920}) {
     a_.clear();
     b_.clear();
     const Intrinsics lens = LensFromFieldOfView(51.9455, 66.0, across, across * 4 / 3);
-    Agree(kStep, 40, lens, 0.3);
+    Agree(kStep, 40, lens, 2.9);
     Mismatch(20, lens);
     const Result<PairwiseResult> pair = Estimate(kStep, lens);
     ASSERT_TRUE(pair.ok()) << pair.status.detail;

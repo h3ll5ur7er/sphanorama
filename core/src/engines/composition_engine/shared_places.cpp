@@ -19,11 +19,18 @@ constexpr double kRadPerDeg = std::numbers::pi / 180.0;
 constexpr int32_t kColumns = 90;
 constexpr int32_t kRows = kColumns / 2;
 
+// What two frames have further apart than this is not one thing. The solve can believe a pair that nothing
+// contradicts, two cupboard doors that look alike, and bending those onto each other tears what is between
+// them. Of a real room and drawn ones 99 things in 100 that are one lie nearer.
+constexpr double kOneThing = 4.0 * kRadPerDeg;
+
 // How far off a thing that two frames share counts for a quarter of what one right there does. Less, and a
 // single wrong match tears a hole; more, and a table in front of a wall moves with the wall.
 constexpr double kReach = 5.0 * kRadPerDeg;
 // What not shifting at all counts for beside one thing right there.
 constexpr double kStaying = 0.2;
+// The least that a frame says, at its edge and beside it, where it goes along with the others.
+constexpr double kLeastSay = 1e-3;
 // How far beside a frame its shift is still worked out, for whoever reads between two points.
 constexpr double kBeside = 6.0 * kRadPerDeg;
 
@@ -50,6 +57,7 @@ SharedPlaces::SharedPlaces(const GlobalSolution& solution, std::span<const Frame
       const std::optional<Vec3> a = wayTo(pair.a, match.ax, match.ay);
       const std::optional<Vec3> b = wayTo(pair.b, match.bx, match.by);
       if (!a || !b) continue;
+      if (AngleBetweenDirections(*a, *b) > kOneThing) continue;
       pair.things.push_back({Normalize(Plus(*a, *b, 1.0)), Plus(*a, *b, -1.0)});
     }
     if (!pair.things.empty()) pairs_.push_back(std::move(pair));
@@ -63,35 +71,58 @@ const SharedPlaces::Point& SharedPlaces::At(int32_t column, int32_t row) const {
   const Vec3 way = EquirectDirection(Pixel{static_cast<double>(column), static_cast<double>(row)},
                                      kColumns, kRows)
                        .value_or(Vec3{0, 1, 0});
-  // How much each frame says of where things are here.
-  std::vector<double> says(views_.size(), 0.0);
-  double whole = 0.0;
+  std::vector<double> says;  // how much each of them says of where things are here
   for (size_t i = 0; i < views_.size(); ++i) {
-    const double facing = views_[i].Facing(way);
-    if (!views_[i].MightSee(facing, kBeside)) continue;
+    if (!views_[i].MightSee(views_[i].Facing(way), kBeside)) continue;
+    const std::optional<Pixel> at = views_[i].Landing(way);
     point.shifts.push_back({i, Vec3{0, 0, 0}});
-    if (const std::optional<Pixel> at = views_[i].Landing(way)) says[i] = views_[i].Middling(*at);
-    whole += says[i];
+    says.push_back(std::max(at ? views_[i].Middling(*at) : 0.0, kLeastSay));
   }
-  if (!(whole > 0.0)) return point;
-  const auto shiftOf = [&](size_t frame) {
-    return std::ranges::find(point.shifts, frame, &Shift::frame);
+
+  // Every pair pulls its two frames to where they have a thing together, by how much both say of it and by
+  // how many things near here tell. Every frame is held where it is by what it says itself.
+  const size_t count = point.shifts.size();
+  std::vector<double> held(count * count, 0.0);
+  std::vector<Vec3> pull(count, Vec3{0, 0, 0});
+  for (size_t i = 0; i < count; ++i) held[i * count + i] = kStaying * says[i];
+  const auto placeOf = [&](size_t frame) {
+    return static_cast<size_t>(std::ranges::find(point.shifts, frame, &Shift::frame) -
+                               point.shifts.begin());
   };
   for (const Pair& pair : pairs_) {
-    const auto a = shiftOf(pair.a);
-    const auto b = shiftOf(pair.b);
-    if (a == point.shifts.end() || b == point.shifts.end()) continue;
-    if (says[pair.a] + says[pair.b] <= 0.0) continue;
+    const size_t a = placeOf(pair.a);
+    const size_t b = placeOf(pair.b);
+    if (a == count || b == count) continue;
     Vec3 apart{0, 0, 0};
-    double count = kStaying;
+    double things = 0.0;
     for (const Pair::Thing& thing : pair.things) {
       const double off = 2.0 * (1.0 - Dot(way, thing.at)) / (kReach * kReach);  // squared
       const double weight = 1.0 / ((1.0 + off) * (1.0 + off));
       apart = Plus(apart, thing.apart, weight);
-      count += weight;
+      things += weight;
     }
-    a->by = Plus(a->by, apart, says[pair.b] / (whole * count));
-    b->by = Plus(b->by, apart, -says[pair.a] / (whole * count));
+    const double both = says[a] * says[b] / (says[a] + says[b]);
+    held[a * count + a] += both * things;
+    held[b * count + b] += both * things;
+    held[a * count + b] -= both * things;
+    held[b * count + a] -= both * things;
+    pull[a] = Plus(pull[a], apart, both);
+    pull[b] = Plus(pull[b], apart, -both);
+  }
+  // By elimination. No pivot is near zero, since every frame is held.
+  for (size_t i = 0; i < count; ++i) {
+    for (size_t k = i + 1; k < count; ++k) {
+      const double part = held[k * count + i] / held[i * count + i];
+      if (part == 0.0) continue;
+      for (size_t c = i; c < count; ++c) held[k * count + c] -= part * held[i * count + c];
+      pull[k] = Plus(pull[k], pull[i], -part);
+    }
+  }
+  for (size_t i = count; i-- > 0;) {
+    Vec3 by = pull[i];
+    for (size_t c = i + 1; c < count; ++c) by = Plus(by, point.shifts[c].by, -held[i * count + c]);
+    const double own = held[i * count + i];
+    point.shifts[i].by = Vec3{by.x / own, by.y / own, by.z / own};
   }
   return point;
 }

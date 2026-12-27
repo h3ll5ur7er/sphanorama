@@ -224,9 +224,7 @@ std::array<std::vector<float>, 3> Developed(const std::vector<float>& luma, cons
   return stored;
 }
 
-}  // namespace
-
-Scene SparseOffice() {
+Room Office() {
   Room room{.halfWidth = 4, .halfHeight = 1.35, .halfDepth = 3, .texelsPerMetre = 170};
   const auto texels = [&](double metres) { return static_cast<int>(metres * room.texelsPerMetre); };
   room.ahead = Plain(texels(8), texels(2.7), 190);
@@ -251,10 +249,10 @@ Scene SparseOffice() {
   for (const double left : {1.6, 5.2}) {
     for (const double top : {1.4, 4.0}) hang(room.ceiling, left, top, 1.2, 0.6);
   }
-  return Inside(std::move(room));
+  return room;
 }
 
-Scene FurnishedRoom() {
+Room Furnished() {
   Room room{.halfWidth = 2.5, .halfHeight = 1.3, .halfDepth = 2, .texelsPerMetre = 200};
   uint32_t seed = 11;
   const auto covered = [&](double width, double height) {
@@ -268,6 +266,64 @@ Scene FurnishedRoom() {
   room.right = covered(4, 2.6);
   room.floor = covered(5, 4);
   room.ceiling = covered(5, 4);
+  return room;
+}
+
+// Two rows of cupboards with a strip of plain wall between them, seen from the front.
+Picture Cupboards(double metres, double apart, double texelsPerMetre) {
+  constexpr double kHigh = 2.6;
+  Picture row = Plain(static_cast<int>(metres * texelsPerMetre),
+                      static_cast<int>(kHigh * texelsPerMetre), 215);
+  for (int y = 0; y < row.height; ++y) {
+    const double up = kHigh - (y + 0.5) / texelsPerMetre;
+    for (int x = 0; x < row.width; ++x) {
+      const double in = std::fmod((x + 0.5) / texelsPerMetre, apart);
+      const double fromHandlesEnd = up >= 1.4 ? up - 1.5 : 0.75 - up;
+      double level = 215;
+      if (in > 0.06 && in < 0.075) level = 190;
+      if (std::abs(in - apart + 0.07) < 0.012 && fromHandlesEnd > 0 && fromHandlesEnd < 0.14)
+        level = 40;
+      if (in < 0.012 || std::abs(up - 0.9) < 0.02 || std::abs(up - 1.4) < 0.015) level = 70;
+      if (up < 0.1) level = 60;
+      if (up > 0.9 && up < 1.4) level = 170 + 20 * std::sin(3 * (x + 0.5) / texelsPerMetre);
+      row.luma[static_cast<size_t>(y) * static_cast<size_t>(row.width) + static_cast<size_t>(x)] =
+          static_cast<float>(level);
+    }
+  }
+  return row;
+}
+
+}  // namespace
+
+Scene SparseOffice() {
+  return Inside(Office());
+}
+
+Scene TiledOffice(double apart) {
+  Room room = Office();
+  const double step = apart * room.texelsPerMetre;
+  const double joint = 0.01 * room.texelsPerMetre;
+  for (Picture* side :
+       {&room.ahead, &room.behind, &room.left, &room.right, &room.floor, &room.ceiling}) {
+    for (int y = 0; y < side->height; ++y) {
+      for (int x = 0; x < side->width; ++x) {
+        if (std::fmod(x, step) >= joint && std::fmod(y, step) >= joint) continue;
+        side->luma[static_cast<size_t>(y) * static_cast<size_t>(side->width) +
+                   static_cast<size_t>(x)] *= 0.6F;
+      }
+    }
+  }
+  return Inside(std::move(room));
+}
+
+Scene FurnishedRoom() {
+  return Inside(Furnished());
+}
+
+Scene Kitchen(double apart) {
+  Room room = Furnished();
+  room.ahead = Cupboards(5, apart, room.texelsPerMetre);
+  room.right = Cupboards(4, apart, room.texelsPerMetre);
   return Inside(std::move(room));
 }
 

@@ -58,7 +58,8 @@ constexpr int32_t kKeypointBytes = 8;
 constexpr int kOrbFastThreshold = 7;
 // How many corners ORB is asked for, of which `SpreadOverTheFrame` keeps the cap. ORB cuts every
 // level of its pyramid by strength alone, so a faint corner has to outlast that cut to be there to
-// choose. A bare office places 24 of its 32 frames at four times the cap, 29 at ten and 29 at forty.
+// choose. In a real room the same thing lies 0.6 degrees apart where two photos meet at ten times the cap, 0.9
+// at six and 1.3 at four.
 constexpr int kOrbCandidates = 10 * kMaxFeaturesPerFrame;
 
 cv::Ptr<cv::Feature2D> Make(FeatureDetector detector) {
@@ -436,6 +437,9 @@ constexpr double kRansacConfidence = 0.99;
 // four to seven.
 constexpr double kHeadingBoundDeg = 22.0;
 constexpr double kTiltBoundDeg = 15.0;
+// How far from where the sensor has a thing its match is looked for: as far as the two bounds together turn a
+// direction. Further, and more things look alike.
+constexpr double kSearchedDeg = 27.0;
 
 // What the sensor says of a pair: the turn that carries a direction in `a` to `b`, and which way is up
 // in `b`.
@@ -541,7 +545,7 @@ float DescriptorDistance(const uint8_t* a, const uint8_t* b, int columns, int ty
 // one, so without the test two frames of different things would match in full.
 int NearestRow(const uint8_t* descriptor, const Vec3& expected, const cv::Mat& rows,
                const std::vector<Bearing>& bearings) {
-  static const double near = std::cos(kHeadingBoundDeg * std::numbers::pi / 180.0);
+  static const double near = std::cos(kSearchedDeg * std::numbers::pi / 180.0);
   constexpr float kNone = std::numeric_limits<float>::infinity();
   float first = kNone, second = kNone;
   int nearest = -1;
@@ -615,16 +619,18 @@ Result<PairwiseResult> FitRotation(const std::vector<Vec3>& from, const std::vec
     return std::sqrt(dx * dx + dy * dy);
   };
   double near = std::cos(kInlierDeg * std::numbers::pi / 180.0);
-  // Answers with what they count for: each by how far inside the gate it is, or a turn half way between the
-  // exact matches and the wrong ones beside them would do as well as the right one.
+  // Answers with what they count for: one that is a degree and a half off for half of an exact one. So the
+  // search ends where most matches lie close together, and not half way between those and wrong ones beside
+  // them.
   const auto countInliers = [&](const cv::Matx33d& r, std::vector<size_t>* keep) {
     keep->clear();
     double worth = 0.0;
     for (size_t at = 0; at < from.size(); ++at) {
-      const double inside = Dot(Rotate(r, from[at]), to[at]) - near;
-      if (inside < 0.0) continue;
+      const double facing = Dot(Rotate(r, from[at]), to[at]);
+      if (facing < near) continue;
       keep->push_back(at);
-      worth += inside;
+      constexpr double kHalf = 1.5 * std::numbers::pi / 180.0;
+      worth += 1.0 / (1.0 + 2.0 * (1.0 - facing) / (kHalf * kHalf));
     }
     return worth;
   };
@@ -873,9 +879,10 @@ constexpr double kPriorWeight = 1e-9;
 
 namespace {
 
-// What the sensor's turn between two neighbours counts for beside a pair, where no pair joins them. It is
-// degrees out and a pair is not, but a frame that matches nothing has nothing better, and a ring with
-// one link missing is held closed by it.
+// What the sensor's turn between two neighbours counts for beside a pair, where no pair joins them: a fifth of
+// the best. It is degrees out, but a frame that matches nothing has nothing better, and a ring with one link
+// missing is held closed by it. With twice as much the rooms of things that look alike come out better, and
+// a compass that is bent by 30 degrees tears a ring open.
 constexpr double kSensedCounts = 0.5;
 // How far from where the rest puts two frames the sensor's turn between them counts for a quarter of
 // that, in degrees. A bent compass puts some of them tens of degrees out, and those are not to bend
@@ -1228,11 +1235,12 @@ double Parted(const cv::Mat_<double>& give, const RelativeRotation& one,
 }
 
 // A pair this many degrees from what the others say of its two frames, and this many times further
-// than the middle one of them, is about something else. Both, because a lens or an arm that puts
-// every pair degrees out leaves one of them no wronger than the rest. Of a hundred errors of one kind
-// the largest is two and a half times the middle one.
+// than they usually are from each other, is about something else. Both, because a lens or an arm that puts
+// every pair degrees out leaves one of them no wronger than the rest. On an arm the errors of a ring add
+// up at the link that is judged: at three times, 28 right pairs were left out of 63 drawn captures, and each
+// time the ring opened there.
 constexpr double kWrongPairDeg = 1.0;
-constexpr double kWrongPairTimes = 3.0;
+constexpr double kWrongPairTimes = 4.0;
 // At most one pair in this many is left out. Past that they are not the exception.
 constexpr size_t kPairsToOneWrong = 10;
 // Below this share of a pair's own weight, what the others say of its two frames is no check on it.
@@ -1242,68 +1250,85 @@ constexpr double kChecked = 0.01;
 // wrong. Past this share the two are taken to be such a pair.
 constexpr double kAsLikelyAnother = 0.9;
 
-// A pair the others contradict, as an index among the edges, and whether another could as well be the one
-// that is wrong.
-struct Contradicted {
-  size_t edge = 0;
-  bool orAnother = false;
+// How far each pair is from what the others say of its two frames, in degrees, and the share of the say in it
+// that they have: none where they are no check, and for a pair of frames that nothing places.
+struct Disagreements {
+  cv::Mat_<double> give;
+  std::vector<double> apartDeg;
+  std::vector<double> othersShare;
 };
 
 /**
- * The pair the others contradict most, or none.
- *
- * Not the pair the solve leaves worst: a solve shares a wrong pair's error out, and a heavy one hands
- * most of it to its lighter neighbours. A pair is judged by how far it would be from a solve made
- * without it, which near a solution is what it is left over the share of the say the others have.
- * They have none where it is all that joins two pieces. The one to leave out is the one whose loss
- * takes most out of the error of the whole solve. One that is `cleared` is still counted among the
- * others, and never the answer.
+ * A solve shares a wrong pair's error out, and a heavy one hands most of it to its lighter neighbours. So a
+ * pair is judged by how far it would be from a solve made without it, which near a solution is what it is
+ * left over the share of the say the others have.
  */
+Disagreements DisagreementsOf(const std::vector<RelativeRotation>& edges,
+                              const AveragedRotations& averaged) {
+  Disagreements found{Give(edges, averaged.rotations.size()),
+                      std::vector<double>(edges.size(), 0.0),
+                      std::vector<double>(edges.size(), 0.0)};
+  if (found.give.empty()) return found;
+  std::vector<bool> unplaced(averaged.rotations.size(), false);
+  for (const int32_t i : averaged.unplaced) unplaced[static_cast<size_t>(i)] = true;
+  for (size_t e = 0; e < edges.size(); ++e) {
+    // One end answers for both, since the pair joins them.
+    if (unplaced[static_cast<size_t>(edges[e].from)]) continue;
+    const double share = 1.0 - edges[e].weight * Parted(found.give, edges[e], edges[e]);
+    if (share < kChecked) continue;
+    found.othersShare[e] = share;
+    found.apartDeg[e] = DegreesFrom(averaged.rotations, edges[e]) / share;
+  }
+  return found;
+}
+
+// How far a pair usually is from what the others say, in degrees, and none where no pair is checked.
+double UsuallyApartDeg(const std::vector<RelativeRotation>& edges,
+                       const AveragedRotations& averaged) {
+  const Disagreements all = DisagreementsOf(edges, averaged);
+  std::vector<double> checked;
+  for (size_t e = 0; e < edges.size(); ++e) {
+    if (all.othersShare[e] > 0.0) checked.push_back(all.apartDeg[e]);
+  }
+  if (checked.empty()) return 0.0;
+  const auto middle = checked.begin() + static_cast<std::ptrdiff_t>(checked.size() / 2);
+  std::nth_element(checked.begin(), middle, checked.end());
+  return *middle;
+}
+
+// A pair the others contradict, as an index among the edges, by how much, and whether another could as well be
+// the one that is wrong.
+struct Contradicted {
+  size_t edge = 0;
+  double apartDeg = 0;
+  bool orAnother = false;
+};
+
+// The pair the others contradict most: the one that taking out takes most out of the error of the whole
+// solve. One that is `cleared` is still counted among the others, and never the answer.
 std::optional<Contradicted> MostContradicted(const std::vector<RelativeRotation>& edges,
                                              const std::vector<bool>& cleared,
                                              const AveragedRotations& averaged) {
-  const cv::Mat_<double> give = Give(edges, averaged.rotations.size());
-  if (give.empty()) return std::nullopt;
-  std::vector<bool> unplaced(averaged.rotations.size(), false);
-  for (const int32_t i : averaged.unplaced) unplaced[static_cast<size_t>(i)] = true;
-
-  std::vector<double> disagreements;
-  std::vector<double> othersShare(edges.size(), 0.0);  // zero where they are no check
-  std::optional<size_t> worst;
-  double worstDeg = 0.0;
+  const Disagreements all = DisagreementsOf(edges, averaged);
+  std::optional<Contradicted> worst;
   double relief = 0.0;
   for (size_t e = 0; e < edges.size(); ++e) {
-    const RelativeRotation& edge = edges[e];
-    // One end answers for both, since the pair joins them.
-    if (unplaced[static_cast<size_t>(edge.from)]) continue;
-    const double share = 1.0 - edge.weight * Parted(give, edge, edge);
-    if (share < kChecked) continue;
-    othersShare[e] = share;
-    const double leftDeg = DegreesFrom(averaged.rotations, edge);
-    const double apartDeg = leftDeg / share;
-    disagreements.push_back(apartDeg);
     if (cleared[e]) continue;
-    const double relieved = edge.weight * leftDeg * apartDeg;
-    if (relieved > relief) {
-      relief = relieved;
-      worst = e;
-      worstDeg = apartDeg;
-    }
+    const double relieved =
+        edges[e].weight * all.apartDeg[e] * all.apartDeg[e] * all.othersShare[e];
+    if (relieved <= relief) continue;
+    relief = relieved;
+    worst = Contradicted{e, all.apartDeg[e], false};
   }
-  if (!worst) return std::nullopt;
-  const auto middle = disagreements.begin() + static_cast<std::ptrdiff_t>(disagreements.size() / 2);
-  std::nth_element(disagreements.begin(), middle, disagreements.end());
-  if (worstDeg <= std::max(kWrongPairDeg, kWrongPairTimes * *middle)) return std::nullopt;
-
-  Contradicted found{*worst, false};
+  if (!worst || worst->apartDeg <= kWrongPairDeg) return std::nullopt;
   for (size_t e = 0; e < edges.size(); ++e) {
-    if (e == *worst || othersShare[e] == 0.0) continue;
-    const double parted = Parted(give, edges[e], edges[*worst]);
-    const double alike = edges[e].weight * edges[*worst].weight * parted * parted /
-                         (othersShare[e] * othersShare[*worst]);
-    if (alike > kAsLikelyAnother) found.orAnother = true;
+    if (e == worst->edge || all.othersShare[e] == 0.0) continue;
+    const double parted = Parted(all.give, edges[e], edges[worst->edge]);
+    const double alike = edges[e].weight * edges[worst->edge].weight * parted * parted /
+                         (all.othersShare[e] * all.othersShare[worst->edge]);
+    if (alike > kAsLikelyAnother) worst->orAnother = true;
   }
-  return found;
+  return worst;
 }
 
 // The focal scale the pairs close best under, or none where they do not say it precisely. A pair alone
@@ -1563,6 +1588,9 @@ void LeaveOutContradicted(const std::vector<Quat>& anchors, bool witness, Believ
     BelievedPairs others = *pairs;
     others.Remove(at);
     AveragedRotations without = AverageRotations(others.edges, anchors, kPriorWeight);
+    // Against how well the others agree once it is gone. A wrong pair puts out every pair that shares a loop
+    // with it, and two of them would hide behind what they do.
+    if (worst->apartDeg <= kWrongPairTimes * UsuallyApartDeg(others.edges, without)) break;
     if (witness && without.valid && SensorBearsOut(pairs->edges[at], without, anchors)) {
       pairs->cleared[at] = true;
       continue;
@@ -1733,7 +1761,8 @@ Result<GlobalSolution> FeatureRegistrationEngine::Solve(std::span<const Pairwise
   GlobalSolution solution = NameFrames(averaged, priors);
   for (size_t e = 0; e < believed.edges.size(); ++e) {
     const PairwiseResult& pair = *believed.sources[e];
-    if (!pair.inlierMatches.empty()) {
+    const bool placed = !std::ranges::binary_search(averaged.unplaced, believed.edges[e].from);
+    if (placed && !pair.inlierMatches.empty()) {
       solution.matched.push_back(MatchedFrames{pair.a, pair.b, pair.inlierMatches});
     }
   }

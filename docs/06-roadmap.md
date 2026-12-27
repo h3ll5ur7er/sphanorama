@@ -21,7 +21,7 @@ A Pixel 9 Pro XL has captured full spheres. An iPhone has opened the app and has
 preview evens out the photos and lets them fade into each other (ADR 0111), and where two photos show a thing
 in different places they meet half way (ADR 0113). Some rooms still go wrong: almost empty ones, and small
 ones, because the phone swings around you ([how much](#how-accurate-it-is)). A thing near the phone can then
-show twice where two photos meet. The first photo of a capture can come out too dark, since the camera has not
+show twice where two photos meet. So do rooms full of things that look alike, such as tiles and cupboard doors. The first photo of a capture can come out too dark, since the camera has not
 adjusted to the room yet. Saving the file has been tried in a desktop browser only, and
 sharing it only against a stand-in for a phone's share sheet.
 
@@ -46,9 +46,9 @@ ORB, the fastest.
 
 | Detector | Pairs matched | One pair after another: median, worst | Solved as a ring: median, worst | Solved, focal length 5 to 10% wrong: median |
 | --- | --- | --- | --- | --- |
-| ORB | 11 of 11 | 0.051°, 0.091° | 0.031°, 0.060° | 0.029° to 0.033° |
-| AKAZE | 11 of 11 | 0.038°, 0.085° | 0.042°, 0.060° | 0.039° to 0.042° |
-| SIFT | 11 of 11 | 0.014°, 0.036° | 0.013°, 0.022° | 0.016° to 0.020° |
+| ORB | 11 of 11 | 0.052°, 0.085° | 0.027°, 0.056° | 0.026° to 0.032° |
+| AKAZE | 11 of 11 | 0.037°, 0.085° | 0.041°, 0.062° | 0.039° to 0.043° |
+| SIFT | 11 of 11 | 0.015°, 0.037° | 0.010°, 0.022° | 0.015° to 0.020° |
 
 This is one ring in one large hall, with a perfect lens and no noise or blur. It says that the method
 works, not how well a phone does. When `registration_accuracy_test.cpp` prints other figures, correct this
@@ -60,14 +60,15 @@ Whole spheres of 32 photos in drawn rooms are harder (`whole_capture_test.cpp`, 
 | --- | --- | --- |
 | Furnished | 32 | 0.08°, 0.12° |
 | Where the same picture hangs twice | 30 | 0.26°, 4.2° |
-| An almost empty office | 29 | 0.24°, 3.9° |
+| An almost empty office | 29 | 0.23°, 3.8° |
+| The same office, tiled all over | 25 to 28 | 1.2° to 2.1°, 5.2° |
 | Furnished, with the phone held 20 cm out | 32 | 1.5°, 2.2° |
 
 A photo that matches no neighbour is placed beside them by the sensor, which is three degrees out here. And a
 phone at the end of an arm in a small room still misses the target. The photos are then taken from different
 places, and no rotation puts that right. What a person sees of it is how far the room jumps where two photos meet:
-with a phone 25 cm out, nine borders in ten jump by less than 0.7 degrees in the furnished room and 2.1 in the office
-([ADR 0113](adr/0113-photos-meet-half-way.md)). In the first real capture it was 0.7 degrees as a mean over the
+with a phone 25 cm out, nine borders in ten jump by less than 0.3 degrees in the furnished room and 2.1 in the office
+([ADR 0113](adr/0113-photos-meet-half-way.md)). In the first real capture it was 0.6 degrees as a mean over the
 borders, and 3.2 before ([ADR 0112](adr/0112-a-match-may-lie-where-a-near-thing-does.md)).
 
 ## What is open

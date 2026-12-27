@@ -88,8 +88,8 @@ The [table in the roadmap](06-roadmap.md#how-accurate-it-is) has the results and
 they are there to notice when the engine gets worse.
 
 Three more suites use the same idea. `core/test/engines/whole_capture_test.cpp` takes a whole sphere in drawn
-rooms that are hard: an almost empty office, a hall where the same picture hangs twice, a furnished room
-with the phone held at arm's length.
+rooms that are hard: an almost empty office, the same one tiled all over, a hall where the same picture hangs
+twice, a kitchen whose doors are all alike, a furnished room with the phone held at arm's length.
 `core/test/engines/composition_accuracy_test.cpp` compares a finished preview with the photograph itself,
 and can see a tenth of a degree (ADR 0068).
 `core/test/engines/whole_capture_preview_test.cpp` photographs drawn rooms as a phone does, each photo with an

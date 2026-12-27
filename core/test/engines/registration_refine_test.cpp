@@ -444,6 +444,23 @@ TEST_F(Refine, WhatTheBelievedPairsMatchedIsHandedOn) {
   }
 }
 
+// A frame that is dropped has no rotation, so nothing can be made of what it shows.
+TEST_F(Refine, WhatDroppedFramesMatchedIsNot) {
+  const std::vector<Quat> truth = TwoRings(40);
+  std::vector<PairwiseResult> pairs = CrossedRingPairs(truth);
+  for (PairwiseResult& pair : pairs) pair = Backed(pair, {12, 0.5});
+  std::vector<FramePrior> priors = PriorsOut(truth);
+  for (int i = kFrames; i < 2 * kFrames; ++i) priors[static_cast<size_t>(i)] = NoPrior(i);
+  const Result<GlobalSolution> solved = engine_.Refine(pairs, priors, Lens());
+  ASSERT_TRUE(solved.ok()) << solved.status.detail;
+  ASSERT_EQ(solved.value.droppedFrames.size(), static_cast<size_t>(kFrames));
+  EXPECT_EQ(solved.value.matched.size(), 2u * kFrames);
+  for (const MatchedFrames& matched : solved.value.matched) {
+    EXPECT_TRUE(std::ranges::find(solved.value.frames, matched.a) != solved.value.frames.end());
+    EXPECT_TRUE(std::ranges::find(solved.value.frames, matched.b) != solved.value.frames.end());
+  }
+}
+
 // Eight degrees apart, and nothing among the pairs says which is right. The sensor is three degrees out,
 // so it can, whichever of the two is the heavier.
 TEST_F(Refine, OfTwoLightPairsAcrossOneJoinTheSensorDecides) {
