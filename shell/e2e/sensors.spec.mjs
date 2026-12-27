@@ -269,7 +269,11 @@ test('a capture faces as it did though its page was killed', async ({ page, cont
       )
       .toMatch(/^(CellDone|AlreadyCaptured)$/);
     await untilSaved(page);
+    // The answer comes before the process is gone, and a page opened in between can be left waiting for the
+    // service worker that dies with it.
+    const died = page.waitForEvent('crash');
     await page.goto('chrome://crash').catch(() => {});
+    await died;
 
     const again = await context.newPage();
     turn = await withBothSensors(again);
