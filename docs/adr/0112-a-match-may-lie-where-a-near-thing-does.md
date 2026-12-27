@@ -1,6 +1,6 @@
 # 0112 — A match may lie where a near thing does
 
-**Status:** accepted; amends [0095](0095-spread-features-a-tight-prior-and-a-solver-that-drops-a-wrong-pair.md)
+**Status:** accepted; amends [0056](0056-accepted-is-a-weak-edge-not-a-refusal.md), [0095](0095-spread-features-a-tight-prior-and-a-solver-that-drops-a-wrong-pair.md)
 and [0110](0110-the-sensor-is-a-witness-between-neighbours.md), and takes up what the latter rejected
 
 ## Context
@@ -21,14 +21,17 @@ a tripod. So of every pair we kept the few things that lie at one distance, and 
 2. **1250 points a photo,** and not 500.
 3. **A match is looked for where the sensor allows one,** as far as a pair may turn at all, and it has to be the
    nearest both ways. The ratio test can be laxer for it: 0.8, and not 0.75.
-4. **A pair counts for half as much at the most.** All its matches are off alike where the phone moved, and by
+4. **A pair is accepted when a third of its matches agree,** and not a fifth. What is matched wrongly in a picture
+   with one busy spot lies close together, and a wide gate takes that for agreement: a quarter of the matches did so
+   between two pictures of a browser's made-up camera. Of the pairs in the real room the worst has two in five.
+5. **A pair counts for half as much at the most.** All its matches are off alike where the phone moved, and by
    more than before.
 
 ## Consequences
 
 | | Before | After |
 | --- | --- | --- |
-| Real capture: pairs matched, pieces | 32 of 90, 9 | 57 of 90, 2 |
+| Real capture: pairs matched, pieces | 32 of 90, 9 | 56 of 90, 3 |
 | Real capture: mean step at a border | 3.2° | 1.6° |
 | Bare office, 25 cm out: pairs, pieces | 22 of 90, 13 | 29 of 90, 8 |
 | A ring without an arm: median, worst | 0.042°, 0.168° | 0.031°, 0.060° |

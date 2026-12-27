@@ -16,7 +16,7 @@ a say by how near its middle the thing is, as for the light (ADR 0111). So where
 both show a thing in the same place, and in a photo's own middle nothing moves.
 
 How far apart two photos have a thing is known at their matches. Between those it is a weighted mean, where a
-match five degrees away counts for a quarter, and not shifting at all counts for half a match.
+match five degrees away counts for a quarter, and not shifting at all counts for a fifth of a match.
 
 **`GlobalSolution` carries the matches it was solved from** (`matched`), which is a change of contract. The solver
 knows which pairs it believes, and the painter must not guess.

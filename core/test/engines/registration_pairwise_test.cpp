@@ -385,11 +385,23 @@ TEST_F(Matching, APairAtTheGateIsFoundAsOftenAsTheBudgetPromises) {
     a_.clear();
     b_.clear();
     Agree(kStep, 20, kPhone);
-    Mismatch(80, kPhone);
+    // Not further off than a pair may turn, or they would not be matches at all.
+    Agree(kStep, 40, kPhone, 16, 5);
     const Result<PairwiseResult> pair = Estimate(sensor, kPhone);
     if (pair.ok() && pair.value.accepted) ++found;
   }
   EXPECT_GE(found, 292);
+}
+
+// Two pictures with nothing in common, but for something small and busy in either: whichever of its points are
+// matched to each other, they lie within a few degrees. It is what a quarter of the matches did between two
+// pictures of a browser's made-up camera.
+TEST_F(Matching, AQuarterThatAgreesLooselyIsLuck) {
+  Agree(kStep, 12, kPhone, 2.8);
+  Agree(kStep, 38, kPhone, 19, 5);
+  const Result<PairwiseResult> pair = Estimate(kStep, kPhone);
+  ASSERT_TRUE(pair.ok()) << pair.status.detail;
+  EXPECT_FALSE(pair.value.accepted) << pair.value.inliers << " of " << pair.value.correspondences;
 }
 
 // A share under the gate is not a refusal: what most of the matches disagree with is still the best

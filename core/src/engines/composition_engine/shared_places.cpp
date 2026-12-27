@@ -23,7 +23,7 @@ constexpr int32_t kRows = kColumns / 2;
 // single wrong match tears a hole; more, and a table in front of a wall moves with the wall.
 constexpr double kReach = 5.0 * kRadPerDeg;
 // What not shifting at all counts for beside one thing right there.
-constexpr double kStaying = 0.5;
+constexpr double kStaying = 0.2;
 // How far beside a frame its shift is still worked out, for whoever reads between two points.
 constexpr double kBeside = 6.0 * kRadPerDeg;
 

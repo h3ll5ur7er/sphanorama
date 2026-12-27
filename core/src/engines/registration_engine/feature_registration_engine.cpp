@@ -414,15 +414,15 @@ constexpr double kLeastInlierDeg = 0.35;
 /**
  * The share of correspondences that must agree before an answer is `accepted` (ADR 0056).
  *
- * A wrong match lands within the gate by chance once in ten thousand, so any share at all is structure
- * and not luck. The right rotation of a ring's pairs draws between 0.08 and 0.38 of them, by detector.
- * A fifth lets by the pairs a detector registers well and declines the ones where nine matches in ten
- * are wrong. It is not what stops a lookalike, which can gather a majority: the prior's bound is.
+ * Wrong matches agree by chance too. The gate is wide, and what is matched wrongly in a picture with one
+ * busy spot lies close together: a quarter of the matches did so between two pictures that had nothing in
+ * common. Of the right pairs of a real room the worst has two in five (ADR 0112). It is not what stops a
+ * lookalike, which can gather a majority: the prior's bound is.
  *
  * It is also the floor of the search's budget, so lowering it makes every hard pair slower: see
  * `RansacSampleBudget`.
  */
-constexpr double kInlierFraction = 0.2;
+constexpr double kInlierFraction = 1.0 / 3.0;
 // How sure the search is of having drawn two matches that are both right, for a pair at the gate.
 constexpr double kRansacConfidence = 0.99;
 // How far the pixels may turn a pair from what the sensor said. Two things that look alike are often a
