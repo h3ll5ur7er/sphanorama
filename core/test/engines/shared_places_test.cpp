@@ -125,20 +125,20 @@ TEST_F(SharedPlacesTest, EachPartOfAPictureMovesByWhatIsSeenThere) {
   Look(30);
   for (double right = 10; right <= 20; right += 1) {
     for (double aside = 0; aside <= 6; aside += 2) {
-      Share(0, 1, right, 14 - aside, 0.0);
-      Share(0, 1, right, -14 + aside, 3.0);
+      Share(0, 1, right, 8 + aside, 0.0);
+      Share(0, 1, right, -8 - aside, 3.0);
     }
   }
   const std::vector<FrameView> views = Views();
   const SharedPlaces places{solution_, views};
-  EXPECT_LT(Length(places.ShiftOf(0, Towards(15, 14))), 0.2);
-  EXPECT_NEAR(places.ShiftOf(0, Towards(15, -14)).y * kDegPerRad, 1.5 * std::cos(14 / kDegPerRad),
+  EXPECT_LT(Length(places.ShiftOf(0, Towards(15, 8))), 0.06);
+  EXPECT_NEAR(places.ShiftOf(0, Towards(15, -8)).y * kDegPerRad, 1.5 * std::cos(8 / kDegPerRad),
               0.2);
 }
 
 // Round every corner of a cell three photos overlap. Where two of them meet, both show a thing in one place,
 // whether the third has matched them, or has matched nothing and so has nothing to say of it.
-TEST_F(SharedPlacesTest, AThirdFrameKeepsTwoFromMeetingNowhere) {
+TEST_F(SharedPlacesTest, AThirdFrameDoesNotKeepTwoApart) {
   for (const bool matched : {false, true}) {
     solution_.frames.clear();
     solution_.rotations.clear();
