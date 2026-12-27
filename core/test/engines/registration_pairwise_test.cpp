@@ -308,7 +308,9 @@ TEST_F(Matching, TheAnswerIsTheFitToEveryMatchThatAgrees) {
 }
 
 // A pattern puts all of its wrong matches one step to the same side. They do not cancel, and the fit to all of
-// them is a little out for every match, which must not be read as how things lie here.
+// them is a little out for every match, which must not be read as how things lie here. The turn is among those the
+// search is given, since what is asked is that it is chosen and kept. Where the sensor is out the search can end
+// before it comes to it.
 TEST_F(Matching, WrongMatchesToOneSideDoNotWidenTheGateForThemselves) {
   const Quat aside = Normalize(Multiply(Turn(Vec3{0, 1, 0}, 2.5), kStep));
   for (uint32_t seed = 1; seed <= 40; ++seed) {

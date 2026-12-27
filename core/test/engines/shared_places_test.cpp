@@ -175,6 +175,20 @@ TEST_F(SharedPlacesTest, AThirdFrameDoesNotKeepTwoApart) {
   }
 }
 
+// Two frames that match in one corner say little of what lies far from it. With less to hold them there the
+// whole of both would go along, and the picture fold over where the next frame does not.
+TEST_F(SharedPlacesTest, FarFromWhatWasMatchedAFrameStays) {
+  Look(0);
+  Look(30);
+  for (double right = 13; right <= 17; right += 1) {
+    for (double up = 12; up <= 15; up += 1) Share(0, 1, right, up, 3.0);
+  }
+  const std::vector<FrameView> views = Views();
+  const SharedPlaces places{solution_, views};
+  EXPECT_GT(Length(places.ShiftOf(0, Towards(15, 13))), 1.3);
+  EXPECT_LT(Length(places.ShiftOf(0, Towards(15, -12))), 0.5);
+}
+
 // Two cupboard doors that look alike can be matched, and nothing need say that they are two. Bending one onto
 // the other would tear the kitchen.
 TEST_F(SharedPlacesTest, WhatLiesFarApartIsTwoThings) {

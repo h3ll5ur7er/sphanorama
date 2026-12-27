@@ -18,7 +18,8 @@ thing in the same place, a third one that has matched nothing has no say in it, 
 moves.
 
 How far apart two photos have a thing is known at their matches. Between those it is a weighted mean, where a
-match five degrees away counts for a quarter, and a photo holds its place with a fifth of a match.
+match five degrees away counts for a quarter, and a photo holds its place with a fifth of a match. With
+less the borders come out a little better, and the picture begins to fold over.
 
 **What two photos have more than 4 degrees apart is two things,** and is not brought together. The solve keeps a wrong
 pair that nothing contradicts, and bending two cupboard doors onto each other tears the kitchen.
@@ -33,8 +34,8 @@ knows which pairs it believes, and the painter must not guess.
 | How far the room jumps at a border | Turned only | Shifted too |
 | --- | --- | --- |
 | Real capture: mean, median | 1.7°, 1.5° | 0.6°, 0.2° |
-| Furnished room, 25 cm out, compass bent by 20°: nine in ten | 1.6° | 0.3° |
-| Bare office, 25 cm out: nine in ten | 2.0° | 2.0° |
+| Furnished room, 25 cm out, sensor 3° out: nine in ten | 1.7° | 0.3° |
+| Bare office, 25 cm out, sensor 3° out: nine in ten | 4.6° | 4.5° |
 
 - It helps where two photos match, and not where nothing does: a wall without a mark, or one whose parts all look
   alike.

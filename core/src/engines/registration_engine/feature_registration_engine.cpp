@@ -666,6 +666,9 @@ Result<PairwiseResult> FitRotation(const std::vector<Vec3>& from, const std::vec
       most = worth;
       best = sampled;
       bestInliers = candidate;
+      // By how many they are and not by what they count for. So it can end at a turn that lets by right matches
+      // and wrong ones beside them, a degree out. Going on until the best was found cost more draws, and of 84
+      // drawn captures the pictures came out no better.
       budget = std::min(budget, RansacSampleBudget(static_cast<double>(bestInliers.size()) /
                                                    static_cast<double>(from.size())));
     }

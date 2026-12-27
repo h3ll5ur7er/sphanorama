@@ -62,13 +62,13 @@ Whole spheres of 32 photos in drawn rooms are harder (`whole_capture_test.cpp`, 
 | Furnished | 32 | 0.08°, 0.12° |
 | Where the same picture hangs twice | 30 | 0.26°, 4.2° |
 | An almost empty office | 29 | 0.23°, 3.8° |
-| The same office, tiled all over | 25 to 30 | 1.2° to 2.1°, 5° to 12° |
+| The same office, tiled all over | 25 to 30 | 1.2° to 2.1°, 5° to 18° |
 | Furnished, with the phone held 20 cm out | 32 | 1.5°, 2.2° |
 
 A photo that matches no neighbour is placed beside them by the sensor, which is three degrees out here. And a
 phone at the end of an arm in a small room still misses the target. The photos are then taken from different
 places, and no rotation puts that right. What a person sees of it is how far the room jumps where two photos meet:
-with a phone 25 cm out, nine borders in ten jump by less than 0.3 degrees in the furnished room and 2.1 in the office
+with a phone 25 cm out, nine borders in ten jump by less than 0.3 degrees in the furnished room and 4.5 in the office
 ([ADR 0113](adr/0113-photos-meet-half-way.md)). In the first real capture it was 0.6 degrees as a mean over the
 borders, and 3.2 before ([ADR 0112](adr/0112-a-match-may-lie-where-a-near-thing-does.md)).
 

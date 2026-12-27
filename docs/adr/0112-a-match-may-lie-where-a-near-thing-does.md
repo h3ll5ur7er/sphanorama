@@ -51,8 +51,8 @@ How many of the borders jump by more than 3 degrees, in four to twelve captures 
 | Kitchen, all doors alike | 5% | 4% |
 | Kitchen, 25 cm out, doors of 60 and 45 cm | 12%, 10% | 13%, 12% |
 
-- **Where things look alike, one photo can lean.** In 7 of 24 tiled captures the worst photo was more than 6 degrees out,
-  12 at most, and before it was 5.3 at most. In the kitchen it is 8, and was 4. A wrong pair that alone joins a photo
+- **Where things look alike, one photo can lean.** In 9 of 28 tiled captures the worst photo was more than 6 degrees out,
+  once 12 and once 18, and before it was 5.3 at most. In the kitchen it is 8, and was 4. A wrong pair that alone joins a photo
   on has nothing to contradict it. Asking more agreement of a pair the further it is from the sensor kept the
   photos upright, and made the borders of the tiled rooms as bad as before and the kitchen worse.
 - **A kitchen from an arm's length is a little worse.** Most of what is on a door fits the next one, so such a pair has
@@ -60,7 +60,7 @@ How many of the borders jump by more than 3 degrees, in four to twelve captures 
   30 degrees.
 - **AKAZE is less exact,** 0.033° to 0.041° in the ring, because a match has to be the nearest both ways. The app
   uses ORB.
-- Building a sphere of 38 photos takes nearly a quarter more work, ADR 0113 included, and the longest step a tenth.
+- Building a sphere of 38 photos takes nearly a quarter more work, ADR 0113 included, and the longest step an eighth.
 - The recording shows somebody's home, so it is not in this repository, and no test says when its figures get
   worse. Drawn rooms with an arm stand in for it.
 

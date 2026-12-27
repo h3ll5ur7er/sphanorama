@@ -27,7 +27,8 @@ constexpr double kOneThing = 4.0 * kRadPerDeg;
 // How far off a thing that two frames share counts for a quarter of what one right there does. Less, and a
 // single wrong match tears a hole; more, and a table in front of a wall moves with the wall.
 constexpr double kReach = 5.0 * kRadPerDeg;
-// What not shifting at all counts for beside one thing right there.
+// What not shifting at all counts for beside one thing right there. With less, frames that match in one corner
+// are shifted all over, and the picture begins to fold.
 constexpr double kStaying = 0.2;
 // The least that a frame says, at its edge and beside it, where it goes along with the others.
 constexpr double kLeastSay = 1e-3;

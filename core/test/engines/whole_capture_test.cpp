@@ -229,9 +229,8 @@ TEST_F(WholeCapture, ASparseOffice) {
 }
 
 // Every tile looks like the next. Pairs that are a tile out get through, and now and then one of them leans a
-// photo by up to twelve degrees. The room as a whole holds together better than by the few pairs that are
-// beyond doubt: with those alone a third of its borders jump. With a fifth of the matches enough for a pair,
-// photos were 18 degrees out here.
+// photo by ten degrees and more. The room as a whole holds together better than by the few pairs that are
+// beyond doubt: with those alone a third of its borders jump.
 TEST_F(WholeCapture, ATiledRoomMostlyHoldsTogether) {
   double jumping = 0;
   int captures = 0;
@@ -352,7 +351,7 @@ TEST_F(WholeCapture, ABentCompassAtArmsLengthOpensNoRing) {
     placing.shifted = ShiftsOf(room);
     const test::BorderSteps evened = test::StepsAtTheBorders(placing);
     Print(evened);
-    EXPECT_LT(evened.mostDeg, 0.9) << bentDeg;
+    EXPECT_LT(evened.mostDeg, 0.4) << bentDeg;
     EXPECT_LT(evened.worstDeg, 2.4) << bentDeg;
     EXPECT_EQ(room.wrongPairs, 0) << bentDeg;
   }
