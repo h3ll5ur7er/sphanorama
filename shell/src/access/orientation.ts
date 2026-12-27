@@ -143,5 +143,6 @@ export function toImuSample(sample: OrientationSample): ImuSample {
     hasOrientation: true,
     orientation: sample.orientation,
     screenAngleDeg: sample.screenAngleDeg,
+    headingFromCompass: sample.headingFromCompass,
   };
 }

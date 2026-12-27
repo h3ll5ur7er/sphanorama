@@ -1,6 +1,7 @@
 // From a browser's unlike and uneven motion events to the one kind of sample that the core declares.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { type Bends, noBends, noteBend } from './compass-bends';
 import { createMotionSensorAccess } from './motion';
 import { quaternionFromDeviceOrientation, quaternionFromSensorReading } from './orientation';
 
@@ -83,6 +84,17 @@ function fakeSensor({ silent = false } = {}) {
   ) => typeof sensor;
   return { sensor, ctor, constructed };
 }
+
+/** What a start has answered so far, or null while it is still waiting. */
+function answerOf(starting: ReturnType<ReturnType<typeof createMotionSensorAccess>['start']>) {
+  const seen: { code: string | null } = { code: null };
+  void starting.then((started) => {
+    seen.code = started.ok ? 'Ok' : started.status.code;
+  });
+  return seen;
+}
+
+type FakeSensor = ReturnType<typeof fakeSensor>['sensor'];
 
 /** The reading a level phone held in landscape produces: alpha 90, beta 0, gamma -90. */
 const LANDSCAPE_LEVEL: [number, number, number] = [90, 0, -90];
@@ -169,15 +181,6 @@ describe('waiting for the first reading', () => {
   afterEach(() => {
     vi.useRealTimers();
   });
-
-  /** What a start has answered so far, or null while it is still waiting. */
-  function answerOf(starting: ReturnType<ReturnType<typeof createMotionSensorAccess>['start']>) {
-    const seen: { code: string | null } = { code: null };
-    void starting.then((started) => {
-      seen.code = started.ok ? 'Ok' : started.status.code;
-    });
-    return seen;
-  }
 
   it('answers once the orientation event has carried an attitude, and keeps that sample', async () => {
     const host = fakeWindow({}, { silent: true });
@@ -785,40 +788,65 @@ describe('a phone with a compass beside its gyroscope', () => {
     return (Math.atan2(-x, -z) * 180) / Math.PI;
   };
 
-  function phone() {
-    const gyroscope = fakeSensor({ silent: true });
-    const compass = fakeSensor({ silent: true });
+  /** Each start makes sensors of its own, as in a browser. */
+  function phone(bends?: Bends) {
+    const made = { gyroscope: [] as FakeSensor[], compass: [] as FakeSensor[] };
+    const options = { gyroscope: [] as unknown[], compass: [] as unknown[] };
+    const make = (which: 'gyroscope' | 'compass') =>
+      function (this: unknown, asked: unknown) {
+        const { sensor } = fakeSensor({ silent: true });
+        made[which].push(sensor);
+        options[which].push(asked);
+        return sensor;
+      };
     const host = fakeWindow({
-      RelativeOrientationSensor: gyroscope.ctor,
-      AbsoluteOrientationSensor: compass.ctor,
+      RelativeOrientationSensor: make('gyroscope'),
+      AbsoluteOrientationSensor: make('compass'),
     });
-    return { gyroscope, compass, host, access: createMotionSensorAccess(host as never) };
+    const access = createMotionSensorAccess(host as never);
+    const known = bends ?? noBends();
+    return {
+      host,
+      access,
+      options,
+      made,
+      gyroscope: () => made.gyroscope[made.gyroscope.length - 1],
+      compass: () => made.compass[made.compass.length - 1],
+      /** Presses start, and answers what the start has answered so far. */
+      async press() {
+        const answer = answerOf(access.start(60, known));
+        await vi.advanceTimersByTimeAsync(0);
+        return answer;
+      },
+    };
   }
 
   /** Starts it where the gyroscope says 10 degrees and the compass 50. */
-  async function begun() {
-    const it = phone();
-    const starting = it.access.start(60);
-    await vi.waitFor(() => expect(it.gyroscope.sensor.started).toBe(true));
-    it.compass.sensor.emitReading(turnedLeft(50), 1000);
-    it.gyroscope.sensor.emitReading(turnedLeft(10), 1000);
+  async function begun(bends?: Bends) {
+    const it = phone(bends);
+    const answer = await it.press();
+    it.compass().emitReading(turnedLeft(50), 1000);
+    it.gyroscope().emitReading(turnedLeft(10), 1000);
     await vi.advanceTimersByTimeAsync(500);
-    expect((await starting).ok).toBe(true);
+    expect(answer.code).toBe('Ok');
     return it;
   }
 
-  const headings = async (access: ReturnType<typeof createMotionSensorAccess>) => {
-    const drained = await access.drain();
-    if (!drained.ok) throw new Error(drained.status.detail);
-    return drained.value.map(heading);
+  const drained = async (access: ReturnType<typeof createMotionSensorAccess>) => {
+    const samples = await access.drain();
+    if (!samples.ok) throw new Error(samples.status.detail);
+    return samples.value;
   };
+  const headings = async (access: ReturnType<typeof createMotionSensorAccess>) =>
+    (await drained(access)).map(heading);
 
   it('is read through the gyroscope, which starts out facing as the compass has it', async () => {
-    const { access, gyroscope } = await begun();
+    const { access, options } = await begun();
     expect(access.source()).toBe('RelativeOrientationSensor');
-    expect(gyroscope.constructed[0]).toEqual({ frequency: 60, referenceFrame: 'device' });
-    const [first] = await headings(access);
-    expect(first).toBeCloseTo(50, 6);
+    expect(options.gyroscope[0]).toEqual({ frequency: 60, referenceFrame: 'device' });
+    const [first] = await drained(access);
+    expect(heading(first)).toBeCloseTo(50, 6);
+    expect(first.headingFromCompass).toBe(false);
   });
 
   it('does not follow the compass from then on, however far that is bent', async () => {
@@ -826,33 +854,97 @@ describe('a phone with a compass beside its gyroscope', () => {
     // followed it drifted as the person turned.
     const { access, gyroscope, compass } = await begun();
     await access.drain();
-    expect(compass.sensor.stopped).toBe(true);
-    compass.sensor.emitReading(turnedLeft(120), 1700);
-    gyroscope.sensor.emitReading(turnedLeft(45), 1716);
+    compass().emitReading(turnedLeft(120), 1700);
+    gyroscope().emitReading(turnedLeft(45), 1716);
     const [next] = await headings(access);
     expect(next).toBeCloseTo(85, 6);
   });
 
-  it('hands nothing over before it knows which way it faces, or the first photos would face elsewhere', async () => {
-    const { access, gyroscope, compass } = phone();
-    let answered = false;
-    const starting = access.start(60).then((started) => {
-      answered = true;
-      return started;
-    });
-    await vi.waitFor(() => expect(gyroscope.sensor.started).toBe(true));
-    gyroscope.sensor.emitReading(turnedLeft(10), 1000);
-    // The compass settles for a moment after it is switched on, so its first word is not taken.
-    compass.sensor.emitReading(turnedLeft(200), 1010);
-    await vi.advanceTimersByTimeAsync(300);
-    gyroscope.sensor.emitReading(turnedLeft(20), 1300);
-    await vi.advanceTimersByTimeAsync(100);
-    expect(answered).toBe(false);
+  it('goes on in the same directions after a stop, wherever it looks by then', async () => {
+    const it = await begun();
+    // A quarter turn to the left, to where the compass is out by 25 degrees.
+    it.gyroscope().emitReading(turnedLeft(100), 3000);
+    it.compass().emitReading(turnedLeft(165), 3000);
+    await it.access.stop();
 
-    compass.sensor.emitReading(turnedLeft(60), 1400);
+    const answer = await it.press();
+    // Nobody has moved, and the gyroscope calls another direction ahead now.
+    it.gyroscope().emitReading(turnedLeft(-70), 9000);
+    it.compass().emitReading(turnedLeft(165), 9000);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(answer.code).toBe('Ok');
+    it.gyroscope().emitReading(turnedLeft(-160), 9900);
+    expect((await headings(it.access)).map(Math.round)).toEqual([140, 50]);
+  });
+
+  it('goes on in directions of its own where the compass had been silent at first', async () => {
+    const it = phone();
+    let answer = await it.press();
+    it.gyroscope().emitReading(turnedLeft(10), 1000);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(answer.code).toBe('Ok');
+    it.compass().emitReading(turnedLeft(50), 3000);
+    await it.access.stop();
+
+    answer = await it.press();
+    it.gyroscope().emitReading(turnedLeft(130), 9000);
+    it.compass().emitReading(turnedLeft(50), 9000);
+    await vi.advanceTimersByTimeAsync(500);
+    expect((await headings(it.access)).map(Math.round)).toEqual([10]);
+  });
+
+  it('forgets what it knew where it had to start without the compass, which was about another north', async () => {
+    const bends = noBends();
+    noteBend(bends, turnedLeft(165), turnedLeft(140));
+    const it = phone(bends);
+    await it.press();
+    it.gyroscope().emitReading(turnedLeft(10), 1000);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(bends).toEqual(noBends());
+  });
+
+  it('hands nothing over before it knows which way it faces, or the first photos would face elsewhere', async () => {
+    const it = phone();
+    const answer = await it.press();
+    it.gyroscope().emitReading(turnedLeft(10), 1000);
+    // The compass settles for a moment after it is switched on, so its first word is not taken.
+    it.compass().emitReading(turnedLeft(200), 1010);
+    await vi.advanceTimersByTimeAsync(300);
+    it.gyroscope().emitReading(turnedLeft(20), 1300);
     await vi.advanceTimersByTimeAsync(100);
-    expect((await starting).ok).toBe(true);
-    expect((await headings(access)).map(Math.round)).toEqual([60]);
+    expect(answer.code).toBeNull();
+
+    it.compass().emitReading(turnedLeft(60), 1400);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(answer.code).toBe('Ok');
+    expect((await headings(it.access)).map(Math.round)).toEqual([60]);
+  });
+
+  it('waits for a compass that has to wake up', async () => {
+    const it = phone();
+    const answer = await it.press();
+    it.gyroscope().emitReading(turnedLeft(10), 1000);
+    await vi.advanceTimersByTimeAsync(700);
+    it.compass().emitReading(turnedLeft(50), 1700);
+    await vi.advanceTimersByTimeAsync(499);
+    expect(answer.code).toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(answer.code).toBe('Ok');
+    expect((await headings(it.access)).map(Math.round)).toEqual([50]);
+  });
+
+  it('counts the wait for the compass apart from that for a first reading', async () => {
+    const it = phone();
+    const answer = await it.press();
+    // An event without a quaternion comes before the first fix, and is no reading.
+    it.gyroscope().emitReading([], 100);
+    it.compass().emitReading([], 100);
+    await vi.advanceTimersByTimeAsync(1600);
+    it.gyroscope().emitReading(turnedLeft(10), 1700);
+    it.compass().emitReading(turnedLeft(50), 1700);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(answer.code).toBe('Ok');
+    expect((await headings(it.access)).map(Math.round)).toEqual([50]);
   });
 
   it('starts on a table, where a sensor sends one reading and no more', async () => {
@@ -873,48 +965,101 @@ describe('a phone with a compass beside its gyroscope', () => {
       },
     ],
   ])('starts at once where it %s, facing as the gyroscope has it', async (_, without) => {
-    const { access, gyroscope, host } = phone();
-    without(host);
-    const starting = access.start(60);
-    await vi.waitFor(() => expect(gyroscope.sensor.started).toBe(true));
-    gyroscope.sensor.emitReading(turnedLeft(10), 1000);
-    expect((await starting).ok).toBe(true);
-    expect((await headings(access))[0]).toBeCloseTo(10, 6);
+    const it = phone();
+    without(it.host);
+    const answer = await it.press();
+    it.gyroscope().emitReading(turnedLeft(10), 1000);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(answer.code).toBe('Ok');
+    expect((await headings(it.access))[0]).toBeCloseTo(10, 6);
   });
 
-  it('starts without a compass that fails, or that says nothing', async () => {
-    for (const fails of [true, false]) {
-      const { access, gyroscope, compass } = phone();
-      const starting = access.start(60);
-      await vi.waitFor(() => expect(gyroscope.sensor.started).toBe(true));
-      gyroscope.sensor.emitReading(turnedLeft(10), 1000);
-      if (fails) compass.sensor.emitError();
-      else await vi.advanceTimersByTimeAsync(500);
-      expect((await starting).ok).toBe(true);
-      expect((await headings(access))[0]).toBeCloseTo(10, 6);
-      expect(access.source()).toBe('RelativeOrientationSensor');
+  it('starts at once with what a compass said that fails', async () => {
+    for (const [said, faces] of [
+      [null, 10],
+      [50, 50],
+    ] as const) {
+      const it = phone();
+      const answer = await it.press();
+      it.gyroscope().emitReading(turnedLeft(10), 1000);
+      if (said !== null) it.compass().emitReading(turnedLeft(said), 1000);
+      it.compass().emitError();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(answer.code).toBe('Ok');
+      expect((await headings(it.access))[0]).toBeCloseTo(faces, 6);
+      expect(it.access.source()).toBe('RelativeOrientationSensor');
     }
   });
 
-  it('is read through the compass where the gyroscope will not start', async () => {
-    const { access, gyroscope, compass } = phone();
-    const starting = access.start(60);
-    await vi.waitFor(() => expect(gyroscope.sensor.started).toBe(true));
-    gyroscope.sensor.emitError();
-    compass.sensor.emitReading(turnedLeft(50), 1000);
-    expect((await starting).ok).toBe(true);
-    expect(access.source()).toBe('AbsoluteOrientationSensor');
-    expect((await headings(access))[0]).toBeCloseTo(50, 6);
+  it('is read through the compass where the gyroscope will not start, and says so', async () => {
+    const it = phone();
+    const answer = await it.press();
+    it.gyroscope().emitError();
+    it.compass().emitReading(turnedLeft(50), 1000);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(answer.code).toBe('Ok');
+    expect(it.access.source()).toBe('AbsoluteOrientationSensor');
+    const [first] = await drained(it.access);
+    expect(heading(first)).toBeCloseTo(50, 6);
+    expect(first.headingFromCompass).toBe(true);
   });
 
-  it('lets both go when it is stopped while it waits', async () => {
-    const { access, gyroscope, compass } = phone();
-    const starting = access.start(60);
-    await vi.waitFor(() => expect(gyroscope.sensor.started).toBe(true));
-    await access.stop();
-    expect((await starting).ok).toBe(false);
-    expect(gyroscope.sensor.stopped).toBe(true);
-    expect(compass.sensor.stopped).toBe(true);
+  it('turns the compass the way the capture faces when the gyroscope dies in the middle', async () => {
+    const it = await begun();
+    it.gyroscope().emitReading(turnedLeft(100), 3000);
+    it.compass().emitReading(turnedLeft(165), 3000);
+    await it.access.drain();
+    it.gyroscope().emitError();
+    it.compass().emitReading(turnedLeft(165), 3100);
+    it.compass().emitReading(turnedLeft(175), 3200);
+    expect(it.access.source()).toBe('AbsoluteOrientationSensor');
+    expect((await headings(it.access)).map(Math.round)).toEqual([140, 150]);
+  });
+
+  it('says that there is no sensor when the gyroscope fails and nothing else answers', async () => {
+    const it = phone();
+    const answer = await it.press();
+    it.gyroscope().emitReading(turnedLeft(10), 1000);
+    it.gyroscope().emitError();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(answer.code).toBe('SensorUnavailable');
+  });
+
+  it('lets both go when it is stopped, while it waits and after', async () => {
+    const it = phone();
+    const answer = await it.press();
+    it.gyroscope().emitReading(turnedLeft(10), 1000);
+    it.compass().emitReading(turnedLeft(50), 1000);
+    await it.access.stop();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(answer.code).toBe('Cancelled');
+    for (const sensor of [it.gyroscope(), it.compass()]) expect(sensor.stopped).toBe(true);
+
+    const running = await begun();
+    await running.access.stop();
+    for (const sensor of [running.gyroscope(), running.compass()]) expect(sensor.stopped).toBe(true);
+  });
+
+  it('is not hurried or stopped by what an earlier start left behind', async () => {
+    const it = phone();
+    await it.press();
+    it.gyroscope().emitReading(turnedLeft(10), 1000);
+    it.compass().emitReading(turnedLeft(50), 1000);
+    await vi.advanceTimersByTimeAsync(400);
+    const left = it.compass();
+    await it.access.stop();
+
+    const answer = await it.press();
+    it.gyroscope().emitReading(turnedLeft(10), 1400);
+    it.compass().emitReading(turnedLeft(200), 1400);
+    // The first start's timer runs out here, and its compass reports that it was stopped.
+    await vi.advanceTimersByTimeAsync(200);
+    left.emitError();
+    expect(answer.code).toBeNull();
+    it.compass().emitReading(turnedLeft(50), 1800);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(answer.code).toBe('Ok');
+    expect((await headings(it.access)).map(Math.round)).toEqual([50]);
   });
 });
 

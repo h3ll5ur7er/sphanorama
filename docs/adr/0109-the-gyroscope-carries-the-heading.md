@@ -1,4 +1,4 @@
-# 0109 — The compass is asked once, and the gyroscope carries the heading
+# 0109 — The gyroscope carries the heading, and the compass knows a direction again
 
 **Status:** accepted; amends [0074](0074-heading-is-trusted-slowly-and-tilt-quickly.md)
 
@@ -6,36 +6,38 @@
 
 On a Pixel, indoors, the markers drifted while the person turned round. The page read
 `AbsoluteOrientationSensor`, whose heading is the compass's. Steel bends a compass by tens of degrees,
-differently in each direction, and the pose engine goes after it over ten seconds (ADR 0074), so at every
-direction the markers moved to where the compass had them there. A model of that with the engine's own settings
-moves the heading by up to 19 degrees along a capture, and puts neighbouring photos up to 12 degrees wrong
-against each other. It also teaches the gyroscope an offset of up to 0.2 degrees a second that it does not have.
+differently in each direction, and the pose engine goes after it over ten seconds (ADR 0074). In a model of that
+the heading moves by up to 19 degrees along a capture.
 
 ## Decision
 
-**The page reads `RelativeOrientationSensor`: a gyroscope and gravity, with no compass in it.**
+**The page reads `RelativeOrientationSensor`: a gyroscope and gravity, with no compass in it.** What it calls ahead
+is new at every start, and one capture has many: after a call, on the next day, for one cell to be shot again.
 
-**The compass says once which way north is.** It runs for the first half second of a session, in which its
-heading settles, and is then switched off. The gyroscope's readings are turned by what it said. So a capture that
-is picked up later goes on in the same directions, as far as the compass can be trusted there.
+**So the compass runs beside it and is not followed.** The page notes how far it is out, by the direction in which
+it has the phone. At the next start it reads the compass for half a second and takes off what it had noted there,
+so the capture faces as it did. Of a new capture nothing is known, and it faces as the compass has it. The notes
+are 36 numbers in the page's `localStorage`, of the last capture only.
 
-Nothing is handed to the core before that, since a step in the heading would move every marker. A phone without a
-compass, or a page that may not use it, starts at once. Without a gyroscope the compass is followed as before,
-and without either the orientation event is, which has no compass in it on Chrome for Android.
+**A sample says whether its heading is a compass's.** The pose engine trusts that slowly, as before, and any
+other as quickly as the tilt.
 
-The page does this and not the pose engine, because it is about which of the platform's sensors is read. The
-engine still trusts a heading slowly, for the phones that have only the compass.
+Without a gyroscope the compass is followed as before, and without either the orientation event is.
 
 ## Consequences
 
-- The heading drifts as a gyroscope does, over minutes and not with the direction. The solve takes that up:
-  the photos of a ring close it (ADR 0110). How far it drifts on a phone is not measured.
-- Pressing start takes half a second longer where there is a compass.
-- A capture picked up in another spot can face up to a compass's error away from where it was begun. That was so
-  before.
+- With a compass bent by up to 20 degrees, going on where one stopped after half a ring faced more than 22 degrees
+  wrong in 47% of the cases when the compass was only asked again, past which ADR 0110 matches no photos. With
+  the notes it is 4 degrees at most. In a direction that was never seen the nearest one known is taken.
+- After a quick turn with a tick a tenth of a second late, the pose stood 2 degrees out and crept back over ten
+  seconds. It is right within half a second.
+- The heading drifts as a gyroscope does, over minutes. The photos of a ring close it (ADR 0110). How far, on a
+  phone, is not measured, nor how a real compass bends.
+- Pressing start takes half a second longer where there is a compass, and up to 1.5 where it is silent.
+- A capture that goes on in another spot faces up to a compass's error away. That was so before.
 
-## Rejected alternative
+## Rejected alternatives
 
-**Tell the engine never to correct a heading.** It would then integrate the turn itself, from rates that a
-browser hands out 60 times a second. The platform does so from all of them, and corrects the gyroscope's
-offset while the phone lies still.
+- **Asking the compass anew at each start.** See the first consequence.
+- **Never correcting a heading.** The engine would integrate the turn from rates that a browser hands out 60 times a
+  second. The platform does so from all of them.

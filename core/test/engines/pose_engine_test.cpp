@@ -829,6 +829,7 @@ ImuSample StillWithReading(int64_t timestampNs, const Quat& reading) {
   sample.timestampNs = timestampNs;
   sample.hasOrientation = true;
   sample.orientation = reading;
+  sample.headingFromCompass = true;
   sample.angularVelocity = Vec3{0.0, 0.0, 0.0};
   sample.hasAngularVelocity = true;
   return sample;
@@ -1263,6 +1264,60 @@ TEST(PoseEngine, AReadingTensOfDegreesOutIsTakenWholeWithNothingCharged) {
     const double learned = std::sqrt(Dot(state.gyroBias, state.gyroBias));
     EXPECT_LT(learned, 1e-4) << c.what;
   }
+}
+
+// How far the estimate is from where the phone looks, `heldSeconds` after a turn of 36 degrees in 0.6
+// seconds, one tick of which came a tenth of a second late, as a busy page has it.
+double OutAfterAStalledTurn(bool compass, double heldSeconds) {
+  constexpr double kTurn = 36.0 / kRadToDeg;
+  constexpr double kLasts = 0.6;
+  constexpr double kStarts = 1.0;
+  constexpr int64_t kTick = 16'666'667;
+  const auto progress = [](double seconds) {
+    return std::clamp((seconds - kStarts) / kLasts, 0.0, 1.0);
+  };
+  OrientationPoseEngine engine;
+  PoseState state = Started(engine);
+  Quat truth;
+  int64_t t = 0;
+  bool late = false;
+  while (static_cast<double>(t) * 1e-9 < kStarts + kLasts + heldSeconds) {
+    t += kTick;
+    if (!late && progress(static_cast<double>(t) * 1e-9) > 0.1) {
+      late = true;
+      t += 100'000'000;
+    }
+    const double along = progress(static_cast<double>(t) * 1e-9) * std::numbers::pi;
+    truth = FromAxisAngle(Vec3{0, 1, 0}, kTurn * 0.5 * (1.0 - std::cos(along)));
+    ImuSample sample = StillWithReading(t, truth);
+    sample.headingFromCompass = compass;
+    sample.angularVelocity.y = kTurn * 0.5 * std::numbers::pi / kLasts * std::sin(along);
+    state = engine.Integrate(state, std::vector<ImuSample>{sample}).value;
+  }
+  return AngleBetween(state.pose.orientation, truth) * kRadToDeg;
+}
+
+TEST(PoseEngine, AHeadingFromTheGyroscopeIsFollowedLikeTheTilt) {
+  // The platform saw all of the turn, and the core one rate where six were due. A marker that creeps back
+  // over the next ten seconds is what a person calls drifting.
+  EXPECT_GT(OutAfterAStalledTurn(true, 0.5), 1.5)
+      << "the turn lost nothing, so there is nothing to see";
+  EXPECT_LT(OutAfterAStalledTurn(false, 0.5), 0.1);
+}
+
+TEST(PoseEngine, AHeadingFromTheGyroscopeTensOfDegreesOutIsTakenWhole) {
+  // Corrected quickly it would be right just as soon, but the gyroscope would be charged for it.
+  OrientationPoseEngine engine;
+  PoseState state = Started(engine);
+  int64_t t = 0;
+  for (const double heading : {0.0, 0.0, 60.0}) {
+    ImuSample sample = StillWithReading(t += 10'000'000, ReadingTurnedBy(heading, 0.0, 30.0));
+    sample.headingFromCompass = false;
+    state = engine.Integrate(state, std::vector<ImuSample>{sample}).value;
+  }
+  EXPECT_LT(AngleBetween(state.pose.orientation, ReadingTurnedBy(60.0, 0.0, 30.0)) * kRadToDeg,
+            1e-6);
+  EXPECT_LT(std::sqrt(Dot(state.gyroBias, state.gyroBias)), 1e-9);
 }
 
 // A still phone that has learned `bias` for five minutes holding `held`, then turned to `turned`

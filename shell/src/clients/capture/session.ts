@@ -43,8 +43,11 @@ export interface SessionPorts {
   };
   motion: {
     capabilities(): Promise<Result<string>>;
-    /** Answers on the first reading, or that there is no sensor, or `Cancelled` if stopped first. */
-    start(): Promise<Result<void>>;
+    /**
+     * Answers on the first reading, or that there is no sensor, or `Cancelled` if stopped first. For a
+     * capture that goes on, so that its directions stay what they were, or for a new one.
+     */
+    start(capture: ProjectId | null): Promise<Result<void>>;
     stop(): Promise<Result<void>>;
   };
   tellMotion(capability: string): void;
@@ -186,6 +189,8 @@ export function createSession(ports: SessionPorts): Session {
   /** Why nothing can start before a reload, or null where something can. */
   let stuck: string | null = null;
   let sensing = false;
+  /** Whose directions the sensors were last started with. */
+  let facing: ProjectId | null = null;
   let hidden = false;
   /** The page went out of sight during a start, which stops the sensor that start is waiting for. */
   let leftWhileStarting = false;
@@ -276,8 +281,9 @@ export function createSession(ports: SessionPorts): Session {
    * The sensor first: a device without one is not asked for its camera (ADR 0044), and a browser
    * takes the question about motion only during the press, which the first wait ends.
    */
-  const switchOn = async (): Promise<Missing | null> => {
-    const startingMotion = motion.start();
+  const switchOn = async (capture: ProjectId | null): Promise<Missing | null> => {
+    const startingMotion = motion.start(capture);
+    facing = capture;
     const found = await motion.capabilities();
     const capability = found.ok ? found.value : 'unknown';
     if (capability === 'None') {
@@ -367,8 +373,9 @@ export function createSession(ports: SessionPorts): Session {
    * a new capture that has been told that there is little room.
    */
   const begin = async (pressed: Button | null, resume: ProjectId | null, anyway: boolean) => {
-    // Already on after a resume that the core refused.
-    const missing = camera.held() ? null : await switchOn();
+    // Already on after a resume that the core refused, and facing as that capture does.
+    if (camera.held() && resume !== null && resume !== facing) switchOff();
+    const missing = camera.held() ? null : await switchOn(resume);
     if (missing !== null) {
       if (missing.line === null) {
         offerAgain();
@@ -383,6 +390,7 @@ export function createSession(ports: SessionPorts): Session {
     const begun = resume === null ? await startFresh() : await pickUp(resume, pressed);
     if (begun === null) return;
     project = begun;
+    facing = begun;
     const planned = await core.getPlan();
     if (!planned.ok) {
       giveUp(`${describeFailure(planned.status)} Reload to start again.`);
@@ -412,7 +420,7 @@ export function createSession(ports: SessionPorts): Session {
   /** Captures again where the session left off. The core has kept it, so it is not asked. */
   const goOn = async () => {
     if (plan === null) return;
-    const missing = await switchOn();
+    const missing = await switchOn(project);
     if (missing === null) {
       capturing('capturing', plan);
       loop.goOn();

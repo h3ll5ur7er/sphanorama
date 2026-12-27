@@ -117,6 +117,7 @@ TYPED_TEST(MotionSensorAccessContract, AReadingArrivesAsItWasMeasured) {
   measured.hasOrientation = true;
   measured.orientation = Quat{0.5, -0.5, 0.25, 0.75};
   measured.screenAngleDeg = 90.0;
+  measured.headingFromCompass = true;
 
   ASSERT_TRUE(this->sensor->Stop().ok());
   ASSERT_TRUE(this->sensor->Start(100).ok());
@@ -130,6 +131,7 @@ TYPED_TEST(MotionSensorAccessContract, AReadingArrivesAsItWasMeasured) {
   EXPECT_EQ(read.hasAngularVelocity, measured.hasAngularVelocity);
   EXPECT_EQ(read.hasOrientation, measured.hasOrientation);
   EXPECT_EQ(read.screenAngleDeg, measured.screenAngleDeg);
+  EXPECT_EQ(read.headingFromCompass, measured.headingFromCompass);
   const auto expectSame = [](const Vec3& a, const Vec3& b, const char* which) {
     EXPECT_EQ(std::tie(a.x, a.y, a.z), std::tie(b.x, b.y, b.z)) << which;
   };

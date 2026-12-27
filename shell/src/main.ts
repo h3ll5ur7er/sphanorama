@@ -10,6 +10,7 @@ import { createCameraAccess } from './access/camera';
 import { issuedAt } from './access/document-host';
 import { canShareFiles, createHandOver } from './access/export';
 import type { ExportedFile } from './access/export-host';
+import { createBendMemory } from './access/compass-bends';
 import { createMotionSensorAccess } from './access/motion';
 import { createScreenWake } from './access/screen-wake';
 import { coreReadsThisPagesMotion, flattenImuSamples } from './access/capture-host';
@@ -127,6 +128,7 @@ function wireCapture(
 ) {
   const device = createCameraAccess(navigator.mediaDevices);
   const motion = createMotionSensorAccess(window);
+  const bends = createBendMemory(() => localStorage);
   const storage = createStorageRoom(navigator.storage);
   const screen = createScreenWake((navigator as { wakeLock?: WakeLock }).wakeLock);
   const sendPicture = createFrameSender(remote, canvasDrawTarget(document.createElement('canvas')));
@@ -272,8 +274,11 @@ function wireCapture(
     },
     motion: {
       capabilities: () => motion.capabilities(),
-      start: () => motion.start(60),
-      stop: () => motion.stop(),
+      start: (capture) => motion.start(60, bends.open(capture)),
+      stop() {
+        bends.save();
+        return motion.stop();
+      },
     },
     tellMotion: (found) => remote.setMotion(found),
     showSensor(found) {
@@ -291,6 +296,7 @@ function wireCapture(
     },
     keepStorage: () => storage.keep(),
     began(project) {
+      bends.belongsTo(project);
       measurePhoto();
       review = createReviewPanel(
         {

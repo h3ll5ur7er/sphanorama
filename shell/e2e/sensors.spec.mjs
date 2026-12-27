@@ -2,7 +2,16 @@ import { test, expect } from '@playwright/test';
 import { existsSync } from 'node:fs';
 
 import { askForHooks } from './phone.mjs';
-import { dist, openPage, serve, startCapturing, untilGuided } from './support.mjs';
+import {
+  dist,
+  openPage,
+  reload,
+  resume,
+  serve,
+  startCapturing,
+  untilCapturing,
+  untilGuided,
+} from './support.mjs';
 
 test.skip(!existsSync(dist), 'run: npm run build');
 
@@ -14,6 +23,16 @@ async function holdUpright(page) {
   const devtools = await page.context().newCDPSession(page);
   await devtools.send('DeviceOrientation.setDeviceOrientationOverride', { alpha: 0, beta: 90, gamma: 0 });
 }
+
+/** Puts the page away, or brings it back. */
+const setHidden = (page, hidden) =>
+  page.evaluate(
+    (now) => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => now });
+      document.dispatchEvent(new Event('visibilitychange'));
+    },
+    hidden ? 'hidden' : 'visible',
+  );
 
 /** Records everything the stage says of the capture, so that a test can tell that it never ran. */
 async function watchStage(page) {
@@ -178,9 +197,32 @@ test('a phone with a gyroscope and a compass takes north from the one and is rea
     await expect(page.locator('#motion-state')).toContainText('RelativeOrientationSensor');
     await expect(page.locator('#orientation')).toContainText('az 50°');
     // Bent by the radiator that the phone has just come near.
-    await turn('absolute-orientation', 80);
     await turn('relative-orientation', 30);
+    await turn('absolute-orientation', 100);
     await expect(page.locator('#orientation')).toContainText('az 70°');
+
+    // Gone for a while, and back in the same place, where the gyroscope begins anew. What the compass says
+    // there was noted before, so the capture faces as it did.
+    const comeBack = async (leave) => {
+      await page.waitForTimeout(300);
+      await leave();
+      await turn('relative-orientation', 200);
+      await turn('absolute-orientation', 101);
+    };
+    await comeBack(() => setHidden(page, true));
+    await setHidden(page, false);
+    await untilCapturing(page);
+    await expect(page.locator('#orientation')).toContainText('az 71°');
+    await turn('relative-orientation', 220);
+    await expect(page.locator('#orientation')).toContainText('az 91°');
+
+    // And a page that was closed in between.
+    await comeBack(async () => {
+      await setHidden(page, true);
+      await reload(page);
+    });
+    await resume(page);
+    await expect(page.locator('#orientation')).toContainText('az 71°');
   } finally {
     await server.close();
   }

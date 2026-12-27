@@ -83,10 +83,10 @@ struct MotionSensorAccessFactory {
       Module.page.feed({
         timestampNs: $0, screenAngleDeg: $1,
         hasAngularVelocity: !!$2, angularVelocity: vector($3),
-        hasOrientation: !!$4, orientation: orientation,
+        hasOrientation: !!$4, orientation: orientation, headingFromCompass: !!$6,
       });
     }, static_cast<double>(sample.timestampNs), sample.screenAngleDeg, sample.hasAngularVelocity,
-       rate.data(), sample.hasOrientation, attitude.data());
+       rate.data(), sample.hasOrientation, attitude.data(), sample.headingFromCompass);
     // clang-format on
   }
 };

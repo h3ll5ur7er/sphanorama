@@ -50,6 +50,7 @@ inline std::vector<Aimed> AimedWithABentCompass(const std::vector<Quat>& cells, 
     sample.hasAngularVelocity = true;
     sample.angularVelocity = Vec3{turn.x / kStep, turn.y / kStep, turn.z / kStep};
     sample.hasOrientation = true;
+    sample.headingFromCompass = true;
     const double bend = CompassBendDeg(Direction(at), mostDeg) / kDegPerRad;
     sample.orientation = Normalize(Multiply(FromAxisAngle(Vec3{0, 1, 0}, bend), at));
     state = engine.Integrate(state, std::vector<ImuSample>{sample}).value;

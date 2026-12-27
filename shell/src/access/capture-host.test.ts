@@ -206,13 +206,14 @@ describe('the motion buffer the core drains', () => {
     hasOrientation: true,
     orientation: { w: 4, x: 5, y: 6, z: 8 },
     screenAngleDeg: 270,
+    headingFromCompass: true,
   });
 
   it('hands back every field in the order the core reads them', () => {
     // The order of the fields is the wire format of this port, whose samples cross as plain doubles.
     const host = createCaptureHost();
     host.pushMotion(flattenImuSamples([sample(7)]));
-    expect(host.motionDrain(4, MOTION_SAMPLE_LAYOUT)).toEqual([7, 1, 1, 2, 3, 1, 4, 5, 6, 8, 270]);
+    expect(host.motionDrain(4, MOTION_SAMPLE_LAYOUT)).toEqual([7, 1, 1, 2, 3, 1, 4, 5, 6, 8, 270, 1]);
   });
 
   it('hands nothing to a core that reads another layout, and keeps the samples', () => {
@@ -317,6 +318,7 @@ describe('closing and resetting', () => {
           hasOrientation: true,
           orientation: { w: 1, x: 0, y: 0, z: 0 },
           screenAngleDeg: 0,
+          headingFromCompass: false,
         },
       ]),
     );

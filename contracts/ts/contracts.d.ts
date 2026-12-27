@@ -88,6 +88,12 @@ export interface ImuSample {
   hasOrientation: boolean;
   orientation: Quat;
   /**
+   * Whether its heading is a compass's. Steel bends one by tens of degrees indoors, for seconds on end, so
+   * it is gone after slowly. A heading that the platform made from its gyroscope is better than what the
+   * core makes from the few rates it is handed, and is followed like the tilt (ADR 0109).
+   */
+  headingFromCompass: boolean;
+  /**
    * Whether `angularVelocity` is a measurement. Zero is a real rate, so an empty field cannot say
    * whether the device is still or nobody looked (ADR 0025).
    */

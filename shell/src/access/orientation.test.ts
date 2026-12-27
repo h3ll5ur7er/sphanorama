@@ -195,7 +195,12 @@ describe('toImuSample', () => {
   it('marks the sample as carrying an absolute orientation', () => {
     // Without the flag the core would not use the orientation.
     const orientation = quaternionFromDeviceOrientation(0, 90, 0, 0);
-    const sample = toImuSample({ timestampNs: 1234, orientation, screenAngleDeg: 0 });
+    const sample = toImuSample({
+      timestampNs: 1234,
+      orientation,
+      screenAngleDeg: 0,
+      headingFromCompass: true,
+    });
     expect(sample.hasOrientation).toBe(true);
     expect(sample.timestampNs).toBe(1234);
     looksAt(sample.orientation, 0, 0, -1);
@@ -208,6 +213,7 @@ describe('toImuSample', () => {
       timestampNs: 0,
       orientation: quaternionFromDeviceOrientation(10, 20, 30, 90),
       screenAngleDeg: 90,
+      headingFromCompass: false,
     });
     expect(sample.screenAngleDeg).toBe(90);
   });
@@ -217,6 +223,7 @@ describe('toImuSample', () => {
       timestampNs: 0,
       orientation: quaternionFromDeviceOrientation(10, 20, 30, 0),
       screenAngleDeg: 0,
+      headingFromCompass: false,
     });
     expect(sample.angularVelocity).toEqual({ x: 0, y: 0, z: 0 });
     expect(sample.hasAngularVelocity).toBe(false);
@@ -227,6 +234,7 @@ describe('toImuSample', () => {
       timestampNs: 0,
       orientation: quaternionFromDeviceOrientation(0, 0, 0, 0),
       screenAngleDeg: 0,
+      headingFromCompass: false,
       angularVelocity: { x: 0.1, y: 0.2, z: 0.3 },
     });
     expect(sample.hasAngularVelocity).toBe(true);
@@ -239,6 +247,7 @@ describe('toImuSample', () => {
       timestampNs: 0,
       orientation: quaternionFromDeviceOrientation(0, 0, 0, 0),
       screenAngleDeg: 0,
+      headingFromCompass: false,
       angularVelocity: { x: 0, y: 0, z: 0 },
     });
     expect(sample.hasAngularVelocity).toBe(true);
