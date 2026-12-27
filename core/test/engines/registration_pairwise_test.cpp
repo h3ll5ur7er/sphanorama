@@ -61,14 +61,20 @@ class Matching : public ::testing::Test {
     }
   }
 
+  // Of a first frame that the sensor has turned by `sensor` from a level second one.
+  Result<PairwiseResult> Estimate(const Quat& sensor, const Intrinsics& lens) {
+    return EstimateBetween(sensor, Quat{}, lens);
+  }
+
   // In an order of its own, because the search draws the same rows of every pair.
-  Result<PairwiseResult> Estimate(const Quat& prior, const Intrinsics& lens) {
+  Result<PairwiseResult> EstimateBetween(const Quat& first, const Quat& second,
+                                         const Intrinsics& lens) {
     for (size_t row = a_.size(); row > 1; --row) {
       const size_t other = draws_() % row;
       std::swap(a_[row - 1], a_[other]);
       std::swap(b_[row - 1], b_[other]);
     }
-    return engine_.EstimatePairwise(Set(a_, 1, lens), Set(b_, 2, lens), prior, lens);
+    return engine_.EstimatePairwise(Set(a_, 1, lens), Set(b_, 2, lens), first, second, lens);
   }
 
   double Uniform() { return static_cast<double>(draws_()) / 4294967296.0; }
@@ -144,21 +150,42 @@ TEST_F(Matching, ASensorTwelveDegreesOutLosesToThePixels) {
   EXPECT_TRUE(pair.value.accepted);
 }
 
-// Fifteen degrees from the sensor is as far as the pixels may turn a pair, with nothing at all against
-// them: under half a cell, where a lookalike is, and over what an ordinary sensor is out.
-TEST_F(Matching, ThePixelsMayTurnAPairFifteenDegreesFromTheSensor) {
-  for (const Vec3& axis : {Vec3{1, 0, 0}, Vec3{0, 1, 0}, Vec3{0, 0, 1}}) {
-    a_.clear();
-    b_.clear();
-    Agree(kStep, 40, kPhone);
-    const Result<PairwiseResult> within =
-        Estimate(Normalize(Multiply(kStep, Turn(axis, 14))), kPhone);
-    ASSERT_TRUE(within.ok()) << within.status.detail;
-    EXPECT_TRUE(within.value.accepted);
-    EXPECT_LT(DegreesApart(within.value.relativeRotation, kStep), 0.1);
-    const Result<PairwiseResult> past =
-        Estimate(Normalize(Multiply(kStep, Turn(axis, 16))), kPhone);
-    EXPECT_EQ(past.status.code, StatusCode::RegistrationFailed);
+// How far the pixels may turn a pair from the sensor, with nothing at all against them. Further about the
+// world's up, where steel bends a compass, than about any other axis, which gravity vouches for. Both are
+// under the cell that a lookalike is away. The second frame is level, so its axes are the world's.
+TEST_F(Matching, ThePixelsMayTurnAPairFurtherInHeadingThanInTilt) {
+  const struct {
+    Vec3 axis;
+    double within, past;
+  } cases[] = {{{0, 1, 0}, 21, 23}, {{1, 0, 0}, 14, 16}, {{0, 0, 1}, 14, 16}};
+  for (const auto& [axis, within, past] : cases) {
+    for (const double way : {1.0, -1.0}) {
+      a_.clear();
+      b_.clear();
+      Agree(kStep, 40, kPhone);
+      const auto sensorOut = [&](double degrees) {
+        return Normalize(Multiply(Turn(axis, way * degrees), kStep));
+      };
+      const Result<PairwiseResult> taken = Estimate(sensorOut(within), kPhone);
+      ASSERT_TRUE(taken.ok()) << taken.status.detail;
+      EXPECT_TRUE(taken.value.accepted);
+      EXPECT_LT(DegreesApart(taken.value.relativeRotation, kStep), 0.1);
+      const Result<PairwiseResult> refused = Estimate(sensorOut(past), kPhone);
+      EXPECT_EQ(refused.status.code, StatusCode::RegistrationFailed) << axis.y;
+    }
+  }
+}
+
+// The up is the world's as the second frame has it, however that one is held.
+TEST_F(Matching, WhichWayIsUpIsReadOffTheSecondFrame) {
+  // Looking steeply up, where the world's up is mostly the camera's own axis.
+  const Quat second = Turn(Vec3{1, 0, 0}, 60);
+  const Quat first = Normalize(Multiply(Turn(Vec3{0, 1, 0}, 20), second));
+  Agree(Normalize(Multiply(Conjugate(second), first)), 40, kPhone);
+  for (const auto& [axis, degrees, taken] :
+       {std::tuple{Vec3{0, 1, 0}, 20.0, true}, std::tuple{Vec3{1, 0, 0}, 20.0, false}}) {
+    const Quat reported = Normalize(Multiply(Turn(axis, degrees), first));
+    EXPECT_EQ(EstimateBetween(reported, second, kPhone).ok(), taken) << degrees;
   }
 }
 
@@ -167,7 +194,7 @@ TEST_F(Matching, ThePixelsMayTurnAPairFifteenDegreesFromTheSensor) {
 TEST_F(Matching, APairJustPastTheBoundIsRefusedAndNotBentToIt) {
   for (uint32_t seed = 1; seed <= 40; ++seed) {
     const double around = 2 * std::numbers::pi * seed / 40;
-    const Vec3 axis{std::cos(around), std::sin(around), 0};
+    const Vec3 axis{std::cos(around), 0, std::sin(around)};
     for (const double degrees : {14.9, 15.1, 15.5}) {
       draws_.seed(seed);
       a_.clear();
@@ -175,7 +202,7 @@ TEST_F(Matching, APairJustPastTheBoundIsRefusedAndNotBentToIt) {
       Agree(kStep, 80, kPhone, 0.1);
       Mismatch(20, kPhone);
       const Result<PairwiseResult> pair =
-          Estimate(Normalize(Multiply(kStep, Turn(axis, degrees))), kPhone);
+          Estimate(Normalize(Multiply(Turn(axis, degrees), kStep)), kPhone);
       if (degrees > 15) {
         EXPECT_EQ(pair.status.code, StatusCode::RegistrationFailed) << seed << " at " << degrees;
         continue;

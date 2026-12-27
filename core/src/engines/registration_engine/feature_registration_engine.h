@@ -58,7 +58,8 @@ class FeatureRegistrationEngine final : public IRegistrationEngine {
 
   Result<FeatureSet> ExtractFeatures(const FrameRef& frame) override;
   Result<PairwiseResult> EstimatePairwise(const FeatureSet& a, const FeatureSet& b,
-                                          const Quat& prior, const Intrinsics& lens) override;
+                                          const Quat& poseA, const Quat& poseB,
+                                          const Intrinsics& lens) override;
   Result<GlobalSolution> Refine(std::span<const PairwiseResult> pairs,
                                 std::span<const FramePrior> priors,
                                 const Intrinsics& initial) override;

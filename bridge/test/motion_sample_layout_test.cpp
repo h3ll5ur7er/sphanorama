@@ -38,6 +38,7 @@ TEST(MotionSampleLayout, ReadsEveryFieldFromItsOwnSlot) {
   EXPECT_EQ(s.orientation.y, 9.0);
   EXPECT_EQ(s.orientation.z, 10.0);
   EXPECT_EQ(s.screenAngleDeg, 11.0);
+  EXPECT_TRUE(s.headingFromCompass);
 }
 
 TEST(MotionSampleLayout, StepsByTheWholeSample) {
@@ -45,7 +46,7 @@ TEST(MotionSampleLayout, StepsByTheWholeSample) {
   std::vector<ImuSample> out(3);
   ASSERT_EQ(DecodeImuSamples(flat, out), 3u);
   EXPECT_EQ(out[2].timestampNs, static_cast<int64_t>(2 * kDoublesPerSample + 1));
-  EXPECT_EQ(out[2].screenAngleDeg, static_cast<double>(3 * kDoublesPerSample));
+  EXPECT_EQ(out[2].screenAngleDeg, static_cast<double>(3 * kDoublesPerSample - 1));
 }
 
 TEST(MotionSampleLayout, DropsASampleWhoseTimestampIsNoTimeAndKeepsTheRest) {
@@ -61,13 +62,14 @@ TEST(MotionSampleLayout, ReadsEachFlagFromItsOwnSlot) {
   // Every slot above is non-zero, so every flag reads as set, whichever slot it is taken from. Here one at
   // a time is cleared. A zeroed rate taken for a measured one is a swinging phone that is reported still
   // (ADR 0025).
-  for (const size_t cleared : {size_t{1}, size_t{5}}) {
+  for (const size_t cleared : {size_t{1}, size_t{5}, size_t{11}}) {
     std::vector<double> flat = Distinct(1);
     flat[cleared] = 0.0;
     std::vector<ImuSample> out(1);
     ASSERT_EQ(DecodeImuSamples(flat, out), 1u);
     EXPECT_EQ(out[0].hasAngularVelocity, cleared != 1) << "slot " << cleared;
     EXPECT_EQ(out[0].hasOrientation, cleared != 5) << "slot " << cleared;
+    EXPECT_EQ(out[0].headingFromCompass, cleared != 11) << "slot " << cleared;
   }
 }
 

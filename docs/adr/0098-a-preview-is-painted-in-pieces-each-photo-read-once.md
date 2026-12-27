@@ -2,7 +2,9 @@
 
 **Status:** accepted; amends [0068](0068-a-preview-is-composed-from-the-frames-it-is-handed.md) and
 [0101](0101-a-preview-pixel-is-the-mean-of-what-it-covers.md), which paint it in one call, and
-[0070](0070-a-build-reads-the-capture-and-is-paced-by-poll.md), where it was one step
+[0070](0070-a-build-reads-the-capture-and-is-paced-by-poll.md), where it was one step; amended by
+[0111](0111-a-preview-is-evened-out-and-its-photos-fade.md), under which one step prepares the picture and not
+eight
 
 ## Context
 

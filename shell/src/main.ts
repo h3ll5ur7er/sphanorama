@@ -10,6 +10,7 @@ import { createCameraAccess } from './access/camera';
 import { issuedAt } from './access/document-host';
 import { canShareFiles, createHandOver } from './access/export';
 import type { ExportedFile } from './access/export-host';
+import { createBendMemory } from './access/compass-bends';
 import { createMotionSensorAccess } from './access/motion';
 import { createScreenWake } from './access/screen-wake';
 import { coreReadsThisPagesMotion, flattenImuSamples } from './access/capture-host';
@@ -33,6 +34,7 @@ import {
 } from './clients/capture/status';
 import { createLibrary } from './clients/library/library';
 import { saveRecording } from './clients/library/recording';
+import { smallCopy } from './clients/library/small-copy';
 import { captureNeedsCore, createBuildClient, yieldWhile } from './clients/panorama/build';
 import { createExporter, sphereFileName } from './clients/panorama/export';
 import { createQuestion } from './clients/question';
@@ -58,6 +60,8 @@ const question = createQuestion({
   go: el('ask-go'),
   stay: el('ask-stay'),
 });
+/** How the compass was bent in each capture, so that it goes on facing as it did. */
+const bends = createBendMemory(() => localStorage);
 const coreCaps = el('core-caps');
 const viewfinder = el<HTMLVideoElement>('viewfinder');
 
@@ -227,7 +231,11 @@ function wireCapture(
     view,
     showAttitude: (attitude) => write(orientation, describeAttitude(attitude)),
     showSensor,
-    showCoverage: (plan, coverage) => review?.show(plan, coverage),
+    showCoverage(plan, coverage) {
+      // As often as the core writes the capture: a tab that is killed is not told.
+      bends.save();
+      review?.show(plan, coverage);
+    },
     showPhotosKept(kept) {
       if (kept === photosKept) return;
       photosKept = kept;
@@ -271,8 +279,11 @@ function wireCapture(
     },
     motion: {
       capabilities: () => motion.capabilities(),
-      start: () => motion.start(60),
-      stop: () => motion.stop(),
+      start: (capture) => motion.start(60, bends.open(capture)),
+      stop() {
+        bends.save();
+        return motion.stop();
+      },
     },
     tellMotion: (found) => remote.setMotion(found),
     showSensor(found) {
@@ -290,6 +301,7 @@ function wireCapture(
     },
     keepStorage: () => storage.keep(),
     began(project) {
+      bends.belongsTo(project);
       measurePhoto();
       review = createReviewPanel(
         {
@@ -487,6 +499,7 @@ function wireLibrary(core: SphanoramaCore, remote: RemoteCore, session: Session)
         try {
           if (!(await session.release(project))) return;
           const removed = await core.project.delete(project);
+          if (removed.ok) bends.forget(project);
           await read(removed.ok);
           // What was asked before a start may have been about this one, or the room it took.
           if (removed.ok) question.drop();
@@ -496,12 +509,14 @@ function wireLibrary(core: SphanoramaCore, remote: RemoteCore, session: Session)
         }
       },
       leaveFocus: () => (el('enable').hidden ? panelToggle : el('enable')).focus(),
-      // For a developer: `?record` in the address (docs/05 §5.6).
+      // For a developer: `?record` in the address, or `?record=small` (docs/05 §5.6).
       ...(new URLSearchParams(location.search).has('record') && {
         record(project: ProjectId) {
+          const small = new URLSearchParams(location.search).get('record') === 'small';
           remote
             .flush()
             .then(() => readStoredCapture(project))
+            .then((stored) => (small ? smallCopy(stored) : stored))
             .then((stored) => {
               stage.textContent = saveRecording(project, stored);
             })

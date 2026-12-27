@@ -13,6 +13,10 @@ struct ImuSample {
   // What a platform that fuses its sensors itself reports, which is what a browser does.
   bool hasOrientation = false;
   Quat orientation;
+  // Whether its heading is a compass's. Steel bends one by tens of degrees indoors, for seconds on end, so
+  // it is gone after slowly. A heading that the platform made from its gyroscope is better than what the
+  // core makes from the few rates it is handed, and is followed like the tilt (ADR 0109).
+  bool headingFromCompass = false;
 
   // Whether `angularVelocity` is a measurement. Zero is a real rate, so an empty field cannot say
   // whether the device is still or nobody looked (ADR 0025).

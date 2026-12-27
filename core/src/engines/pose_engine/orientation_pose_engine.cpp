@@ -46,9 +46,9 @@ bool Attitude(const ImuSample& sample) {
 constexpr double kCorrectionSeconds = 0.1;
 constexpr double kBiasSeconds = 50.0;
 
-// Heading is the part of a platform's attitude that can be wrong for seconds on end, because steel
-// and wiring bend the magnetic field indoors. So only the turn about the world's up is trusted this
-// slowly, and the gyroscope carries it in between (ADR 0074). A starting point too: across the
+// Where the heading is a compass's it can be wrong for seconds on end, because steel and wiring bend
+// the magnetic field indoors. So only that turn about the world's up is trusted this slowly, and the
+// gyroscope carries it in between (ADR 0074). A starting point too: across the
 // two-second dwell that fires a burst it lets through under a tenth of a creep.
 //
 // The offset about up is learned from it as well, because gravity cannot see that one.
@@ -60,9 +60,9 @@ constexpr double kHeadingCorrectionSeconds = 10.0;
 // measured.
 constexpr double kLongestPredictionSeconds = 0.25;
 
-// The largest disagreement about gravity a reading is fused across; past it the reading is not a
-// measurement error (see where it is used). A tilt error in a reading is a few degrees.
-constexpr double kLargestTiltRadians = 30.0 * std::numbers::pi / 180.0;
+// The largest disagreement a reading is fused across, a compass's heading excepted; past it the reading
+// is not a measurement error (see where it is used). One of the tilt is a few degrees.
+constexpr double kLargestErrorRadians = 30.0 * std::numbers::pi / 180.0;
 
 // The rotation from `from` to `to` as an axis-angle vector in `from`'s own frame, which is the
 // frame of the gyroscope's rates. The short way round, since a quaternion and its negation are the
@@ -158,13 +158,18 @@ Result<PoseState> OrientationPoseEngine::Integrate(const PoseState& prior,
 
       // A platform measures gravity well, so tens of degrees of it are not a measurement error, but
       // a turn faster than the rate held across a gap, or a broken reading. Taken whole, like a
-      // reading after a gap; fused, most of it would be charged to the gyroscope.
-      if (Magnitude(tilt) > kLargestTiltRadians) {
+      // reading after a gap; fused, most of it would be charged to the gyroscope. So it is with a
+      // heading, unless a compass can be that far out.
+      const double error =
+          std::max(Magnitude(tilt), sample.headingFromCompass ? 0.0 : Magnitude(heading));
+      if (error > kLargestErrorRadians) {
         state.pose.orientation = Normalize(sample.orientation);
       } else {
         // Exponential, so that ten samples of 1 ms correct as much as one of 10 ms.
         const double share = 1.0 - std::exp(-seconds / kCorrectionSeconds);
-        const double headingShare = 1.0 - std::exp(-seconds / kHeadingCorrectionSeconds);
+        const double headingShare = sample.headingFromCompass
+                                        ? 1.0 - std::exp(-seconds / kHeadingCorrectionSeconds)
+                                        : share;
         state.pose.orientation = Turned(Turned(predicted, heading, headingShare), tilt, share);
 
         // The same disagreement, charged to the gyroscope as the rate error that must have produced

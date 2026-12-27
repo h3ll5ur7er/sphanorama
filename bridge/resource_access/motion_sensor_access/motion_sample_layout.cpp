@@ -25,6 +25,7 @@ size_t DecodeImuSamples(std::span<const double> flat, std::span<ImuSample> out) 
     sample.hasOrientation = f[5] != 0.0;
     sample.orientation = Quat{f[6], f[7], f[8], f[9]};
     sample.screenAngleDeg = f[10];
+    sample.headingFromCompass = f[11] != 0.0;
     ++written;
   }
   // Whether the attitude and the rate are measurements is `OrientationPoseEngine::Integrate`'s to

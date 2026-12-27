@@ -1,7 +1,6 @@
 #pragma once
 
 #include <cstdint>
-#include <limits>
 #include <span>
 
 #include "sphanorama/engines/composition_engine.h"
@@ -13,12 +12,14 @@ namespace sphanorama {
 // released first where the refusal left it pinned.
 inline Result<FrameRef> WholePreview(ICompositionEngine& engine, IFrameStoreAccess& store,
                                      const GlobalSolution& solution,
-                                     std::span<const FrameRef> frames, int32_t maxWidth,
-                                     int32_t rows = std::numeric_limits<int32_t>::max()) {
+                                     std::span<const FrameRef> frames, int32_t maxWidth) {
   PreviewDraft draft;
   Status painted;
+  for (const FrameRef& frame : frames) {
+    if (painted.ok()) painted = engine.Glance(frame, draft);
+  }
   while (painted.ok() && !draft.finished) {
-    painted = engine.PaintPreview(solution, frames, maxWidth, rows, draft);
+    painted = engine.PaintPreview(solution, frames, maxWidth, draft);
   }
   if (painted.ok()) return Ok(draft.preview);
   if (draft.preview.id.valid()) {

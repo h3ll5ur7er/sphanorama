@@ -183,13 +183,13 @@ builds a **preview** (ADR 0070).
 it can before a pixel is read. Each `Poll` then does one step, so the core's one thread is never held
 for a whole build: the features of one frame, one pair of neighbouring frames, the solve for all
 rotations and the focal length (`RegistrationEngine`), the gaps (`CoveragePlannerEngine`, asked where
-the solve placed the frames), and a piece of the preview (`CompositionEngine`): which frame colours the
-pixels of some rows, or all that one frame colours (ADR 0098). `PanoramaPreview` hands the
-picture to the page, and `Gaps` says what is still open and which capture it was judged on (ADR 0085,
-ADR 0086).
+the solve placed the frames), and a piece of the preview (`CompositionEngine`): how the frames are evened
+out and where one fades into the next, and then one frame at a time (ADR 0098). For that the engine glances
+at each frame while it is in memory for its features (ADR 0111). `PanoramaPreview` hands the picture to the
+page, and `Gaps` says what is still open and which capture it was judged on (ADR 0085, ADR 0086).
 
-The full-size render — even exposure, seams, blending — and rebuilding only what a retake changed are
-not built. [04 §4.8](04-runtime-topology.md) says what was left room for.
+The full-size render, seams led round what moved, and rebuilding only what a retake changed are not
+built. [04 §4.8](04-runtime-topology.md) says what was left room for.
 
 ### ProjectManager (V3)
 Owns projects across sessions: list, create, delete, and export. Not resume — picking a capture back
@@ -278,8 +278,8 @@ Every `Quat` that crosses a contract — a plan's target orientation, an `ImuSam
 toward it.
 
 Platforms do not agree with that and are not asked to. `DeviceOrientationEvent` reports intrinsic
-Z-X'-Y'' Tait-Bryan angles against an east-north-up earth frame; `AbsoluteOrientationSensor`
-reports the same rotation as a quaternion, and an Android rotation vector differs again.
+Z-X'-Y'' Tait-Bryan angles against an east-north-up earth frame; the orientation sensors
+report the same rotation as a quaternion, and an Android rotation vector differs again.
 **Converting is the adapter's job** (V10), done once in `shell/src/access/orientation.ts` — see
 ADR 0015. Nothing above resource access ever sees a second convention, which is what lets
 `CoveragePlannerEngine` compare a sensor reading to a plan cell with a single `AngleBetween`.

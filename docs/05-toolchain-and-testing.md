@@ -87,11 +87,14 @@ The [table in the roadmap](06-roadmap.md#how-accurate-it-is) has the results and
 `core/test/engines/registration_accuracy_test.cpp` makes them. Its own limits are tighter than the target:
 they are there to notice when the engine gets worse.
 
-Two more suites use the same idea. `core/test/engines/whole_capture_test.cpp` takes a whole sphere in drawn
+Three more suites use the same idea. `core/test/engines/whole_capture_test.cpp` takes a whole sphere in drawn
 rooms that are hard: an almost empty office, a hall where the same picture hangs twice, a furnished room
 with the phone held at arm's length.
 `core/test/engines/composition_accuracy_test.cpp` compares a finished preview with the photograph itself,
 and can see a tenth of a degree (ADR 0068).
+`core/test/engines/whole_capture_preview_test.cpp` photographs drawn rooms as a phone does, each photo with an
+exposure, a tint and dark corners of its own, and measures how much a person sees of the borders between
+them (ADR 0111).
 
 **What the photograph ring does not have:** noise, motion blur, a rolling shutter, changes of exposure, things that
 move. The renderer can bend the picture as a real lens does (`--k1` to `--p2`), but the published numbers
@@ -101,7 +104,9 @@ are for a perfect lens. A recorded capture from a real phone would have all of i
 
 Open the app with `?record` after its address. Each capture in the list that is not open then has a button,
 "Save this session", which saves the capture as `sphanorama-<project>.tar` in the browser's downloads. It
-goes nowhere else. The file is about as large as the photos are, so about 350 MB for a whole sphere.
+goes nowhere else. The file is about as large as the photos are, so about 350 MB for a whole sphere. With
+`?record=small` it has one photo for each cell, the one a build uses, as `photos/<frame>.jpg`: about 10 MB, and
+enough to look into a build that came out wrong.
 
 It is a plain `ustar` archive, which `tar -xf` and Python's `tarfile` read:
 

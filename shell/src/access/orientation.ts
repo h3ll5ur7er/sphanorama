@@ -2,7 +2,7 @@
  * Platform attitude readings, translated into the frame the core plans in.
  *
  * `DeviceOrientationEvent` reports intrinsic Z-X'-Y'' Tait-Bryan angles against an east-north-up earth
- * frame; `AbsoluteOrientationSensor` reports the same rotation as a quaternion in `[x, y, z, w]` order;
+ * frame; the orientation sensors report the same rotation as a quaternion in `[x, y, z, w]` order;
  * the core plans in a Y-up frame whose -Z is forward.
  *
  * Both readings describe the chassis, and the app is aimed with the viewfinder, which the browser turns
@@ -103,6 +103,29 @@ export function quaternionFromDeviceOrientation(
   return toCoreFrame(device, screenAngleDeg);
 }
 
+/**
+ * How far one sensor's idea of ahead is turned about the vertical from another's, in radians, from what
+ * both read of the phone at one moment. Whatever else the two disagree on is their error and is left out.
+ */
+export function headingFrom(from: ArrayLike<number>, to: ArrayLike<number>): number {
+  const back: Quat = { w: from[3], x: -from[0], y: -from[1], z: -from[2] };
+  const turn = multiply({ w: to[3], x: to[0], y: to[1], z: to[2] }, back);
+  return 2 * Math.atan2(turn.z, turn.w);
+}
+
+/** How far a phone turned, about any axis, between two readings of one sensor, in radians. */
+export function turnBetween(from: ArrayLike<number>, to: ArrayLike<number>): number {
+  const dot = from[0] * to[0] + from[1] * to[1] + from[2] * to[2] + from[3] * to[3];
+  return 2 * Math.acos(Math.min(1, Math.abs(dot)));
+}
+
+/** A sensor's reading with the earth's frame turned about the vertical, anticlockwise from above. */
+export function turnedAboutUp(reading: ArrayLike<number>, radians: number): ArrayLike<number> {
+  const turn: Quat = { w: Math.cos(radians / 2), x: 0, y: 0, z: Math.sin(radians / 2) };
+  const turned = multiply(turn, { w: reading[3], x: reading[0], y: reading[1], z: reading[2] });
+  return [turned.x, turned.y, turned.z, turned.w];
+}
+
 /** The same from an `OrientationSensor.quaternion`, which is `[x, y, z, w]` in the device's frame. */
 export function quaternionFromSensorReading(reading: ArrayLike<number>, screenAngleDeg: number): Quat {
   const device: Quat = {
@@ -126,5 +149,6 @@ export function toImuSample(sample: OrientationSample): ImuSample {
     hasOrientation: true,
     orientation: sample.orientation,
     screenAngleDeg: sample.screenAngleDeg,
+    headingFromCompass: sample.headingFromCompass,
   };
 }

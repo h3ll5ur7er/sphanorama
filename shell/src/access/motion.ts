@@ -5,16 +5,23 @@
  * press; older versions of Chrome do not ask. A desktop has every constructor and no sensor behind
  * them. Above this file, motion is a capability and a stream of samples in the core's frame.
  *
- * Two sources, one sample. `AbsoluteOrientationSensor` reports a quaternion and is preferred;
- * `deviceorientation` reports an Euler triple whose parameterisation is degenerate in this app's
- * primary pose, and is the fallback (ADR 0017).
+ * Three sources, one sample. `RelativeOrientationSensor` is a gyroscope and gravity, reports a quaternion
+ * and is preferred. `AbsoluteOrientationSensor` also follows the compass, which steel bends indoors, so
+ * it only tells a capture that goes on which way it faces, and is followed only where there is no other
+ * (ADR 0109).
+ * `deviceorientation` reports an Euler triple whose parameterisation is degenerate in this app's primary
+ * pose, and is the fallback (ADR 0017).
  */
 import type { Quat, Vec3 } from '../../../contracts/ts/contracts';
+import { bendAt, noBends, noteBend, type Bends } from './compass-bends';
 import { err, ok, type Result, type Status } from './result';
 import {
   angularVelocityFromRotationRate,
+  headingFrom,
+  turnBetween,
   quaternionFromDeviceOrientation,
   quaternionFromSensorReading,
+  turnedAboutUp,
 } from './orientation';
 
 const COMPONENT = 'MotionSensorAccess';
@@ -32,10 +39,27 @@ const MAX_RATE_SKEW_MS = 200;
 // taken from a phone. Much longer and the page looks as if the press had been missed.
 const FIRST_READING_DEADLINE_MS = 2000;
 
+// How long the compass has been read before its word is taken. Its heading moves while the platform makes
+// up its mind, and whatever is taken stands until the next start. An estimate, and time that a person
+// waits after pressing start.
+const NORTH_SETTLES_MS = 500;
+
+// How long a start waits for the compass's first word, once the gyroscope has spoken. Also an estimate.
+const COMPASS_WAKES_MS = 1500;
+
+// Often enough to see every ten degrees of a turn, and no work for the phone.
+const COMPASS_HZ = 10;
+
+// How far a phone may turn between two words of the compass and count as held still. A compass is behind
+// a phone that turns, and nobody knows by how much.
+const STILL_RADIANS = (2 * Math.PI) / 180;
+
 export type MotionCapability = 'None' | 'OrientationOnly' | 'GyroAccel' | 'GyroAccelMag';
 
-/** Which of the two platform APIs is live. Reported so a phone can be diagnosed from its screen. */
-export type MotionSource = 'none' | 'AbsoluteOrientationSensor' | 'DeviceOrientation';
+/** Which of the platform's APIs is live. Reported so a phone can be diagnosed from its screen. */
+export type MotionSource = 'none' | QuaternionSource | 'DeviceOrientation';
+
+type QuaternionSource = 'RelativeOrientationSensor' | 'AbsoluteOrientationSensor';
 
 export interface OrientationSample {
   timestampNs: number;
@@ -46,6 +70,8 @@ export interface OrientationSample {
    * measured one, because zero is a real rate: it would report a phone in mid-swing as still (ADR 0025).
    */
   angularVelocity?: Vec3;
+  /** Whether the turn about the vertical is a compass's, which steel bends. */
+  headingFromCompass: boolean;
   /**
    * The screen angle both halves were converted with. Nothing applies it again; the core needs
    * it to notice that a page turn changed the frame under the estimate it carries (ADR 0074).
@@ -60,8 +86,11 @@ export interface MotionSensorAccess {
    * Answers once a reading has arrived, because a laptop has the same constructors as a phone and only
    * a reading tells them apart. `SensorUnavailable` when none comes, `Cancelled` when `stop` or another
    * `start` comes first. Call it inside the press: the questions are asked before it first waits.
+   *
+   * `bends` is what earlier starts of the same capture learned about the compass. It is added to while
+   * the sensors run, and keeps this start facing as they did.
    */
-  start(requestedHz: number): Promise<Result<void>>;
+  start(requestedHz: number, bends?: Bends): Promise<Result<void>>;
   /** Hands over every reading there is. What stayed behind would be newer than what the core knows. */
   drain(): Promise<Result<OrientationSample[]>>;
   stop(): Promise<Result<void>>;
@@ -69,11 +98,12 @@ export interface MotionSensorAccess {
 
 /**
  * The bits of `window` this adapter uses, so tests can supply them without a DOM. The constructors are
- * `unknown` because the DOM lib declares neither `requestPermission` nor `AbsoluteOrientationSensor`.
+ * `unknown` because the DOM lib declares neither `requestPermission` nor the orientation sensors.
  */
 export interface MotionWindow {
   DeviceOrientationEvent?: unknown;
   DeviceMotionEvent?: unknown;
+  RelativeOrientationSensor?: unknown;
   AbsoluteOrientationSensor?: unknown;
   screen?: unknown;
   addEventListener(type: string, listener: (event: Event) => void): void;
@@ -108,6 +138,10 @@ export function createMotionSensorAccess(host: MotionWindow): MotionSensorAccess
   let listener: ((event: Event) => void) | null = null;
   let motionListener: ((event: Event) => void) | null = null;
   let sensor: OrientationSensorLike | null = null;
+  // Running beside it, not followed.
+  let compass: OrientationSensorLike | null = null;
+  let bends = noBends();
+  let deadline: ReturnType<typeof setTimeout> | undefined;
   // Why nothing is running, when something used to be. A sensor that dies in the middle of a session has
   // no caller to tell, so `drain` hands this out.
   let lost: Status | null = null;
@@ -159,11 +193,10 @@ export function createMotionSensorAccess(host: MotionWindow): MotionSensorAccess
   function detect(): MotionCapability {
     // What the platform has an API for. Each sample says for itself whether its rate was measured
     // (ADR 0025), so claiming too much here does no harm.
-    if (host.DeviceMotionEvent && (host.AbsoluteOrientationSensor || host.DeviceOrientationEvent)) {
-      return 'GyroAccel';
-    }
-    if (host.AbsoluteOrientationSensor || host.DeviceOrientationEvent) return 'OrientationOnly';
-    return 'None';
+    const attitude =
+      host.RelativeOrientationSensor || host.AbsoluteOrientationSensor || host.DeviceOrientationEvent;
+    if (!attitude) return 'None';
+    return host.DeviceMotionEvent ? 'GyroAccel' : 'OrientationOnly';
   }
 
   /**
@@ -230,6 +263,7 @@ export function createMotionSensorAccess(host: MotionWindow): MotionSensorAccess
    * phone was during the last one.
    */
   function teardown() {
+    stopExpecting();
     stopSensor();
     if (listener) host.removeEventListener('deviceorientation', listener);
     if (motionListener) host.removeEventListener('devicemotion', motionListener);
@@ -242,61 +276,181 @@ export function createMotionSensorAccess(host: MotionWindow): MotionSensorAccess
     buffered = [];
   }
 
+  /** From the first source on, and not anew for one that takes over before anything was read. */
+  function expectReading() {
+    deadline ??= setTimeout(
+      () => answerStart(err('SensorUnavailable', COMPONENT, 'the motion sensor sent no reading')),
+      FIRST_READING_DEADLINE_MS,
+    );
+  }
+
+  function stopExpecting() {
+    clearTimeout(deadline);
+    deadline = undefined;
+  }
+
   function stopSensor() {
     live = 'none';
-    if (!sensor) return;
+    stopCompass();
+    sensor = letGo(sensor);
+  }
+
+  function stopCompass() {
+    compass = letGo(compass);
+  }
+
+  /** What a sensor last read, or null: an event without a quaternion comes before the first fix. */
+  function quaternionOf({ quaternion }: OrientationSensorLike): ArrayLike<number> | null {
+    return quaternion && quaternion.length >= 4 ? quaternion : null;
+  }
+
+  function letGo(running: OrientationSensorLike | null): null {
     try {
-      sensor.stop();
+      running?.stop();
     } catch {
       /* already dead; nothing here can act on it */
     }
-    sensor = null;
+    return null;
   }
 
   /**
-   * Starts the quaternion sensor, or reports that there is none to start.
+   * Starts a quaternion sensor, or reports that there is none to start: the one that is a gyroscope and
+   * gravity, and only without it the one that also follows the compass (ADR 0109).
    *
    * A sensor can fail two ways and only one of them is synchronous: the constructor throws a
    * SecurityError where the permissions policy forbids it, and `start()` reports a missing
-   * gyroscope later, through an error event. Both land on the fallback.
+   * gyroscope later, through an error event. Both land on the next source.
    */
   function startSensor(requestedHz: number): boolean {
-    const ctor = host.AbsoluteOrientationSensor as OrientationSensorCtor | undefined;
-    if (!ctor) return false;
+    return (
+      follow('RelativeOrientationSensor', requestedHz) || follow('AbsoluteOrientationSensor', requestedHz)
+    );
+  }
 
-    try {
-      // The device's frame and not the screen's, so that both sources get the screen's rotation from
-      // orientation.ts and the tests can hold them to one answer.
-      const started = new ctor({ frequency: requestedHz, referenceFrame: 'device' });
+  function follow(source: QuaternionSource, requestedHz: number): boolean {
+    const started = open(source, requestedHz);
+    if (!started) return false;
+    // How far its readings are turned to face as the capture does. Nothing is handed over before that is
+    // known, or the first photos would face elsewhere than the rest.
+    let north: number | null = null;
+    // A sensor that has been replaced keeps its listeners, and one whose `stop` threw keeps sending. Its
+    // readings and its failure are not the live sensor's.
+    const hand = () => {
+      const reading = sensor === started ? quaternionOf(started) : null;
+      if (reading === null || north === null) return;
+      const screen = screenAngleDeg();
+      push(
+        {
+          timestampNs: Math.round((started.timestamp ?? 0) * 1e6),
+          orientation: quaternionFromSensorReading(turnedAboutUp(reading, north), screen),
+          headingFromCompass: source === 'AbsoluteOrientationSensor',
+        },
+        screen,
+      );
+    };
+
+    if (source === 'AbsoluteOrientationSensor') {
       started.addEventListener('reading', () => {
-        // A sensor that has been replaced keeps its listeners, and one whose `stop` threw keeps sending. Its
-        // readings and its failure are not the live sensor's.
-        if (sensor !== started) return;
-        const reading = started.quaternion;
-        // A reading event with no quaternion is what a sensor fires before its first fix.
-        if (!reading || reading.length < 4) return;
-        const screen = screenAngleDeg();
-        push(
-          {
-            timestampNs: Math.round((started.timestamp ?? 0) * 1e6),
-            orientation: quaternionFromSensorReading(reading, screen),
-          },
-          screen,
-        );
+        const reading = quaternionOf(started);
+        // Once, and not for each direction: the turn of the whole capture is what must not change here.
+        if (reading !== null) north ??= -bendAt(bends, reading);
+        hand();
       });
-      started.addEventListener('error', () => {
-        if (sensor !== started) return;
-        stopSensor();
-        listenForAttitude();
+    } else {
+      // What the gyroscope calls ahead is wherever it was switched on, and only the compass can tell how
+      // that lies to what an earlier start called ahead.
+      const asked = open('AbsoluteOrientationSensor', COMPASS_HZ);
+      compass = asked;
+      // The compass's last word, how far it was ahead of the gyroscope at that moment, and where that was.
+      let said: { compass: ArrayLike<number>; ahead: number; gyroscope: ArrayLike<number> } | null = null;
+      let waiting = false;
+      let settling = false;
+
+      const face = () => {
+        const reading = sensor === started ? quaternionOf(started) : null;
+        if (reading === null || north !== null) return;
+        if (said === null) {
+          north = 0;
+          // What was known is about the directions of an earlier start, which this one could not find.
+          bends.fill(null);
+        } else north = said.ahead - bendAt(bends, said.compass);
+        hand();
+      };
+      // By the clock and not by the next reading: a phone that lies still sends one and no more.
+      const waitForCompass = () => {
+        if (sensor !== started || quaternionOf(started) === null) return;
+        if (!waiting) {
+          waiting = true;
+          stopExpecting();
+          setTimeout(() => said === null && face(), COMPASS_WAKES_MS);
+        }
+        if (said !== null && !settling) {
+          settling = true;
+          setTimeout(face, NORTH_SETTLES_MS);
+        }
+      };
+
+      // Both as they are now, since the phone may be turning.
+      const listen = () => {
+        const reading = asked !== null && compass === asked ? quaternionOf(asked) : null;
+        const ours = quaternionOf(started);
+        if (reading === null || ours === null) return;
+        const still = said !== null && turnBetween(said.gyroscope, ours) < STILL_RADIANS;
+        said = {
+          compass: Array.from(reading),
+          ahead: headingFrom(ours, reading),
+          gyroscope: Array.from(ours),
+        };
+        if (north !== null && still) noteBend(bends, reading, turnedAboutUp(ours, north));
+      };
+
+      started.addEventListener('reading', () => {
+        // A compass that lies still speaks once, and that can be before the gyroscope does.
+        if (said === null) listen();
+        if (north !== null) hand();
+        else if (compass === null) face();
+        else waitForCompass();
       });
-      // Before `start`, which may report a failure from inside the call.
-      sensor = started;
-      live = 'AbsoluteOrientationSensor';
+      asked?.addEventListener('reading', () => {
+        listen();
+        if (north === null) waitForCompass();
+      });
+      asked?.addEventListener('error', () => {
+        if (compass !== asked) return;
+        stopCompass();
+        face();
+      });
+    }
+    started.addEventListener('error', () => {
+      if (sensor !== started) return;
+      stopSensor();
+      expectReading();
+      if (source === 'RelativeOrientationSensor' && follow('AbsoluteOrientationSensor', requestedHz)) return;
+      listenForAttitude();
+    });
+    // Before `start`, which may report a failure from inside the call.
+    sensor = started;
+    live = source;
+    try {
+      compass?.start();
       started.start();
-      return true;
     } catch {
       stopSensor();
       return false;
+    }
+    return true;
+  }
+
+  /** One of the two quaternion sensors, or null where there is none or the page may not have it. */
+  function open(source: QuaternionSource, requestedHz: number): OrientationSensorLike | null {
+    const ctor = host[source] as OrientationSensorCtor | undefined;
+    if (!ctor) return null;
+    try {
+      // The device's frame and not the screen's, so that every source gets the screen's rotation from
+      // orientation.ts and the tests can hold them to one answer.
+      return new ctor({ frequency: requestedHz, referenceFrame: 'device' });
+    } catch {
+      return null;
     }
   }
 
@@ -337,6 +491,8 @@ export function createMotionSensorAccess(host: MotionWindow): MotionSensorAccess
         {
           timestampNs: Math.round((event.timeStamp ?? 0) * 1e6),
           orientation: quaternionFromDeviceOrientation(alpha, beta, gamma, screen),
+          // Firefox's is, and the others' is not.
+          headingFromCompass: event.absolute === true,
         },
         screen,
       );
@@ -355,7 +511,7 @@ export function createMotionSensorAccess(host: MotionWindow): MotionSensorAccess
       return live;
     },
 
-    async start(requestedHz: number) {
+    async start(requestedHz: number, known: Bends = noBends()) {
       if (requestedHz <= 0) {
         return err('InvalidArgument', COMPONENT, 'sample rate must be positive');
       }
@@ -366,6 +522,7 @@ export function createMotionSensorAccess(host: MotionWindow): MotionSensorAccess
       // A start may come while another is running, and two sources in one buffer cannot be told apart.
       teardown();
 
+      bends = known;
       const mine = turn;
       const superseded = () => mine !== turn;
 
@@ -380,18 +537,16 @@ export function createMotionSensorAccess(host: MotionWindow): MotionSensorAccess
       const first = new Promise<Result<void>>((resolve) => {
         answerStart = resolve;
       });
+      expectReading();
       if (!startSensor(requestedHz)) listenForAttitude();
       void rates.then((granted) => {
         if (granted && !superseded()) listenForRates();
       });
 
-      const deadline = setTimeout(
-        () => answerStart(err('SensorUnavailable', COMPONENT, 'the motion sensor sent no reading')),
-        FIRST_READING_DEADLINE_MS,
-      );
       const started = await first;
-      clearTimeout(deadline);
-      if (!started.ok && !superseded()) teardown();
+      if (superseded()) return started;
+      stopExpecting();
+      if (!started.ok) teardown();
       return started;
     },
 

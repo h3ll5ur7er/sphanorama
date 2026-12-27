@@ -78,8 +78,9 @@ function rig() {
     panel: true,
     /** Whether the other buttons that start a capture were told to wait. */
     starting: false,
-    /** Whether the sensor is on. */
+    /** Whether the sensor is on, and which capture it was started for each time. */
     sensing: false,
+    facing: [] as (ProjectId | null)[],
     /** What the loop was told, in order, and whether it runs. */
     loop: [] as string[],
     running: false,
@@ -116,8 +117,9 @@ function rig() {
     },
     motion: {
       capabilities: async () => ok(world.sensor),
-      start: async () => {
+      start: async (capture) => {
         did.push('motion');
+        seen.facing.push(capture);
         const started = await world.startMotion();
         seen.sensing = started.ok;
         return started;
@@ -1157,6 +1159,33 @@ describe('freeing a project, so that it can be deleted', () => {
     };
     expect(await r.session.release(STORED)).toBe(false);
     expect(r.offered()).toEqual(['Go on', 'Start']);
+  });
+});
+
+describe('which capture the sensors are started for', () => {
+  // Each start of a sensor could face another way, and the photos taken after it with it.
+  it('is none for a new one, and the same one again when it goes on', async () => {
+    r.offer(null);
+    await r.press(r.ui.start);
+    r.session.seen(false);
+    r.session.seen(true);
+    await settle();
+    r.session.ended('camera');
+    await r.press(r.ui.resume);
+    expect(r.seen.facing).toEqual([null, MADE, MADE]);
+  });
+
+  it('is the stored one that is picked up, and another one where that was refused', async () => {
+    r.world.resume = async (project) =>
+      project === STORED ? refused('Internal', 'the store would not take it back') : ok(1 as SessionId);
+    r.offer(STORED);
+    await r.press(r.ui.resume);
+    await r.press(r.ui.resume);
+    expect(r.seen.facing).toEqual([STORED]);
+    r.session.open(MADE, r.ui.start);
+    await settle();
+    expect(r.seen.facing).toEqual([STORED, MADE]);
+    expect(r.on()).toEqual(ALL_ON);
   });
 });
 

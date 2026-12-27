@@ -137,6 +137,7 @@ async function takeEveryCell(core, host, clock, project) {
               timestampNs: clock.ms * 1e6,
               orientation: node.targetOrientation,
               screenAngleDeg: 0,
+              headingFromCompass: false,
             }),
           ]),
         );

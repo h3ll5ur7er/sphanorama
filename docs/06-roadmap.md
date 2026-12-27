@@ -18,18 +18,20 @@ On a phone, in the deployed app:
   (ADR 0086).
 
 A Pixel 9 Pro XL has captured full spheres. An iPhone has opened the app and has not captured one. The
-preview shows seams, and some rooms still go wrong in it: almost empty ones, and small ones, because the
-phone swings around you ([how much](#how-accurate-it-is)). Saving the file has been
-tried in a desktop browser only, and sharing it only against a stand-in for a phone's share sheet.
+preview evens out the photos and lets them fade into each other (ADR 0111). That has been measured in drawn
+rooms, and nobody has looked at it on a phone yet. Some rooms still go wrong: almost empty ones, and small
+ones, because the phone swings around you ([how much](#how-accurate-it-is)). A thing that two photos show in
+different places is then cut where they meet. Saving the file has been tried in a desktop browser only, and
+sharing it only against a stand-in for a phone's share sheet.
 
 ## What is next
 
 1. **A real capture as a test.** The page can save one as a file ([05 §5.6](05-toolchain-and-testing.md)), and
    nobody has yet. *Done when* a native test builds a capture from a phone, and the limits that were set in
    drawn rooms hold in it.
-2. **A full-size panorama** (phase 2): even exposure, seams, blending, larger photos. *Done when* a real capture
-   exports a file that Google Photos and a VR viewer open as a sphere, and the time a build takes is
-   recorded for each kind of phone.
+2. **A full-size panorama** (phase 2): larger photos, and seams that go round what two photos show in
+   different places. *Done when* a real capture exports a file that Google Photos and a VR viewer open as a
+   sphere, and the time a build takes is recorded for each kind of phone.
 3. **Moving objects and partial rebuilds** (phase 3). *Done when* a person walking through the scene is
    pointed out, and retaking those cells clears them in about a tenth of the time of a full build.
 4. **Speed** (phase 4). *Done when* a build on a mid-range phone meets a time we have set.
@@ -56,13 +58,15 @@ Whole spheres of 32 photos in drawn rooms are harder (`whole_capture_test.cpp`, 
 | Room | Photos placed by their pixels | Median, worst |
 | --- | --- | --- |
 | Furnished | 32 | 0.07°, 0.14° |
-| Where the same picture hangs twice | 30 | 0.22°, 3.0° |
-| An almost empty office | 29 | 0.22°, 3.1° |
-| Furnished, with the phone held 20 cm out | 32 | 1.8°, 2.4° |
+| Where the same picture hangs twice | 30 | 0.27°, 4.2° |
+| An almost empty office | 29 | 0.27°, 3.8° |
+| Furnished, with the phone held 20 cm out | 32 | 1.5°, 2.3° |
 
-A photo that matches no neighbour keeps the sensor's direction, which is three degrees out here. And a phone
-at the end of an arm in a small room still misses the target. The photos are then taken from different
-places, and no rotation puts that right.
+A photo that matches no neighbour is placed beside them by the sensor, which is three degrees out here. And a
+phone at the end of an arm in a small room still misses the target. The photos are then taken from different
+places, and no rotation puts that right. What a person sees of it is how far the room jumps where two photos meet:
+with a phone 25 cm out, nine borders in ten jump by less than 2 degrees in the furnished room and 2.4 in the office
+([ADR 0110](adr/0110-the-sensor-is-a-witness-between-neighbours.md)).
 
 ## What is open
 
@@ -89,6 +93,6 @@ Only written down here:
 - **A phone turned during a capture.** Its photos build and the markers stay on their cells, but the plan is
   still laid for how it was held at the start, so the photos overlap less (ADR 0082).
 - **Numbers that come from one phone, or from none:** the 150 ms a camera gets to settle after a lock
-  (ADR 0032), how slowly the compass is trusted (ADR 0074), how often a real capture leaves gaps.
+  (ADR 0032), how far a heading drifts in a capture (ADR 0109), how often a real capture leaves gaps.
 - **Half a pixel.** OpenCV and our lens put the centre of a pixel in different places. Correcting it makes
   the table above worse, so it waits for sharper test pictures (ADR 0061).
