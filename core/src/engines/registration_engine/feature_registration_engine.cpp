@@ -754,7 +754,7 @@ bool BearingsSpanAPlane(double largest, double second) {
  * How many pairs of matches to draw, where `agreeing` of all the matches are right.
  *
  * Two drawn from a share `w` that agree are both right with probability `w^2`, so `log(1 - p) /
- * log(1 - w^2)` draws reach confidence `p` of having drawn such a pair at least once: 113 at the gate.
+ * log(1 - w^2)` draws reach confidence `p` of having drawn such a pair at least once: 40 at the gate.
  *
  * Never fewer than nothing, and never more than at the gate. A share under the gate can still be found
  * and answered with, unaccepted, but it is not searched for: at a hundredth it would take 46,000 draws.

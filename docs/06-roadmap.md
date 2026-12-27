@@ -17,13 +17,14 @@ On a phone, in the deployed app:
   (ADR 0087). The build also says how much of the sphere is still open, and adds cells for what is missing
   (ADR 0086).
 
-A Pixel 9 Pro XL has captured full spheres. An iPhone has opened the app and has not captured one. The
-preview evens out the photos and lets them fade into each other (ADR 0111), and where two photos show a thing
-in different places they meet half way (ADR 0113). Some rooms still go wrong: almost empty ones, and small
-ones, because the phone swings around you ([how much](#how-accurate-it-is)). A thing near the phone can then
-show twice where two photos meet. So do rooms full of things that look alike, such as tiles and cupboard doors. The first photo of a capture can come out too dark, since the camera has not
-adjusted to the room yet. Saving the file has been tried in a desktop browser only, and
-sharing it only against a stand-in for a phone's share sheet.
+A Pixel 9 Pro XL has captured full spheres. An iPhone has opened the app and has not captured one. The preview
+evens out the photos and lets them fade into each other (ADR 0111), and where two photos show a thing in
+different places they meet half way (ADR 0113). Some rooms still go wrong: almost empty ones, and small ones,
+because the phone swings around you ([how much](#how-accurate-it-is)). A thing near the phone can then show
+twice where two photos meet. In rooms full of things that look alike, such as tiles and cupboard doors, a photo
+can also lean. The first photo of a capture can come out too dark, since the camera has not adjusted to the room
+yet. Saving the file has been tried in a desktop browser only, and sharing it only against a stand-in for a
+phone's share sheet.
 
 ## What is next
 
@@ -61,7 +62,7 @@ Whole spheres of 32 photos in drawn rooms are harder (`whole_capture_test.cpp`, 
 | Furnished | 32 | 0.08°, 0.12° |
 | Where the same picture hangs twice | 30 | 0.26°, 4.2° |
 | An almost empty office | 29 | 0.23°, 3.8° |
-| The same office, tiled all over | 25 to 28 | 1.2° to 2.1°, 5.2° |
+| The same office, tiled all over | 25 to 30 | 1.2° to 2.1°, 5° to 12° |
 | Furnished, with the phone held 20 cm out | 32 | 1.5°, 2.2° |
 
 A photo that matches no neighbour is placed beside them by the sensor, which is three degrees out here. And a

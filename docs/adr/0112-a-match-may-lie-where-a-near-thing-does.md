@@ -41,16 +41,20 @@ things that lie at one distance, and most pairs had too few.
 The steps in the real capture are measured by 15,600 matches of another, slower matcher that knows nothing of ours.
 What is left of them is the arm's, and no turn takes it back. ADR 0113 does.
 
-How many of the borders jump by more than 3 degrees, in four captures of each drawn room, with ADR 0113:
+How many of the borders jump by more than 3 degrees, in four to twelve captures of each drawn room, with ADR 0113:
 
 | | Before | After |
 | --- | --- | --- |
 | Furnished, 25 cm out | 1.3% | 0% |
 | Bare office, 25 cm out | 40% | 28% |
-| Office with tiles of 10 and 20 cm | 43%, 26% | 27%, 21% |
-| Kitchen, all doors alike | 6% | 3% |
+| Office with tiles of 10 and 20 cm | 41%, 25% | 25%, 17% |
+| Kitchen, all doors alike | 5% | 4% |
 | Kitchen, 25 cm out, doors of 60 and 45 cm | 12%, 10% | 13%, 12% |
 
+- **Where things look alike, one photo can lean.** In 7 of 24 tiled captures the worst photo was more than 6 degrees out,
+  12 at most, and before it was 5.3 at most. In the kitchen it is 8, and was 4. A wrong pair that alone joins a photo
+  on has nothing to contradict it. Asking more agreement of a pair the further it is from the sensor kept the
+  photos upright, and made the borders of the tiled rooms as bad as before and the kitchen worse.
 - **A kitchen from an arm's length is a little worse.** Most of what is on a door fits the next one, so such a pair has
   a majority. Twice the weight for the sensor would help there, and tears a ring open where the compass is bent by
   30 degrees.
