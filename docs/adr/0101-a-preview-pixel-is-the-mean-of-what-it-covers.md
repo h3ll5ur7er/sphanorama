@@ -3,7 +3,8 @@
 **Status:** accepted; amends [0068](0068-a-preview-is-composed-from-the-frames-it-is-handed.md), which
 sampled a frame at one point for each pixel; amended by
 [0098](0098-a-preview-is-painted-in-pieces-each-photo-read-once.md), which cuts the painting up by frame
-and not into bands
+and not into bands, and by [0111](0111-a-preview-is-evened-out-and-its-photos-fade.md), which keeps more
+beside the picture
 
 ## Context
 

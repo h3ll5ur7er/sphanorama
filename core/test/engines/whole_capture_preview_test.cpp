@@ -1,14 +1,19 @@
-// A phone's frame has about three pixels for each of a preview's along each axis, so a preview that
-// reads one of them draws a pattern the room does not have, and keeps all of the sensor's noise.
+// What a preview of a drawn room shows that the room does not have.
+//
+// The rooms are photographed as a phone does it: each photo exposed and tinted by itself, darker in its
+// corners, from the end of an arm, and placed a degree beside where it was taken. The bounds are what the
+// engine does with a little slack.
 #include <gtest/gtest.h>
 
 #include <cmath>
 #include <cstdio>
+#include <ostream>
 #include <span>
 #include <vector>
 
 #include "engines/composition_engine/nearest_centre_composition_engine.h"
 #include "resource_access/frame_store_access/memory_frame_store_access.h"
+#include "support/photographed_room.h"
 #include "support/scene.h"
 #include "support/whole_preview.h"
 #include "utilities/camera_model.h"
@@ -16,6 +21,8 @@
 namespace sphanorama {
 namespace {
 
+// A phone's frame has about three pixels for each of a preview's along each axis, so a preview that
+// reads one of them draws a pattern the room does not have, and keeps all of the sensor's noise.
 TEST(WholeCapturePreview, StripesFinerThanItsPixelsAreAveraged) {
   constexpr int32_t kPreviewWidth = 2048;
   MemoryFrameStoreAccess store{1 << 28};
@@ -60,6 +67,83 @@ TEST(WholeCapturePreview, StripesFinerThanItsPixelsAreAveraged) {
 
   EXPECT_TRUE(store.Release(preview.value).ok());
 }
+
+struct InARoom {
+  const char* what;
+  test::Scene (*room)();
+  test::Handheld how;
+  double step, worstStep, uneven;  // the most that `Flaws` may say
+};
+void PrintTo(const InARoom& room, std::ostream* out) {
+  *out << room.what;
+}
+
+test::Scene OfficeByDay() {
+  return test::Daylit(test::SparseOffice());
+}
+test::Scene RoomByDay() {
+  return test::Daylit(test::FurnishedRoom());
+}
+
+class WholeCaptureBorders : public ::testing::TestWithParam<InARoom> {};
+
+TEST_P(WholeCaptureBorders, AreNotSeen) {
+  // Three eighths of a phone's photo and of the preview that the app draws.
+  constexpr int32_t kLongEdge = 480;
+  constexpr int32_t kPreviewWidth = 768;
+  MemoryFrameStoreAccess store{1 << 28};
+  NearestCentreCompositionEngine engine{store};
+  const InARoom& in = GetParam();
+  const test::Scene scene = in.room();
+  const test::PhotographedRoom room = test::PhotographSphere(store, scene, kLongEdge, in.how);
+  const Result<FrameRef> preview =
+      WholePreview(engine, store, room.solution, room.frames, kPreviewWidth);
+  ASSERT_TRUE(preview.ok()) << preview.status.detail;
+  const test::Flaws flaws =
+      test::Judge(store, preview.value, room, test::TrueLight(scene, kPreviewWidth));
+  std::printf("[borders] %s: step %.3f, worst %.3f, uneven %.1f, detail %.2f\n", in.what,
+              flaws.step, flaws.worstStep, flaws.uneven, flaws.detail);
+  EXPECT_EQ(flaws.seen, 1.0) << "the sphere is closed";
+  EXPECT_LT(flaws.step, in.step);
+  EXPECT_LT(flaws.worstStep, in.worstStep);
+  EXPECT_LT(flaws.uneven, in.uneven);
+}
+
+// A plain wall shows a border best. In a room full of things each pixel at a border is something else, so
+// there the figures do not get lower than the third line's even for photos that agree.
+//
+// Each photo as the camera exposed it, up to a hard border, gives steps of 0.10, 0.22, 0.13, 0.46 and
+// 0.28 from the second line on, the worst of them 1.25, 0.77, 0.41, 1.06 and 0.91.
+INSTANTIATE_TEST_SUITE_P(
+    Rooms, WholeCaptureBorders,
+    ::testing::Values(
+        InARoom{"photos that agree", test::SparseOffice, {}, 0.015, 0.055, 0.6},
+        InARoom{
+            "one photo five times darker", test::SparseOffice, {.darkPhoto = 14}, 0.016, 0.06, 2.5},
+        InARoom{"an office, exposed by the phone",
+                test::SparseOffice,
+                {.automatic = true},
+                0.02,
+                0.1,
+                18},
+        InARoom{"a room, exposed by the phone",
+                test::FurnishedRoom,
+                {.automatic = true},
+                0.09,
+                0.36,
+                4.5},
+        InARoom{"an office by day, at arm's length",
+                OfficeByDay,
+                {.armMetres = 0.2, .automatic = true},
+                0.04,
+                0.17,
+                30},
+        InARoom{"a room by day, placed a degree out",
+                RoomByDay,
+                {.misplacedDeg = 1, .automatic = true},
+                0.095,
+                0.47,
+                20}));
 
 }  // namespace
 }  // namespace sphanorama

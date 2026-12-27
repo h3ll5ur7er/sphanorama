@@ -3,8 +3,9 @@
 **Status:** accepted; amended by
 [0089](0089-contracts-declare-only-what-is-called.md), which removed `FindSeams`,
 `BlendTile` and the other methods that only answered `Unsupported`, by
-[0101](0101-a-preview-pixel-is-the-mean-of-what-it-covers.md), which averages what a pixel covers, and by
-[0098](0098-a-preview-is-painted-in-pieces-each-photo-read-once.md), which paints it over many calls
+[0101](0101-a-preview-pixel-is-the-mean-of-what-it-covers.md), which averages what a pixel covers, by
+[0098](0098-a-preview-is-painted-in-pieces-each-photo-read-once.md), which paints it over many calls, and by
+[0111](0111-a-preview-is-evened-out-and-its-photos-fade.md), which blends after all
 
 ## Context
 

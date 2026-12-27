@@ -1,6 +1,7 @@
 #include "support/scene.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <limits>
@@ -17,6 +18,8 @@ namespace sphanorama::test {
 namespace {
 
 constexpr double kDegPerRad = 180.0 / std::numbers::pi;
+// The mean light an automatic exposure aims for: a level of 118.
+constexpr double kMeteredLight = 0.18;
 
 // Uniform in [0, 1). Over the engine's raw draws: the standard's distributions differ between
 // libraries, and a scene has to be the same picture everywhere.
@@ -180,6 +183,47 @@ void Smear(std::vector<float>& luma, int32_t width, int32_t smearPx) {
   }
 }
 
+// The levels that a phone stores of each colour, for the scene's own.
+std::array<std::vector<float>, 3> Developed(const std::vector<float>& luma, const Intrinsics& lens,
+                                            const Automatic& camera) {
+  if (!camera.on) return {luma, luma, luma};
+  // The mean light of each part of the photo, eight by eight of them.
+  constexpr int32_t kParts = 8;
+  Picture parts = Plain(kParts, kParts, 0);
+  const double area = static_cast<double>(luma.size()) / (kParts * kParts);
+  double mean = 0;
+  for (int32_t y = 0; y < lens.height; ++y) {
+    for (int32_t x = 0; x < lens.width; ++x) {
+      const double light = std::min(LightOf(luma[static_cast<size_t>(y) * lens.width + x]), 4.0);
+      const int32_t part = y * kParts / lens.height * kParts + x * kParts / lens.width;
+      parts.luma[static_cast<size_t>(part)] += static_cast<float>(light / area);
+      mean += light / static_cast<double>(luma.size());
+    }
+  }
+  const double corner = lens.cx * lens.cx + lens.cy * lens.cy;
+  const double gain[] = {camera.gain.x, camera.gain.y, camera.gain.z};
+  std::array<std::vector<float>, 3> stored{luma, luma, luma};
+  for (int32_t y = 0; y < lens.height; ++y) {
+    const double down = y + 0.5 - lens.cy;
+    for (int32_t x = 0; x < lens.width; ++x) {
+      const double across = x + 0.5 - lens.cx;
+      const size_t at = static_cast<size_t>(y) * lens.width + x;
+      const double about =
+          parts.At((x + 0.5) * kParts / lens.width, (y + 0.5) * kParts / lens.height);
+      const double light = LightOf(luma[at]) * kMeteredLight / mean *
+                           std::pow(mean / about, camera.liftsShadows) *
+                           (1 - camera.lostInCorners * (across * across + down * down) / corner);
+      for (size_t c = 0; c < 3; ++c) {
+        const double share = LevelOf(std::min(light * gain[c], 1.0)) / 255;
+        const double turn = 2 * std::numbers::pi;
+        stored[c][at] =
+            static_cast<float>(255 * (share - camera.contrast * std::sin(turn * share) / turn));
+      }
+    }
+  }
+  return stored;
+}
+
 }  // namespace
 
 Scene SparseOffice() {
@@ -258,6 +302,27 @@ Scene FineStripes() {
   };
 }
 
+Scene Daylit(Scene room) {
+  return [room = std::move(room)](const Vec3& from, const Vec3& along) {
+    const double azimuth = std::atan2(along.x, -along.z) * kDegPerRad;
+    const double elevation = std::atan2(along.y, std::hypot(along.x, along.z)) * kDegPerRad;
+    const double aside = azimuth - 40, above = elevation - 5;
+    const double off = (aside * aside + above * above) / (2 * 60 * 60);
+    double light = 0.06 + 1.6 * std::exp(-off);
+    if (std::abs(aside) < 16 && std::abs(above) < 12) light *= 6;
+    return LevelOf(LightOf(room(from, along)) * light);
+  };
+}
+
+double LightOf(double level) {
+  const double share = level / 255;
+  return share <= 0.04045 ? share / 12.92 : std::pow((share + 0.055) / 1.055, 2.4);
+}
+
+double LevelOf(double light) {
+  return 255 * (light <= 0.0031308 ? light * 12.92 : 1.055 * std::pow(light, 1 / 2.4) - 0.055);
+}
+
 Result<FrameRef> Photograph(IFrameStoreAccess& store, const Scene& scene, const Intrinsics& lens,
                             const Shot& shot) {
   const Vec3 right = Rotate(shot.orientation, Vec3{1, 0, 0});
@@ -276,6 +341,7 @@ Result<FrameRef> Photograph(IFrameStoreAccess& store, const Scene& scene, const 
     }
   }
   if (shot.smearPx > 1) Smear(luma, lens.width, shot.smearPx);
+  const std::array<std::vector<float>, 3> stored = Developed(luma, lens, shot.camera);
 
   Result<FrameRef> frame = store.Allocate(lens.width, lens.height, PixelFormat::RGBA8);
   if (!frame.ok()) return frame;
@@ -287,9 +353,12 @@ Result<FrameRef> Photograph(IFrameStoreAccess& store, const Scene& scene, const 
     uint8_t* out = pinned.value.data() + static_cast<size_t>(y) * frame.value.stride;
     for (int32_t x = 0; x < lens.width; ++x, out += 4) {
       draw = draw * 1664525u + 1013904223u;
-      const double level = luma[static_cast<size_t>(y) * lens.width + x] * shot.exposure +
-                           gaussian[draw >> 16] * shot.noise;
-      out[0] = out[1] = out[2] = static_cast<uint8_t>(std::clamp(std::lround(level), 0L, 255L));
+      const double noise = gaussian[draw >> 16] * shot.noise;
+      for (size_t c = 0; c < 3; ++c) {
+        const double level =
+            stored[c][static_cast<size_t>(y) * lens.width + x] * shot.exposure + noise;
+        out[c] = static_cast<uint8_t>(std::clamp(std::lround(level), 0L, 255L));
+      }
       out[3] = 255;
     }
   }

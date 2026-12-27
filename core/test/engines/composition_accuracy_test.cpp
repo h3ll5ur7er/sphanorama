@@ -39,11 +39,12 @@ constexpr int32_t kPreviewWidth = 1024;
 // sampled this many times as finely each way and averaged.
 constexpr int32_t kFiner = 4;
 
-// Mean absolute error over every covered colour component, in bytes. 0.311 with the true rotations,
-// and 1.90 with alternate frames turned a tenth of a degree either way, a fifth of what
-// registration may be out by. A preview that takes one sample for a pixel reads 1.79.
+// Mean absolute error over every covered colour component, in bytes. 0.515 with the true rotations, a
+// fifth of a byte of it from evening out frames that were even, and 1.88 with alternate frames turned a
+// tenth of a degree either way, a fifth of what registration may be out by. A preview that takes one
+// sample for a pixel reads 1.79 (ADR 0101).
 constexpr double kMeanErrorBound = 1.2;
-// The tail, where the photograph's edges are. 1.5 with the true rotations.
+// The tail, where the photograph's edges are. 2.3 with the true rotations.
 constexpr double kP99ErrorBound = 2.5;
 // 8.1 for ORB, whose worst frame is a sixth of a degree out.
 constexpr double kRegisteredP99ErrorBound = 10.0;
@@ -196,6 +197,7 @@ TEST_F(CompositionAccuracy, ATenthOfADegreeIsVisible) {
         Multiply(FromAxisAngle(Vec3{0.0, 1.0, 0.0}, radians), misregistered.rotations[i]));
   }
   const Comparison drawn = Compose(misregistered);
+  std::printf("[composition] a tenth of a degree out: mean=%.3f\n", drawn.meanError);
   EXPECT_EQ(drawn.equatorCovered, 1.0) << "the premise: the same sphere is drawn";
   EXPECT_GT(drawn.meanError, kMeanErrorBound);
 }
@@ -269,8 +271,8 @@ TEST_P(RegisteredComposition, ARegisteredRingComposesToThePhotographOnceItsGauge
       100.0 * (solved.value.intrinsics.fx / truth_.intrinsics.fx - 1.0), gaugeDeg, score.medianDeg,
       score.maxDeg, drawn.meanError, drawn.p99Error, facingThePriors.meanError, guessed.meanError);
 
-  // Measured for ORB, AKAZE and SIFT: mean 0.804, 0.637 and 0.376, p99 8.0, 5.0 and 2.4. With the
-  // gauge left on 3.6 to 3.9, and under the guessed lens 12.4. `registration_accuracy_test.cpp`
+  // Measured for ORB, AKAZE and SIFT: mean 0.948, 0.785 and 0.565, p99 8.1, 5.1 and 2.8. With the
+  // gauge left on 3.7 to 4.0, and under the guessed lens 12.2. `registration_accuracy_test.cpp`
   // bounds the rotations for each detector.
   EXPECT_EQ(drawn.equatorCovered, 1.0);
   EXPECT_LE(drawn.meanError, kMeanErrorBound);

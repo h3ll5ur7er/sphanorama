@@ -32,6 +32,25 @@ Scene HallWithTwoPictures(bool same);
 Scene FineStripes();
 inline constexpr double kFineStripesMean = 128.0;
 
+// `room` in daylight, which falls off away from one window: the wall round it is some thirty times
+// brighter than the floor behind you, and the window past what any photo that shows the room can
+// hold, above 255.
+Scene Daylit(Scene room);
+
+// The light that a level of a scene stands for, 1 at white, and back. A level is what a photo stores,
+// which is sRGB. Written here again, so that a mistake in the core's cannot cancel itself.
+double LightOf(double level);
+double LevelOf(double light);
+
+// What a phone does to the light by itself, photo by photo. Off, a photo stores the scene's own levels.
+struct Automatic {
+  bool on = false;     // it then brings the photo's own mean to a middling grey, whatever it shows
+  Vec3 gain{1, 1, 1};  // on red, green and blue: a white balance, or a photo that is darker
+  double lostInCorners = 0;  // the share of the light that the lens loses there
+  double liftsShadows = 0;   // how far each part of a photo is brought to the mean of it, up to 1
+  double contrast = 0;       // of the curve that the levels are drawn through, up to 1
+};
+
 // One press of the shutter.
 struct Shot {
   Quat orientation;       // device to world, as `PoseSample` reports it
@@ -40,6 +59,7 @@ struct Shot {
   double exposure = 1.0;  // multiplies the brightness before the noise
   int32_t smearPx = 1;    // how far the picture slid sideways while the shutter was open
   uint32_t seed = 1;      // of the noise
+  Automatic camera;
 };
 
 // What `shot` records through `lens`, as an `RGBA8` frame that belongs to the caller. The lens is a

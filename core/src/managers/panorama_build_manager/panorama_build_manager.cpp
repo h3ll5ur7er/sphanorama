@@ -19,10 +19,6 @@ constexpr const char* kComponent = "PanoramaBuildManager";
 // a phone's store holds beside a frame being read, and wider than a phone's screen.
 constexpr int32_t kWidestPreview = 2048;
 
-// How many steps it takes to settle which frame colours each pixel of it. One of them is then no longer
-// than painting from a frame that fills its share of the sphere.
-constexpr int32_t kSettlingSteps = 8;
-
 std::string Named(const char* what, uint64_t id) {
   return std::string(what) + " " + std::to_string(id);
 }
@@ -195,7 +191,8 @@ std::vector<PanoramaBuildManager::Step> PanoramaBuildManager::StepsFor(const Bui
       {BuildStage::PairwiseMatching, &Self::EstimatePair, build.pairs.size()},
       {BuildStage::GlobalSolve, &Self::Solve, 1},
       {BuildStage::CoverageCheck, &Self::JudgeGaps, 1},
-      {BuildStage::Projecting, &Self::Paint, kSettlingSteps + build.frames.size()},
+      // One to work out what each frame gives to the picture, and one for each frame.
+      {BuildStage::Projecting, &Self::Paint, 1 + build.frames.size()},
   };
   std::vector<Step> steps;
   for (const auto& [stage, run, count] : stages) {
@@ -222,12 +219,15 @@ Status PanoramaBuildManager::ExtractFeatures(Build& build, size_t index) {
   SPH_TRY(const Residency found, frames_.ResidencyOf(frame));
   auto features = registration_.ExtractFeatures(frame);
   if (features.ok()) build.features.push_back(features.value);
+  // While the frame is in memory, since the preview would have to read it from the disk for this
+  // (ADR 0111).
+  Status read = features.ok() ? composition_.Glance(frame, build.draft) : features.status;
   // Extraction faults the frame in, and a sphere of those is what cooling exists to avoid
   // (ADR 0023). On a refusal too, which often is a want of room.
   Status restored = PutBackOrKeep(build, frame, found);
-  if (!features.ok()) {
-    if (!restored.ok()) features.status.detail += "; and " + restored.detail;
-    return features.status;
+  if (!read.ok()) {
+    if (!restored.ok()) read.detail += "; and " + restored.detail;
+    return read;
   }
   return restored;
 }
@@ -385,9 +385,8 @@ Status PanoramaBuildManager::Paint(Build& build, size_t) {
     SPH_TRY(const Residency tier, frames_.ResidencyOf(frame));
     tiers.push_back(tier);
   }
-  const int32_t rows = (build.previewWidth / 2 + kSettlingSteps - 1) / kSettlingSteps;
   Status painted =
-      composition_.PaintPreview(build.solution, frames, build.previewWidth, rows, build.draft);
+      composition_.PaintPreview(build.solution, frames, build.previewWidth, build.draft);
   if (!painted.ok()) {
     for (size_t i = 0; i < frames.size(); ++i) {
       if (Status restored = PutBackOrKeep(build, frames[i], tiers[i]); !restored.ok()) {

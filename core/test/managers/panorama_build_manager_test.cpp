@@ -165,13 +165,20 @@ class ScriptedCompositionEngine final : public ICompositionEngine {
  public:
   explicit ScriptedCompositionEngine(IFrameStoreAccess& store) : store_(store) {}
 
+  // Reads the frame, as the real one does, unless it is in memory as it should be.
+  Status Glance(const FrameRef& frame, PreviewDraft&) override {
+    SPH_TRY(const Residency tier, store_.ResidencyOf(frame));
+    glanced.push_back({frame.id, tier});
+    if (leaveGlancedPinned) (void)store_.Pin(frame);
+    return glanceFailure;
+  }
+
   Status PaintPreview(const GlobalSolution& solution, std::span<const FrameRef> frames,
-                      int32_t maxWidth, int32_t rows, PreviewDraft& draft) override {
+                      int32_t maxWidth, PreviewDraft& draft) override {
     ++renders;
     renderedSolution = solution;
     renderedFrames.assign(frames.begin(), frames.end());
     renderedWidth = maxWidth;
-    renderedRows = rows;
     // A frame that the store would not release is left pinned by the call, and out of its tier.
     if (leaveInputsPinned) {
       for (const FrameRef& frame : frames) (void)store_.Pin(frame);
@@ -199,7 +206,10 @@ class ScriptedCompositionEngine final : public ICompositionEngine {
   GlobalSolution renderedSolution;
   std::vector<FrameRef> renderedFrames;
   int32_t renderedWidth = 0;
-  int32_t renderedRows = 0;
+  // Every frame glanced at, and the tier it was in then.
+  std::vector<std::pair<FrameId, Residency>> glanced;
+  Status glanceFailure;
+  bool leaveGlancedPinned = false;
   Status failure;
   bool leavePicturePinned = false;
   bool leaveInputsPinned = false;
@@ -802,17 +812,17 @@ TEST_F(PanoramaBuildManagerTest, StartReadsNoPixels) {
   EXPECT_EQ(composition_.renders, 0);
 }
 
-// Twelve extractions, twelve pairs, one solve, its gaps, and the picture in eight pieces and one
-// for each frame, in that order. The fraction climbs with every step and is one only at the end.
+// Twelve extractions, twelve pairs, one solve, its gaps, and the picture in one piece and one for
+// each frame, in that order. The fraction climbs with every step and is one only at the end.
 TEST_F(PanoramaBuildManagerTest, EachPollDoesOneStep) {
   CaptureRing(12);
-  composition_.pieces = 20;
+  composition_.pieces = 13;
   auto build = manager_.Start(kProject, BuildSpec{});
   ASSERT_TRUE(build.ok()) << build.status.detail;
 
   std::vector<BuildStage> stages;
   double last = 0.0;
-  for (int step = 0; step < 46; ++step) {
+  for (int step = 0; step < 39; ++step) {
     const size_t extractedBefore = registration_.extracted.size();
     const size_t askedBefore = registration_.asked.size();
     const int work = registration_.refines + composition_.renders + planner_.judged;
@@ -826,7 +836,7 @@ TEST_F(PanoramaBuildManagerTest, EachPollDoesOneStep) {
     EXPECT_GT(progress.value.fraction, last) << "step " << step;
     last = progress.value.fraction;
     stages.push_back(progress.value.stage);
-    if (step < 45) {
+    if (step < 38) {
       EXPECT_LT(progress.value.fraction, 1.0) << "step " << step;
     }
   }
@@ -835,7 +845,7 @@ TEST_F(PanoramaBuildManagerTest, EachPollDoesOneStep) {
   expected.insert(expected.end(), 12, BuildStage::PairwiseMatching);
   expected.push_back(BuildStage::GlobalSolve);
   expected.push_back(BuildStage::CoverageCheck);
-  expected.insert(expected.end(), 20, BuildStage::Projecting);
+  expected.insert(expected.end(), 13, BuildStage::Projecting);
   expected.push_back(BuildStage::Complete);
   EXPECT_EQ(stages, expected);
   EXPECT_EQ(last, 1.0);
@@ -843,35 +853,34 @@ TEST_F(PanoramaBuildManagerTest, EachPollDoesOneStep) {
   EXPECT_EQ(registration_.asked.size(), 12u);
   EXPECT_EQ(registration_.refines, 1);
   EXPECT_EQ(planner_.judged, 1);
-  EXPECT_EQ(composition_.renders, 20);
-  EXPECT_EQ(composition_.renderedRows, 1024 / 8) << "eight pieces settle every row";
+  EXPECT_EQ(composition_.renders, 13);
 }
 
 // A frame the solve dropped, or one that colours nothing, is a piece the picture does not take, and
 // no `Poll` is spent on it.
 TEST_F(PanoramaBuildManagerTest, APictureDoneInFewerPiecesEndsTheBuild) {
   CaptureRing(5);
-  composition_.pieces = 9;
+  composition_.pieces = 4;
   auto build = manager_.Start(kProject, BuildSpec{});
   ASSERT_TRUE(build.ok());
   const std::vector<BuildProgress> seen = RunToEnd(build.value);
   EXPECT_EQ(seen.back().stage, BuildStage::Complete);
   EXPECT_EQ(seen.back().fraction, 1.0);
-  EXPECT_EQ(composition_.renders, 9);
+  EXPECT_EQ(composition_.renders, 4);
   EXPECT_LT(seen[seen.size() - 2].fraction, 1.0);
 }
 
 // More pieces than the contract allows are a picture that would never be finished.
 TEST_F(PanoramaBuildManagerTest, APictureNotFinishedInItsPiecesFailsTheBuild) {
   CaptureRing(3);
-  composition_.pieces = 12;
+  composition_.pieces = 5;
   const int64_t before = HeapUsed();
   auto build = manager_.Start(kProject, BuildSpec{});
   ASSERT_TRUE(build.ok());
   const BuildProgress last = RunToEnd(build.value).back();
   EXPECT_EQ(last.stage, BuildStage::Failed);
   EXPECT_EQ(last.failure.code, StatusCode::Internal);
-  EXPECT_EQ(composition_.renders, 11);
+  EXPECT_EQ(composition_.renders, 4);
   EXPECT_EQ(HeapUsed(), before);
 }
 
@@ -881,12 +890,12 @@ class PartWayThroughThePicture : public PanoramaBuildManagerTest {
   void SetUp() override {
     PanoramaBuildManagerTest::SetUp();
     CaptureRing(3);
-    composition_.pieces = 11;
+    composition_.pieces = 4;
     captured_ = HeapUsed();
     auto build = manager_.Start(kProject, BuildSpec{});
     ASSERT_TRUE(build.ok()) << build.status.detail;
     build_ = build.value;
-    while (composition_.renders < 5) ASSERT_TRUE(manager_.Poll(build_).ok());
+    while (composition_.renders < 2) ASSERT_TRUE(manager_.Poll(build_).ok());
     ASSERT_GT(HeapUsed(), captured_);
   }
   int64_t captured_ = 0;
@@ -1143,6 +1152,41 @@ TEST_F(PanoramaBuildManagerTest, AFailedExtractionFailsTheBuildAndKeepsNothing) 
   auto next = manager_.Start(kProject, BuildSpec{});
   ASSERT_TRUE(next.ok()) << next.status.detail;
   EXPECT_EQ(RunToEnd(next.value).back().stage, BuildStage::Complete);
+}
+
+// The preview is evened out from all of the frames, and reading them again for it would take a disk as
+// long as it takes to paint them. So it glances at each while its features are read.
+TEST_F(PanoramaBuildManagerTest, EveryFrameIsGlancedAtWhileItIsInMemory) {
+  CaptureRing(4);
+  for (const Candidate& candidate : document_.candidates) {
+    ASSERT_TRUE(store_.Demote(candidate.frame, Residency::Spilled).ok());
+  }
+  auto build = manager_.Start(kProject, BuildSpec{});
+  ASSERT_TRUE(build.ok());
+  ASSERT_EQ(RunToEnd(build.value).back().stage, BuildStage::Complete);
+  ASSERT_EQ(composition_.glanced.size(), 4u);
+  for (size_t i = 0; i < 4; ++i) {
+    EXPECT_EQ(composition_.glanced[i].first, registration_.extracted[i]);
+    EXPECT_EQ(composition_.glanced[i].second, Residency::HeapUnpinned);
+    EXPECT_EQ(store_.ResidencyOf(document_.candidates[i].frame).value, Residency::Spilled);
+  }
+}
+
+TEST_F(PanoramaBuildManagerTest, ARefusedGlanceFailsTheBuildAndPutsTheFrameBack) {
+  CaptureRing(3);
+  const FrameRef cold = document_.candidates[0].frame;
+  ASSERT_TRUE(store_.Demote(cold, Residency::Spilled).ok());
+  composition_.glanceFailure = Fail(StatusCode::SensorUnavailable, "test", "would not look");
+  composition_.leaveGlancedPinned = true;
+  const int64_t before = HeapUsed();
+  auto build = manager_.Start(kProject, BuildSpec{});
+  ASSERT_TRUE(build.ok());
+  const BuildProgress last = RunToEnd(build.value).back();
+  EXPECT_EQ(last.stage, BuildStage::Failed);
+  EXPECT_EQ(last.failure.code, StatusCode::SensorUnavailable);
+  EXPECT_EQ(composition_.glanced.size(), 1u);
+  EXPECT_EQ(store_.ResidencyOf(cold).value, Residency::Spilled);
+  EXPECT_EQ(HeapUsed(), before) << "its features are forgotten too";
 }
 
 TEST_F(PanoramaBuildManagerTest, AFailedSolveFailsTheBuild) {

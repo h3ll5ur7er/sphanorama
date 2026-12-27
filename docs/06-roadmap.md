@@ -18,18 +18,20 @@ On a phone, in the deployed app:
   (ADR 0086).
 
 A Pixel 9 Pro XL has captured full spheres. An iPhone has opened the app and has not captured one. The
-preview shows seams, and some rooms still go wrong in it: almost empty ones, and small ones, because the
-phone swings around you ([how much](#how-accurate-it-is)). Saving the file has been
-tried in a desktop browser only, and sharing it only against a stand-in for a phone's share sheet.
+preview evens out the photos and lets them fade into each other (ADR 0111). That has been measured in drawn
+rooms, and nobody has looked at it on a phone yet. Some rooms still go wrong: almost empty ones, and small
+ones, because the phone swings around you ([how much](#how-accurate-it-is)). A thing that two photos show in
+different places is then cut where they meet. Saving the file has been tried in a desktop browser only, and
+sharing it only against a stand-in for a phone's share sheet.
 
 ## What is next
 
 1. **A real capture as a test.** The page can save one as a file ([05 §5.6](05-toolchain-and-testing.md)), and
    nobody has yet. *Done when* a native test builds a capture from a phone, and the limits that were set in
    drawn rooms hold in it.
-2. **A full-size panorama** (phase 2): even exposure, seams, blending, larger photos. *Done when* a real capture
-   exports a file that Google Photos and a VR viewer open as a sphere, and the time a build takes is
-   recorded for each kind of phone.
+2. **A full-size panorama** (phase 2): larger photos, and seams that go round what two photos show in
+   different places. *Done when* a real capture exports a file that Google Photos and a VR viewer open as a
+   sphere, and the time a build takes is recorded for each kind of phone.
 3. **Moving objects and partial rebuilds** (phase 3). *Done when* a person walking through the scene is
    pointed out, and retaking those cells clears them in about a tenth of the time of a full build.
 4. **Speed** (phase 4). *Done when* a build on a mid-range phone meets a time we have set.
