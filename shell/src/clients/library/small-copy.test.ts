@@ -11,6 +11,8 @@ const session = (...lines: string[]) =>
     ['session', ['sphanorama-session 6', ...lines, ''].join('\n')],
   ]);
 
+const all = { has: () => true };
+
 it('takes the photo of each cell that a build takes: the first that was measured', () => {
   const documents = session(
     candidate(1, 5, 11, { confidence: 0 }),
@@ -18,14 +20,20 @@ it('takes the photo of each cell that a build takes: the first that was measured
     candidate(3, 5, 13),
     candidate(4, 6, 14, { confidence: 0 }),
   );
-  expect([...chosenPhotos(documents).keys()]).toEqual([12, 14]);
+  expect([...chosenPhotos(documents, all).keys()]).toEqual([12, 14]);
 });
 
 it('takes the one that was picked for a cell, while the cell still has it', () => {
   const documents = session(candidate(1, 5, 11), candidate(2, 5, 12), candidate(3, 6, 13));
   documents.set('selection/5', '2');
   documents.set('selection/6', '99');
-  expect([...chosenPhotos(documents).keys()]).toEqual([12, 13]);
+  expect([...chosenPhotos(documents, all).keys()]).toEqual([12, 13]);
+});
+
+it('takes the next best where the disk lost the best, as a capture that is opened again does', () => {
+  const documents = session(candidate(1, 5, 11), candidate(2, 5, 12), candidate(3, 6, 13));
+  documents.set('selection/5', '1');
+  expect([...chosenPhotos(documents, new Set([12])).keys()]).toEqual([12]);
 });
 
 it('reads the colours of a photo as it is stored, and as an earlier version stored it', () => {
@@ -36,6 +44,16 @@ it('reads the colours of a photo as it is stored, and as an earlier version stor
   const near = (at: number) => Array.from(pixels.slice(at * 4, at * 4 + 4));
   expect(near(0).map((level) => Math.round(level / 5) * 5)).toEqual([255, 0, 0, 255]);
   expect(near(3)).toEqual([255, 255, 255, 255]);
+
+  // Three pixels wide, its rows of colour are as long as those of four.
+  const odd = new Uint8Array([76, 76, 255, 76, 76, 255, 76, 76, 255, 85, 255, 128, 128, 85, 255, 128, 128]);
+  const uneven = pixelsOf(odd, { width: 3, height: 3 });
+  for (const row of [0, 1, 2]) {
+    expect(
+      Array.from(uneven.slice(row * 12, row * 12 + 3)).map((level) => Math.round(level / 5) * 5),
+    ).toEqual([255, 0, 0]);
+    expect(Array.from(uneven.slice(row * 12 + 8, row * 12 + 11))).toEqual([255, 255, 255]);
+  }
 
   const plain = new Uint8Array(4 * 2 * 4).fill(9);
   expect(Array.from(pixelsOf(plain, { width: 4, height: 2 }))).toEqual(Array.from(plain));

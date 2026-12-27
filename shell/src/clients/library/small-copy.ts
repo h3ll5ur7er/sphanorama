@@ -11,12 +11,18 @@ interface Size {
 
 type Encode = (pixels: Uint8ClampedArray<ArrayBuffer>, size: Size) => Promise<Blob>;
 
-/** The photo that `PanoramaBuildManager::Start` takes of each cell, by its number. */
-export function chosenPhotos(documents: ReadonlyMap<string, string>): Map<number, Size> {
+/**
+ * The photo that `PanoramaBuildManager::Start` takes of each cell, by its number, out of those that are
+ * `kept`: a full disk refuses some, and a capture that is opened again goes on without them.
+ */
+export function chosenPhotos(
+  documents: ReadonlyMap<string, string>,
+  kept: Pick<ReadonlySet<number>, 'has'>,
+): Map<number, Size> {
   const cells = new Map<string, { id: string; photo: number; size: Size; measured: boolean }[]>();
   for (const line of (documents.get('session') ?? '').split('\n')) {
     const field = line.split(' ');
-    if (field[0] !== 'candidate') continue;
+    if (field[0] !== 'candidate' || !kept.has(Number(field[3]))) continue;
     const [, id, cell, photo, , , width, height] = field;
     const photos = cells.get(cell) ?? [];
     photos.push({
@@ -44,10 +50,12 @@ export function pixelsOf(stored: Uint8Array, { width, height }: Size): Uint8Clam
     pixels.set(stored.subarray(0, pixels.length));
     return pixels;
   }
+  // A pair of pixels has one colour, the last one of an odd row too.
+  const across = width + (width & 1);
   for (let y = 0; y < height; ++y) {
     for (let x = 0; x < width; ++x) {
       const level = stored[y * width + x];
-      const colour = width * height + (y >> 1) * width + (x & ~1);
+      const colour = width * height + (y >> 1) * across + (x & ~1);
       const blue = stored[colour] - 128;
       const red = stored[colour + 1] - 128;
       const at = (y * width + x) * 4;
@@ -76,7 +84,7 @@ export async function smallCopy(
 ): Promise<Recording> {
   const pictures = new Map<string, Blob>();
   // One after the other, because a photo unpacked is five megabytes.
-  for (const [photo, size] of chosenPhotos(documents)) {
+  for (const [photo, size] of chosenPhotos(documents, photos)) {
     const stored = photos.get(photo);
     if (stored === undefined) continue;
     pictures.set(
