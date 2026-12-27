@@ -29,6 +29,9 @@ namespace {
 constexpr int32_t kWidth = 128;
 constexpr int32_t kHeight = 128;
 constexpr int32_t kTile = 16;
+// The second frame of a pair, held level: what the sensor says of the first is then its word on the turn
+// between them.
+constexpr Quat kLevel{1, 0, 0, 0};
 
 // A checkerboard with a quadratic ramp on top: corners for a corner detector, gradients for a blob
 // detector, and no two tiles alike. Quadratic, because a ramp in `x + y` is constant along an
@@ -702,7 +705,8 @@ TEST_P(Extraction, ThePriorBoundsTheSearchAndTheAnswerStaysInsideIt) {
   ASSERT_TRUE(a.ok() && b.ok());
 
   const Quat halfTurn = FromAxisAngle(Vec3{0, 0, 1}, std::numbers::pi);
-  const Result<PairwiseResult> pair = engine.EstimatePairwise(a.value, b.value, halfTurn, Lens());
+  const Result<PairwiseResult> pair =
+      engine.EstimatePairwise(a.value, b.value, halfTurn, kLevel, Lens());
 
   ASSERT_FALSE(pair.ok()) << "the sensor and the pixels disagree by a half turn and this answered "
                              "anyway, with "
@@ -761,12 +765,13 @@ TEST_P(Extraction, APriorOnlyScaledFromAnotherGetsTheSameAnswer) {
   const Result<FeatureSet> b = engine.ExtractFeatures(Textured());
   ASSERT_TRUE(a.ok() && b.ok());
 
-  const Result<PairwiseResult> fromUnit = engine.EstimatePairwise(a.value, b.value, unit, Lens());
+  const Result<PairwiseResult> fromUnit =
+      engine.EstimatePairwise(a.value, b.value, unit, kLevel, Lens());
   // The premise: the prior is outside the bound and refused. Collapsed to the identity it would be
   // answered.
   ASSERT_EQ(fromUnit.status.code, StatusCode::RegistrationFailed) << fromUnit.status.detail;
   const Result<PairwiseResult> fromScaled =
-      engine.EstimatePairwise(a.value, b.value, scaled, Lens());
+      engine.EstimatePairwise(a.value, b.value, scaled, kLevel, Lens());
   EXPECT_EQ(fromScaled.status.code, StatusCode::RegistrationFailed)
       << "the unit prior was refused and the same prior scaled gave \"" << fromScaled.status.detail
       << "\"";
@@ -785,7 +790,7 @@ TEST_P(Extraction, APriorInsideTheBoundDoesNotOverrideThePixels) {
 
   const Quat wrongButPlausible = FromAxisAngle(Vec3{0, 1, 0}, 12.0 * std::numbers::pi / 180.0);
   const Result<PairwiseResult> pair =
-      engine.EstimatePairwise(a.value, b.value, wrongButPlausible, Lens());
+      engine.EstimatePairwise(a.value, b.value, wrongButPlausible, kLevel, Lens());
   ASSERT_TRUE(pair.ok()) << pair.status.detail;
 
   const double fromIdentity =
@@ -810,7 +815,7 @@ TEST_P(Extraction, EstimatePairwiseForgetsNoneOfTheFourFramesItIsHanded) {
   const int afterExtraction = counting.forgets;
 
   const Result<PairwiseResult> ok =
-      engine.EstimatePairwise(a.value, b.value, Quat{1, 0, 0, 0}, Lens());
+      engine.EstimatePairwise(a.value, b.value, Quat{1, 0, 0, 0}, kLevel, Lens());
   EXPECT_TRUE(ok.ok()) << ok.status.detail;
 
   // Refused before a pin is taken, and as `InvalidArgument`: `Unsupported` would say that this
@@ -818,7 +823,7 @@ TEST_P(Extraction, EstimatePairwiseForgetsNoneOfTheFourFramesItIsHanded) {
   // identity, the commonest prior there is.
   const int pinsBeforeGuards = counting.pins;
   const Result<PairwiseResult> lensRefusal =
-      engine.EstimatePairwise(a.value, b.value, Quat{1, 0, 0, 0}, Intrinsics{});
+      engine.EstimatePairwise(a.value, b.value, Quat{1, 0, 0, 0}, kLevel, Intrinsics{});
   EXPECT_FALSE(lensRefusal.ok());
   EXPECT_EQ(lensRefusal.status.code, StatusCode::InvalidArgument) << lensRefusal.status.detail;
   EXPECT_EQ(counting.pins, pinsBeforeGuards)
@@ -826,7 +831,7 @@ TEST_P(Extraction, EstimatePairwiseForgetsNoneOfTheFourFramesItIsHanded) {
       << " frames; an unusable lens is refused before the pixels are touched";
   const int pinsBeforePrior = counting.pins;
   const Result<PairwiseResult> priorRefusal =
-      engine.EstimatePairwise(a.value, b.value, Quat{0, 0, 0, 0}, Lens());
+      engine.EstimatePairwise(a.value, b.value, Quat{0, 0, 0, 0}, kLevel, Lens());
   EXPECT_FALSE(priorRefusal.ok());
   EXPECT_EQ(priorRefusal.status.code, StatusCode::InvalidArgument) << priorRefusal.status.detail;
   EXPECT_EQ(counting.pins, pinsBeforePrior)
@@ -843,13 +848,13 @@ TEST_P(Extraction, EstimatePairwiseForgetsNoneOfTheFourFramesItIsHanded) {
 
   const int pinsBeforeEmpty = counting.pins;
   const Result<PairwiseResult> emptyA =
-      engine.EstimatePairwise(nothing.value, b.value, Quat{1, 0, 0, 0}, Lens());
+      engine.EstimatePairwise(nothing.value, b.value, Quat{1, 0, 0, 0}, kLevel, Lens());
   EXPECT_FALSE(emptyA.ok());
   EXPECT_EQ(emptyA.status.code, StatusCode::InvalidArgument) << emptyA.status.detail;
   EXPECT_EQ(emptyA.status.component, "FeatureRegistrationEngine")
       << "an empty first set reached the store instead of being refused here";
   const Result<PairwiseResult> emptyB =
-      engine.EstimatePairwise(a.value, nothing.value, Quat{1, 0, 0, 0}, Lens());
+      engine.EstimatePairwise(a.value, nothing.value, Quat{1, 0, 0, 0}, kLevel, Lens());
   EXPECT_FALSE(emptyB.ok());
   EXPECT_EQ(emptyB.status.code, StatusCode::InvalidArgument) << emptyB.status.detail;
   EXPECT_EQ(emptyB.status.component, "FeatureRegistrationEngine")
@@ -868,7 +873,7 @@ TEST_P(Extraction, EstimatePairwiseForgetsNoneOfTheFourFramesItIsHanded) {
   }
   const int pinsBeforeMismatch = counting.pins;
   const Result<PairwiseResult> mismatched =
-      engine.EstimatePairwise(smallerA, smallerB, Quat{1, 0, 0, 0}, Lens(kWidth / 2));
+      engine.EstimatePairwise(smallerA, smallerB, Quat{1, 0, 0, 0}, kLevel, Lens(kWidth / 2));
   ASSERT_FALSE(mismatched.ok());
   EXPECT_EQ(mismatched.status.code, StatusCode::InvalidArgument) << mismatched.status.detail;
   EXPECT_EQ(counting.pins - pinsBeforeMismatch, 4)
@@ -893,7 +898,7 @@ TEST_P(Extraction, EstimatePairwiseForgetsNoneOfTheFourFramesItIsHanded) {
 
   // What the count stands for: the caller can estimate the same pair again.
   const Result<PairwiseResult> again =
-      engine.EstimatePairwise(a.value, b.value, Quat{1, 0, 0, 0}, Lens());
+      engine.EstimatePairwise(a.value, b.value, Quat{1, 0, 0, 0}, kLevel, Lens());
   EXPECT_TRUE(again.ok()) << "the second estimate of the same pair failed, so the first consumed "
                              "its input: "
                           << again.status.detail;
@@ -914,7 +919,7 @@ TEST_P(Extraction, APinRefusalKeepsTheStoresOwnComponent) {
   dangling.keypoints.id = FrameId{999999};
 
   const Result<PairwiseResult> pair =
-      engine.EstimatePairwise(dangling, b.value, Quat{1, 0, 0, 0}, Lens());
+      engine.EstimatePairwise(dangling, b.value, Quat{1, 0, 0, 0}, kLevel, Lens());
   ASSERT_FALSE(pair.ok());
   EXPECT_EQ(pair.status.code, StatusCode::NotFound) << pair.status.detail;
   EXPECT_NE(pair.status.component, "FeatureRegistrationEngine")
@@ -936,7 +941,7 @@ TEST_P(Extraction, EveryBoundsGuardRefusesRatherThanReadingPastTheFrame) {
 
   const auto refuses = [&](FeatureSet doctored, const char* what) {
     const Result<PairwiseResult> pair =
-        engine.EstimatePairwise(doctored, b.value, Quat{1, 0, 0, 0}, Lens());
+        engine.EstimatePairwise(doctored, b.value, Quat{1, 0, 0, 0}, kLevel, Lens());
     EXPECT_FALSE(pair.ok()) << what << ": answered instead of refusing, with " << pair.value.inliers
                             << " inliers";
     return pair.status.detail;
@@ -957,7 +962,7 @@ TEST_P(Extraction, EveryBoundsGuardRefusesRatherThanReadingPastTheFrame) {
     FeatureSet otherB = b.value;
     otherB.height = kHeight * 2;
     const Result<PairwiseResult> pair =
-        engine.EstimatePairwise(a.value, otherB, Quat{1, 0, 0, 0}, Lens());
+        engine.EstimatePairwise(a.value, otherB, Quat{1, 0, 0, 0}, kLevel, Lens());
     EXPECT_NE(pair.status.detail.find("another shape than the lens"), std::string::npos)
         << pair.status.detail;
   }
@@ -971,7 +976,7 @@ TEST_P(Extraction, EveryBoundsGuardRefusesRatherThanReadingPastTheFrame) {
     smallerB.width = kWidth / 2;
     smallerB.height = kHeight / 2;
     const Result<PairwiseResult> pair =
-        engine.EstimatePairwise(smaller, smallerB, Quat{1, 0, 0, 0}, Lens(kWidth / 2));
+        engine.EstimatePairwise(smaller, smallerB, Quat{1, 0, 0, 0}, kLevel, Lens(kWidth / 2));
     EXPECT_FALSE(pair.ok());
     EXPECT_NE(pair.status.detail.find("outside the frame"), std::string::npos)
         << pair.status.detail;
@@ -1000,7 +1005,7 @@ TEST_P(Extraction, EveryBoundsGuardRefusesRatherThanReadingPastTheFrame) {
     FeatureSet toldB = b.value;
     claim.tell(toldB);
     const Result<PairwiseResult> pair =
-        engine.EstimatePairwise(a.value, toldB, Quat{1, 0, 0, 0}, Lens());
+        engine.EstimatePairwise(a.value, toldB, Quat{1, 0, 0, 0}, kLevel, Lens());
     EXPECT_EQ(pair.status.code, StatusCode::InvalidArgument) << claim.what;
     EXPECT_NE(pair.status.detail.find(claim.said), std::string::npos)
         << claim.what << ": " << pair.status.detail;
@@ -1043,7 +1048,7 @@ TEST_P(Extraction, TheDescriptorWidthComesFromTheFrameAndNotFromTheByteCount) {
   halved.count = a.value.count / 2;
 
   const Result<PairwiseResult> pair =
-      engine.EstimatePairwise(halved, b.value, Quat{1, 0, 0, 0}, Lens());
+      engine.EstimatePairwise(halved, b.value, Quat{1, 0, 0, 0}, kLevel, Lens());
   ASSERT_TRUE(pair.ok()) << "the rows were read at the wrong width: " << pair.status.detail;
   EXPECT_TRUE(pair.value.accepted);
   EXPECT_LT(AngleBetween(pair.value.relativeRotation, Quat{1, 0, 0, 0}) * 180.0 / std::numbers::pi,
@@ -1066,7 +1071,7 @@ TEST_P(Extraction, TwoSetsFromAForeignExtractorAreRefused) {
                                         const char* what) {
     const int before = counting.pins;
     const Result<PairwiseResult> pair =
-        engine.EstimatePairwise(left, right, Quat{1, 0, 0, 0}, Lens());
+        engine.EstimatePairwise(left, right, Quat{1, 0, 0, 0}, kLevel, Lens());
     EXPECT_FALSE(pair.ok()) << what << " was matched under this engine's metric, answering with "
                             << pair.value.inliers << " inliers";
     EXPECT_EQ(pair.status.code, StatusCode::InvalidArgument) << pair.status.detail;
@@ -1121,7 +1126,8 @@ TEST_P(Extraction, RegisteringAFrameAgainstItselfIsTheIdentity) {
 
   // A prior that is not the answer, because the search is seeded with it.
   const Quat offset = FromAxisAngle(Vec3{0.577, 0.577, 0.577}, 10.0 * std::numbers::pi / 180.0);
-  const Result<PairwiseResult> pair = engine.EstimatePairwise(a.value, b.value, offset, Lens());
+  const Result<PairwiseResult> pair =
+      engine.EstimatePairwise(a.value, b.value, offset, kLevel, Lens());
   ASSERT_TRUE(pair.ok()) << pair.status.detail;
 
   // As an angle, because q and -q are the same rotation.

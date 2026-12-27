@@ -65,8 +65,9 @@ class ScriptedRegistrationEngine final : public IRegistrationEngine {
   }
 
   Result<PairwiseResult> EstimatePairwise(const FeatureSet& a, const FeatureSet& b,
-                                          const Quat& prior, const Intrinsics& lens) override {
-    asked.push_back({a.frame, b.frame, prior, lens});
+                                          const Quat& poseA, const Quat& poseB,
+                                          const Intrinsics& lens) override {
+    asked.push_back({a.frame, b.frame, poseA, poseB, lens});
     // The real engine drops a refused `Release`, which leaves the set's frame pinned behind a call
     // that answered.
     if (leaveFeaturesPinned) (void)store_.Pin(a.descriptors);
@@ -77,7 +78,7 @@ class ScriptedRegistrationEngine final : public IRegistrationEngine {
     PairwiseResult pair;
     pair.a = a.frame;
     pair.b = b.frame;
-    pair.relativeRotation = prior;
+    pair.relativeRotation = Normalize(Multiply(Conjugate(poseB), poseA));
     pair.inliers = 50;
     pair.correspondences = 60;
     pair.accepted = unaccepted.count({a.frame.value, b.frame.value}) == 0;
@@ -123,7 +124,7 @@ class ScriptedRegistrationEngine final : public IRegistrationEngine {
 
   struct Asked {
     FrameId a, b;
-    Quat prior;
+    Quat poseA, poseB;
     Intrinsics lens;
   };
 
@@ -986,8 +987,9 @@ TEST_F(PanoramaBuildManagerTest, PairsAreTheNeighboursAndTheClosingPair) {
   EXPECT_EQ(pairs, neighbours);
 }
 
-// How the capture's poses say the second frame sits relative to the first.
-TEST_F(PanoramaBuildManagerTest, APairsPriorIsWhatThePosesSay) {
+// Each with its own: the engine takes the turn between them from the two, and which way is up from the
+// second, and swapped they would still be two rotations.
+TEST_F(PanoramaBuildManagerTest, APairIsAskedAboutWithThePoseOfEachFrame) {
   CaptureRing(12);
   auto build = manager_.Start(kProject, BuildSpec{});
   ASSERT_TRUE(build.ok());
@@ -998,10 +1000,8 @@ TEST_F(PanoramaBuildManagerTest, APairsPriorIsWhatThePosesSay) {
     poseOf[candidate.frame.id.value] = candidate.pose.orientation;
   }
   for (const auto& asked : registration_.asked) {
-    const Quat expected = Multiply(Conjugate(poseOf.at(asked.b.value)), poseOf.at(asked.a.value));
-    EXPECT_LT(AngleBetween(asked.prior, expected), 1e-9);
-    // Thirty degrees apart, so a prior the other way round is far out.
-    EXPECT_GT(AngleBetween(asked.prior, Conjugate(expected)), 0.5);
+    EXPECT_LT(AngleBetween(asked.poseA, poseOf.at(asked.a.value)), 1e-9);
+    EXPECT_LT(AngleBetween(asked.poseB, poseOf.at(asked.b.value)), 1e-9);
   }
 }
 

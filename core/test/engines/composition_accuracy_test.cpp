@@ -232,7 +232,7 @@ TEST_P(RegisteredComposition, ARegisteredRingComposesToThePhotographOnceItsGauge
     const size_t b = (a + 1) % sets.size();
     const Result<PairwiseResult> pair = registration.EstimatePairwise(
         sets[a], sets[b], test::PairPriorThreeDegreesOut(truth_.rotations[a], truth_.rotations[b]),
-        guess);
+        Quat{}, guess);
     ASSERT_TRUE(pair.ok()) << "pair " << a << "-" << b << ": " << pair.status.detail;
     pairs.push_back(pair.value);
   }

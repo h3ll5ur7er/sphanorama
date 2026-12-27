@@ -1,6 +1,7 @@
 # 0066 — `Refine` fits the focal length, from the inlier matches each pair now carries
 
-**Status:** accepted; amended by
+**Status:** accepted; amended by [0110](0110-the-sensor-is-a-witness-between-neighbours.md), which
+takes a fit that is good to 3%, and by
 [0095](0095-spread-features-a-tight-prior-and-a-solver-that-drops-a-wrong-pair.md): what is
 fitted is a scale for one capture and not the camera's lens. That withdraws the condition
 [0067](0067-a-device-keeps-its-lens-and-a-fit-must-beat-it.md) had added to decision 3

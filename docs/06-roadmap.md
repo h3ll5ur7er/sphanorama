@@ -56,13 +56,15 @@ Whole spheres of 32 photos in drawn rooms are harder (`whole_capture_test.cpp`, 
 | Room | Photos placed by their pixels | Median, worst |
 | --- | --- | --- |
 | Furnished | 32 | 0.07°, 0.14° |
-| Where the same picture hangs twice | 30 | 0.22°, 3.0° |
-| An almost empty office | 29 | 0.22°, 3.1° |
-| Furnished, with the phone held 20 cm out | 32 | 1.8°, 2.4° |
+| Where the same picture hangs twice | 30 | 0.27°, 4.2° |
+| An almost empty office | 29 | 0.27°, 3.8° |
+| Furnished, with the phone held 20 cm out | 32 | 1.5°, 2.3° |
 
-A photo that matches no neighbour keeps the sensor's direction, which is three degrees out here. And a phone
-at the end of an arm in a small room still misses the target. The photos are then taken from different
-places, and no rotation puts that right.
+A photo that matches no neighbour is placed beside them by the sensor, which is three degrees out here. And a
+phone at the end of an arm in a small room still misses the target. The photos are then taken from different
+places, and no rotation puts that right. What a person sees of it is how far the room jumps where two photos meet:
+with a phone 25 cm out, nine borders in ten jump by less than 2 degrees in the furnished room and 2.4 in the office
+([ADR 0110](adr/0110-the-sensor-is-a-witness-between-neighbours.md)).
 
 ## What is open
 

@@ -89,8 +89,8 @@ struct GlobalSolution {
   // The lens the rotations are expressed under: the one handed in, with its focal lengths times
   // `focalScale`.
   Intrinsics intrinsics;
-  // How much longer the focal length is that the pairs close best under, or one where they do not
-  // say precisely enough (ADR 0066).
+  // How much longer the focal length is that the pairs and the sensor close best under, or one where
+  // they do not say to within 3% (ADR 0066, ADR 0110).
   //
   // Not a measure of the camera, nor a lens to start the next capture from (ADR 0095). It also
   // takes up the length of the arm: a phone held out turns about the person, which moves near
@@ -105,15 +105,15 @@ struct GlobalSolution {
   double maxEdgeErrorDeg = 0;
   int32_t edgesUsed = 0;
   // How many accepted pairs were left out because the others agree with each other and not with
-  // them (ADR 0095). Never one that is all that joins two pieces, since nothing contradicts it.
+  // them, and the sensor does not take their side (ADR 0095). Never one that is all that joins two pieces, since nothing contradicts it.
   int32_t pairsLeftOut = 0;
   // How many priors were anchored rotations, and so had a say in which way the answer faces. The
   // error figures cannot tell an answer twelve priors agreed on from one that a single prior
   // pinned.
   int32_t priorsUsed = 0;
   // How many pieces the accepted pairs join the placed frames into. Only the priors place one piece
-  // against another, so above one the answer has seams that are degrees out, and no other figure
-  // says so. A frame placed on its prior alone is a piece of one.
+  // against another, each by the turns to its neighbours, so above one the answer has seams that are
+  // degrees out, and no other figure says so. A frame placed on its prior alone is a piece of one.
   int32_t pieces = 0;
 
   // Frames with no anchored prior that no accepted pair connects to one that has it.

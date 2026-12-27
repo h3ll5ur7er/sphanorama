@@ -21,34 +21,37 @@ class IRegistrationEngine {
   virtual Result<FeatureSet> ExtractFeatures(const FrameRef&) = 0;
 
   // The rotation that carries a direction in frame `a`'s camera to frame `b`'s:
-  // `conjugate(q[b]) * q[a]`. The prior is the sensor's word on it. It seeds and bounds the search,
-  // so an answer is never far from it (ADR 0095). An `Ok` is an answer, and
-  // `PairwiseResult::accepted` says whether it is one to build on (ADR 0056).
+  // `conjugate(q[b]) * q[a]`. The two poses are the sensor's word on where each frame looked. They
+  // seed and bound the search, so an answer is never far from the turn between them: further about
+  // the world's up, where a compass is wrong, than about any other axis (ADR 0110). An `Ok` is an
+  // answer, and `PairwiseResult::accepted` says whether it is one to build on (ADR 0056).
   //
   // The sets stay the caller's, who may match one against several others. `lens` is the capture's
   // one lens, and each set is read through it turned to its own frame's shape (`LensForFrame`,
   // ADR 0082).
   //
   //   RegistrationFailed  the frames do not go together: too few matches, too few that agree on one
-  //                       rotation, or a rotation too far from the prior. The detail says which
+  //                       rotation, or a rotation too far from the poses. The detail says which
   //   InvalidArgument     an empty set, one another engine extracted (ADR 0058), descriptors of two
   //                       widths, a keypoint outside its frame, rows that do not fit their bytes, a
-  //                       prior that is no rotation, or a lens that cannot be read for a set's
+  //                       pose that is no rotation, or a lens that cannot be read for a set's
   //                       frame
   //   Internal            the compute library threw
   //
   // Otherwise the store's own status, where it would not pin a frame.
   virtual Result<PairwiseResult> EstimatePairwise(const FeatureSet& a, const FeatureSet& b,
-                                                  const Quat& prior, const Intrinsics& lens) = 0;
+                                                  const Quat& poseA, const Quat& poseB,
+                                                  const Intrinsics& lens) = 0;
 
   // One consistent set of absolute rotations. The accepted pairs decide how the frames sit beside
-  // each other, and the sensor priors which way the whole faces. Pieces that no pair joins are
-  // placed against each other by the priors too, which are degrees out (`GlobalSolution::pieces`).
+  // each other, and the sensor priors which way the whole faces. Neighbours that no chain of pairs
+  // joins, or that the pairs leave far from what the sensor says, are held by the turn between their
+  // priors as well, which is degrees out (ADR 0110, `GlobalSolution::pieces`).
   //
   // A pair counts for how many its matches are and how far they spread, up to a limit. One that the
-  // others contradict is left out, and one that nothing checks is kept, however wrong (ADR 0095).
-  // The focal length is scaled to what loops of pairs close best under, and left as given where
-  // they do not say (ADR 0066).
+  // others and the sensor both contradict is left out, and one that nothing checks is kept, however
+  // wrong (ADR 0095). The focal length is scaled to what the loops close best under, and left as
+  // given where they do not say to within 3% (ADR 0066).
   //
   // The priors are the frame set. One of zero confidence is no prior, and its frame is placed
   // through its pairs or named in `droppedFrames`.

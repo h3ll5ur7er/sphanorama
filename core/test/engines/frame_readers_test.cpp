@@ -141,7 +141,7 @@ class Matching : public Reader {
     FeatureSet told = set_;
     told.*rows_ = handle;
     const Intrinsics lens = LensFromFieldOfView(66.0, 66.0, kEdge, kEdge);
-    return engine_.EstimatePairwise(set_, told, Quat{1, 0, 0, 0}, lens).status;
+    return engine_.EstimatePairwise(set_, told, Quat{}, Quat{}, lens).status;
   }
 
   FeatureRegistrationEngine engine_{store, FeatureDetector::Orb};

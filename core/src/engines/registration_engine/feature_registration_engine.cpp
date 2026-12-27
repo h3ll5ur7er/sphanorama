@@ -421,11 +421,33 @@ constexpr double kRansacConfidence = 0.99;
 // planned cell apart, about 36 degrees, and a frame matched from one to the other fits its pixels as
 // well as the right turn does, so only the sensor can tell them apart.
 //
-// What has to be let by is less than half of that. Over the few seconds between two neighbouring
-// cells the fused heading follows a quarter of what a bent compass says, five degrees of twenty. A
-// lens guessed a tenth short adds four, and a phone swung 20 cm out in a small room four to seven. All
-// of it at once can lose a pair, which leaves a seam where a wrong pair bends the sphere.
-constexpr double kPriorBoundDeg = 15.0;
+// Its heading and its tilt are wrong by different amounts. Steel in a room bends a compass by tens of
+// degrees, differently in each direction, so two neighbours can be that far out against each other. At
+// 28 degrees the two pictures a cell apart begin to be taken for each other. Gravity is right within a
+// degree, but a lens guessed a tenth short adds four, and a phone swung 20 cm out in a small room four
+// to seven.
+constexpr double kHeadingBoundDeg = 22.0;
+constexpr double kTiltBoundDeg = 12.0;
+
+// What the sensor says of a pair: the turn that carries a direction in `a` to `b`, and which way is up
+// in `b`.
+struct SensorWord {
+  Quat turn;
+  Vec3 up;
+
+  // Whether the sensor could have been so wrong that this is the turn.
+  bool Allows(const Quat& found) const {
+    const Quat off = Multiply(found, Conjugate(turn));
+    const double along = Dot(Vec3{off.x, off.y, off.z}, up);
+    const Quat heading = Normalize(Quat{off.w, up.x * along, up.y * along, up.z * along});
+    const Quat tilt = Normalize(Multiply(Conjugate(heading), off));
+    return AngleBetween(heading, Quat{}) <= Radians(kHeadingBoundDeg) &&
+           AngleBetween(tilt, Quat{}) <= Radians(kTiltBoundDeg);
+  }
+
+ private:
+  static constexpr double Radians(double degrees) { return degrees * std::numbers::pi / 180.0; }
+};
 
 // What of the rows a set counts its frames do not have, or null: a set is a value its caller fills in.
 const char* RowsMissing(const FeatureSet& set) {
@@ -494,7 +516,7 @@ Result<cv::Mat> ReadDescriptors(const FeatureSet& set, const PinnedFrame& rows, 
  */
 Result<PairwiseResult> FitRotation(const std::vector<Vec3>& from, const std::vector<Vec3>& to,
                                    const std::vector<Pixel>& source,
-                                   const std::vector<Pixel>& observed, const Quat& prior,
+                                   const std::vector<Pixel>& observed, const SensorWord& sensor,
                                    const Intrinsics& lens) {
   const auto residualPx = [&](const cv::Matx33d& r, size_t at) -> double {
     const ProjectedPixel landed = Project(lens, Rotate(r, from[at]));
@@ -515,11 +537,9 @@ Result<PairwiseResult> FitRotation(const std::vector<Vec3>& from, const std::vec
   };
 
   // Not scored and then out-voted, because what lies past the bound can win on inliers.
-  const auto withinBound = [&](const cv::Matx33d& r) {
-    return AngleBetween(FromMatrix(r), prior) * 180.0 / std::numbers::pi <= kPriorBoundDeg;
-  };
+  const auto withinBound = [&](const cv::Matx33d& r) { return sensor.Allows(FromMatrix(r)); };
 
-  cv::Matx33d best = RotationMatrix(prior);
+  cv::Matx33d best = RotationMatrix(sensor.turn);
   std::vector<size_t> bestInliers;
   countInliers(best, &bestInliers);
 
@@ -573,8 +593,9 @@ Result<PairwiseResult> FitRotation(const std::vector<Vec3>& from, const std::vec
     // The pixels put the pair past the bound. What the search found is inside it only by the noise of the
     // two matches it was drawn from, and would answer with a turn that nothing says.
     if (!withinBound(refined)) {
-      return Err<PairwiseResult>(StatusCode::RegistrationFailed, kComponent,
-                                 "the matches that agree turn the pair too far from its prior");
+      return Err<PairwiseResult>(
+          StatusCode::RegistrationFailed, kComponent,
+          "the matches that agree turn the pair too far from what the sensor says");
     }
     countInliers(refined, &candidate);
     if (candidate.size() < kMinimumCorrespondences) break;
@@ -637,7 +658,8 @@ int RansacSampleBudget(double agreeing) {
 
 Result<PairwiseResult> FeatureRegistrationEngine::EstimatePairwise(const FeatureSet& a,
                                                                    const FeatureSet& b,
-                                                                   const Quat& prior,
+                                                                   const Quat& poseA,
+                                                                   const Quat& poseB,
                                                                    const Intrinsics& lens) {
   if (a.count <= 0 || b.count <= 0) {
     return Err<PairwiseResult>(StatusCode::InvalidArgument, kComponent,
@@ -658,9 +680,9 @@ Result<PairwiseResult> FeatureRegistrationEngine::EstimatePairwise(const Feature
     }
   }
   // Refused and not read as the identity, which is a rotation: it says the phone did not turn.
-  if (!IsUsableRotation(prior)) {
+  if (!IsUsableRotation(poseA) || !IsUsableRotation(poseB)) {
     return Err<PairwiseResult>(StatusCode::InvalidArgument, kComponent,
-                               "the sensor prior is not a usable rotation");
+                               "a pose of the sensor is not a usable rotation");
   }
   if (!IsUsableLens(lens)) {
     return Err<PairwiseResult>(StatusCode::InvalidArgument, kComponent,
@@ -696,6 +718,10 @@ Result<PairwiseResult> FeatureRegistrationEngine::EstimatePairwise(const Feature
                                  "the two feature sets have different descriptor widths");
     }
 
+    const Quat unitB = Normalize(poseB);
+    const SensorWord sensor{Normalize(Multiply(Conjugate(unitB), Normalize(poseA))),
+                            Rotate(Conjugate(unitB), Vec3{0, 1, 0})};
+
     // The two nearest, for Lowe's ratio test. There is always a nearest one, so without the test two
     // frames of different things would match in full.
     const int norm = type == CV_8U ? cv::NORM_HAMMING : cv::NORM_L2;
@@ -729,7 +755,7 @@ Result<PairwiseResult> FeatureRegistrationEngine::EstimatePairwise(const Feature
     }
 
     const Result<PairwiseResult> fitted =
-        FitRotation(fromAll, toAll, source, observed, prior, lensB);
+        FitRotation(fromAll, toAll, source, observed, sensor, lensB);
     if (!fitted.ok()) return fitted;
 
     PairwiseResult answer = fitted.value;
@@ -752,6 +778,21 @@ constexpr double kPriorWeight = 1e-9;
 
 namespace {
 
+// What the sensor's turn between two neighbours counts for beside a pair, where no pair joins them. It is
+// degrees out and a pair is not, but a frame that matches nothing has nothing better, and a ring with
+// one link missing is held closed by it.
+constexpr double kSensedCounts = 0.5;
+// How far from where the rest puts two frames the sensor's turn between them counts for a quarter of
+// that, in degrees. A bent compass puts some of them tens of degrees out, and those are not to bend
+// frames that the pixels hold.
+constexpr double kSensedDoubtDeg = 5.0;
+// How far the pairs may leave two neighbours from what the sensor says before it is heard, in degrees. It
+// is that far out itself, so under it there is nothing to choose between the two, and it could only bend
+// what the pixels hold.
+constexpr double kSensedSilentDeg = 6.0;
+// How far out a pair is where nothing shows it, in degrees: a phone on an arm, in a room.
+constexpr double kPairUsuallyOutDeg = 1.5;
+
 // What is fitted here is a scale, and not the camera's focal length (ADR 0095). Pairs round a loop
 // agree under one focal length only, so a lens guessed wrong is put right. But a phone held out turns
 // about the person and not about its lens, and that moves near things between two frames much as a
@@ -765,16 +806,12 @@ constexpr double kFocalScaleHigh = 1.4;
 // The search stops when the bracket is this narrow in log scale. A hundredth of a percent of focal
 // length moves a ring's closure by about 0.03 degrees, under every median the accuracy table holds.
 constexpr double kFocalScaleTolerance = 1e-4;
-// How precise a least has to be to be taken, in log scale: about a twentieth of a degree of a ring's
-// worst frame. Read from each pair's own residual, which no loop absorbs, and not from how far the
-// loops fail to close at the least: that says nothing of how far noise has moved the least (ADR 0066).
-constexpr double kFocalPrecision = 0.002;
-// And no lens model is trusted to better than this, as a fraction of the focal length at the frame's
-// corner. A weak loop reads the scale through the same curve of the tangent that distortion bends, so
-// a lens this far wrong moves its least by 0.3 percent, and a ring's by 0.05. The error is the same on
-// every match, so more of them do not average it away. Chosen, not measured: a scale that tells weak
-// loops from strong ones, and not a bound on every lens (ADR 0066).
-constexpr double kLensModel = 1e-3;
+// How precise a least has to be to be taken, in log scale. The scale it is taken instead of is a guess:
+// nobody measured the lens, and a phone on an arm reads as one up to a sixth longer. So a least this
+// unsure is still the better of the two (ADR 0110). Read from the pairs' own residuals, which no loop
+// absorbs, and not from how far the loops fail to close at the least: that says nothing of how far noise
+// has moved the least (ADR 0066).
+constexpr double kFocalPrecision = 0.03;
 // The step either side of the least that the precision is measured across: wide enough that the
 // solver's stopping rule is small beside the change it makes, narrow enough that the cost is still
 // the parabola it is near the least.
@@ -809,16 +846,121 @@ double WhatAPairCounts(const PairwiseResult& pair, const Intrinsics& lensB) {
   return fixed / (1.0 + fixed / kMostAPairCounts);
 }
 
+Quat Between(const std::vector<Quat>& rotations, const RelativeRotation& edge) {
+  return Normalize(Multiply(Conjugate(rotations[static_cast<size_t>(edge.to)]),
+                            rotations[static_cast<size_t>(edge.from)]));
+}
+
+double DegreesFrom(const std::vector<Quat>& rotations, const RelativeRotation& edge) {
+  return AngleBetween(Between(rotations, edge), edge.rotation) * 180.0 / std::numbers::pi;
+}
+
+// Which frames the pairs seen so far join.
+class Joined {
+ public:
+  explicit Joined(size_t frames) : parent_(frames) {
+    for (size_t i = 0; i < frames; ++i) parent_[i] = static_cast<int32_t>(i);
+  }
+
+  // The frame that stands for all of those joined to this one.
+  int32_t Root(int32_t i) const {
+    while (parent_[static_cast<size_t>(i)] != i) i = parent_[static_cast<size_t>(i)];
+    return i;
+  }
+
+  // Whether the pair joins two frames that nothing had joined.
+  bool Join(const RelativeRotation& edge) {
+    const int32_t from = Root(edge.from);
+    const int32_t to = Root(edge.to);
+    parent_[static_cast<size_t>(from)] = to;
+    return from != to;
+  }
+
+ private:
+  std::vector<int32_t> parent_;
+};
+
+// How far out a pair is, in degrees, as the loops show it: what they fail to close by, for each loop there
+// is. One loop says little, so to begin with a pair is taken to be as far out as a phone on an arm puts it.
+double PairsOutDeg(const std::vector<RelativeRotation>& pairs, const AveragedRotations& averaged) {
+  double misfit = 0.0;
+  double weight = 0.0;
+  for (const RelativeRotation& pair : pairs) {
+    if (std::binary_search(averaged.unplaced.begin(), averaged.unplaced.end(), pair.from)) continue;
+    const double out = DegreesFrom(averaged.rotations, pair);
+    misfit += pair.weight * out * out;
+    weight += pair.weight;
+  }
+  const int placed = static_cast<int>(averaged.rotations.size() - averaged.unplaced.size());
+  const int loops = averaged.edgesUsed - (placed - averaged.pieces);
+  if (loops <= 0) return kPairUsuallyOutDeg;
+  // What all the loops fail to close by together, for a pair of the usual weight. A loop is out about three
+  // axes, so it says as much as three guesses.
+  const double shown = misfit * averaged.edgesUsed / weight;
+  return std::sqrt((kPairUsuallyOutDeg * kPairUsuallyOutDeg + 3.0 * shown) / (1.0 + 3.0 * loops));
+}
+
+// The turn the sensor reports between every two neighbours that no chain of pairs joins, or that the pairs
+// leave far from it, as `averaged` has them. Between the two and not from north, because what is wrong with
+// one is mostly wrong with the other too. It counts for less the more exact the pairs are.
+std::vector<RelativeRotation> SensedBetween(const std::vector<Quat>& anchors,
+                                            const std::vector<RelativeRotation>& pairs,
+                                            const AveragedRotations& averaged,
+                                            const Intrinsics& lens) {
+  const double exact = PairsOutDeg(pairs, averaged) / kPairUsuallyOutDeg;
+  const double counts = kSensedCounts * std::min(1.0, exact * exact);
+  Joined joined(anchors.size());
+  for (const RelativeRotation& pair : pairs) joined.Join(pair);
+  // Neighbours are frames that look within the narrower field of view of each other.
+  const double reach = 2.0 * std::atan(std::min(lens.width / lens.fx, lens.height / lens.fy) / 2.0);
+  std::vector<RelativeRotation> sensed;
+  for (int32_t a = 0; a < static_cast<int32_t>(anchors.size()); ++a) {
+    const Quat& first = anchors[static_cast<size_t>(a)];
+    if (!IsUsableRotation(first)) continue;
+    for (int32_t b = a + 1; b < static_cast<int32_t>(anchors.size()); ++b) {
+      const Quat& second = anchors[static_cast<size_t>(b)];
+      if (!IsUsableRotation(second)) continue;
+      if (AngleBetweenDirections(Direction(first), Direction(second)) >= reach) continue;
+      RelativeRotation turn{a, b, {}, counts};
+      turn.rotation = Between(anchors, turn);
+      if (joined.Root(a) == joined.Root(b) &&
+          DegreesFrom(averaged.rotations, turn) < kSensedSilentDeg) {
+        continue;
+      }
+      sensed.push_back(turn);
+    }
+  }
+  return sensed;
+}
+
+// The pairs, and what the sensor says beside them, solved together, and then again with each of the
+// sensor's turns counting for less the further the first answer leaves it. `sensed` is left with what each
+// then counted for.
+AveragedRotations SolveWithSensor(const std::vector<RelativeRotation>& pairs,
+                                  const std::vector<Quat>& anchors,
+                                  std::vector<RelativeRotation>* sensed) {
+  std::vector<RelativeRotation> all = pairs;
+  all.insert(all.end(), sensed->begin(), sensed->end());
+  AveragedRotations averaged = AverageRotations(all, anchors, kPriorWeight);
+  if (!averaged.valid || sensed->empty()) return averaged;
+  for (size_t e = 0; e < sensed->size(); ++e) {
+    RelativeRotation& turn = (*sensed)[e];
+    const double out = DegreesFrom(averaged.rotations, turn) / kSensedDoubtDeg;
+    turn.weight /= (1.0 + out * out) * (1.0 + out * out);
+    all[pairs.size() + e] = turn;
+  }
+  return AverageRotations(all, anchors, kPriorWeight);
+}
+
 // The solve under one focal scale, and how far it leaves the pairs refitted under it.
 struct FocalTrial {
   double costDeg2 = std::numeric_limits<double>::infinity();
-  // Each scored edge's error as a rotation vector in degrees, and the inverse of its pair's
-  // information about its own rotation: what the precision of a least is read from.
+  // Each scored edge's error as a rotation vector in degrees, then each of the sensor's turns', and the
+  // inverse of each pair's information about its own rotation: what the precision of a least is read
+  // from.
   std::vector<cv::Vec3d> errorsDeg;
   std::vector<cv::Matx33d> spreads;
-  // The pairs' own residual per match and axis, in square degrees, after each Kabsch fit: each
-  // scored pair's, and all of them pooled.
-  std::vector<double> residualsDeg2;
+  // The pairs' own residual per match and axis, in square degrees, after each Kabsch fit.
   double residualDeg2 = std::numeric_limits<double>::infinity();
 };
 
@@ -876,6 +1018,7 @@ struct ScoredEdge {
 // that no scale is cheap for having lost some.
 FocalTrial TryFocalScale(double scale, const Intrinsics& initial,
                          std::vector<RelativeRotation> edges, const std::vector<ScoredEdge>& scored,
+                         const std::vector<RelativeRotation>& sensed,
                          const std::vector<Quat>& anchors) {
   const Intrinsics lens = ScaledLens(initial, scale);
   FocalTrial trial;
@@ -888,30 +1031,28 @@ FocalTrial TryFocalScale(double scale, const Intrinsics& initial,
     edges[at.edge].rotation = FromMatrix(fitted);
     // Two coordinates a match, three spent on the rotation.
     cv::Matx33d information = cv::Matx33d::zeros();
-    double own = 0.0;
     for (size_t i = 0; i < from.size(); ++i) {
       const cv::Vec3d seen(to[i].x, to[i].y, to[i].z);
       const cv::Vec3d moved = fitted * cv::Vec3d(from[i].x, from[i].y, from[i].z);
       const double deg =
           std::acos(std::clamp(moved.dot(seen), -1.0, 1.0)) * 180.0 / std::numbers::pi;
-      own += deg * deg;
+      squares += deg * deg;
       information += cv::Matx33d::eye() - seen * seen.t();
     }
-    squares += own;
     freedoms += 2.0 * static_cast<double>(from.size()) - 3.0;
-    trial.residualsDeg2.push_back(own / (2.0 * static_cast<double>(from.size()) - 3.0));
     trial.spreads.push_back(information.inv());
   }
   trial.residualDeg2 = squares / freedoms;
+  std::vector<RelativeRotation> judged;
+  for (const ScoredEdge& at : scored) judged.push_back(edges[at.edge]);
+  judged.insert(judged.end(), sensed.begin(), sensed.end());
+  edges.insert(edges.end(), sensed.begin(), sensed.end());
   const AveragedRotations averaged = AverageRotations(edges, anchors, kPriorWeight);
   if (!averaged.valid) return trial;
   double sum = 0.0;
   double weights = 0.0;
-  for (const ScoredEdge& at : scored) {
-    const RelativeRotation& edge = edges[at.edge];
-    const Quat solved =
-        Normalize(Multiply(Conjugate(averaged.rotations[static_cast<size_t>(edge.to)]),
-                           averaged.rotations[static_cast<size_t>(edge.from)]));
+  for (const RelativeRotation& edge : judged) {
+    const Quat solved = Between(averaged.rotations, edge);
     const double deg = AngleBetween(solved, edge.rotation) * 180.0 / std::numbers::pi;
     sum += edge.weight * deg * deg;
     weights += edge.weight;
@@ -927,79 +1068,26 @@ FocalTrial TryFocalScale(double scale, const Intrinsics& initial,
   return trial;
 }
 
-// How far noise could have moved the least, as a standard deviation in log scale: each pair's noise,
-// through what its matches say of its rotation, over how fast the pairs' errors move with the scale.
-//
-// Each pair's own noise, because the solve pushes a loop's misfit onto its lightest pair and a pool
-// would hide that pair's. Never below the pool, because three matches can agree by luck. A pair
-// measured twice counts once: the two share their matches, so their noise is one noise.
+// How far noise could have moved the least, as a standard deviation in log scale: the matches' noise,
+// through what each pair's matches say of its rotation, over how fast the errors move with the scale. The
+// sensor's turns have no matches to read a noise from, and are taken to be out by what they are doubted at.
 double FocalScaleSpread(const FocalTrial& best, const FocalTrial& shorter, const FocalTrial& longer,
-                        const std::vector<RelativeRotation>& edges,
-                        const std::vector<ScoredEdge>& scored) {
-  std::map<std::pair<int32_t, int32_t>, int> measured;
-  for (const ScoredEdge& at : scored) {
-    ++measured[std::minmax(edges[at.edge].from, edges[at.edge].to)];
-  }
+                        const std::vector<RelativeRotation>& judged) {
   double noise = 0.0;
   double signal = 0.0;
-  for (size_t e = 0; e < scored.size(); ++e) {
-    const RelativeRotation& edge = edges[scored[e].edge];
-    const double weight = edge.weight;
-    const double variance = std::max(best.residualsDeg2.at(e), best.residualDeg2) *
-                            static_cast<double>(measured[std::minmax(edge.from, edge.to)]);
-    // Checked access: a trial that was not scored stopped before it had an error for every edge,
-    // and is refused before this is reached; reaching it anyway is `Internal`, not a stray read.
+  for (size_t e = 0; e < judged.size(); ++e) {
+    const double weight = judged[e].weight;
     const cv::Vec3d moves =
         (longer.errorsDeg.at(e) - shorter.errorsDeg.at(e)) * (1.0 / (2.0 * kPrecisionStep));
-    noise += weight * weight * variance * moves.dot(best.spreads.at(e) * moves);
+    const double through = e < best.spreads.size()
+                               ? best.residualDeg2 * moves.dot(best.spreads[e] * moves)
+                               : kSensedDoubtDeg * kSensedDoubtDeg * moves.dot(moves);
+    noise += weight * weight * through;
     signal += weight * moves.dot(moves);
   }
   if (!(signal > 0.0)) return std::numeric_limits<double>::infinity();
   return std::sqrt(noise) / signal;
 }
-
-// How far the least moves, in log scale, when every pair is refitted under `misread`: the change in
-// each pair's error, projected on how the errors move with the scale.
-double FocalScaleShift(const FocalTrial& best, const FocalTrial& misread, const FocalTrial& shorter,
-                       const FocalTrial& longer, const std::vector<RelativeRotation>& edges,
-                       const std::vector<ScoredEdge>& scored) {
-  double pull = 0.0;
-  double signal = 0.0;
-  for (size_t e = 0; e < scored.size(); ++e) {
-    const double weight = edges[scored[e].edge].weight;
-    const cv::Vec3d moves =
-        (longer.errorsDeg.at(e) - shorter.errorsDeg.at(e)) * (1.0 / (2.0 * kPrecisionStep));
-    pull += weight * moves.dot(misread.errorsDeg.at(e) - best.errorsDeg.at(e));
-    signal += weight * moves.dot(moves);
-  }
-  if (!(signal > 0.0)) return std::numeric_limits<double>::infinity();
-  return std::abs(pull) / signal;
-}
-
-// Which frames the pairs seen so far join.
-class Joined {
- public:
-  explicit Joined(size_t frames) : parent_(frames) {
-    for (size_t i = 0; i < frames; ++i) parent_[i] = static_cast<int32_t>(i);
-  }
-
-  // The frame that stands for all of those joined to this one.
-  int32_t Root(int32_t i) const {
-    while (parent_[static_cast<size_t>(i)] != i) i = parent_[static_cast<size_t>(i)];
-    return i;
-  }
-
-  // Whether the pair joins two frames that nothing had joined.
-  bool Join(const RelativeRotation& edge) {
-    const int32_t from = Root(edge.from);
-    const int32_t to = Root(edge.to);
-    parent_[static_cast<size_t>(from)] = to;
-    return from != to;
-  }
-
- private:
-  std::vector<int32_t> parent_;
-};
 
 // Whether the pairs close a loop, counting two between the same frames once. On an open chain the
 // priors' pull alone gives the cost a least, and it sits where their errors put it.
@@ -1058,12 +1146,6 @@ constexpr double kChecked = 0.01;
 // wrong. Past this share the two are taken to be such a pair.
 constexpr double kAsLikelyAnother = 0.9;
 
-double DegreesFromSolved(const RelativeRotation& edge, const AveragedRotations& averaged) {
-  const Quat solved = Multiply(Conjugate(averaged.rotations[static_cast<size_t>(edge.to)]),
-                               averaged.rotations[static_cast<size_t>(edge.from)]);
-  return AngleBetween(Normalize(solved), edge.rotation) * 180.0 / std::numbers::pi;
-}
-
 // A pair the others contradict, as an index among the edges, and whether another could as well be the one
 // that is wrong.
 struct Contradicted {
@@ -1078,9 +1160,11 @@ struct Contradicted {
  * most of it to its lighter neighbours. A pair is judged by how far it would be from a solve made
  * without it, which near a solution is what it is left over the share of the say the others have.
  * They have none where it is all that joins two pieces. The one to leave out is the one whose loss
- * takes most out of the error of the whole solve.
+ * takes most out of the error of the whole solve. One that is `cleared` is still counted among the
+ * others, and never the answer.
  */
 std::optional<Contradicted> MostContradicted(const std::vector<RelativeRotation>& edges,
+                                             const std::vector<bool>& cleared,
                                              const AveragedRotations& averaged) {
   const cv::Mat_<double> give = Give(edges, averaged.rotations.size());
   if (give.empty()) return std::nullopt;
@@ -1099,9 +1183,10 @@ std::optional<Contradicted> MostContradicted(const std::vector<RelativeRotation>
     const double share = 1.0 - edge.weight * Parted(give, edge, edge);
     if (share < kChecked) continue;
     othersShare[e] = share;
-    const double leftDeg = DegreesFromSolved(edge, averaged);
+    const double leftDeg = DegreesFrom(averaged.rotations, edge);
     const double apartDeg = leftDeg / share;
     disagreements.push_back(apartDeg);
+    if (cleared[e]) continue;
     const double relieved = edge.weight * leftDeg * apartDeg;
     if (relieved > relief) {
       relief = relieved;
@@ -1127,7 +1212,9 @@ std::optional<Contradicted> MostContradicted(const std::vector<RelativeRotation>
 
 // The focal scale the pairs close best under, or none where they do not say it precisely. A pair alone
 // cannot: its pixels fit as well within a few percent of the truth, where a ring fails to close by three
-// degrees a percent. So the search is over the solve and not over any pair (ADR 0066).
+// degrees a percent. So the search is over the solve and not over any pair (ADR 0066). What the sensor
+// says of neighbours that no pair joins closes the rings that have a gap: coarsely, but a pair that
+// spans the wrong angle under a wrong lens does so a tenth out (ADR 0110).
 //
 // Scored on the pairs whose frames the solve placed, and on the matches with a direction at the
 // shortest focal length searched, so every scale is scored on the same evidence. A pair left with
@@ -1137,6 +1224,7 @@ std::optional<double> FitFocalScale(const Intrinsics& initial,
                                     const std::vector<const PairwiseResult*>& sources,
                                     const std::vector<Shape>& shapes,
                                     const std::vector<Quat>& anchors,
+                                    const std::vector<RelativeRotation>& sensed,
                                     const AveragedRotations& averaged) {
   std::vector<bool> unplaced(anchors.size(), false);
   for (const int32_t i : averaged.unplaced) unplaced[static_cast<size_t>(i)] = true;
@@ -1165,13 +1253,17 @@ std::optional<double> FitFocalScale(const Intrinsics& initial,
     scoredEdges.push_back(edges[e]);
     scored.push_back(std::move(at));
   }
-  if (!ClosesALoop(scoredEdges, anchors.size())) return std::nullopt;
+  if (scored.empty()) return std::nullopt;
+  std::vector<RelativeRotation> judged = std::move(scoredEdges);
+  judged.insert(judged.end(), sensed.begin(), sensed.end());
+  if (!ClosesALoop(judged, anchors.size())) return std::nullopt;
 
   // One trial that cannot be scored is no answer: tangential distortion can take a match's direction
   // at one scale and give it back at the next, and the search would settle at the edge of that gap.
   bool everyTrialScored = true;
   const auto trial = [&](double logScale, const Intrinsics& under) {
-    FocalTrial scoredTrial = TryFocalScale(std::exp(logScale), under, edges, scored, anchors);
+    FocalTrial scoredTrial =
+        TryFocalScale(std::exp(logScale), under, edges, scored, sensed, anchors);
     if (!std::isfinite(scoredTrial.costDeg2)) everyTrialScored = false;
     return scoredTrial;
   };
@@ -1203,27 +1295,10 @@ std::optional<double> FitFocalScale(const Intrinsics& initial,
   const double bestScale = std::exp(bestLog);
   const FocalTrial shorter = trial(bestLog - kPrecisionStep, initial);
   const FocalTrial longer = trial(bestLog + kPrecisionStep, initial);
-  // The lens misread at the frame's furthest corner, by a k1 it does not carry. Furthest out as a
-  // direction, which under tangential distortion is not always the furthest in pixels.
-  const Intrinsics found = ScaledLens(initial, bestScale);
-  double corner = 0.0;
-  for (const double x : {0.0, static_cast<double>(found.width)}) {
-    for (const double y : {0.0, static_cast<double>(found.height)}) {
-      const UnprojectedDirection at = Unproject(found, Pixel{x, y});
-      // Camera space looks down -Z.
-      if (at.valid)
-        corner = std::max(corner, std::hypot(at.direction.x, at.direction.y) / -at.direction.z);
-    }
-  }
-  if (corner == 0.0) return std::nullopt;
-  Intrinsics misreadLens = initial;
-  misreadLens.k1 += kLensModel / (corner * corner * corner);
-  const FocalTrial misread = trial(bestLog, misreadLens);
   if (!everyTrialScored) return std::nullopt;
   // Rising on both sides, so an end of the bracket with the cost lower still past it is no least.
   const bool least = shorter.costDeg2 > best.costDeg2 && longer.costDeg2 > best.costDeg2;
-  const double unsure = std::hypot(FocalScaleSpread(best, shorter, longer, edges, scored),
-                                   FocalScaleShift(best, misread, shorter, longer, edges, scored));
+  const double unsure = FocalScaleSpread(best, shorter, longer, judged);
   if (!least || !(unsure <= kFocalPrecision)) return std::nullopt;
   return bestScale;
 }
@@ -1298,17 +1373,21 @@ std::optional<std::string_view> AcceptedPairDefect(const PairwiseResult& pair, c
 struct BelievedPairs {
   std::vector<RelativeRotation> edges;
   std::vector<const PairwiseResult*> sources;  // parallel to `edges`: what each was read from
+  std::vector<bool>
+      cleared;  // parallel too: contradicted by the others, and borne out by the sensor
   size_t leftOut = 0;
 
   void Add(const RelativeRotation& edge, const PairwiseResult* source) {
     edges.push_back(edge);
     sources.push_back(source);
+    cleared.push_back(false);
   }
 
   void Remove(size_t at) {
     const auto place = static_cast<std::ptrdiff_t>(at);
     edges.erase(edges.begin() + place);
     sources.erase(sources.begin() + place);
+    cleared.erase(cleared.begin() + place);
   }
 };
 
@@ -1355,8 +1434,24 @@ BelievedPairs PairsUnder(const Intrinsics& lens, BelievedPairs pairs,
   return pairs;
 }
 
-// Leaves out the pairs the others contradict, and solves again without them. One at a time, because the
-// worst wrong pair bends what the others are judged against.
+// Whether the sensor is clearly nearer to what a pair says than to what the others make of its two frames
+// without it. All of a ring's small errors meet at the one link that is taken away, so a right pair can look as
+// far out as a wrong one, and leaving it out tears the ring open there. The sensor is out by degrees and
+// not by the sum of a ring's.
+bool SensorBearsOut(const RelativeRotation& pair, const AveragedRotations& others,
+                    const std::vector<Quat>& anchors) {
+  if (!IsUsableRotation(anchors[static_cast<size_t>(pair.from)]) ||
+      !IsUsableRotation(anchors[static_cast<size_t>(pair.to)])) {
+    return false;
+  }
+  const Quat sensed = Between(anchors, pair);
+  return AngleBetween(Between(others.rotations, pair), sensed) -
+             AngleBetween(pair.rotation, sensed) >
+         kSensedSilentDeg * std::numbers::pi / 180.0;
+}
+
+// Leaves out the pairs that the others and the sensor both contradict, and solves again without them. One
+// at a time, because the worst wrong pair bends what the others are judged against.
 //
 // Where nothing says which of several is wrong, all of them stay. But one of those is set aside until the
 // rest are judged, since what the wrong one bends would hide the next.
@@ -1365,21 +1460,57 @@ void LeaveOutWrongPairs(const std::vector<Quat>& anchors, BelievedPairs* pairs,
   const size_t most = pairs->edges.size() / kPairsToOneWrong;
   BelievedPairs setAside;
   while (averaged->valid && pairs->leftOut < most) {
-    const std::optional<Contradicted> worst = MostContradicted(pairs->edges, *averaged);
+    const std::optional<Contradicted> worst =
+        MostContradicted(pairs->edges, pairs->cleared, *averaged);
     if (!worst) break;
     const size_t at = worst->edge;
+    BelievedPairs others = *pairs;
+    others.Remove(at);
+    AveragedRotations without = AverageRotations(others.edges, anchors, kPriorWeight);
+    if (without.valid && SensorBearsOut(pairs->edges[at], without, anchors)) {
+      pairs->cleared[at] = true;
+      continue;
+    }
     if (worst->orAnother) {
       setAside.Add(pairs->edges[at], pairs->sources[at]);
     } else {
-      ++pairs->leftOut;
+      ++others.leftOut;
     }
-    pairs->Remove(at);
-    *averaged = AverageRotations(pairs->edges, anchors, kPriorWeight);
+    *pairs = std::move(others);
+    *averaged = std::move(without);
   }
   for (size_t i = 0; i < setAside.edges.size(); ++i) {
     pairs->Add(setAside.edges[i], setAside.sources[i]);
   }
   if (!setAside.edges.empty()) *averaged = AverageRotations(pairs->edges, anchors, kPriorWeight);
+}
+
+// The answer to `pairs` with what the sensor says of the neighbours they do not join. What is reported of
+// it is what the pairs alone came to, `averaged`: the sensor holds pieces beside each other and does not
+// make one of them, and an error is a pair's.
+AveragedRotations HeldBySensor(const std::vector<RelativeRotation>& pairs,
+                               const std::vector<Quat>& anchors, const Intrinsics& lens,
+                               AveragedRotations averaged) {
+  std::vector<RelativeRotation> sensed = SensedBetween(anchors, pairs, averaged, lens);
+  if (sensed.empty()) return averaged;
+  AveragedRotations held = SolveWithSensor(pairs, anchors, &sensed);
+  if (!held.valid) return averaged;
+  averaged.rotations = std::move(held.rotations);
+  averaged.ambiguous = std::move(held.ambiguous);
+  averaged.converged = held.converged;
+  std::vector<double> errors;
+  for (const RelativeRotation& pair : pairs) {
+    const auto placed = [&](int32_t i) {
+      return !std::binary_search(averaged.unplaced.begin(), averaged.unplaced.end(), i);
+    };
+    if (placed(pair.from)) errors.push_back(DegreesFrom(averaged.rotations, pair));
+  }
+  if (!errors.empty()) {
+    std::sort(errors.begin(), errors.end());
+    averaged.medianEdgeErrorDeg = errors[errors.size() / 2];
+    averaged.maxEdgeErrorDeg = errors.back();
+  }
+  return averaged;
 }
 
 // The solver's answer with each frame called by its name.
@@ -1454,16 +1585,18 @@ Result<GlobalSolution> FeatureRegistrationEngine::Solve(std::span<const Pairwise
 
   BelievedPairs believed = accepted.value;
   AveragedRotations averaged = AverageRotations(believed.edges, frames.anchors, kPriorWeight);
-  LeaveOutWrongPairs(frames.anchors, &believed, &averaged);
 
-  // Every accepted pair is judged again under the lens fitted, and those left out before are too. Under a
-  // guess a few percent out, the right pairs of a capture that is not a whole sphere contradict each other
-  // by a degree, and a wrong pair can look like the rest. Where that changes which are believed, the fit is
-  // made once more.
+  // The lens before the pairs. Under one a tenth out a ring's pairs do not add up to a full turn, and the
+  // ones that close it look wrong. So it is fitted to all of them, they are judged under it, and where that
+  // leaves one out it is fitted once more.
+  constexpr int kMostFits = 2;
   std::optional<double> scale;
-  for (int round = 0; round < 2; ++round) {
-    const std::optional<double> fitted = FitFocalScale(initial, believed.edges, believed.sources,
-                                                       frames.shapes, frames.anchors, averaged);
+  for (int round = 0; round < kMostFits; ++round) {
+    std::vector<RelativeRotation> sensed =
+        SensedBetween(frames.anchors, believed.edges, averaged, initial);
+    (void)SolveWithSensor(believed.edges, frames.anchors, &sensed);
+    const std::optional<double> fitted = FitFocalScale(
+        initial, believed.edges, believed.sources, frames.shapes, frames.anchors, sensed, averaged);
     if (!fitted) break;
     scale = fitted;
     const std::vector<const PairwiseResult*> fittedOn = std::move(believed.sources);
@@ -1475,11 +1608,14 @@ Result<GlobalSolution> FeatureRegistrationEngine::Solve(std::span<const Pairwise
       break;
     }
   }
+  if (!scale) LeaveOutWrongPairs(frames.anchors, &believed, &averaged);
   // Everything the solver refuses is refused above with its reason.
   if (!averaged.valid) {
     return Err<GlobalSolution>(StatusCode::Internal, kComponent,
                                "the rotation solver refused input this engine had checked");
   }
+
+  averaged = HeldBySensor(believed.edges, frames.anchors, initial, std::move(averaged));
 
   GlobalSolution solution = NameFrames(averaged, priors);
   solution.pairsLeftOut = static_cast<int32_t>(believed.leftOut);

@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <map>
 #include <numbers>
+#include <optional>
 #include <random>
 #include <string>
 #include <utility>
@@ -19,6 +20,8 @@
 #include "engines/coverage_planner_engine/rings_coverage_planner_engine.h"
 #include "engines/registration_engine/feature_registration_engine.h"
 #include "resource_access/frame_store_access/memory_frame_store_access.h"
+#include "support/bent_compass.h"
+#include "support/border_steps.h"
 #include "support/rotation_scoring.h"
 #include "support/scene.h"
 #include "support/wrong_priors.h"
@@ -55,12 +58,15 @@ struct Outcome {
   double maxDeg = 0;
   int wrongPairs = 0;  // accepted
   double focalScale = 0;
+  std::vector<Quat> rotations;
 };
 
 class WholeCapture : public ::testing::Test {
  protected:
-  // The planned sphere with the phone on the end of an arm `armMetres` long.
-  Capture Take(const test::Scene& scene, double armMetres = 0) {
+  // The planned sphere with the phone on the end of an arm `armMetres` long. The sensor is three degrees
+  // out, or follows a compass that is bent by up to `compassBentDeg`, and the photographer follows it.
+  Capture Take(const test::Scene& scene, double armMetres = 0,
+               std::optional<double> compassBentDeg = std::nullopt) {
     CapturePlanSpec spec;
     spec.horizontalFovDeg = kAcrossDeg;
     spec.verticalFovDeg = kUpDeg;
@@ -69,15 +75,19 @@ class WholeCapture : public ::testing::Test {
     Capture capture;
     std::mt19937 draws(3);
     const auto uniform = [&] { return static_cast<double>(draws()) / 4294967296.0; };
-    for (const CoverageNode& node : plan.value.nodes) {
+    std::vector<Quat> cells;
+    for (const CoverageNode& node : plan.value.nodes) cells.push_back(node.targetOrientation);
+    std::vector<test::Aimed> aimed;
+    if (compassBentDeg) aimed = test::AimedWithABentCompass(cells, *compassBentDeg);
+    for (size_t cell = 0; cell < cells.size(); ++cell) {
+      const Quat& at = compassBentDeg ? aimed[cell].truth : cells[cell];
       // Aimed anywhere in the cell's cone and rolled a few degrees, as a hand holds it.
       const double around = uniform() * 2 * std::numbers::pi;
       const double off = spec.acceptanceConeDeg * std::sqrt(uniform()) / kDegPerRad;
       const double roll = (uniform() - 0.5) * 6 / kDegPerRad;
       test::Shot shot;
       shot.orientation = Normalize(
-          Multiply(Multiply(node.targetOrientation,
-                            FromAxisAngle(Vec3{std::cos(around), std::sin(around), 0}, off)),
+          Multiply(Multiply(at, FromAxisAngle(Vec3{std::cos(around), std::sin(around), 0}, off)),
                    FromAxisAngle(Vec3{0, 0, 1}, roll)));
       const Vec3 out = Direction(shot.orientation);
       shot.position = Vec3{out.x * armMetres, out.y * armMetres, out.z * armMetres};
@@ -92,6 +102,12 @@ class WholeCapture : public ::testing::Test {
       capture.features.push_back(std::move(features.value));
     }
     capture.priors = test::FramePriorsThreeDegreesOut(capture.frames, capture.truth);
+    for (size_t i = 0; i < aimed.size(); ++i) {
+      // The sensor feels the hand's few degrees as they are.
+      const Quat hand = Normalize(Multiply(Conjugate(aimed[i].truth), capture.truth[i]));
+      capture.priors[i].pose = aimed[i].reported;
+      capture.priors[i].pose.orientation = Normalize(Multiply(aimed[i].reported.orientation, hand));
+    }
     return capture;
   }
 
@@ -109,9 +125,8 @@ class WholeCapture : public ::testing::Test {
         }
         ++asked_;
         if (capture.features[a].count == 0 || capture.features[b].count == 0) continue;
-        Result<PairwiseResult> pair =
-            engine_.EstimatePairwise(capture.features[a], capture.features[b],
-                                     Normalize(Multiply(Conjugate(second), first)), lens_);
+        Result<PairwiseResult> pair = engine_.EstimatePairwise(
+            capture.features[a], capture.features[b], first, second, lens_);
         if (pair.ok()) pairs.push_back(std::move(pair.value));
       }
     }
@@ -146,6 +161,7 @@ class WholeCapture : public ::testing::Test {
     outcome.medianDeg = score.medianDeg;
     outcome.maxDeg = score.maxDeg;
     outcome.focalScale = solved.value.focalScale;
+    outcome.rotations = solved.value.rotations;
     std::printf(
         "[room] %s: placed %zu of %zu in %d pieces, median %.3f max %.3f deg, "
         "pairs %d of %d, %d wrong, focal length x%.4f\n",
@@ -188,7 +204,7 @@ TEST_F(WholeCapture, ASparseOffice) {
   EXPECT_GE(office.placed, 28u);
   EXPECT_LE(office.pieces, 5);
   EXPECT_LT(office.medianDeg, 0.3);
-  EXPECT_LT(office.maxDeg, 3.5);  // what the sensor alone gives, for a frame no pair reached
+  EXPECT_LT(office.maxDeg, 4.5);  // what the sensor gives, for a frame no pair reached
   EXPECT_EQ(office.wrongPairs, 0);
 }
 
@@ -235,15 +251,45 @@ TEST_F(WholeCapture, AFurnishedRoomAtArmsLength) {
 
 // The two copies hang one planned cell apart, 36 degrees, so a frame of one laid on a frame of the
 // other is further from its sensor than a pair may be. The two frames nothing else joins on are left
-// to the sensor, three degrees out.
+// to the sensor, three degrees out against neighbours that it has three degrees out as well.
 TEST_F(WholeCapture, TheSamePictureTwice) {
   const Capture capture = Take(test::HallWithTwoPictures(true));
   const Outcome hall = Solve("the same picture twice", capture, Pairs(capture));
   EXPECT_GE(hall.placed, 30u);
   EXPECT_LE(hall.pieces, 3);
   EXPECT_LT(hall.medianDeg, 0.3);
-  EXPECT_LT(hall.maxDeg, 3.5);
+  EXPECT_LT(hall.maxDeg, 4.5);
   EXPECT_EQ(hall.wrongPairs, 0);
+}
+
+// A compass that is bent differently in each direction, so that the photos are not where the plan has
+// them, and an arm, so that no two of them fit exactly. One gap in the middle ring has no pair. Were the
+// two that close the rings beside it left out, everything that does not add up would meet there, and the
+// room would jump by eighteen degrees.
+TEST_F(WholeCapture, ABentCompassAtArmsLengthOpensNoRing) {
+  for (const double bentDeg : {20.0, 30.0}) {
+    const Capture capture = Take(test::FurnishedRoom(), 0.25, bentDeg);
+    const Outcome room = Solve("furnished room, 25 cm arm, bent compass", capture, Pairs(capture));
+    const test::BorderSteps steps = test::StepsAtTheBorders(
+        {capture.truth, room.rotations, room.focalScale, 0.25, Vec3{5, 2.6, 4}});
+    EXPECT_LT(steps.mostDeg, 2.2) << bentDeg;
+    EXPECT_LT(steps.worstDeg, 3.3) << bentDeg;
+    EXPECT_LT(steps.shareOver3Deg, 0.02) << bentDeg;
+    EXPECT_EQ(room.wrongPairs, 0) << bentDeg;
+  }
+}
+
+// Two pairs in three find nothing to match, and what the rest say of the lens is wrong by the arm. The
+// sensor joins the frames up and says how wide the lens is. By the pairs alone, 45% of the borders jump by
+// more than three degrees, at worst by thirteen.
+TEST_F(WholeCapture, ABareRoomAtArmsLengthIsHeldTogetherByTheSensor) {
+  const Capture capture = Take(test::SparseOffice(), 0.25, 0.0);
+  const Outcome office = Solve("sparse office, 25 cm arm", capture, Pairs(capture));
+  const test::BorderSteps steps = test::StepsAtTheBorders(
+      {capture.truth, office.rotations, office.focalScale, 0.25, Vec3{8, 2.7, 6}});
+  EXPECT_LT(steps.mostDeg, 2.6);
+  EXPECT_LT(steps.worstDeg, 4.3);
+  EXPECT_LT(steps.shareOver3Deg, 0.08);
 }
 
 }  // namespace

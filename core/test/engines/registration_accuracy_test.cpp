@@ -120,7 +120,7 @@ TEST_P(Accuracy, ConsecutiveFramesOfARingRegisterToWithinTheStatedBound) {
     const Quat prior = test::PairPriorThreeDegreesOut(dataset.value.frames[at - 1].trueRotation,
                                                       dataset.value.frames[at].trueRotation);
     const Result<PairwiseResult> pair =
-        engine.EstimatePairwise(sets[at - 1], sets[at], prior, dataset.value.lens);
+        engine.EstimatePairwise(sets[at - 1], sets[at], prior, Quat{}, dataset.value.lens);
     if (!pair.ok() || !pair.value.accepted) {
       ++unregistered;
       // The truth carried forward flatters the score, so how many steps this was is asserted below.
@@ -343,7 +343,7 @@ TEST_P(Accuracy, AFocalLengthOutIsFittedFromTheRing) {
       const size_t a = static_cast<size_t>(at);
       const size_t b = static_cast<size_t>((at + 1) % kFrames);
       const Result<PairwiseResult> pair = engine.EstimatePairwise(
-          sets[a], sets[b], test::PairPriorThreeDegreesOut(truth[a], truth[b]), guess);
+          sets[a], sets[b], test::PairPriorThreeDegreesOut(truth[a], truth[b]), Quat{}, guess);
       ASSERT_TRUE(pair.ok()) << scale << " pair " << a << "-" << b << ": " << pair.status.detail;
       pairs.push_back(pair.value);
     }

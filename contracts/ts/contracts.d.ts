@@ -548,8 +548,8 @@ export interface GlobalSolution {
    */
   intrinsics: Intrinsics;
   /**
-   * How much longer the focal length is that the pairs close best under, or one where they do not
-   * say precisely enough (ADR 0066).
+   * How much longer the focal length is that the pairs and the sensor close best under, or one where
+   * they do not say to within 3% (ADR 0066, ADR 0110).
    * Not a measure of the camera, nor a lens to start the next capture from (ADR 0095). It also
    * takes up the length of the arm: a phone held out turns about the person, which moves near
    * things as a longer lens would, and 20 cm in a furnished room reads as 1.12.
@@ -566,7 +566,7 @@ export interface GlobalSolution {
   edgesUsed: number;
   /**
    * How many accepted pairs were left out because the others agree with each other and not with
-   * them (ADR 0095). Never one that is all that joins two pieces, since nothing contradicts it.
+   * them, and the sensor does not take their side (ADR 0095). Never one that is all that joins two pieces, since nothing contradicts it.
    */
   pairsLeftOut: number;
   /**
@@ -577,8 +577,8 @@ export interface GlobalSolution {
   priorsUsed: number;
   /**
    * How many pieces the accepted pairs join the placed frames into. Only the priors place one piece
-   * against another, so above one the answer has seams that are degrees out, and no other figure
-   * says so. A frame placed on its prior alone is a piece of one.
+   * against another, each by the turns to its neighbours, so above one the answer has seams that are
+   * degrees out, and no other figure says so. A frame placed on its prior alone is a piece of one.
    */
   pieces: number;
   /** Frames with no anchored prior that no accepted pair connects to one that has it. */

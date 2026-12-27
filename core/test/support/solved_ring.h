@@ -49,7 +49,7 @@ inline Result<GlobalSolution> SolveRingThreeDegreesOut(IRegistrationEngine& engi
   for (size_t a = 0; a < sets.size(); ++a) {
     const size_t b = (a + 1) % sets.size();
     const Result<PairwiseResult> pair = engine.EstimatePairwise(
-        sets[a], sets[b], PairPriorThreeDegreesOut(truth[a], truth[b]), lens);
+        sets[a], sets[b], PairPriorThreeDegreesOut(truth[a], truth[b]), Quat{}, lens);
     if (!pair.ok()) {
       return Err<GlobalSolution>(
           pair.status.code, "solved_ring",

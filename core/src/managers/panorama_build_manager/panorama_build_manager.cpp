@@ -271,9 +271,8 @@ Status PanoramaBuildManager::EstimatePair(Build& build, size_t index) {
   const FeatureSet& second = build.features[b];
   // A frame with nothing to match is placed by its prior; asking would be refused as malformed.
   if (first.count > 0 && second.count > 0) {
-    const Quat prior =
-        Normalize(Multiply(Conjugate(build.poses[b].orientation), build.poses[a].orientation));
-    auto pair = registration_.EstimatePairwise(first, second, prior, build.lens);
+    auto pair = registration_.EstimatePairwise(first, second, build.poses[a].orientation,
+                                               build.poses[b].orientation, build.lens);
     if (pair.ok()) {
       build.estimated.push_back(std::move(pair.value));
     } else if (pair.status.code != StatusCode::RegistrationFailed) {

@@ -1,6 +1,6 @@
 # 0095 — Spread features, a tight prior, and a solver that drops a wrong pair
 
-**Status:** accepted; supersedes [0067](0067-a-device-keeps-its-lens-and-a-fit-must-beat-it.md); amends
+**Status:** accepted; amended by [0110](0110-the-sensor-is-a-witness-between-neighbours.md); supersedes [0067](0067-a-device-keeps-its-lens-and-a-fit-must-beat-it.md); amends
 [0056](0056-accepted-is-a-weak-edge-not-a-refusal.md),
 [0064](0064-the-solver-chooses-each-pieces-gauge-every-sweep.md),
 [0065](0065-refine-solves-rotations-and-passes-the-lens-through.md) and
