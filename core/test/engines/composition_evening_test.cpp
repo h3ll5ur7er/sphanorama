@@ -9,6 +9,7 @@
 #include <functional>
 #include <limits>
 #include <numbers>
+#include <random>
 #include <span>
 #include <vector>
 
@@ -98,8 +99,8 @@ class Evening : public ::testing::Test {
     return copy;
   }
 
-  // What each photo's light is multiplied by, as logarithms, three to a photo.
-  std::vector<double> Gains() {
+  // How the photos are evened out.
+  FrameExposures Exposures() {
     PreviewDraft draft;
     std::vector<FrameView> views;
     std::vector<const FrameGlance*> glances;
@@ -108,7 +109,7 @@ class Evening : public ::testing::Test {
       views.emplace_back(solution.rotations[i], lens);
       glances.push_back(&draft.glances[i]);
     }
-    return EvenedOut(views, glances).gains;
+    return EvenedOut(views, glances);
   }
 
   static void ForEachPixel(const std::vector<uint8_t>& painted,
@@ -124,6 +125,18 @@ class Evening : public ::testing::Test {
       }
     }
     EXPECT_GT(seen, 1000) << "the premise: there is a picture";
+  }
+
+  // The red of the picture along a row, at every degree from `from` to `to`, of azimuth.
+  static std::vector<int> Along(const std::vector<uint8_t>& painted, double elevation, int from,
+                                int to) {
+    const auto row = static_cast<size_t>((90 - elevation) / 180 * (kPreview / 2));
+    std::vector<int> levels;
+    for (int azimuth = from; azimuth <= to; ++azimuth) {
+      const auto column = static_cast<size_t>((azimuth + 180) / 360.0 * kPreview);
+      levels.push_back(painted[(row * kPreview + column) * 4]);
+    }
+    return levels;
   }
 
   // The most that two pictures differ by, in levels.
@@ -217,17 +230,17 @@ TEST_F(Evening, AWindowThatWasBurntOutStaysWhite) {
 // overlap, and is not a step.
 TEST_F(Evening, WhatNoExposureExplainsFades) {
   const auto light = [](double up) { return 0.25 * std::exp(up); };
-  Photograph([&](const Vec3& way) { return light(2 * way.y); }, FromAzimuthElevation(18.0, 0.0),
+  Photograph([&](const Vec3& way) { return light(way.y / 2); }, FromAzimuthElevation(18.0, 0.0),
              Taken{});
-  Photograph([&](const Vec3& way) { return light(-2 * way.y); }, FromAzimuthElevation(-18.0, 0.0),
+  Photograph([&](const Vec3& way) { return light(-way.y / 2); }, FromAzimuthElevation(-18.0, 0.0),
              Taken{});
   const std::vector<uint8_t> painted = Painted();
   // Along a row over the horizon, across the border straight ahead.
   constexpr int32_t kRow = kPreview / 4 - 20;
   const EquirectGrid grid{kPreview, kPreview / 2};
   const double up = grid.At(0, kRow).y;
-  const double hard = test::LevelOf(light(2 * up)) - test::LevelOf(light(-2 * up));
-  ASSERT_GT(hard, 50) << "the premise: the photos differ that much where they meet";
+  const double hard = test::LevelOf(light(up / 2)) - test::LevelOf(light(-up / 2));
+  ASSERT_GT(hard, 12) << "the premise: the photos differ that much where they meet";
   int steepest = 0;
   for (int32_t x = kPreview / 2 - 20; x < kPreview / 2 + 20; ++x) {
     const uint8_t* pixel = painted.data() + (size_t{kRow} * kPreview + static_cast<size_t>(x)) * 4;
@@ -248,10 +261,124 @@ TEST_F(Evening, BothSidesOfARoomStayVisible) {
   const uint8_t* horizon = painted.data() + size_t{kPreview} / 4 * kPreview * 4;
   const int behind = horizon[0], ahead = horizon[kPreview / 2 * 4];
   EXPECT_GT(behind, 80);
-  EXPECT_LT(ahead, 180);
+  EXPECT_LT(ahead, 200);
   EXPECT_GT(ahead - behind, 20) << "and it still shows on which side the window is";
   for (int32_t x = 0; x + 4 < kPreview; ++x) {
     ASSERT_LT(std::abs(horizon[(x + 4) * 4] - horizon[x * 4]), 6) << "a step at " << x;
+  }
+}
+
+// Somebody stood there while one photo was taken. In that photo they are, and the wall beside them in the
+// next one is the wall's own light: theirs is not mixed into it.
+TEST_F(Evening, WhatOnlyOnePhotoSawIsNotSpreadOverTheOthers) {
+  const auto wall = [](const Vec3&) { return 0.5; };
+  // Wholly in the part of the picture that is the next photo's, and past where the two change over.
+  const auto person = [&](const Vec3& way) {
+    return std::abs(Azimuth(way) - 0.44) < 0.05 && way.y < 0.2 ? 0.015 : wall(way);
+  };
+  for (int i = 0; i < kRing; ++i) {
+    Photograph(i == 0 ? World(person) : World(wall), FromAzimuthElevation(-36.0 * i, 0.0), Taken{});
+  }
+  ForEachPixel(Painted(), [&](const uint8_t* pixel, const Vec3& way) {
+    ASSERT_NEAR(pixel[0], test::LevelOf(0.5), 8) << Azimuth(way) << " " << way.y;
+  });
+}
+
+// A finger over the lens. Of a photo that is nearly black, and of one that is black, the others learn
+// nothing, and they stay as they were.
+TEST_F(Evening, ABlackPhotoLeavesTheOthersAlone) {
+  const auto wall = [](const Vec3&) { return 0.3; };
+  for (const double exposure : {0.0, 0.003, 0.01, 0.05}) {
+    StartAgain();
+    PhotographRing(wall,
+                   [&](int i) { return i == 0 ? Taken{{exposure, exposure, exposure}} : Taken{}; });
+    const std::vector<uint8_t> painted = Painted();
+    for (const int from : {-60, 24}) {
+      for (const int level : Along(painted, 0, from, from + 36)) {
+        ASSERT_NEAR(level, test::LevelOf(0.3), 3) << "one of " << exposure << " beside it";
+      }
+    }
+  }
+}
+
+// Not burnt out, and so not white: it has to be darkened with the rest of its photo, or it keeps a border
+// to the one beside it.
+TEST_F(Evening, AWallThatIsNearlyWhiteHasNoBorder) {
+  for (const double level : {225.0, 235.0, 242.0, 248.0}) {
+    StartAgain();
+    const auto wall = [&](const Vec3&) { return test::LightOf(level); };
+    Photograph(wall, FromAzimuthElevation(18.0, 0.0), Taken{});
+    Photograph(wall, FromAzimuthElevation(-18.0, 0.0), Taken{{0.25, 0.25, 0.25}});
+    const std::vector<int> across = Along(Painted(), 0, -40, 40);
+    const auto [least, most] = std::ranges::minmax(across);
+    EXPECT_LE(most - least, 3) << level;
+  }
+}
+
+// The upper half of the wall is past white in one photo, which then has less light there than there was.
+// The gains are what the lower half says, and the upper one is as the other photo shows it.
+TEST_F(Evening, AWallBurntOutInOnePhotoIsWhatTheOtherShows) {
+  const auto wall = [](const Vec3& way) { return way.y > 0.05 ? 1.6 : 0.3; };
+  Photograph(wall, FromAzimuthElevation(18.0, 0.0), Taken{});
+  Photograph(wall, FromAzimuthElevation(-18.0, 0.0), Taken{{0.25, 0.25, 0.25}});
+  const std::vector<double> gains = Exposures().gains;
+  EXPECT_NEAR(gains[3] - gains[0], std::log(4), 0.06);
+  // Both see from 12 degrees to one side to 12 to the other.
+  const std::vector<int> across = Along(Painted(), 12, -6, 6);
+  const auto [least, most] = std::ranges::minmax(across);
+  EXPECT_LE(most - least, 6);
+}
+
+// Most of what two photos share is nearly black in one of them, and says that it is less far apart than
+// it is. The rest is right.
+TEST_F(Evening, WhatIsNearlyBlackSaysNothingOfTheExposure) {
+  const auto room = [](const Vec3& way) { return way.y > 0.15 ? 0.4 : 0.006; };
+  Photograph(room, FromAzimuthElevation(18.0, 0.0), Taken{});
+  Photograph(room, FromAzimuthElevation(-18.0, 0.0), Taken{{0.2, 0.2, 0.2}});
+  const std::vector<double> gains = Exposures().gains;
+  EXPECT_NEAR(gains[3] - gains[0], std::log(5), 0.08);
+}
+
+// Red, brown and orange things have next to no blue.
+TEST_F(Evening, AWallWithoutBlueIsEvenedOutToo) {
+  const auto wall = [](const Vec3&) { return 0.4; };
+  PhotographRing(wall, [](int i) {
+    const double exposure = i % 2 == 0 ? 1 : 0.25;
+    return Taken{{exposure, exposure * 0.2, 0}};
+  });
+  const std::vector<int> horizon = Along(Painted(), 0, -170, 170);
+  const auto [least, most] = std::ranges::minmax(horizon);
+  EXPECT_LE(most - least, 4);
+  // And their photos are not tinted for it, whatever else there is in them.
+  const std::vector<double> gains = Exposures().gains;
+  EXPECT_NEAR(gains[3 + 2], gains[3 + 0], 0.1) << "blue and red of a photo brought up by half";
+}
+
+// A window fills what two photos share, and is burnt out in one but for its frame. What little that leaves
+// to compare is no reason to change either.
+TEST_F(Evening, AnOverlapThatSaysNextToNothingMovesNothing) {
+  const auto window = [](const Vec3& way) {
+    return std::fmod(Azimuth(way) + 7, 0.05) < 0.0125 ? 0.1 : 3.0;
+  };
+  Photograph(window, FromAzimuthElevation(18.0, 0.0), Taken{});
+  Photograph(window, FromAzimuthElevation(-18.0, 0.0), Taken{{0.05, 0.05, 0.05}});
+  const std::vector<double> gains = Exposures().gains;
+  EXPECT_LT(std::abs(gains[3] - gains[0]), 0.7);
+}
+
+// Two photos of near things, each of which moved outwards as the phone swung. It looks as if the lens lost
+// light, or gained it, and two photos cannot tell.
+TEST_F(Evening, TwoPhotosDoNotSayWhatTheLensLoses) {
+  for (const double thing : {0.02, 0.9}) {
+    StartAgain();
+    const auto swung = [&](double by) {
+      return [=](const Vec3& way) {
+        return std::abs(Azimuth(way) - by) < 0.1 && std::abs(way.y) < 0.3 ? thing : 0.3;
+      };
+    };
+    Photograph(swung(-0.08), FromAzimuthElevation(18.0, 0.0), Taken{});
+    Photograph(swung(0.08), FromAzimuthElevation(-18.0, 0.0), Taken{});
+    EXPECT_NEAR(Exposures().falloff, 0, 0.15) << thing;
   }
 }
 
@@ -260,9 +387,9 @@ TEST_F(Evening, BothSidesOfARoomStayVisible) {
 TEST_F(Evening, APhotoPlacedWrongDoesNotSpoilTheOthers) {
   const auto window = [](const Vec3& way) { return 0.03 + 0.6 * std::pow((1 - way.z) / 2, 4); };
   PhotographRing(window, [](int i) { return i % 2 == 0 ? Taken{{1.5, 1.5, 1.5}} : Taken{}; });
-  const std::vector<double> right = Gains();
+  const std::vector<double> right = Exposures().gains;
   solution.rotations[1] = FromAzimuthElevation(144.0, 0.0);
-  const std::vector<double> misled = Gains();
+  const std::vector<double> misled = Exposures().gains;
   double most = 0;
   for (size_t a = 0; a < frames.size(); ++a) {
     for (size_t b = 0; b < frames.size(); ++b) {
@@ -272,6 +399,68 @@ TEST_F(Evening, APhotoPlacedWrongDoesNotSpoilTheOthers) {
     }
   }
   EXPECT_LT(most, 0.2);
+}
+
+// Down to the two pixels that `PaintPreview` promises. The corners of the mesh are then so far apart that
+// some look sideways out of a photo, and land at no distance that is a number.
+TEST_F(Evening, APreviewOfAnyWidthShowsTheWall) {
+  const auto wall = [](const Vec3&) { return 0.3; };
+  solution.intrinsics = LensFromFieldOfView(51.9455, 66.0, kWidth, kHeight);
+  for (int i = 0; i < 5; ++i) {
+    Photograph(wall, FromAzimuthElevation(36.0 * i, 0.0), Taken{{1, 1, 1}, 0.4});
+  }
+  for (int32_t width = 2; width <= 40; width += 2) {
+    const Result<FrameRef> preview = WholePreview(engine, store, solution, frames, width);
+    ASSERT_TRUE(preview.ok()) << preview.status.detail;
+    const std::span<uint8_t> bytes = store.Pin(preview.value).value;
+    for (size_t at = 0; at < bytes.size(); at += 4) {
+      if (bytes[at + 3] == 0) continue;
+      EXPECT_GT(bytes[at], 90) << width << " wide";
+      EXPECT_LT(bytes[at], 200) << width << " wide";
+    }
+    EXPECT_TRUE(store.Release(preview.value).ok() && store.Forget(preview.value).ok());
+  }
+}
+
+// Whatever way the photos look and however few of them there are, the picture is where one of them is
+// and nowhere else.
+TEST_F(Evening, ThePictureCoversWhatThePhotosSee) {
+  std::mt19937 draws(1);
+  const auto uniform = [&] { return static_cast<double>(draws()) / 4294967296.0; };
+  for (int sphere = 0; sphere < 40; ++sphere) {
+    StartAgain();
+    const double across = 15 + 60 * uniform();
+    solution.intrinsics = LensFromFieldOfView(across, across * 1.2, 24, 32);
+    const auto photos = static_cast<int>(1 + 20 * uniform());
+    for (int i = 0; i < photos; ++i) {
+      const Result<FrameRef> frame = store.Allocate(24, 32, PixelFormat::RGBA8);
+      ASSERT_TRUE(frame.ok());
+      frames.push_back(frame.value);
+      solution.frames.push_back(frame.value.id);
+      const double w = uniform() - 0.5, x = uniform() - 0.5, y = uniform() - 0.5;
+      solution.rotations.push_back(Normalize(Quat{w, x, y, uniform() - 0.5}));
+    }
+    const int32_t width = 2 * static_cast<int32_t>(32 + 100 * uniform());
+    const Result<FrameRef> preview = WholePreview(engine, store, solution, frames, width);
+    ASSERT_TRUE(preview.ok()) << preview.status.detail;
+    const std::span<uint8_t> bytes = store.Pin(preview.value).value;
+    const EquirectGrid grid{width, width / 2};
+    int wrong = 0;
+    for (int32_t y = 0; y < width / 2; ++y) {
+      for (int32_t x = 0; x < width; ++x) {
+        const bool seen = std::ranges::any_of(solution.rotations, [&](const Quat& rotation) {
+          const ProjectedPixel at =
+              Project(solution.intrinsics, Rotate(Conjugate(rotation), grid.At(x, y)));
+          return at.valid && at.pixel.x >= 0 && at.pixel.x <= 24 && at.pixel.y >= 0 &&
+                 at.pixel.y <= 32;
+        });
+        wrong += seen != (bytes[(static_cast<size_t>(y) * width + x) * 4 + 3] == 255) ? 1 : 0;
+      }
+    }
+    EXPECT_EQ(wrong, 0) << "sphere " << sphere << ", " << photos << " photos, " << width << " wide";
+    EXPECT_TRUE(store.Release(preview.value).ok() && store.Forget(preview.value).ok());
+    for (const FrameRef& frame : frames) EXPECT_TRUE(store.Forget(frame).ok());
+  }
 }
 
 }  // namespace

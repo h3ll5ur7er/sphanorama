@@ -37,6 +37,11 @@ inline constexpr double kFineStripesMean = 128.0;
 // hold, above 255.
 Scene Daylit(Scene room);
 
+// `room` with things standing in it, 1.2 m from its middle all round: dark posts as wide as a hand, up to
+// above the eye. Near enough that a phone on the end of an arm sees them in front of another part of the
+// wall in every photo.
+Scene WithPosts(Scene room);
+
 // The light that a level of a scene stands for, 1 at white, and back. A level is what a photo stores,
 // which is sRGB. Written here again, so that a mistake in the core's cannot cancel itself.
 double LightOf(double level);

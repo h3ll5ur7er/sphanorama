@@ -216,27 +216,15 @@ void Settle(const std::vector<FrameView>& views, const Mesh& mesh, PreviewDraft&
   };
   for (int32_t row = 0; row < mesh.rows(); ++row) {
     for (int32_t column = 0; column < mesh.columns(); ++column) {
-      const auto seesAllOfIt = [&](size_t frame) {
-        for (const int32_t down : {0, 1}) {
-          for (const int32_t across : {0, 1}) {
-            // Seen well by the frame itself, which is most of them.
-            if (owners[mesh.Corner(column + across, row + down)] == frame) continue;
-            if (!views[frame - 1].Landing(mesh.Way(column + across, row + down))) return false;
-          }
-        }
-        return true;
-      };
-      // The corners whose frames have a share in this square.
+      // The corners whose frames have a share in this square. Well seen by them all, there is no pixel of
+      // it that none of them sees.
       bool any = false;
       bool whole = true;
-      size_t last = 0;
       for (int32_t down = -1; down <= 2; ++down) {
         for (int32_t across = -1; across <= 2; ++across) {
           const size_t corner = mesh.Corner(column + across, row + down);
-          const size_t frame = owners[corner];
-          any = any || frame != 0;
-          whole = whole && well[corner] && (frame == last || seesAllOfIt(frame));
-          last = frame;
+          any = any || owners[corner] != 0;
+          whole = whole && well[corner];
         }
       }
       if (!any) continue;
@@ -315,7 +303,7 @@ std::array<float, 3> MeanOf(const PinnedFrame& pixels, const FrameRef& frame, co
 struct AtCorner {
   float share = 0;     // of the detail there, one where it is all this frame's
   bool known = false;  // whether the rest is worked out, which it is where a square is painted
-  std::array<float, 3> gain{};
+  SharedLight::Gain gain{};
   // How much of the frame a pixel of the picture covers, in the frame's pixels.
   float across = 1, down = 1;
 };
@@ -325,7 +313,7 @@ class Painter {
   Painter(const std::vector<FrameView>& views, std::span<const FrameGlance* const> glances,
           const ToneTable& tones, const PreviewDraft& draft, const PinnedFrame& picture)
       : views_(views),
-        light_(views, glances, draft.gains, draft.falloff),
+        light_(views, glances, draft.exposures),
         tones_(tones),
         draft_(draft),
         picture_(picture),
@@ -415,9 +403,10 @@ class Painter {
     const int32_t left = mesh_.Left(column), right = mesh_.Left(column + 1);
     const int32_t top = mesh_.Top(row), bottom = mesh_.Top(row + 1);
     // Where nothing is to be evened out a frame is painted as it is, to the bit.
-    const bool plain = std::ranges::all_of(corners, [](const AtCorner* c) {
-      return std::ranges::all_of(c->gain, [](float g) { return std::abs(g) < 1e-6F; });
-    });
+    const bool plain =
+        draft_.exposures.brightest <= 0.0 && std::ranges::all_of(corners, [](const AtCorner* c) {
+          return std::ranges::all_of(c->gain.light, [](float g) { return std::abs(g) < 1e-6F; });
+        });
     for (int32_t y = top; y < bottom; ++y) {
       const float down = (static_cast<float>(y - top) + 0.5F) / static_cast<float>(bottom - top);
       uint8_t* pixel = picture_.Row(y) + static_cast<size_t>(left) * kChannels;
@@ -446,9 +435,10 @@ class Painter {
         if (!plain) {
           std::array<float, 3> gain;
           for (size_t c = 0; c < 3; ++c) {
-            gain[c] = between([c](const AtCorner& corner) { return corner.gain[c]; });
+            gain[c] = between([c](const AtCorner& corner) { return corner.gain.light[c]; });
           }
-          colour = tones_.Lit(colour, gain);
+          colour = tones_.Lit(colour, gain,
+                              between([](const AtCorner& corner) { return corner.gain.known; }));
         }
         Lay(colour, share, pixel);
       }
@@ -524,15 +514,13 @@ Status NearestCentreCompositionEngine::PaintPreview(const GlobalSolution& soluti
     for (int32_t y = 0; y < height; ++y) {
       std::fill_n(picture.Row(y), static_cast<size_t>(width) * kChannels, uint8_t{0});
     }
-    Exposures exposures = EvenedOut(views, glances);
-    draft.gains = std::move(exposures.gains);
-    draft.falloff = exposures.falloff;
+    draft.exposures = EvenedOut(views, glances);
     Settle(views, mesh, draft);
   } else if (draft.framesPainted < frames.size()) {
-    static const ToneTable kTones;
+    const ToneTable tones{draft.exposures.brightest};
     const size_t index = draft.framesPainted;
     const Status painted = Borrow(frames_, frames[index], [&](const PinnedFrame& pixels) {
-      Painter{views, glances, kTones, draft, picture}.Paint(index, frames[index], pixels);
+      Painter{views, glances, tones, draft, picture}.Paint(index, frames[index], pixels);
       ++draft.framesPainted;
     });
     if (!painted.ok()) {

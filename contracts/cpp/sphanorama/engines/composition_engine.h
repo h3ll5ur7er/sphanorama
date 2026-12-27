@@ -17,11 +17,27 @@ struct FrameGlance {
     float light[3] = {};
     // The share of the block that is not burnt out. A pixel that is says only that there was more.
     float trust = 0;
+    // The brightest pixel of those that are not, in its brightest colour. A logarithm too.
+    float brightest = 0;
   };
   FrameId frame;
   int32_t columns = 0;
   int32_t rows = 0;
   std::vector<Block> blocks;  // row by row
+};
+
+// How the frames of a preview are evened out.
+struct FrameExposures {
+  // The logarithms of what each frame's light is multiplied by, red, green and blue, three to a frame,
+  // so that where two of them look the same way they show the same.
+  std::vector<double> gains;
+  // How much of them the picture takes back about where each frame looks. Three to a frame again.
+  std::vector<double> givenBack;
+  // How much light the lens that they share loses towards the corners, as the logarithm of it there.
+  double falloff = 0;
+  // The brightest light that the picture has to show, as a logarithm: zero is what white was, and above
+  // it all frames give up some of their white alike.
+  double brightest = 0;
 };
 
 // A preview part of the way to being painted, which its caller keeps between two calls, since an
@@ -37,11 +53,7 @@ struct PreviewDraft {
   std::vector<FrameGlance> glances;
 
   // The rest is worked out from geometry and the glances before the first frame is painted.
-
-  // The logarithms of what each frame's light is multiplied by, three to a frame.
-  std::vector<double> gains;
-  // How much light the lens loses towards the corners, as the logarithm of it there.
-  double falloff = 0;
+  FrameExposures exposures;
   // Which frame the detail comes from, at each corner of a mesh over the picture.
   std::vector<uint16_t> owners;
   // The rows of the mesh in which a frame has something to paint, none where the last is before the

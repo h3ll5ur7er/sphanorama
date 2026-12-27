@@ -314,6 +314,26 @@ Scene Daylit(Scene room) {
   };
 }
 
+Scene WithPosts(Scene room) {
+  constexpr int kPosts = 8;
+  constexpr double kAway = 1.2, kRadius = 0.06, kTop = 0.5, kDark = 35;
+  return [room = std::move(room)](const Vec3& from, const Vec3& along) {
+    const double level = along.x * along.x + along.z * along.z;
+    for (int post = 0; post < kPosts; ++post) {
+      const double azimuth = (360.0 / kPosts * post + 20) / kDegPerRad;
+      const double x = from.x - kAway * std::sin(azimuth);
+      const double z = from.z + kAway * std::cos(azimuth);
+      // Where the way meets the post's round wall, if it does.
+      const double half = x * along.x + z * along.z;
+      const double inside = half * half - level * (x * x + z * z - kRadius * kRadius);
+      if (inside <= 0) continue;
+      const double far = (-half - std::sqrt(inside)) / level;
+      if (far > 0 && from.y + far * along.y < kTop) return kDark;
+    }
+    return room(from, along);
+  };
+}
+
 double LightOf(double level) {
   const double share = level / 255;
   return share <= 0.04045 ? share / 12.92 : std::pow((share + 0.055) / 1.055, 2.4);

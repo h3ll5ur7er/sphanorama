@@ -18,7 +18,10 @@ class FrameView {
 
   const Intrinsics& lens() const { return lens_; }
 
-  // The cosine of the angle between the way the frame looks and `way`, a unit vector.
+  // The way the frame looks, a unit vector.
+  const Vec3& Ahead() const { return forward_; }
+
+  // The cosine of the angle between that and `way`, a unit vector too.
   double Facing(const Vec3& way) const { return Dot(forward_, way); }
 
   // Whether a way faced so might land in the frame, or within `radians` of it: most of a sphere's
@@ -50,7 +53,8 @@ class FrameView {
   // before the frame ends.
   double Middling(const Pixel& at) const;
 
-  // The square of how far from the middle that is, one in the corners: light falls off with it.
+  // The square of how far from the middle that is, one in the corners: light falls off with it. No more
+  // beside the frame, since a way across the lens lands at no distance that is a number.
   double Outward(const Pixel& at) const;
 
  private:
