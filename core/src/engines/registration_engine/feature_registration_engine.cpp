@@ -1,11 +1,13 @@
 #include "engines/registration_engine/feature_registration_engine.h"
 
 #include <opencv2/core.hpp>
+#include <opencv2/core/hal/hal.hpp>
 #include <opencv2/features2d.hpp>
 #include <opencv2/imgproc.hpp>
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -56,7 +58,8 @@ constexpr int32_t kKeypointBytes = 8;
 constexpr int kOrbFastThreshold = 7;
 // How many corners ORB is asked for, of which `SpreadOverTheFrame` keeps the cap. ORB cuts every
 // level of its pyramid by strength alone, so a faint corner has to outlast that cut to be there to
-// choose. A bare office places 24 of its 32 frames at four times the cap, 29 at ten and 29 at forty.
+// choose. In a real room the same thing lies 0.6 degrees apart where two photos meet at ten times the cap, 0.9
+// at six and 1.3 at four.
 constexpr int kOrbCandidates = 10 * kMaxFeaturesPerFrame;
 
 cv::Ptr<cv::Feature2D> Make(FeatureDetector detector) {
@@ -391,30 +394,36 @@ Vec3 Rotate(const cv::Matx33d& r, const Vec3& v) {
               r(2, 0) * v.x + r(2, 1) * v.y + r(2, 2) * v.z};
 }
 
-// Lowe's own. Tuned here, it would be fitted to a few synthetic scenes.
-constexpr double kLoweRatio = 0.75;
+// How much nearer the nearest descriptor has to be than the second. Lowe's own is 0.75, for a search over
+// a whole frame; where the sensor has already said where to look, fewer others can be mistaken for it.
+constexpr double kLoweRatio = 0.8;
 // Two matches determine a rotation, and any two agree with the one they determine. This is how many have
 // to agree before that says anything, and so also the fewest worth searching.
 constexpr size_t kMinimumCorrespondences = 8;
 // More than a fit needs to settle. A match going back and forth across the gate could keep one from it.
 constexpr int kMostRefits = 10;
-// How far from where a rotation puts it a match may lie and still agree with it. In degrees, because a
-// thing a little too near, a lens a little wrong and a detector's own scatter are all angles: a gate
-// in pixels is twice as tight on a frame with twice the pixels. This is three pixels of a frame 640
-// across.
-constexpr double kInlierDeg = 0.35;
+// How far from where a rotation puts it a match may lie and still agree with it. A phone in a hand does not
+// turn about its lens: between two photos of a room most things move by one to three degrees beside each
+// other, the near ones furthest, and all of them are right. A tenth of this fits a camera on a tripod, and
+// of a real room it kept the few things that lie at one distance (ADR 0112).
+constexpr double kInlierDeg = 3.0;
+// Where the matches agree with each other more closely than that, only so many times their usual distance is
+// let by, and never less than what a tripod needs: a wrong match two degrees out is no near thing in a
+// picture that is otherwise a tenth of a degree out.
+constexpr double kTimesTheUsual = 6.0;
+constexpr double kLeastInlierDeg = 0.35;
 /**
  * The share of correspondences that must agree before an answer is `accepted` (ADR 0056).
  *
- * A wrong match lands within the gate by chance once in ten thousand, so any share at all is structure
- * and not luck. The right rotation of a ring's pairs draws between 0.08 and 0.38 of them, by detector.
- * A fifth lets by the pairs a detector registers well and declines the ones where nine matches in ten
- * are wrong. It is not what stops a lookalike, which can gather a majority: the prior's bound is.
+ * Wrong matches agree by chance too. The gate is wide, and what is matched wrongly in a picture with one
+ * busy spot lies close together: a quarter of the matches did so between two pictures that had nothing in
+ * common. Of the right pairs of a real room the worst has two in five (ADR 0112). It is not what stops a
+ * lookalike, which can gather a majority: the prior's bound is.
  *
  * It is also the floor of the search's budget, so lowering it makes every hard pair slower: see
  * `RansacSampleBudget`.
  */
-constexpr double kInlierFraction = 0.2;
+constexpr double kInlierFraction = 1.0 / 3.0;
 // How sure the search is of having drawn two matches that are both right, for a pair at the gate.
 constexpr double kRansacConfidence = 0.99;
 // How far the pixels may turn a pair from what the sensor said. Two things that look alike are often a
@@ -428,6 +437,9 @@ constexpr double kRansacConfidence = 0.99;
 // four to seven.
 constexpr double kHeadingBoundDeg = 22.0;
 constexpr double kTiltBoundDeg = 15.0;
+// How far from where the sensor has a thing its match is looked for: as far as the two bounds together turn a
+// direction. Further, and more things look alike.
+constexpr double kSearchedDeg = 27.0;
 
 // What the sensor says of a pair: the turn that carries a direction in `a` to `b`, and which way is up
 // in `b`.
@@ -508,6 +520,87 @@ Result<cv::Mat> ReadDescriptors(const FeatureSet& set, const PinnedFrame& rows, 
                     static_cast<size_t>(set.descriptors.stride)));
 }
 
+// How far apart two descriptors are: the bits in which they differ, or the square of the distance between
+// two rows of floats.
+float DescriptorDistance(const uint8_t* a, const uint8_t* b, int columns, int type) {
+  if (type == CV_32F) {
+    return static_cast<float>(cv::hal::normL2Sqr_(reinterpret_cast<const float*>(a),
+                                                  reinterpret_cast<const float*>(b), columns));
+  }
+  // Eight bytes at a time, which WebAssembly counts in one instruction. OpenCV's own looks each byte up there.
+  int differ = 0;
+  int at = 0;
+  for (; at + 8 <= columns; at += 8) {
+    uint64_t left = 0, right = 0;
+    std::memcpy(&left, a + at, 8);
+    std::memcpy(&right, b + at, 8);
+    differ += std::popcount(left ^ right);
+  }
+  for (; at < columns; ++at) differ += std::popcount(static_cast<uint8_t>(a[at] ^ b[at]));
+  return static_cast<float>(differ);
+}
+
+// The row of `rows` most like `descriptor` among those that lie within the sensor's bound of `expected`,
+// or -1 where none is clearly more like it than the next (Lowe's ratio test). There is always a nearest
+// one, so without the test two frames of different things would match in full.
+int NearestRow(const uint8_t* descriptor, const Vec3& expected, const cv::Mat& rows,
+               const std::vector<Bearing>& bearings) {
+  static const double near = std::cos(kSearchedDeg * std::numbers::pi / 180.0);
+  constexpr float kNone = std::numeric_limits<float>::infinity();
+  float first = kNone, second = kNone;
+  int nearest = -1;
+  for (int row = 0; row < rows.rows; ++row) {
+    const Bearing& at = bearings[static_cast<size_t>(row)];
+    if (Dot(at.direction, expected) < near || !at.usable) continue;
+    const float apart = DescriptorDistance(descriptor, rows.ptr(row), rows.cols, rows.type());
+    if (apart < first) {
+      second = first;
+      first = apart;
+      nearest = row;
+    } else {
+      second = std::min(second, apart);
+    }
+  }
+  const float ratio =
+      static_cast<float>(rows.type() == CV_32F ? kLoweRatio * kLoweRatio : kLoweRatio);
+  return second < kNone && first < ratio * second ? nearest : -1;
+}
+
+// The rows of `a` and `b` that are each other's nearest, `turn` carrying a direction in `a` to `b` as the
+// sensor has it. Looked for only as far from there as the pair may turn at all, since a match further out
+// can only be a wrong one, and a room is full of things that look alike (ADR 0112).
+std::vector<std::pair<int, int>> MatchRows(const cv::Mat& a, const std::vector<Bearing>& bearingsA,
+                                           const cv::Mat& b, const std::vector<Bearing>& bearingsB,
+                                           const cv::Matx33d& turn) {
+  std::vector<std::pair<int, int>> matches;
+  for (int row = 0; row < a.rows; ++row) {
+    const Bearing& at = bearingsA[static_cast<size_t>(row)];
+    if (!at.usable) continue;
+    const int found = NearestRow(a.ptr(row), Rotate(turn, at.direction), b, bearingsB);
+    if (found < 0) continue;
+    const Vec3& back = bearingsB[static_cast<size_t>(found)].direction;
+    if (NearestRow(b.ptr(found), Rotate(turn.t(), back), a, bearingsA) == row) {
+      matches.emplace_back(row, found);
+    }
+  }
+  return matches;
+}
+
+// How near matches have to be to `turn` to agree with it, as a cosine, where those `among` usually are as near
+// as they are.
+double GateFor(const cv::Matx33d& turn, const std::vector<Vec3>& from, const std::vector<Vec3>& to,
+               const std::vector<size_t>& among) {
+  std::vector<double> near;
+  near.reserve(among.size());
+  for (const size_t at : among) near.push_back(Dot(Rotate(turn, from[at]), to[at]));
+  const auto middle = near.begin() + static_cast<std::ptrdiff_t>(near.size() / 2);
+  std::ranges::nth_element(near, middle);
+  const double usual = std::acos(std::clamp(*middle, -1.0, 1.0));
+  constexpr double kRadPerDeg = std::numbers::pi / 180.0;
+  return std::cos(
+      std::clamp(kTimesTheUsual * usual, kLeastInlierDeg * kRadPerDeg, kInlierDeg * kRadPerDeg));
+}
+
 /**
  * The rotation most of the correspondences agree on, found by RANSAC and refitted on its inliers.
  *
@@ -525,15 +618,21 @@ Result<PairwiseResult> FitRotation(const std::vector<Vec3>& from, const std::vec
     const double dy = landed.pixel.y - observed[at].y;
     return std::sqrt(dx * dx + dy * dy);
   };
-  const double near = std::cos(kInlierDeg * std::numbers::pi / 180.0);
+  double near = std::cos(kInlierDeg * std::numbers::pi / 180.0);
+  // Answers with what they count for: one that is a degree and a half off for half of an exact one. So the
+  // search ends where most matches lie close together, and not half way between those and wrong ones beside
+  // them.
   const auto countInliers = [&](const cv::Matx33d& r, std::vector<size_t>* keep) {
     keep->clear();
+    double worth = 0.0;
     for (size_t at = 0; at < from.size(); ++at) {
-      const Vec3 landed = Rotate(r, from[at]);
-      if (landed.x * to[at].x + landed.y * to[at].y + landed.z * to[at].z >= near) {
-        keep->push_back(at);
-      }
+      const double facing = Dot(Rotate(r, from[at]), to[at]);
+      if (facing < near) continue;
+      keep->push_back(at);
+      constexpr double kHalf = 1.5 * std::numbers::pi / 180.0;
+      worth += 1.0 / (1.0 + 2.0 * (1.0 - facing) / (kHalf * kHalf));
     }
+    return worth;
   };
 
   // Not scored and then out-voted, because what lies past the bound can win on inliers.
@@ -541,7 +640,7 @@ Result<PairwiseResult> FitRotation(const std::vector<Vec3>& from, const std::vec
 
   cv::Matx33d best = RotationMatrix(sensor.turn);
   std::vector<size_t> bestInliers;
-  countInliers(best, &bestInliers);
+  double most = countInliers(best, &bestInliers);
 
   // The same matches and the same prior give the same rotation, so the seed is fixed. The constants are
   // Knuth's MMIX.
@@ -562,25 +661,32 @@ Result<PairwiseResult> FitRotation(const std::vector<Vec3>& from, const std::vec
     cv::Matx33d sampled;
     if (!KabschRotation({from[i], from[j]}, {to[i], to[j]}, &sampled)) continue;
     if (!withinBound(sampled)) continue;
-    countInliers(sampled, &candidate);
-    if (candidate.size() > bestInliers.size()) {
+    const double worth = countInliers(sampled, &candidate);
+    if (worth > most) {
+      most = worth;
       best = sampled;
       bestInliers = candidate;
+      // By how many they are and not by what they count for. So it can end at a turn that lets by right matches
+      // and wrong ones beside them, a degree out. Going on until the best was found cost more draws, and of 84
+      // drawn captures the pictures came out no better.
       budget = std::min(budget, RansacSampleBudget(static_cast<double>(bestInliers.size()) /
                                                    static_cast<double>(from.size())));
     }
   }
 
-  if (bestInliers.size() < kMinimumCorrespondences) {
+  const auto tooFew = [&] {
     return Err<PairwiseResult>(
         StatusCode::RegistrationFailed, kComponent,
         "no rotation was agreed on by enough correspondences: the best had " +
             std::to_string(bestInliers.size()));
-  }
+  };
+  if (bestInliers.size() < kMinimumCorrespondences) return tooFew();
 
   // The least-squares fit to everything that agrees, made again until the same matches agree with it.
   // Taken even where a match at the edge of the gate falls out: what the search found carries all of
-  // the scatter of the few matches it was drawn from.
+  // the scatter of the few matches it was drawn from. The gate is as narrow as those that agree allow.
+  near = std::max(near, GateFor(best, from, to, bestInliers));
+  countInliers(best, &bestInliers);
   for (int again = 0; again < kMostRefits; ++again) {
     std::vector<Vec3> inFrom;
     std::vector<Vec3> inTo;
@@ -600,9 +706,16 @@ Result<PairwiseResult> FitRotation(const std::vector<Vec3>& from, const std::vec
     countInliers(refined, &candidate);
     if (candidate.size() < kMinimumCorrespondences) break;
     best = refined;
-    if (candidate == bestInliers) break;
+    if (candidate == bestInliers) {
+      const double narrower = std::max(GateFor(best, from, to, bestInliers), near);
+      if (narrower == near) break;
+      near = narrower;
+      countInliers(best, &candidate);
+    }
     std::swap(bestInliers, candidate);
   }
+  // Once more, since a narrower gate may have let enough of them by no longer.
+  if (bestInliers.size() < kMinimumCorrespondences) return tooFew();
 
   // Over the inliers: how tightly the rotation fits what backs it, and nothing of how much that is. Over
   // every correspondence it would be a wrong match's error, since most of them are wrong.
@@ -644,7 +757,7 @@ bool BearingsSpanAPlane(double largest, double second) {
  * How many pairs of matches to draw, where `agreeing` of all the matches are right.
  *
  * Two drawn from a share `w` that agree are both right with probability `w^2`, so `log(1 - p) /
- * log(1 - w^2)` draws reach confidence `p` of having drawn such a pair at least once: 113 at the gate.
+ * log(1 - w^2)` draws reach confidence `p` of having drawn such a pair at least once: 40 at the gate.
  *
  * Never fewer than nothing, and never more than at the gate. A share under the gate can still be found
  * and answered with, unaccepted, but it is not searched for: at a hundredth it would take 46,000 draws.
@@ -722,25 +835,16 @@ Result<PairwiseResult> FeatureRegistrationEngine::EstimatePairwise(const Feature
     const SensorWord sensor{Normalize(Multiply(Conjugate(unitB), Normalize(poseA))),
                             Rotate(Conjugate(unitB), Vec3{0, 1, 0})};
 
-    // The two nearest, for Lowe's ratio test. There is always a nearest one, so without the test two
-    // frames of different things would match in full.
-    const int norm = type == CV_8U ? cv::NORM_HAMMING : cv::NORM_L2;
-    cv::BFMatcher matcher(norm);
-    std::vector<std::vector<cv::DMatch>> knn;
-    matcher.knnMatch(matA, matB, knn, 2);
+    const std::vector<std::pair<int, int>> matches =
+        MatchRows(matA, bearingsA, matB, bearingsB, RotationMatrix(sensor.turn));
 
     std::vector<Vec3> fromAll;
     std::vector<Vec3> toAll;
     std::vector<Pixel> source;
     std::vector<Pixel> observed;
-    for (const std::vector<cv::DMatch>& pair : knn) {
-      if (pair.size() < 2) continue;
-      if (pair[0].distance > kLoweRatio * pair[1].distance) continue;
-      // Both in range, since `knnMatch` answers with rows of the two matrices, and the bearings are as
-      // many. A guard here would only hide a fault from the sanitizer.
-      const size_t ia = static_cast<size_t>(pair[0].queryIdx);
-      const size_t ib = static_cast<size_t>(pair[0].trainIdx);
-      if (!bearingsA[ia].usable || !bearingsB[ib].usable) continue;
+    for (const auto& [rowA, rowB] : matches) {
+      const size_t ia = static_cast<size_t>(rowA);
+      const size_t ib = static_cast<size_t>(rowB);
       fromAll.push_back(bearingsA[ia].direction);
       toAll.push_back(bearingsB[ib].direction);
       source.push_back(bearingsA[ia].pixel);
@@ -778,9 +882,10 @@ constexpr double kPriorWeight = 1e-9;
 
 namespace {
 
-// What the sensor's turn between two neighbours counts for beside a pair, where no pair joins them. It is
-// degrees out and a pair is not, but a frame that matches nothing has nothing better, and a ring with
-// one link missing is held closed by it.
+// What the sensor's turn between two neighbours counts for beside a pair, where no pair joins them: a fifth of
+// the best. It is degrees out, but a frame that matches nothing has nothing better, and a ring with one link
+// missing is held closed by it. With twice as much the rooms of things that look alike come out better, and
+// a compass that is bent by 30 degrees tears a ring open.
 constexpr double kSensedCounts = 0.5;
 // How far from where the rest puts two frames the sensor's turn between them counts for a quarter of
 // that, in degrees. A bent compass puts some of them tens of degrees out, and those are not to bend
@@ -818,8 +923,9 @@ constexpr double kFocalPrecision = 0.03;
 constexpr double kPrecisionStep = 0.005;
 
 // Every match of a pair is out by the same amount where the lens is a little wrong, or the phone moved
-// as it turned. No number of matches averages that away, so no pair counts for more than this many.
-constexpr double kMostAPairCounts = 5.0;
+// as it turned. No number of matches averages that away, so no pair counts for more than this many. Not
+// many more, or in a bare room the few pairs with most matches say how long the lens is (ADR 0112).
+constexpr double kMostAPairCounts = 2.5;
 
 /**
  * What a pair counts for in the solve: how well its matches fix its rotation, as the number of matches
@@ -1132,11 +1238,12 @@ double Parted(const cv::Mat_<double>& give, const RelativeRotation& one,
 }
 
 // A pair this many degrees from what the others say of its two frames, and this many times further
-// than the middle one of them, is about something else. Both, because a lens or an arm that puts
-// every pair degrees out leaves one of them no wronger than the rest. Of a hundred errors of one kind
-// the largest is two and a half times the middle one.
+// than they usually are from each other, is about something else. Both, because a lens or an arm that puts
+// every pair degrees out leaves one of them no wronger than the rest. On an arm the errors of a ring add
+// up at the link that is judged: at three times, 28 right pairs were left out of 63 drawn captures, and each
+// time the ring opened there.
 constexpr double kWrongPairDeg = 1.0;
-constexpr double kWrongPairTimes = 3.0;
+constexpr double kWrongPairTimes = 4.0;
 // At most one pair in this many is left out. Past that they are not the exception.
 constexpr size_t kPairsToOneWrong = 10;
 // Below this share of a pair's own weight, what the others say of its two frames is no check on it.
@@ -1146,68 +1253,85 @@ constexpr double kChecked = 0.01;
 // wrong. Past this share the two are taken to be such a pair.
 constexpr double kAsLikelyAnother = 0.9;
 
-// A pair the others contradict, as an index among the edges, and whether another could as well be the one
-// that is wrong.
-struct Contradicted {
-  size_t edge = 0;
-  bool orAnother = false;
+// How far each pair is from what the others say of its two frames, in degrees, and the share of the say in it
+// that they have: none where they are no check, and for a pair of frames that nothing places.
+struct Disagreements {
+  cv::Mat_<double> give;
+  std::vector<double> apartDeg;
+  std::vector<double> othersShare;
 };
 
 /**
- * The pair the others contradict most, or none.
- *
- * Not the pair the solve leaves worst: a solve shares a wrong pair's error out, and a heavy one hands
- * most of it to its lighter neighbours. A pair is judged by how far it would be from a solve made
- * without it, which near a solution is what it is left over the share of the say the others have.
- * They have none where it is all that joins two pieces. The one to leave out is the one whose loss
- * takes most out of the error of the whole solve. One that is `cleared` is still counted among the
- * others, and never the answer.
+ * A solve shares a wrong pair's error out, and a heavy one hands most of it to its lighter neighbours. So a
+ * pair is judged by how far it would be from a solve made without it, which near a solution is what it is
+ * left over the share of the say the others have.
  */
+Disagreements DisagreementsOf(const std::vector<RelativeRotation>& edges,
+                              const AveragedRotations& averaged) {
+  Disagreements found{Give(edges, averaged.rotations.size()),
+                      std::vector<double>(edges.size(), 0.0),
+                      std::vector<double>(edges.size(), 0.0)};
+  if (found.give.empty()) return found;
+  std::vector<bool> unplaced(averaged.rotations.size(), false);
+  for (const int32_t i : averaged.unplaced) unplaced[static_cast<size_t>(i)] = true;
+  for (size_t e = 0; e < edges.size(); ++e) {
+    // One end answers for both, since the pair joins them.
+    if (unplaced[static_cast<size_t>(edges[e].from)]) continue;
+    const double share = 1.0 - edges[e].weight * Parted(found.give, edges[e], edges[e]);
+    if (share < kChecked) continue;
+    found.othersShare[e] = share;
+    found.apartDeg[e] = DegreesFrom(averaged.rotations, edges[e]) / share;
+  }
+  return found;
+}
+
+// How far a pair usually is from what the others say, in degrees, and none where no pair is checked.
+double UsuallyApartDeg(const std::vector<RelativeRotation>& edges,
+                       const AveragedRotations& averaged) {
+  const Disagreements all = DisagreementsOf(edges, averaged);
+  std::vector<double> checked;
+  for (size_t e = 0; e < edges.size(); ++e) {
+    if (all.othersShare[e] > 0.0) checked.push_back(all.apartDeg[e]);
+  }
+  if (checked.empty()) return 0.0;
+  const auto middle = checked.begin() + static_cast<std::ptrdiff_t>(checked.size() / 2);
+  std::nth_element(checked.begin(), middle, checked.end());
+  return *middle;
+}
+
+// A pair the others contradict, as an index among the edges, by how much, and whether another could as well be
+// the one that is wrong.
+struct Contradicted {
+  size_t edge = 0;
+  double apartDeg = 0;
+  bool orAnother = false;
+};
+
+// The pair the others contradict most: the one that taking out takes most out of the error of the whole
+// solve. One that is `cleared` is still counted among the others, and never the answer.
 std::optional<Contradicted> MostContradicted(const std::vector<RelativeRotation>& edges,
                                              const std::vector<bool>& cleared,
                                              const AveragedRotations& averaged) {
-  const cv::Mat_<double> give = Give(edges, averaged.rotations.size());
-  if (give.empty()) return std::nullopt;
-  std::vector<bool> unplaced(averaged.rotations.size(), false);
-  for (const int32_t i : averaged.unplaced) unplaced[static_cast<size_t>(i)] = true;
-
-  std::vector<double> disagreements;
-  std::vector<double> othersShare(edges.size(), 0.0);  // zero where they are no check
-  std::optional<size_t> worst;
-  double worstDeg = 0.0;
+  const Disagreements all = DisagreementsOf(edges, averaged);
+  std::optional<Contradicted> worst;
   double relief = 0.0;
   for (size_t e = 0; e < edges.size(); ++e) {
-    const RelativeRotation& edge = edges[e];
-    // One end answers for both, since the pair joins them.
-    if (unplaced[static_cast<size_t>(edge.from)]) continue;
-    const double share = 1.0 - edge.weight * Parted(give, edge, edge);
-    if (share < kChecked) continue;
-    othersShare[e] = share;
-    const double leftDeg = DegreesFrom(averaged.rotations, edge);
-    const double apartDeg = leftDeg / share;
-    disagreements.push_back(apartDeg);
     if (cleared[e]) continue;
-    const double relieved = edge.weight * leftDeg * apartDeg;
-    if (relieved > relief) {
-      relief = relieved;
-      worst = e;
-      worstDeg = apartDeg;
-    }
+    const double relieved =
+        edges[e].weight * all.apartDeg[e] * all.apartDeg[e] * all.othersShare[e];
+    if (relieved <= relief) continue;
+    relief = relieved;
+    worst = Contradicted{e, all.apartDeg[e], false};
   }
-  if (!worst) return std::nullopt;
-  const auto middle = disagreements.begin() + static_cast<std::ptrdiff_t>(disagreements.size() / 2);
-  std::nth_element(disagreements.begin(), middle, disagreements.end());
-  if (worstDeg <= std::max(kWrongPairDeg, kWrongPairTimes * *middle)) return std::nullopt;
-
-  Contradicted found{*worst, false};
+  if (!worst || worst->apartDeg <= kWrongPairDeg) return std::nullopt;
   for (size_t e = 0; e < edges.size(); ++e) {
-    if (e == *worst || othersShare[e] == 0.0) continue;
-    const double parted = Parted(give, edges[e], edges[*worst]);
-    const double alike = edges[e].weight * edges[*worst].weight * parted * parted /
-                         (othersShare[e] * othersShare[*worst]);
-    if (alike > kAsLikelyAnother) found.orAnother = true;
+    if (e == worst->edge || all.othersShare[e] == 0.0) continue;
+    const double parted = Parted(all.give, edges[e], edges[worst->edge]);
+    const double alike = edges[e].weight * edges[worst->edge].weight * parted * parted /
+                         (all.othersShare[e] * all.othersShare[worst->edge]);
+    if (alike > kAsLikelyAnother) worst->orAnother = true;
   }
-  return found;
+  return worst;
 }
 
 // The focal scale the pairs close best under, or none where they do not say it precisely. A pair alone
@@ -1467,6 +1591,9 @@ void LeaveOutContradicted(const std::vector<Quat>& anchors, bool witness, Believ
     BelievedPairs others = *pairs;
     others.Remove(at);
     AveragedRotations without = AverageRotations(others.edges, anchors, kPriorWeight);
+    // Against how well the others agree once it is gone. A wrong pair puts out every pair that shares a loop
+    // with it, and two of them would hide behind what they do.
+    if (worst->apartDeg <= kWrongPairTimes * UsuallyApartDeg(others.edges, without)) break;
     if (witness && without.valid && SensorBearsOut(pairs->edges[at], without, anchors)) {
       pairs->cleared[at] = true;
       continue;
@@ -1635,6 +1762,13 @@ Result<GlobalSolution> FeatureRegistrationEngine::Solve(std::span<const Pairwise
   averaged = HeldBySensor(believed.edges, frames.anchors, initial, std::move(averaged));
 
   GlobalSolution solution = NameFrames(averaged, priors);
+  for (size_t e = 0; e < believed.edges.size(); ++e) {
+    const PairwiseResult& pair = *believed.sources[e];
+    const bool placed = !std::ranges::binary_search(averaged.unplaced, believed.edges[e].from);
+    if (placed && !pair.inlierMatches.empty()) {
+      solution.matched.push_back(MatchedFrames{pair.a, pair.b, pair.inlierMatches});
+    }
+  }
   solution.pairsLeftOut = static_cast<int32_t>(believed.leftOut);
   solution.focalScale = scale.value_or(1.0);
   solution.intrinsics = scale ? ScaledLens(initial, *scale) : initial;

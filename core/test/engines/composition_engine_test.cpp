@@ -26,6 +26,7 @@
 namespace sphanorama {
 namespace {
 
+constexpr double kDegPerRad = 180.0 / std::numbers::pi;
 using Rgb = std::array<uint8_t, 3>;
 
 // Counts pins for each frame, fills what it allocates with garbage, and gives the refusals and the
@@ -529,6 +530,75 @@ TEST_F(NearestCentreComposition, WhereFramesOverlapTheDetailIsOfTheOneLookingMos
   EXPECT_LT(striped(361), whole * 4 / 5);
   EXPECT_LT(striped(367), 6);
   EXPECT_LT(striped(380), 6);
+}
+
+// A phone in a hand moves as it turns, so two photos can both be right and still have a thing three degrees
+// apart. Where one fades into the other the picture shows it once, and unbroken (ADR 0113).
+TEST_F(NearestCentreComposition, AThingTwoFramesHaveApartIsShownOnce) {
+  const auto look = [&](double heading) {
+    return FromAxisAngle(Vec3{0, 1, 0}, -heading / kDegPerRad);
+  };
+  // A shelf across both, at a height of its own in each.
+  const double heights[] = {1.5, -1.5};
+  const double headings[] = {0.0, 30.0};
+  const auto pixelOf = [&](size_t frame, double right, double up) {
+    const double azimuth = right / kDegPerRad, elevation = up / kDegPerRad;
+    const Vec3 way{std::cos(elevation) * std::sin(azimuth), std::sin(elevation),
+                   -std::cos(elevation) * std::cos(azimuth)};
+    return Project(lens, Rotate(Conjugate(look(headings[frame])), way)).pixel;
+  };
+  for (const size_t frame : {0u, 1u}) {
+    Look(look(headings[frame]), [&](int32_t x, int32_t y) -> Rgb {
+      const Vec3 way =
+          Rotate(look(headings[frame]), Unproject(lens, Pixel{x + 0.5, y + 0.5}).direction);
+      const double up = std::asin(way.y) * kDegPerRad;
+      return std::abs(up - heights[frame]) < 1.2 ? Rgb{220, 220, 220} : Rgb{60, 60, 60};
+    });
+  }
+  MatchedFrames matched{solution.frames[0], solution.frames[1], {}};
+  for (double right = 2; right <= 28; right += 1) {
+    for (const double off : {-10.0, -5.0, 0.0, 5.0, 10.0}) {
+      const Pixel a = pixelOf(0, right, heights[0] + off), b = pixelOf(1, right, heights[1] + off);
+      matched.matches.push_back(PixelMatch{static_cast<float>(a.x), static_cast<float>(a.y),
+                                           static_cast<float>(b.x), static_cast<float>(b.y)});
+    }
+  }
+  constexpr int32_t kAcross = 1440;  // four pixels a degree
+  // How far the middle of the shelf moves from one column to the next at the most, in degrees.
+  const auto step = [&](const Preview& preview) {
+    double most = 0, before = 0;
+    for (int32_t right = -15; right <= 45 * 4; ++right) {
+      double rows = 0, light = 0;
+      for (int32_t y = preview.height / 2 - 24; y < preview.height / 2 + 24; ++y) {
+        const double bright = preview.At(kAcross / 2 + right, y)[0] - 60.0;
+        if (bright < 20) continue;
+        rows += bright * y;
+        light += bright;
+      }
+      EXPECT_GT(light, 0.0) << right;
+      const double at = rows / light / 4;
+      if (right > -15) most = std::max(most, std::abs(at - before));
+      before = at;
+    }
+    return most;
+  };
+  EXPECT_GT(step(Render(kAcross)), 0.3) << "the premise: it is broken where the frames meet";
+  solution.matched.push_back(matched);
+  const Preview evened = Render(kAcross);
+  EXPECT_LT(step(evened), 0.12);
+  // And it is one shelf, no taller than either frame has it: three pixels of a frame, which are twelve rows.
+  // Two would span twenty.
+  for (int32_t right = 0; right <= 30; ++right) {
+    int32_t rows = 0;
+    for (int32_t y = 0; y < evened.height; ++y) {
+      if (evened.At(kAcross / 2 + right * 4, y)[0] > 140) ++rows;
+    }
+    EXPECT_GT(rows, 6) << right;
+    EXPECT_LT(rows, 16) << right;
+  }
+  // The middles of the two are where they were.
+  EXPECT_NEAR(evened.At(kAcross / 2, kAcross / 4 - 6)[0], 220, 4);
+  EXPECT_NEAR(evened.At(kAcross / 2 + 120, kAcross / 4 + 6)[0], 220, 4);
 }
 
 // One glance is a call of its own, so a frame can have been left out.

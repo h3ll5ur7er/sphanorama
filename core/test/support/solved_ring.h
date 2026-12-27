@@ -23,8 +23,8 @@ inline constexpr int kSolvedRingWidth = 640;
 inline constexpr int kSolvedRingHeight = 480;
 
 // Why these, and what they are measured against: `TheRingSolvedWithItsClosingPair...`.
-inline constexpr double kSolvedRingMedianBoundDeg = 0.08;
-inline constexpr double kSolvedRingMaxBoundDeg = 0.25;
+inline constexpr double kSolvedRingMedianBoundDeg = 0.047;
+inline constexpr double kSolvedRingMaxBoundDeg = 0.09;
 // Which way the solve faces, which the score cannot see: `ScoreRotations` removes the gauge.
 inline constexpr double kSolvedRingFacingBoundDeg = 0.001;
 

@@ -1,6 +1,7 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <numbers>
 #include <random>
 #include <vector>
@@ -21,6 +22,8 @@ struct Placing {
   double focalScale = 1.0;
   double armMetres = 0.0;
   Vec3 room;  // the size of the box it was taken in, about its centre
+  // What whoever paints the picture adds to a way before looking it up in a photo, if anything.
+  std::function<Vec3(size_t photo, const Vec3& way)> shifted;
 };
 
 struct BorderSteps {
@@ -49,7 +52,12 @@ inline BorderSteps StepsAtTheBorders(const Placing& placing) {
   std::mt19937 draws(5);
   const auto uniform = [&draws] { return static_cast<double>(draws()) / 4294967296.0; };
   const auto shown = [&placing](size_t photo, const Vec3& way) {
-    const Vec3 in = Rotate(Conjugate(placing.solved[photo]), way);
+    Vec3 looked = way;
+    if (placing.shifted) {
+      const Vec3 by = placing.shifted(photo, way);
+      looked = Normalize(Vec3{way.x + by.x, way.y + by.y, way.z + by.z});
+    }
+    const Vec3 in = Rotate(Conjugate(placing.solved[photo]), looked);
     // A longer lens reads the same pixel nearer to where the camera looks.
     const Vec3 pixel = Normalize(Vec3{in.x * placing.focalScale, in.y * placing.focalScale, in.z});
     const Vec3 out = Direction(placing.truth[photo]);

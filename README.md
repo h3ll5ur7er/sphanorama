@@ -11,7 +11,7 @@ Pro XL.
 
 It works today up to a preview: guided capture, picking a different photo from a burst, continuing
 after a reload, and a stitched panorama 2048 pixels wide that you can share or save. Things near the phone
-are still cut where two photos meet, and there is no full-size export yet.
+can still show twice where two photos meet, and there is no full-size export yet.
 [The roadmap](docs/06-roadmap.md) says what comes next.
 
 ## Why

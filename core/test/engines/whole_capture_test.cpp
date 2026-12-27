@@ -9,7 +9,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <map>
+#include <memory>
 #include <numbers>
 #include <optional>
 #include <random>
@@ -17,6 +19,7 @@
 #include <utility>
 #include <vector>
 
+#include "engines/composition_engine/shared_places.h"
 #include "engines/coverage_planner_engine/rings_coverage_planner_engine.h"
 #include "engines/registration_engine/feature_registration_engine.h"
 #include "resource_access/frame_store_access/memory_frame_store_access.h"
@@ -40,9 +43,9 @@ constexpr double kUpDeg = 66.0;
 constexpr int32_t kWidth = 360;
 constexpr int32_t kHeight = 480;
 
-// Further out than an arm's length of parallax turns a pair in these rooms, so what counts is a
-// pair matched onto the wrong thing.
-constexpr double kWrongPairDeg = 10.0;
+// Further out than an arm's length of parallax turns a pair in these rooms, which is up to ten degrees
+// where all that matches is near. So what counts is a pair matched onto the wrong thing.
+constexpr double kWrongPairDeg = 11.0;
 
 struct Capture {
   std::vector<FrameRef> frames;  // handles only: a frame is forgotten once its features are read
@@ -52,6 +55,7 @@ struct Capture {
 };
 
 struct Outcome {
+  GlobalSolution solution;
   size_t placed = 0;  // frames the pixels placed, rather than the sensor
   int pieces = 0;
   double medianDeg = 0;
@@ -61,19 +65,24 @@ struct Outcome {
   std::vector<Quat> rotations;
 };
 
+void Print(const test::BorderSteps& steps) {
+  std::printf("[room]   borders: nine in ten under %.2f deg, worst %.2f, over three %.1f%%\n",
+              steps.mostDeg, steps.worstDeg, 100 * steps.shareOver3Deg);
+}
+
 class WholeCapture : public ::testing::Test {
  protected:
   // The planned sphere with the phone on the end of an arm `armMetres` long. The sensor is three degrees
   // out, or follows a compass that is bent by up to `compassBentDeg`, and the photographer follows it.
   Capture Take(const test::Scene& scene, double armMetres = 0,
-               std::optional<double> compassBentDeg = std::nullopt) {
+               std::optional<double> compassBentDeg = std::nullopt, uint32_t seed = 3) {
     CapturePlanSpec spec;
     spec.horizontalFovDeg = kAcrossDeg;
     spec.verticalFovDeg = kUpDeg;
     const Result<CapturePlan> plan = RingsCoveragePlannerEngine{}.Plan(spec);
     EXPECT_TRUE(plan.ok()) << plan.status.detail;
     Capture capture;
-    std::mt19937 draws(3);
+    std::mt19937 draws(seed);
     const auto uniform = [&] { return static_cast<double>(draws()) / 4294967296.0; };
     std::vector<Quat> cells;
     for (const CoverageNode& node : plan.value.nodes) cells.push_back(node.targetOrientation);
@@ -162,12 +171,23 @@ class WholeCapture : public ::testing::Test {
     outcome.maxDeg = score.maxDeg;
     outcome.focalScale = solved.value.focalScale;
     outcome.rotations = solved.value.rotations;
+    outcome.solution = solved.value;
     std::printf(
         "[room] %s: placed %zu of %zu in %d pieces, median %.3f max %.3f deg, "
         "pairs %d of %d, %d wrong, focal length x%.4f\n",
         room.c_str(), outcome.placed, capture.frames.size(), outcome.pieces, outcome.medianDeg,
         outcome.maxDeg, accepted, asked_, outcome.wrongPairs, outcome.focalScale);
     return outcome;
+  }
+
+  // How the painter shifts the photos of a solve.
+  std::function<Vec3(size_t, const Vec3&)> ShiftsOf(const Outcome& room) const {
+    auto views = std::make_shared<std::vector<FrameView>>();
+    for (const Quat& rotation : room.solution.rotations) {
+      views->emplace_back(rotation, room.solution.intrinsics);
+    }
+    auto places = std::make_shared<SharedPlaces>(room.solution, *views);
+    return [views, places](size_t photo, const Vec3& way) { return places->ShiftOf(photo, way); };
   }
 
   // The pair as it would be had its second frame been rolled that far about its own axis. Its
@@ -206,6 +226,45 @@ TEST_F(WholeCapture, ASparseOffice) {
   EXPECT_LT(office.medianDeg, 0.3);
   EXPECT_LT(office.maxDeg, 4.5);  // what the sensor gives, for a frame no pair reached
   EXPECT_EQ(office.wrongPairs, 0);
+}
+
+// Every tile looks like the next. Pairs that are a tile out get through, and now and then one of them leans a
+// photo by ten degrees and more. The room as a whole holds together better than by the few pairs that are
+// beyond doubt: with those alone a third of its borders jump.
+TEST_F(WholeCapture, ATiledRoomMostlyHoldsTogether) {
+  double jumping = 0;
+  int captures = 0;
+  for (const auto& [apart, seed] :
+       {std::pair{0.1, 3U}, std::pair{0.1, 5U}, std::pair{0.2, 4U}, std::pair{0.2, 6U}}) {
+    const Capture capture = Take(test::TiledOffice(apart), 0.0, std::nullopt, seed);
+    const Outcome office = Solve("tiled office", capture, Pairs(capture));
+    const test::BorderSteps steps =
+        test::StepsAtTheBorders({capture.truth, office.rotations, office.focalScale, 0.0,
+                                 Vec3{8, 2.7, 6}, ShiftsOf(office)});
+    Print(steps);
+    jumping += steps.shareOver3Deg;
+    ++captures;
+    EXPECT_LT(office.maxDeg, 13.0) << apart << ", " << seed;
+  }
+  EXPECT_LT(jumping / captures, 0.29);
+}
+
+// Cupboard doors are matched to the wrong ones by most of what is on them, so such pairs are accepted. They must
+// not be bent onto each other as well.
+TEST_F(WholeCapture, AKitchenOfEqualDoorsIsNotTorn) {
+  for (const double arm : {0.0, 0.25}) {
+    const Capture capture = Take(test::Kitchen(0.6), arm);
+    const Outcome kitchen = Solve("kitchen", capture, Pairs(capture));
+    test::Placing placing{capture.truth, kitchen.rotations, kitchen.focalScale,
+                          arm,           Vec3{5, 2.6, 4},   {}};
+    const test::BorderSteps turned = test::StepsAtTheBorders(placing);
+    placing.shifted = ShiftsOf(kitchen);
+    const test::BorderSteps evened = test::StepsAtTheBorders(placing);
+    Print(turned);
+    Print(evened);
+    EXPECT_LT(evened.worstDeg, turned.worstDeg + 0.5) << arm;
+    EXPECT_LE(evened.shareOver3Deg, turned.shareOver3Deg) << arm;
+  }
 }
 
 TEST_F(WholeCapture, AFurnishedRoomAndThenOneWrongPairInIt) {
@@ -277,14 +336,23 @@ TEST_F(WholeCapture, TheSamePictureTwice) {
 // two that close the rings beside it left out, everything that does not add up would meet there, and the
 // room would jump by eighteen degrees.
 TEST_F(WholeCapture, ABentCompassAtArmsLengthOpensNoRing) {
-  for (const double bentDeg : {20.0, 30.0}) {
+  for (const double bentDeg : {0.0, 5.0, 10.0, 20.0, 30.0}) {
     const Capture capture = Take(test::FurnishedRoom(), 0.25, bentDeg);
     const Outcome room = Solve("furnished room, 25 cm arm, bent compass", capture, Pairs(capture));
-    const test::BorderSteps steps = test::StepsAtTheBorders(
-        {capture.truth, room.rotations, room.focalScale, 0.25, Vec3{5, 2.6, 4}});
+    test::Placing placing{capture.truth, room.rotations,  room.focalScale,
+                          0.25,          Vec3{5, 2.6, 4}, {}};
+    const test::BorderSteps steps = test::StepsAtTheBorders(placing);
+    Print(steps);
     EXPECT_LT(steps.mostDeg, 2.2) << bentDeg;
     EXPECT_LT(steps.worstDeg, 3.3) << bentDeg;
     EXPECT_LT(steps.shareOver3Deg, 0.02) << bentDeg;
+
+    // What no turning of the photos takes back the painter does.
+    placing.shifted = ShiftsOf(room);
+    const test::BorderSteps evened = test::StepsAtTheBorders(placing);
+    Print(evened);
+    EXPECT_LT(evened.mostDeg, 0.4) << bentDeg;
+    EXPECT_LT(evened.worstDeg, 2.4) << bentDeg;
     EXPECT_EQ(room.wrongPairs, 0) << bentDeg;
   }
 }
@@ -295,8 +363,10 @@ TEST_F(WholeCapture, ABentCompassAtArmsLengthOpensNoRing) {
 TEST_F(WholeCapture, ABareRoomAtArmsLengthIsHeldTogetherByTheSensor) {
   const Capture capture = Take(test::SparseOffice(), 0.25, 0.0);
   const Outcome office = Solve("sparse office, 25 cm arm", capture, Pairs(capture));
-  const test::BorderSteps steps = test::StepsAtTheBorders(
-      {capture.truth, office.rotations, office.focalScale, 0.25, Vec3{8, 2.7, 6}});
+  const test::BorderSteps steps =
+      test::StepsAtTheBorders({capture.truth, office.rotations, office.focalScale, 0.25,
+                               Vec3{8, 2.7, 6}, ShiftsOf(office)});
+  Print(steps);
   EXPECT_LT(steps.mostDeg, 2.6);
   EXPECT_LT(steps.worstDeg, 4.3);
   EXPECT_LT(steps.shareOver3Deg, 0.08);

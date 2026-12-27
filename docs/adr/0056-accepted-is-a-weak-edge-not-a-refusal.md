@@ -1,6 +1,6 @@
 # 0056 — `accepted` says a minority backs the answer, and a refusal says there is no answer
 
-**Status:** accepted; narrowed by
+**Status:** accepted; amended by [0112](0112-a-match-may-lie-where-a-near-thing-does.md); narrowed by
 [0065](0065-refine-solves-rotations-and-passes-the-lens-through.md), whose `Refine` leaves an
 unaccepted pair out rather than weighing it weakly; amended by [0095](0095-spread-features-a-tight-prior-and-a-solver-that-drops-a-wrong-pair.md),
 under which a match agrees within 0.35 degrees rather than three pixels, and two matches are drawn at a

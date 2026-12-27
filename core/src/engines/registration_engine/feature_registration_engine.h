@@ -20,9 +20,10 @@ static_assert(kAllFeatureDetectors.size() == static_cast<size_t>(FeatureDetector
               "parameterised tests would silently go on covering the old ones");
 
 // The most features any detector may return for one frame. It bounds what a frame costs, and it makes
-// the detectors comparable: left alone, SIFT and AKAZE keep everything they find. In the header because
+// the detectors comparable: left alone, SIFT and AKAZE keep everything they find. With 500, too few of a
+// furnished room's were found again in the next photo (ADR 0112). In the header because
 // a test that checks this engine against a detector has to ask it for as many.
-inline constexpr int kMaxFeaturesPerFrame = 500;
+inline constexpr int kMaxFeaturesPerFrame = 1250;
 
 /**
  * Whether bearings span a plane, given the two largest singular values of the covariance a rotation is
@@ -49,8 +50,9 @@ int RansacSampleBudget(double agreeing);
 // `Refine` solves for rotations through `utilities/rotation_averaging` (ADR 0065). It needs OpenCV for the
 // focal length, since each trial refits the pairs by Kabsch, which here is `cv::SVD` (ADR 0066).
 //
-// `EstimatePairwise` matches by Lowe's ratio test, reads both sets of keypoints as directions through the
-// lens (ADR 0054), and fits the rotation most of the matches agree on.
+// `EstimatePairwise` reads both sets of keypoints as directions through the lens (ADR 0054), matches by Lowe's
+// ratio test, both ways, those that the poses put near each other, and fits the rotation that most of the
+// matches agree on, near things and far (ADR 0112).
 class FeatureRegistrationEngine final : public IRegistrationEngine {
  public:
   FeatureRegistrationEngine(IFrameStoreAccess& frames, FeatureDetector detector)

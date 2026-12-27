@@ -128,9 +128,9 @@ TEST_P(Accuracy, ConsecutiveFramesOfARingRegisterToWithinTheStatedBound) {
       truth.push_back(dataset.value.frames[at].trueRotation);
       continue;
     }
-    // The matches carried are the inliers counted, each within the engine's 0.35 degrees of where
-    // the rotation puts it, so `Refine` refits this pair and not some other set (ADR 0066). The
-    // ten-thousandth is for the matches being floats.
+    // The matches carried are the inliers counted, each as near where the rotation puts it as matches of
+    // a photograph taken without an arm are, so `Refine` refits this pair and not some other set
+    // (ADR 0066, ADR 0112).
     EXPECT_EQ(pair.value.inlierMatches.size(), static_cast<size_t>(pair.value.inliers)) << at;
     for (const PixelMatch& match : pair.value.inlierMatches) {
       const UnprojectedDirection from = Unproject(dataset.value.lens, Pixel{match.ax, match.ay});
@@ -139,7 +139,7 @@ TEST_P(Accuracy, ConsecutiveFramesOfARingRegisterToWithinTheStatedBound) {
       const Vec3 landed = Rotate(pair.value.relativeRotation, from.direction);
       const double apart = std::hypot(landed.x - to.direction.x, landed.y - to.direction.y,
                                       landed.z - to.direction.z);
-      EXPECT_LE(apart * 180.0 / std::numbers::pi, 0.3501) << at;
+      EXPECT_LE(apart * 180.0 / std::numbers::pi, 0.8) << at;
     }
     estimated.push_back(Chain(estimated.back(), pair.value.relativeRotation));
     truth.push_back(dataset.value.frames[at].trueRotation);
@@ -169,13 +169,13 @@ TEST_P(Accuracy, ConsecutiveFramesOfARingRegisterToWithinTheStatedBound) {
   // **Where else the table is written:** `docs/06-roadmap.md` publishes it and nothing fails when
   // the two disagree, so a change that moves these figures corrects that table too.
   //
-  // Median, mean and worst: ORB 0.0981/0.0946/0.1465, AKAZE 0.0328/0.0418/0.0895, SIFT
-  // 0.0228/0.0237/0.0396. One detector moving alone is a change in this engine. All three moving a
+  // Median, mean and worst: ORB 0.0519/0.0516/0.0847, AKAZE 0.0370/0.0425/0.0845, SIFT
+  // 0.0149/0.0188/0.0366. One detector moving alone is a change in this engine. All three moving a
   // little is a new OpenCV.
-  EXPECT_LT(score.medianDeg, 0.15)
+  EXPECT_LT(score.medianDeg, 0.08)
       << "median " << score.medianDeg << " degrees over " << kFrames << " chained frames";
 
-  EXPECT_LT(score.maxDeg, 0.25) << "one frame is " << score.maxDeg
+  EXPECT_LT(score.maxDeg, 0.13) << "one frame is " << score.maxDeg
                                 << " degrees out, which a median cannot see";
 }
 
@@ -223,10 +223,9 @@ TEST_P(Accuracy, TheRingSolvedWithItsClosingPairIsWithinTheStatedBound) {
   EXPECT_LT(test::FacingAwayFromThePriorsDeg(dataset.value.frames, score),
             test::kSolvedRingFacingBoundDeg);
 
-  // Median, mean and worst: ORB 0.0418/0.0627/0.1678, AKAZE 0.0327/0.0344/0.0681, SIFT
-  // 0.0109/0.0120/0.0300. ORB's worst frame depends on the view: over this ring and six more at
-  // other headings in the hall it runs from 0.084 to 0.168. The median's bound fails a solve that
-  // has lost the closing pair, since ORB's is 0.098 without it.
+  // Median, mean and worst: ORB 0.0268/0.0306/0.0555, AKAZE 0.0414/0.0411/0.0615, SIFT
+  // 0.0104/0.0126/0.0217. The median's bound fails a solve that has lost the closing pair, since ORB's
+  // is 0.0519 without it.
   EXPECT_LT(score.medianDeg, test::kSolvedRingMedianBoundDeg);
   EXPECT_LT(score.maxDeg, test::kSolvedRingMaxBoundDeg);
 }
@@ -292,19 +291,18 @@ void SolveTurnedRing(FeatureDetector detector, size_t first, size_t step, const 
 
 // Every pair is between frames a quarter turn apart, sharing 28 degrees of the world where the
 // unturned ring's share 36. The half pixel between OpenCV's keypoints and the camera model costs
-// these pairs most (ADR 0061). Median and worst: ORB 0.1039/0.1749, AKAZE 0.0696/0.0874, SIFT
-// 0.0296/0.0512. Bounds at about one and a half times each.
+// these pairs most (ADR 0061). Median and worst: ORB 0.0988/0.1572, AKAZE 0.0798/0.1136, SIFT
+// 0.0360/0.0436. Bounds at about one and a half times each.
 TEST_P(Accuracy, ARingTakenWithThePhoneTurnedEveryOtherFrameSolvesWithinItsBound) {
-  constexpr TurnedBound kBounds[] = {{0.16, 0.27}, {0.10, 0.13}, {0.045, 0.08}};
+  constexpr TurnedBound kBounds[] = {{0.16, 0.26}, {0.12, 0.17}, {0.052, 0.065}};
   SolveTurnedRing(GetParam(), 1, 2, "turned", kBounds);
 }
 
 // No pair is across a quarter turn, and neighbours share 20 degrees. Median and worst: ORB
-// 0.0654/0.1397, AKAZE 0.0562/0.0719, SIFT 0.0372/0.0458. Bounds at about one and a half times
-// each, except AKAZE's: they are below its figures in the ring above, which has pairs across a
-// quarter turn and is worse for it.
+// 0.0335/0.0660, AKAZE 0.0760/0.0918, SIFT 0.0280/0.0328. Bounds at about one and a half times
+// each.
 TEST_P(Accuracy, ARingTakenWithThePhoneTurnedThroughoutSolvesWithinItsBound) {
-  constexpr TurnedBound kBounds[] = {{0.10, 0.21}, {0.06, 0.08}, {0.055, 0.071}};
+  constexpr TurnedBound kBounds[] = {{0.055, 0.115}, {0.115, 0.14}, {0.043, 0.050}};
   SolveTurnedRing(GetParam(), 0, 1, "turned-all", kBounds);
 }
 
@@ -357,16 +355,16 @@ TEST_P(Accuracy, AFocalLengthOutIsFittedFromTheRing) {
                  static_cast<int>(GetParam()), scale, 100.0 * fxOut, score.medianDeg, score.maxDeg,
                  solved.value.medianEdgeErrorDeg);
     EXPECT_NE(solved.value.focalScale, 1.0) << scale;
-    // The furthest of the four scales: the focal length out by 0.055% (ORB) and 0.012% (AKAZE and
-    // SIFT), medians 0.068, 0.034 and 0.016, worst frames 0.216, 0.069 and 0.033, edge medians
-    // 0.043, 0.007 and 0.004. Per detector, because a bound that lets ORB by would let by a wrong
+    // The furthest of the four scales: the focal length out by 0.043% (ORB), 0.018% (AKAZE) and
+    // 0.014% (SIFT), medians 0.032, 0.043 and 0.020, worst frames 0.063, 0.062 and 0.036, edge medians
+    // 0.011, 0.007 and 0.007. Per detector, because a bound that lets ORB by would let by a wrong
     // fit of the other two.
     struct Bound {
       double focal, median, max, edge;
     };
-    constexpr Bound kBounds[] = {{0.0010, 0.12, 0.30, 0.055},   // ORB
-                                 {0.0002, 0.05, 0.12, 0.012},   // AKAZE
-                                 {0.0002, 0.03, 0.06, 0.008}};  // SIFT
+    constexpr Bound kBounds[] = {{0.0010, 0.06, 0.11, 0.018},   // ORB
+                                 {0.0003, 0.07, 0.09, 0.009},   // AKAZE
+                                 {0.0002, 0.03, 0.05, 0.008}};  // SIFT
     static_assert(std::size(kBounds) == static_cast<size_t>(FeatureDetector::Count));
     const Bound& bound = kBounds[static_cast<size_t>(GetParam())];
     EXPECT_LT(std::abs(fxOut), bound.focal) << scale;

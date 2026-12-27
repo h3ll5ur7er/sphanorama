@@ -1359,16 +1359,16 @@ TEST(Degeneracy, ScalingEveryBearingSetTheSameWayDoesNotChangeTheAnswer) {
 
 // Worked by hand from `ceil(log(1 - 0.99) / log(1 - w^2))`, for two matches that both have to be right.
 TEST(SampleBudget, TheDrawsAreTheOnesNinetyNinePercentConfidenceNeeds) {
-  EXPECT_EQ(RansacSampleBudget(0.2), 113);
-  EXPECT_EQ(RansacSampleBudget(0.3), 49);
+  EXPECT_EQ(RansacSampleBudget(1.0 / 3.0), 40);
+  EXPECT_EQ(RansacSampleBudget(0.4), 27);
   EXPECT_EQ(RansacSampleBudget(0.5), 17);
   EXPECT_EQ(RansacSampleBudget(0.9), 3);
 }
 
 // The two ends the search hands it: it opens with nothing found, and can end with everything agreeing.
 TEST(SampleBudget, BelowTheGateItAsksForTheGateAndAboveEverythingItAsksForNothing) {
-  EXPECT_EQ(RansacSampleBudget(0.0), RansacSampleBudget(0.2));
-  EXPECT_EQ(RansacSampleBudget(2.0 / 150.0), RansacSampleBudget(0.2));
+  EXPECT_EQ(RansacSampleBudget(0.0), RansacSampleBudget(1.0 / 3.0));
+  EXPECT_EQ(RansacSampleBudget(2.0 / 150.0), RansacSampleBudget(1.0 / 3.0));
   EXPECT_EQ(RansacSampleBudget(1.0), 0);
 }
 
